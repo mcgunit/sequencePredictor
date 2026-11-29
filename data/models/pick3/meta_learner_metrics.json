@@ -1,15 +1,15 @@
 {
   "game": "pick3",
-  "trained_at": "2026-11-22T03:48:38.499932+00:00",
+  "trained_at": "2026-11-29T07:10:53.127772+00:00",
   "days": 300,
-  "table_days": 265,
+  "table_days": 272,
   "lockbox": {
     "from": "2025-12-01",
     "to": "2026-02-28",
     "declared": "2026-09-27",
     "note": "declared after the September 2026 objective, gate and cadence changes"
   },
-  "lockbox_days_withheld": 35,
+  "lockbox_days_withheld": 28,
   "manualOverrides": {},
   "versions": {
     "python": "3.10.12",
@@ -23,15 +23,15 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.0755,
-          0.0943,
-          0.1509
+          0.0909,
+          0.1091,
+          0.1455
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1069,
-        "argmax_profit_per_day": -2.9057,
-        "train_days": 212,
-        "test_days": 53
+        "mean_top1": 0.1152,
+        "argmax_profit_per_day": -2.9455,
+        "train_days": 217,
+        "test_days": 55
       }
     },
     "pick3 (v2)": {
@@ -39,15 +39,15 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.1321,
-          0.1698,
-          0.1132
+          0.1636,
+          0.1273,
+          0.0909
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1384,
-        "argmax_profit_per_day": -2.9245,
-        "train_days": 212,
-        "test_days": 53
+        "mean_top1": 0.1273,
+        "argmax_profit_per_day": -3.9091,
+        "train_days": 217,
+        "test_days": 55
       }
     },
     "pick3 (quantum kernel)": {
@@ -55,15 +55,15 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.1132,
-          0.1132,
-          0.1132
+          0.1273,
+          0.0545,
+          0.0727
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1132,
-        "argmax_profit_per_day": 12.3396,
-        "train_days": 212,
-        "test_days": 53
+        "mean_top1": 0.0848,
+        "argmax_profit_per_day": -3.0182,
+        "train_days": 217,
+        "test_days": 55
       }
     },
     "pick3 (quantum vqc)": {
@@ -71,15 +71,15 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.0566,
-          0.1321,
-          0.1321
+          0.0364,
+          0.0364,
+          0.1273
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1069,
-        "argmax_profit_per_day": -1.9623,
-        "train_days": 212,
-        "test_days": 53
+        "mean_top1": 0.0667,
+        "argmax_profit_per_day": -2.9636,
+        "train_days": 217,
+        "test_days": 55
       }
     },
     "pick3 (classical svm)": {
@@ -87,15 +87,15 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.0943,
-          0.0943,
-          0.1321
+          0.1455,
+          0.0727,
+          0.0727
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1069,
-        "argmax_profit_per_day": -0.4717,
-        "train_days": 212,
-        "test_days": 53
+        "mean_top1": 0.097,
+        "argmax_profit_per_day": -3.0182,
+        "train_days": 217,
+        "test_days": 55
       }
     }
   }
