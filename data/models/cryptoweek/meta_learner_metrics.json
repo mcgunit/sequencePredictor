@@ -1,8 +1,8 @@
 {
   "game": "cryptoweek",
-  "trained_at": "2026-11-22T03:53:17.880630+00:00",
+  "trained_at": "2026-11-29T07:15:38.389367+00:00",
   "days": 300,
-  "table_days": 115,
+  "table_days": 116,
   "lockbox": {
     "from": "2025-12-01",
     "to": "2026-02-28",
@@ -23,17 +23,17 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.1304,
-          0.1739,
-          0.1739,
-          0.1304,
-          0.1739
+          0.1667,
+          0.1667,
+          0.1667,
+          0.125,
+          0.1667
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1565,
-        "argmax_profit_per_day": -0.3217,
+        "mean_top1": 0.1583,
+        "argmax_profit_per_day": -0.4458,
         "train_days": 92,
-        "test_days": 23
+        "test_days": 24
       }
     },
     "cryptoweek (v2)": {
@@ -41,17 +41,17 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.1304,
-          0.1304,
-          0.2609,
-          0.1304,
-          0.1304
+          0.125,
+          0.125,
+          0.25,
+          0.0833,
+          0.2083
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1565,
-        "argmax_profit_per_day": -0.187,
+        "mean_top1": 0.1583,
+        "argmax_profit_per_day": -0.2708,
         "train_days": 92,
-        "test_days": 23
+        "test_days": 24
       }
     },
     "cryptoweek (quantum kernel)": {
@@ -59,17 +59,17 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.1739,
-          0.0435,
-          0.087,
-          0.1304,
-          0.1739
+          0.1667,
+          0.0417,
+          0.0833,
+          0.125,
+          0.2083
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1217,
-        "argmax_profit_per_day": -0.487,
+        "mean_top1": 0.125,
+        "argmax_profit_per_day": -0.5583,
         "train_days": 92,
-        "test_days": 23
+        "test_days": 24
       }
     },
     "cryptoweek (quantum vqc)": {
@@ -77,17 +77,17 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.087,
-          0.2174,
-          0.087,
-          0.0435,
-          0.2174
+          0.0833,
+          0.2083,
+          0.0833,
+          0.0417,
+          0.2083
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1304,
-        "argmax_profit_per_day": -0.413,
+        "mean_top1": 0.125,
+        "argmax_profit_per_day": -0.4875,
         "train_days": 92,
-        "test_days": 23
+        "test_days": 24
       }
     },
     "cryptoweek (classical svm)": {
@@ -95,17 +95,17 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.087,
-          0.1304,
-          0.087,
-          0.087,
-          0.1739
+          0.125,
+          0.125,
+          0.0833,
+          0.0833,
+          0.1667
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.113,
-        "argmax_profit_per_day": -0.3348,
+        "mean_top1": 0.1167,
+        "argmax_profit_per_day": -0.3667,
         "train_days": 92,
-        "test_days": 23
+        "test_days": 24
       }
     }
   }
