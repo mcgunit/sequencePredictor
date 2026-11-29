@@ -3,7 +3,7 @@ import { DASH, isNum, money, pct, rate, short, stamp, unsigned } from '../../for
 import { binInterval, type DrawResult, type LiveMark, type MarketDay, type Row, type Shape, type Ticket } from '../../workbench';
 import { Legend, Scroll } from '../admin/Card';
 import Chip, { ManualChip } from '../admin/Chip';
-import Marks from '../lottery/Marks';
+import { backtestTip, backtestWords, heldTip, heldWords } from '../lottery/Marks';
 import { specialsLabel, type Mode } from './text';
 
 // Every row's tickets in the old History table's grid (24 Oct 2026: "the table with the hits like it was"):
@@ -61,9 +61,18 @@ function NameCell({ row, mode, ranked, showTop, rankWhose, first }: { row: Row; 
         </>
       ) : null}
       {row.backtest || row.standing ? (
-        <span className="sub">
-          <Marks backtest={row.backtest} standing={row.standing} wide quiet />
-        </span>
+        <>
+          {row.standing && row.standing.tracked ? (
+            <span className="sub" title={heldTip(row.standing)}>
+              in the top 5 for {heldWords(row.standing)}
+            </span>
+          ) : null}
+          {row.backtest ? (
+            <span className="sub" title={backtestTip(row.backtest)}>
+              backtest: {backtestWords(row.backtest)}
+            </span>
+          ) : null}
+        </>
       ) : null}
       {mode === 'admin' && ranked ? <span className="sub">{row.rank ? `#${row.rank} ${rankWhose}` : `not ${rankWhose}`}</span> : null}
       {mode === 'admin' && row.liveMark ? <span className="sub">{liveMarkText(row.liveMark)}</span> : null}

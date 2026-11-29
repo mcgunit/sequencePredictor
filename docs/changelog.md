@@ -2,6 +2,27 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 29 November 2026
+
+### Home: labelled lines instead of chips
+
+**Found.** The chips of 24 November put three different counts on one line: the draws a row was played on, the months it was backtested over and the draws in a row it held its place. Two reworks on 28 November (month counts, then a strip of the last ten draws) did not help: "50% of 28 draws" was read as the share of draws that made a profit, "25 draws" as the time a row had been best model, and "2 of 9" needed a heading to mean anything.
+
+**Changed.** Plain words, one figure per line.
+
+- Best model and best combination: the name, then three labelled lines: *Played 25 draws* and the result, *Best model for* "9 draws in a row", *Backtest* "profit in 2 of 9 months" (or "not done yet", "too slow to run").
+- Each of Home's five rows: one fact beside the name, "in the top 5 for 7 draws" or "new in the top 5". Its backtest is in the tooltip.
+- The Lottery page's ticket table: both as lines under the row's name.
+- No percentage, bar or strip. The share of all checked draws on which a place was held stays in the tooltips.
+
+## 28 November 2026
+
+### Backtest record: "too slow" only after nearly the full two hours
+
+**Found.** The first run with the 27 November change kept to its two hours and took the waiting Keno rows first: LightGBM was backtested in 50 minutes (profit in 1 of 10 months). LightGBMMultiLabel came second, was cut off after the 70 minutes that were left, and was marked too slow. An hour was too low a line: a row that needs 80 minutes would never be validated.
+
+**Changed.** A row is marked too slow only when it was cut off after 110 minutes or more of its own (`SLOW_SECONDS = 6600`), which is a row the job started first. A mark given with less is not honoured, by the job or by the pages, so LightGBMMultiLabel is tried again. A row cut off behind another one is left for the next run; because failed rows go last, each of them comes first on a later morning.
+
 ## 27 November 2026
 
 ### Backtest record: a row that is too slow no longer holds up the others

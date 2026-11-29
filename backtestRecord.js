@@ -22,6 +22,7 @@ const PLAY_STEP = 17;
 const NOT_TESTED = 'not tested yet';
 // a row whose backtest did not fit in the job's time on the settings it is served with (BacktestRecord.SLOW_SECONDS, 27 Nov 2026)
 const TOO_SLOW = 'too slow to backtest';
+const SLOW_SECONDS = 6600;   // BacktestRecord.SLOW_SECONDS: a mark given with less time than this is not honoured
 const cache = new Map();   // file -> {mtimeMs, size, record}
 
 const dirOf = (dirs) => path.join(path.dirname(dirs.databaseDir), 'backtestRecord');
@@ -95,7 +96,7 @@ const none = (why, what) => finish({ state: 'none', why }, what);
 
 function rowOf(record, name, served) {
   const entry = record && record.rows[name];
-  if (entry && entry.slow && !(entry.months && Object.keys(entry.months).length) && servedNow(entry, served)) return finish({ state: 'none', why: TOO_SLOW, slow: true }, 'This row');
+  if (entry && entry.slow && entry.slow.allowed >= SLOW_SECONDS && !(entry.months && Object.keys(entry.months).length) && servedNow(entry, served)) return finish({ state: 'none', why: TOO_SLOW, slow: true }, 'This row');
   if (!entry || !entry.months) return none(NOT_TESTED, 'This row');
   const months = playedMonths(record, entry);
   if (!months.length) return none(NOT_TESTED, 'This row');

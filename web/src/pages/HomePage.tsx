@@ -8,7 +8,7 @@ import { Card } from '../components/admin/Card';
 import { Failed, Loading, PageHead } from '../components/admin/States';
 import { gameTitle } from '../components/draws/text';
 import { TicketNums, lotteryHref, nextText } from '../components/lottery/bits';
-import Marks from '../components/lottery/Marks';
+import { Facts, TopFact, backtestTip, backtestWords, heldTip, heldWords } from '../components/lottery/Marks';
 import RunBanner from '../components/RunBanner';
 
 // / : the three sections (the rule of 1 Oct: Lottery games, Crypto, Stocks), each with its headline and a link,
@@ -110,7 +110,8 @@ function GameLine({ g }: { g: HomeGame }) {
               <div key={r.name} className="htop">
                 <TicketNums shape={g.shape} row={r} numbers />
                 <small>
-                  {short(r.name)} <Marks backtest={r.backtest} standing={r.standing} quiet />
+                  {short(r.name)}
+                  <TopFact backtest={r.backtest} standing={r.standing} />
                 </small>
               </div>
             ))}
@@ -138,9 +139,14 @@ function GameSummary({ s }: { s: HomeSummary }) {
       >
         {b ? (
           <>
-            {short(b.name)} <b className={s.unit === 'EUR' ? signClass(b.value) : ''}>{s.unit === 'EUR' ? euro(b.value) : `${fixed(b.value, 2)} hits`}</b>
-            {b.draws !== null ? <small> · {plural(b.draws, 'draw')}</small> : null}
-            <Marks backtest={b.backtest} standing={b.standing} wide />
+            <span className="hname">{short(b.name)}</span>
+            <Facts
+              lines={[
+                [b.draws !== null ? `Played ${plural(b.draws, 'draw')}` : 'Played', <b className={s.unit === 'EUR' ? signClass(b.value) : ''}>{s.unit === 'EUR' ? euro(b.value) : `${fixed(b.value, 2)} hits a draw`}</b>],
+                ['Best model for', heldWords(b.standing), heldTip(b.standing)],
+                ['Backtest', backtestWords(b.backtest), backtestTip(b.backtest)],
+              ]}
+            />
           </>
         ) : (
           DASH
@@ -156,9 +162,14 @@ function GameSummary({ s }: { s: HomeSummary }) {
       >
         {c ? (
           <>
-            {c.members.map(short).join(' + ')} <b className={c.unit === 'EUR' ? signClass(c.value) : ''}>{c.unit === 'EUR' ? euro(c.value) : `${fixed(c.value, 2)} hits`}</b>
-            {c.draws !== null ? <small> · {plural(c.draws, 'draw')}</small> : null}
-            <Marks backtest={c.backtest} standing={c.standing} wide />
+            <span className="hname">{c.members.map(short).join(' + ')}</span>
+            <Facts
+              lines={[
+                [c.draws !== null ? `Played ${plural(c.draws, 'draw')}` : 'Played', <b className={c.unit === 'EUR' ? signClass(c.value) : ''}>{c.unit === 'EUR' ? euro(c.value) : `${fixed(c.value, 2)} hits a draw`}</b>],
+                ['Best combination for', heldWords(c.standing), heldTip(c.standing)],
+                ['Backtest', backtestWords(c.backtest), backtestTip(c.backtest)],
+              ]}
+            />
           </>
         ) : (
           DASH

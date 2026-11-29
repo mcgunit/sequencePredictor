@@ -42,8 +42,10 @@ MONEY = {"vikinglotto": 2}
 # A row whose backtest ran out of time (27 Nov 2026: Keno's XGBoost row needs about 4.5 hours, the job has two; it was
 # started, cut off and started again every day, with the other Keno boosting rows waiting behind it). Such a row is
 # marked `slow` with the settings it ran on and is not started again until those settings change. Only a row that had
-# at least SLOW_SECONDS of its own counts: one cut off because the job's time was nearly up is left for the next run.
-SLOW_SECONDS = 3600
+# nearly all of the job's two hours counts (SLOW_SECONDS; an hour until 28 Nov 2026, when Keno's LightGBMMultiLabel was
+# marked after 70 minutes behind a row that took 50): one cut off with less is left for the next run, and a mark
+# given with less is not honoured.
+SLOW_SECONDS = 6600
 
 
 def log(text):
@@ -220,7 +222,7 @@ def run_game(root, game, months, lockbox, only_rows=None, deadline=None, sims=No
     for row in rows:
         entry = record["rows"].get(row) or {}
         same = bool(entry) and served_now(entry.get("values"), entry.get("fromDefault"), params)
-        if entry.get("slow") and same:
+        if (entry.get("slow") or {}).get("allowed", 0) >= SLOW_SECONDS and same:
             kept += 1   # too slow on these settings: not started again until they change
             continue
         have = {m: t for m, t in (entry.get("months") or {}).items() if m in months} if same else {}
@@ -362,13 +364,13 @@ def _self_check():
             globals()["run_row"] = cut_off
             try:
                 os.remove(record_path(scratch, "pick3"))
-                done, kept, left = run_game(scratch, "pick3", first["months"], first["lockbox"], rows, time.time() + 600, 40)
+                done, kept, left = run_game(scratch, "pick3", first["months"], first["lockbox"], rows, time.time() + 4000, 40)
                 marked = load_record(scratch, "pick3")["rows"]["Markov Model"]
                 assert (done, left) == (1, 1) and "slow" not in marked and marked.get("error"), (done, kept, left, marked)
                 asked.clear()
                 done, kept, left = run_game(scratch, "pick3", first["months"], first["lockbox"], rows, time.time() + 7200, 40)
                 marked = load_record(scratch, "pick3")["rows"]["Markov Model"]
-                assert (done, kept, left) == (0, 1, 0) and marked["slow"]["allowed"] >= 3600 and not marked.get("months"), (done, kept, left, marked)
+                assert (done, kept, left) == (0, 1, 0) and marked["slow"]["allowed"] >= SLOW_SECONDS and not marked.get("months"), (done, kept, left, marked)
                 assert asked == ["Markov Model"], asked
                 asked.clear()
                 done, kept, left = run_game(scratch, "pick3", first["months"], first["lockbox"], rows, time.time() + 7200, 40)
