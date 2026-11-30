@@ -667,7 +667,8 @@
     "2026-09-08": {"close":"2026-09-08T18:00:00Z","delayHours":0.3,"firstSaved":"2026-09-08T18:16:06Z","late":"all","lateReason":"first saved after the close","ticketFile":"2026-9-7.json"},
     "2026-09-09": {"close":"2026-09-09T17:00:00Z","delayHours":28.3,"firstSaved":"2026-09-10T21:20:38Z","late":"all","lateReason":"first saved after the close","ticketFile":"2026-9-8.json"},
     "2026-09-10": {"close":"2026-09-10T18:00:00Z","delayHours":3.3,"firstSaved":"2026-09-10T21:20:38Z","late":"all","lateReason":"first saved after the close","ticketFile":"2026-9-9.json"},
-    "2026-10-30": {"close":"2026-10-30T19:00:00Z","delayHours":7.0,"firstSaved":"2026-10-31T02:00:26Z","late":"all","lateReason":"first saved after the close","ticketFile":"2026-10-29.json"}
+    "2026-10-30": {"close":"2026-10-30T19:00:00Z","delayHours":7.0,"firstSaved":"2026-10-31T02:00:26Z","late":"all","lateReason":"first saved after the close","ticketFile":"2026-10-29.json"},
+    "2026-11-29": {"close":"2026-11-29T12:00:00Z","delayHours":0.6,"firstSaved":"2026-11-29T12:33:05Z","late":["Council (draws): Gemma-4-26B","Council (draws): Granite-4.2-8B","Council (draws): Llama-3.1-8B","Council (draws): Nemotron-3.5-Bolt","Council (draws): combined","Council (draws): gpt-oss-20b","Council (record): Gemma-4-26B"],"lateReason":"row added after the close","ticketFile":"2026-11-28.json"}
    }
   },
   "vikinglotto": {
