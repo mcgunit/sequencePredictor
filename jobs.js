@@ -220,6 +220,27 @@ const JOBS = [
     after: LOTTERY,
   },
   {
+    // The backtest record's weekly run on the CPU worker (30 Nov 2026). Keno's boosting rows take one to five hours
+    // each for the ten months on this server, and the weekend tuners change their settings every week: the daily job
+    // above got through one of them a morning and marked two "too slow". Measured on 30 Nov 2026: a processor of
+    // the DL360 is 3.2 times slower than one here and it has 24 against 16, so one row takes three times as long
+    // there - but a row's backtest keeps one processor busy, so every row's every month is a process of its own
+    // (--workers 20 of its 24) and the months done when the time is up stand. On Sunday,
+    // when the weekend's tuning is over; behind the Sunday controls in the DL360's queue (workerOnly entries go
+    // last); no fallback to this server - it would hold the queue and process.lock for most of a day. --budget: no
+    // new month is started after twelve hours, so Monday's Council rows find the DL360 free; the months done stand.
+    // Its files come back into data/backtestRecord/worker/, which nothing else writes (BacktestRecord.load_record).
+    key: 'backtestRecordWorker',
+    name: 'Backtest record: weekly run on the DL360',
+    description: 'Backtests on the DL360 every statistical and boosting row whose backtest record is not up to date '
+               + '(BacktestRecord.py --workers): each row\'s each month in a process of its own, twenty side by side. For the '
+               + 'rows the daily job cannot fit in its two hours, Keno\'s boosting rows above all. Sundays, when the lottery '
+               + 'predictors have ended, behind the Sunday controls. Starts no new month after twelve hours. Does not run on '
+               + 'this server when the DL360 does not come up; the daily job goes on as before.',
+    script: 'BacktestRecord.py', args: ['--workers', '20', '--budget', '43200'], log: 'backtestRecordWorker.log',
+    after: LOTTERY, weekday: 0, worker: 'cpu',
+  },
+  {
     // The decision of 31 Oct 2026: a shares card must be up before Euronext opens at 09:00, or its
     // open-to-close book is one nobody could have followed. Euronext's day is complete after 18:00 Brussels
     // (src/MarketData.py EURONEXT_READY), so the run is at 18:05 (18:30 until 8 Nov 2026) and the card is up the
@@ -431,7 +452,9 @@ function queueAfterLottery(except, why) {
   if (mode() === 'off') return [];
   if (state.current && state.current !== except && isLottery(state.current.key)) return [];
   if (state.queue.some((q) => isLottery(q.key))) return [];
-  const queued = JOBS.filter((j) => j.after === LOTTERY).filter((j) => enqueue(j.key, `after ${why}`, false));
+  // `weekday`: on that day of the week only (the backtest record's weekly run on the DL360)
+  const today = new Date().getDay();
+  const queued = JOBS.filter((j) => j.after === LOTTERY && (j.weekday === undefined || j.weekday === today)).filter((j) => enqueue(j.key, `after ${why}`, false));
   if (queued.length) saveState();
   return queued.map((j) => j.key);
 }
@@ -701,6 +724,10 @@ function enqueue(key, reason, manual, opts = {}) {
   if (state.current && state.current.key === key) return false;
   if (state.queue.some((q) => q.key === key)) return false;
   if (remoteHas(key)) return false;
+  if (workerOnly(key) && (opts.local || !workerConfig())) {
+    log(`${job.name} is not queued: it runs on the DL360 only${opts.local ? '' : ', and no CPU worker is set up (config/workers.json)'}`);
+    return false;
+  }
   if (!opts.local && toWorker(key)) {
     state.remote.queue.push({ key, reason, queuedAt: Date.now(), manual: Boolean(manual), occurrence: opts.occurrence || null });
     log(`queued ${job.name} for the DL360 (${reason})`);
@@ -1370,8 +1397,13 @@ let remoteScript = REMOTE_SCRIPT;
 let remoteHeldFor = null;     // the key of the job here that the DL360's queue waits for (logged once)
 
 // A control goes to the DL360 when it is set up; anything else stays here.
+// A job with `worker: 'cpu'` runs on the DL360 or not at all (the backtest record's weekly run, 30 Nov 2026).
+function workerOnly(key) {
+  const job = jobByKey(key);
+  return Boolean(job && job.worker === 'cpu');
+}
 function toWorker(key) {
-  return CONTROL_KEYS.includes(key) && Boolean(workerConfig());
+  return (CONTROL_KEYS.includes(key) || workerOnly(key)) && Boolean(workerConfig());
 }
 function remoteHas(key) {
   const r = state.remote;
@@ -1454,7 +1486,9 @@ function startNextRemote() {
     saveState();
     return;
   }
-  const entry = r.queue.shift();
+  // the controls first: a workerOnly job (hours, read by nobody that day) goes behind them
+  const at = Math.max(0, r.queue.findIndex((q) => !workerOnly(q.key)));
+  const entry = r.queue.splice(at, 1)[0];
   saveState();
   launchRemote(entry, c);
 }
@@ -1479,8 +1513,16 @@ function finishRemote(exit, note, finishedAt) {
   saveState();
   if (notStarted) {
     // the fallback: this control and every one waiting behind it run here, in their order
-    const moved = [run, ...r.queue.splice(0)];
+    const all = [run, ...r.queue.splice(0)];
+    const moved = all.filter((q) => !workerOnly(q.key));
+    const dropped = all.filter((q) => workerOnly(q.key));
     saveState();
+    if (dropped.length) {
+      log(`the DL360 did not come up: ${dropped.map((q) => jobByKey(q.key).name).join(', ')} not run (it runs there only)`);
+      notify({ kind: 'job-failed', level: 'warning', title: `The DL360 did not come up: ${dropped.map((q) => jobByKey(q.key).name).join(', ')} did not run`,
+        body: ['It runs on the DL360 only and is tried again at its next turn. The job\'s log says why the DL360 did not start.'], link: JOBS_LINK });
+    }
+    if (!moved.length) return;
     moved.forEach((q) => enqueue(q.key, `${q.reason}; here: the DL360 did not come up`, q.manual, { local: true }));
     log(`the DL360 did not come up: ${moved.map((q) => jobByKey(q.key).name).join(', ')} queued on this server`);
     saveState();
@@ -1867,6 +1909,7 @@ function stop() {
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 function nextDueText(job, now) {
   if (job.manualOnly) return 'when an administrator starts one (Admin › Parameters)';
+  if (job.after === LOTTERY && job.weekday !== undefined) return `when ${WEEKDAY_NAMES[job.weekday]}'s lottery predictors have ended${job.worker === 'cpu' ? ', on the DL360 behind the controls' : ''}`;
   if (job.after === LOTTERY) return 'when the morning\'s lottery predictors have ended';
   if (job.daily) return `${stamp(nextDaily(now, job.daily))} (${job.daily.weekdays ? 'Monday to Friday' : 'daily'} ${slotText(job.daily)})`;
   const spec = job.plan && PLANS[job.plan];
@@ -1897,6 +1940,7 @@ function runRefusal(key, current = mode()) {
   if (!job) return { status: 400, message: 'unknown job' };
   if (job.manualOnly) return { status: 400, message: `${job.name}: start it from Admin › Parameters` };
   if (current === 'off') return { status: 409, message: 'the schedule is disabled - remove config/scheduler.disabled first' };
+  if (workerOnly(key) && !workerConfig()) return { status: 409, message: `${job.name}: it runs on the DL360 only, and no CPU worker is set up (config/workers.json)` };
   if ((state.current && state.current.key === key) || state.queue.some((q) => q.key === key) || remoteHas(key)) {
     return { status: 409, message: `${job.name}: already running or queued${remoteHas(key) ? ' on the DL360' : ''}` };
   }

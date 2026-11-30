@@ -24,7 +24,7 @@ const reasonFor = (occurrences, now, plan) => (dueAt(occurrences, now).find((d) 
 // with the same logs - only the trigger changed. A renamed script must break
 // here rather than silently stop being scheduled.
 const byKey = Object.fromEntries(jobs.JOBS.map((j) => [j.key, j]));
-ok(jobs.JOBS.length === 23, 'twenty-three jobs: the night crypto run, a morning run per lottery game (seven), the Council rows and the backtest record behind them, the evening stocks run, the seven steps of the weekly tuning chain, the four control experiments and the backtest an administrator starts');
+ok(jobs.JOBS.length === 24, 'twenty-four jobs: the night crypto run, a morning run per lottery game (seven), the Council rows and the backtest record behind them, the backtest record\'s weekly run on the DL360, the evening stocks run, the seven steps of the weekly tuning chain, the four control experiments and the backtest an administrator starts');
 // A job per lottery game (16 Nov 2026): one game's failure, or its hanging, cannot cost the other six their run.
 const LOTTERY_JOBS = jobs.JOBS.filter((j) => j.group === jobs.LOTTERY);
 const LOTTERY_KEYS = LOTTERY_JOBS.map((j) => j.key);

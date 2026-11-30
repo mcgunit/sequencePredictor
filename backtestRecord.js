@@ -26,21 +26,39 @@ const SLOW_SECONDS = 6600;   // BacktestRecord.SLOW_SECONDS: a mark given with l
 const cache = new Map();   // file -> {mtimeMs, size, record}
 
 const dirOf = (dirs) => path.join(path.dirname(dirs.databaseDir), 'backtestRecord');
-function load(dirs, game) {
-  const file = path.join(dirOf(dirs), `${game}.json`);
-  let stat;
-  try { stat = fs.statSync(file); } catch (e) { cache.delete(file); return null; }
-  const kept = cache.get(file);
-  if (kept && kept.mtimeMs === stat.mtimeMs && kept.size === stat.size) return kept.record;
-  let record = null;
+// Two files, two writers (30 Nov 2026): <game>.json is the daily job's, worker/<game>.json is copied back from the
+// weekly run on the DL360 (the rows the daily job cannot fit). Per row the entry with months that was backtested
+// last is read (BacktestRecord.newer_months).
+const filesOf = (dirs, game) => [path.join(dirOf(dirs), `${game}.json`), path.join(dirOf(dirs), 'worker', `${game}.json`)];
+const statOf = (file) => { try { const s = fs.statSync(file); return `${s.mtimeMs}:${s.size}`; } catch (e) { return '-'; } };
+const stampOf = (dirs, game) => filesOf(dirs, game).map(statOf).join('|');
+function readFile(file, game) {
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf-8'));
-    if (data && data.version === VERSION && (data.money || 1) === (MONEY[game] || 1) && data.rows && typeof data.rows === 'object' && Array.isArray(data.months)) record = data;
-  } catch (e) { record = null; }
-  cache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, record });
+    if (data && data.version === VERSION && (data.money || 1) === (MONEY[game] || 1) && data.rows && typeof data.rows === 'object' && Array.isArray(data.months)) return data;
+  } catch (e) { /* no file, or not a record */ }
+  return null;
+}
+const hasMonths = (entry) => Boolean(entry && entry.months && Object.keys(entry.months).length);
+// a `slow` mark given after the worker's backtest stands: the settings changed since, and the daily job tried
+const stampOfEntry = (e) => [hasMonths(e) ? String(e.testedAt || '') : '', String((e && e.slow && e.slow.at) || '')].sort().pop();
+const newerMonths = (mine, other) => hasMonths(other) && String(other.testedAt || '') > stampOfEntry(mine);
+function load(dirs, game) {
+  const [file, farFile] = filesOf(dirs, game);
+  const stamp = stampOf(dirs, game);
+  const kept = cache.get(file);
+  if (kept && kept.stamp === stamp) return kept.record;
+  const own = readFile(file, game);
+  const far = readFile(farFile, game);
+  let record = own || far;
+  if (own && far) {
+    const rows = { ...own.rows };
+    Object.entries(far.rows).forEach(([name, entry]) => { if (newerMonths(rows[name], entry)) rows[name] = entry; });
+    record = { ...own, rows };
+  }
+  cache.set(file, { stamp, record });
   return record;
 }
-const stampOf = (dirs, game) => { try { const s = fs.statSync(path.join(dirOf(dirs), `${game}.json`)); return `${s.mtimeMs}:${s.size}`; } catch (e) { return '-'; } };
 
 // the settings a row was backtested with are the ones it is served with now (BacktestRecord.served_now)
 function servedNow(entry, served) {

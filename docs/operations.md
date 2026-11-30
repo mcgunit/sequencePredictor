@@ -356,6 +356,7 @@ The server starts the daily predictors, the weekly tuning chain and the weekly c
 | `<game>Predictor` | Morning predictor: one job per lottery game | `Predictor.py -a true -g <game>` | 06:00 local time, every day | 20 h | `log/<game>Predictor.log` |
 | `councilRows` | Council rows | `CouncilRows.py` | when the morning's lottery predictors have ended | none | `log/councilRows.log` |
 | `backtestRecord` | Backtest record | `BacktestRecord.py --budget 7200` | when the morning's lottery predictors have ended, behind the Council rows | none | `log/backtestRecord.log` |
+| `backtestRecordWorker` | Backtest record: weekly run on the DL360 | `BacktestRecord.py --workers 20 --budget 43200` | when Sunday's lottery predictors have ended, on the DL360 behind the controls | none | `log/backtestRecordWorker.log` |
 | `sharesPredictor` | Evening predictor: stocks | `Predictor.py -a true -g shares,sharesweek,sharesmonth` | 18:05 local time, Monday to Friday | until 08:30 the next morning | `log/sharesPredictor.log` |
 
 - The crypto slot is in UTC, five minutes after the crypto day closes (01:05 Brussels in winter, 02:05 in summer). A crypto week closes on Monday 00:00 UTC, so Monday's run brings the new week.
@@ -608,6 +609,13 @@ With a `cpu` entry in `config/workers.json`, the control plan's four jobs run on
 A feature control that wrote no game's record ends with status 1 and the line `NOTHING WRITTEN`: a run in which every cached table was refused is a failed run on the Jobs page, not a short successful one.
 
 **Fallback.** Anything failing before the control started there (the machine does not come up, cannot be copied to) ends with 75. That control and every one waiting behind it are then queued on this server, in their order, and the scheduler's history keeps the attempt with the reason. A control waiting for the DL360 when its entry is taken out of `config/workers.json` runs here too.
+
+**The backtest record's weekly run.** One more job uses the same wrapper and the same queue: `backtestRecordWorker`, on Sundays (`worker: 'cpu'`, `weekday: 0` in `jobs.js`).
+
+- It waits behind the controls in the DL360's queue, whatever the order they were queued in.
+- The wrapper copies `data/backtestRecord/` to the DL360 before the run, with a snapshot of the data of its own, and copies the files the run wrote back into `data/backtestRecord/worker/`. Nothing else writes that folder.
+- It has no fallback: when the DL360 does not come up the job is not run, an administrator is notified, and the daily job goes on as before. *Run now* is refused when no CPU worker is set up.
+- It starts no new month after twelve hours, so that Monday morning's Council rows find the DL360 free.
 
 *Stop* signals the wrapper alone, which stops the control there and copies back what it wrote. *Cancel* takes a waiting one out. A run survives a server restart and is adopted.
 

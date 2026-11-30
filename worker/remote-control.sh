@@ -28,7 +28,8 @@ NOT_STARTED=75
 LOST_AFTER="${WORKER_LOST_AFTER_SECONDS:-1800}"     # no answer from the DL360 for this long while it runs: given up
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4"
 say() { printf '%s [DL360] %s\n' "$(date -u '+%F %T')" "$*"; }
-early() { say "$1 - nothing ran on the DL360: the control runs on this server instead"; exit "$NOT_STARTED"; }
+early() { say "$1 - nothing ran on the DL360${FALLBACK:+: $FALLBACK}"; exit "$NOT_STARTED"; }
+FALLBACK="the control runs on this server instead"
 
 case "$SCRIPT" in *[!A-Za-z0-9_.]*|'') say "not a script name: $SCRIPT"; exit 2 ;; esac
 for a in "$@"; do case "$a" in *[!A-Za-z0-9,._-]*) say "an argument may hold letters, digits and , . _ - only: $a"; exit 2 ;; esac; done
@@ -36,14 +37,19 @@ case "$REMOTE_ENV" in *[!A-Za-z0-9_=.\ -]*) say "WORKER_REMOTE_ENV may hold NAME
 case "$SNAP" in *[!A-Za-z0-9_.-]*) say "not a snapshot id: $SNAP"; exit 2 ;; esac
 
 # the records each control writes (data/controls/...): copied back with --delete inside that folder only
+TO=""
 case "$SCRIPT" in
   NullControls.py) BACK=(--exclude=/discrimination --exclude=/features --exclude=/markets); FROM="data/controls/" ;;
   RandomnessDiscrimination.py) BACK=(); FROM="data/controls/discrimination/" ;;
   IrrelevantFeatureControl.py) BACK=(); FROM="data/controls/features/" ;;
   MarketRows.py) BACK=(); FROM="data/controls/markets/" ;;
+  # the backtest record's weekly run (30 Nov 2026): the worker reads this server's records and writes its own files,
+  # which come back into a folder nothing else writes (BacktestRecord.load_record reads both)
+  BacktestRecord.py) BACK=(--exclude=/worker); FROM="data/backtestRecord/"; TO="data/backtestRecord/worker/"; FALLBACK="" ;;
   *) say "no copy-back folder known for $SCRIPT"; exit 2 ;;
 esac
 
+TO="${TO:-$FROM}"      # where the records land here: the same folder, unless the script has its own
 started=""
 offset=0
 fetch() {   # the new part of the run's output, into this log
@@ -56,9 +62,9 @@ fetch() {   # the new part of the run's output, into this log
 }
 pull_back() {
   $SSH "$WORKER_HOST" "test -d '$APP/$FROM'" 2>/dev/null || { say "no $FROM on the DL360: nothing copied back"; return 1; }
-  mkdir -p "$ROOT/$FROM"
-  rsync -a --delete --timeout=120 -e "$SSH" "${BACK[@]}" "$WORKER_HOST:$APP/$FROM" "$ROOT/$FROM" \
-    && say "copied back $FROM" || { say "copying back $FROM failed"; return 1; }
+  mkdir -p "$ROOT/$TO"
+  rsync -a --delete --timeout=120 -e "$SSH" "${BACK[@]}" "$WORKER_HOST:$APP/$FROM" "$ROOT/$TO" \
+    && say "copied back $FROM${TO:+ to $TO}" || { say "copying back $FROM failed"; return 1; }
 }
 stopping() {
   if [ -z "$started" ]; then say "stop asked before the control started on the DL360"; exit 130; fi
@@ -107,6 +113,10 @@ else
 fi
 if [ -d "$ROOT/data/controls" ]; then
   rsync -a --delete --timeout=120 -e "$SSH" "$ROOT/data/controls/" "$WORKER_HOST:$APP/data/controls/" || early "copying data/controls failed"
+fi
+if [ "$SCRIPT" = BacktestRecord.py ] && [ -d "$ROOT/data/backtestRecord" ]; then   # what is backtested already
+  $SSH "$WORKER_HOST" "mkdir -p '$APP/data/backtestRecord'" || early "the DL360 does not answer"
+  rsync -a --delete --timeout=120 -e "$SSH" "$ROOT/data/backtestRecord/" "$WORKER_HOST:$APP/data/backtestRecord/" || early "copying data/backtestRecord failed"
 fi
 
 # 2. the run, detached from this ssh session: control.pid (the run), control.out (its output), control.exit (its code)

@@ -106,6 +106,23 @@ try {
   const s = lottery.summaryOf(report, 'pick3', bt.forGame(dirs, 'pick3'));
   ok(s.best.backtest.inProfit === 2 && s.combination.backtest.months === 2 && /^profit in 1 of 2/.test(s.combination.backtest.text), 'Home summary: the count beside both');
   ok(lottery.summaryOf(report, 'pick3').best.backtest === undefined, 'and without a record reader nothing is added (as before)');
+  // the CPU worker's file beside the daily one: per row the entry with months that was backtested last
+  {
+    const far = { ...record, rows: {
+      'S Model': { values: { alpha: 0.5 }, fromDefault: [], plays: ['ticket'], testedAt: '2026-11-29T20:00:00Z', worker: true,
+        months: { '2026-08': month(31, 124, 10), '2026-09': month(30, 120, 10), '2026-10': month(31, 124, -5) } },
+      'T Model': { values: { alpha: 0.9 }, fromDefault: [], plays: ['ticket'], testedAt: '2026-11-20T20:00:00Z', worker: true,
+        months: { '2026-08': month(31, 124, 10), '2026-09': month(30, 120, 10), '2026-10': month(31, 124, -5) } },
+      'A Model': { values: { alpha: 0.5, order: 2 }, fromDefault: ['order'], plays: ['ticket'], testedAt: '2026-11-01T10:00:00Z', worker: true,
+        months: { '2026-08': month(31, 124, 1), '2026-09': month(30, 120, 1), '2026-10': month(31, 124, 1) } },
+    } };
+    fs.mkdirSync(path.join(root, 'data', 'backtestRecord', 'worker'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'data', 'backtestRecord', 'worker', 'pick3.json'), JSON.stringify(far));
+    const w = bt.forGame(dirs, 'pick3');
+    ok(w.row('S Model').state === 'tested' && w.row('S Model').inProfit === 2, `a slow row the worker backtested since reads its months: ${JSON.stringify(w.row('S Model'))}`);
+    ok(w.row('T Model').state === 'none', 'a slow mark given after the worker\'s backtest stands');
+    ok(w.row('A Model').inProfit === 2 && w.row('A Model').profit === 32.5, 'the daily job\'s newer months are read, not the worker\'s older ones');
+  }
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }

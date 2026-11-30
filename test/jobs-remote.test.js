@@ -149,6 +149,30 @@ async function until(cond, ms = 8000) {
     c.startNextRemote();
     ok(st().remote.current && st().remote.current.key === 'randomnessDiscrimination', 'and starts once they are gone');
     ok(await until(() => { c.pollRemote(); return !st().remote.current; }), 'it ends');
+
+    // 8. the backtest record's weekly run (30 Nov 2026): on the DL360 only, behind the controls, no fallback here
+    ok(c.toWorker('backtestRecordWorker') && copy.JOBS.find((j) => j.key === 'backtestRecordWorker').weekday === 0, 'the weekly backtest record run goes to the DL360, on Sundays');
+    fs.writeFileSync(code, '0');
+    st().remote.queue.push({ key: 'backtestRecordWorker', reason: 'test', queuedAt: Date.now(), manual: false, occurrence: null });
+    st().remote.queue.push({ key: 'marketRows', reason: 'test', queuedAt: Date.now(), manual: false, occurrence: null });
+    c.startNextRemote();
+    ok(st().remote.current && st().remote.current.key === 'marketRows' && st().remote.queue[0].key === 'backtestRecordWorker', 'a control queued behind it goes first');
+    ok(await until(() => { c.pollRemote(); return !st().remote.current; }), 'the control ends');
+    c.startNextRemote();
+    ok(await until(() => { c.pollRemote(); c.startNextRemote(); return !st().remote.current && !st().remote.queue.length; }), 'then the backtest record run, and it ends');
+    ok(st().history[0].key === 'backtestRecordWorker' && st().history[0].exit === 0 && st().history[0].worker === 'cpu' && st().history[1].key === 'marketRows', 'it ran on the DL360, behind the control');
+    fs.writeFileSync(fake, `#!/usr/bin/env bash\necho "fake $*"\nexit 75\n`);
+    ok(copy.runNow('backtestRecordWorker', 'tester').ok && st().remote.current && st().remote.current.key === 'backtestRecordWorker', 'by hand: started there');
+    ok(await until(() => { c.pollRemote(); return !st().remote.current; }), 'the DL360 does not come up for it');
+    ok(st().queue.length === 0 && st().remote.queue.length === 0 && st().history[0].key === 'backtestRecordWorker' && st().history[0].exit === 75,
+      `it is not queued on this server: ${JSON.stringify(st().queue)} ${JSON.stringify(st().history[0])}`);
+    ok(/fake backtestRecordWorker-dl360-\S+ backtestRecordWorker-dl360-\S+ BacktestRecord\.py --workers 20 --budget 43200/.test(fs.readFileSync(path.join(dir, 'log', 'backtestRecordWorker.log'), 'utf-8')),
+      'the wrapper got the script and its arguments, with a snapshot of its own');
+    const keep = cfg;
+    cfg = null;
+    ok(copy.runRefusal('backtestRecordWorker').status === 409 && /DL360 only/.test(copy.runRefusal('backtestRecordWorker').message), 'without a CPU worker set up it may not be started');
+    ok(c.enqueue('backtestRecordWorker', 'test', false) === false && st().queue.length === 0 && st().remote.queue.length === 0, 'and is queued nowhere');
+    cfg = keep;
     delete process.env.SCHEDULER;
   } finally {
     console.log = quiet;

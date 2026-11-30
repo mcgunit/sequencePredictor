@@ -46,6 +46,8 @@ MONEY = {"vikinglotto": 2}
 # marked after 70 minutes behind a row that took 50): one cut off with less is left for the next run, and a mark
 # given with less is not honoured.
 SLOW_SECONDS = 6600
+WORKER_DIR = "worker"   # data/backtestRecord/worker/: the files copied back from the CPU worker's weekly run
+TASK_SECONDS = 48 * 3600   # run_parallel: one row's month has no limit worth the name
 
 
 def log(text):
@@ -56,13 +58,40 @@ def record_path(root, game):
     return os.path.join(root, RECORD_DIR, f"{game}.json")
 
 
-def load_record(root, game):
+def read_record(path, game):
     try:
-        with open(record_path(root, game)) as handle:
+        with open(path) as handle:
             data = json.load(handle)
         return data if data.get("version") == VERSION and data.get("money", 1) == MONEY.get(game, 1) else {}
     except (OSError, ValueError):
         return {}
+
+
+def newer_months(mine, other):
+    """True when `other` (a row's entry in the CPU worker's file) is to be read instead of `mine`."""
+    if not (other or {}).get("months"):
+        return False
+    mine = mine or {}
+    # a `slow` mark given after the worker's backtest stands: the settings changed since, and the daily job tried
+    stamp = max(str(mine.get("testedAt") or "") if mine.get("months") else "", str((mine.get("slow") or {}).get("at") or ""))
+    return str(other.get("testedAt") or "") > stamp
+
+
+def load_record(root, game):
+    """The game's record, with the rows the CPU worker backtested since (30 Nov 2026).
+
+    Two files, two writers: <game>.json is this server's daily job's, worker/<game>.json is copied back from the
+    weekly run on the DL360 (worker/remote-control.sh) and written by nothing else. Per row the entry with months
+    that was backtested last is read; the daily job then keeps it like its own."""
+    data = read_record(record_path(root, game), game)
+    far = read_record(os.path.join(root, RECORD_DIR, WORKER_DIR, f"{game}.json"), game)
+    rows = dict(data.get("rows") or {})
+    for name, entry in (far.get("rows") or {}).items():
+        if newer_months(rows.get(name), entry):
+            rows[name] = entry
+    if rows and not data:
+        data = {key: value for key, value in far.items() if key != "rows"}
+    return {**data, "rows": rows} if data else {}
 
 
 def write_record(root, game, data):
@@ -96,6 +125,7 @@ def full_draws(root, game, config):
     return [(str(day)[:10], [int(v) for v in row]) for day, row in zip(loader.dates, numbers)]
 
 
+SIDE_BY_SIDE = False   # True in a process of run_parallel (run_task)
 SPAN = {}       # the days the patched Backtester walks: {"first": ISO day, "last": ISO day}, and what it captured
 
 
@@ -130,6 +160,8 @@ def backtest_span(root, game, row, first, last, params, seconds):
     tuner.LOCKBOX = load_or_warn(root, out=lambda *_: None)
     tuner.SERVED_KENO_SUBSETS = tuner.keno_subsets_served(params) if game == "keno" else None
     tuner.TRIAL_TIMEOUT_SECONDS = max(60, int(seconds))
+    if SIDE_BY_SIDE and hasattr(tuner, "CATBOOST_MAX_THREADS"):
+        tuner.CATBOOST_MAX_THREADS = 1   # the processors are shared by the months run beside this one
     patch_backtester(tuner)
     SPAN.clear()
     SPAN.update(first=first, last=last, results=[], names=[], dates=[])
@@ -272,6 +304,154 @@ def run_game(root, game, months, lockbox, only_rows=None, deadline=None, sims=No
     return done, kept, left
 
 
+def run_task(root, game, row, months, out):
+    """One row's months in a process of its own (run_parallel): the result as JSON in `out`."""
+    import RunBacktest as rb
+    from HyperoptStatistics import GAME_CONFIG
+    globals()["SIDE_BY_SIDE"] = True
+    context = game_context(root, game, GAME_CONFIG[game])
+    _tuned, params, _manual = rb.served_params(root, game, "served")
+    started = time.time()
+    totals, plays, values, from_default = run_row(root, game, row, months, params, context, TASK_SECONDS)
+    with open(out, "w") as handle:
+        json.dump({"months": totals, "plays": plays, "values": values, "fromDefault": from_default,
+                   "seconds": round(time.time() - started)}, handle)
+    return 0
+
+
+def run_parallel(root, games, workers, only_rows=None, today=None, sims=None, launch=None, budget=None):
+    """The record brought up to date with `workers` processes side by side, one per row and month (30 Nov 2026).
+
+    For the CPU worker. A row's backtest keeps one processor busy (measured on 30 Nov 2026, here and on the
+    DL360), and Keno's boosting rows take one to five hours for the ten months that way; the DL360 has 24
+    processors, each 3.2 times slower than one here. A month is backtested on its own - as the month that ends is,
+    every month - so a row's ten months run beside each other and beside the other rows', and what is done when
+    the time is up stands. No
+    `slow` mark: this is the run for the rows the daily job cannot fit. After `budget` seconds no new month is started;
+    the months done stand, and the next run does the others. `launch(game, row, month)` returns the task's result
+    (the self-check's stand-in for the process)."""
+    import subprocess
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    import RunBacktest as rb
+    from HyperoptStatistics import GAME_CONFIG
+    from src import BacktestMonths as bm
+    try:
+        with open(os.path.join(root, "lockbox.json")) as handle:
+            lockbox = {k: v for k, v in json.load(handle).items() if k in ("from", "to", "declared")}
+    except (OSError, ValueError):
+        lockbox = None
+    today = today or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    months = bm.wanted_months(today, lockbox)
+    log(f"Backtest record over {months[0]} .. {months[-1]} ({len(months)} months), {workers} processes side by side")
+
+    def process(game, row, month):
+        fd, out = tempfile.mkstemp(prefix="backtest-task-", suffix=".json")
+        os.close(fd)
+        try:
+            done = subprocess.run([sys.executable, os.path.abspath(__file__), "--task-game", game, "--task-row", row,
+                                   "--task-months", month, "--task-out", out], cwd=root, capture_output=True, text=True,
+                                  env={**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"})
+            if done.returncode != 0:
+                tail = (done.stderr or done.stdout or "").strip().splitlines()[-1:] or ["no output"]
+                raise RuntimeError(f"exit {done.returncode}: {tail[0][:200]}")
+            with open(out) as handle:
+                return json.load(handle)
+        finally:
+            if os.path.exists(out):
+                os.remove(out)
+
+    class NotStarted(Exception):
+        pass
+
+    deadline = time.time() + budget if budget else None
+    inner = launch or process
+
+    def launch(game, row, month):   # noqa: F811 - the budget in front of the task
+        if deadline is not None and time.time() >= deadline:
+            raise NotStarted()
+        return inner(game, row, month)
+    records, params_of, plan = {}, {}, []   # plan: (game, row, month)
+    kept = 0
+    for game in games:
+        config = GAME_CONFIG[game]
+        old = load_record(root, game)
+        context = game_context(root, game, config)
+        _tuned, params, _manual = rb.served_params(root, game, "served")
+        params_of[game] = params
+        rows = [row for row in list(rb.STATISTICS_ROWS) + list(rb.BOOSTING_ROWS)
+                if game in rb.games_for(row) and (not only_rows or row in only_rows)]
+        old_rows = old.get("rows") or {}
+        records[game] = {"version": VERSION, "money": MONEY.get(game, 1), "game": game, "months": months, "lockbox": lockbox or None,
+                         "random": {"sims": sims or bm.SIMS,
+                                    "months": random_months(game, months, config, context, (old.get("random") or {}).get("months"), sims or bm.SIMS)},
+                         "rows": {name: entry for name, entry in old_rows.items() if name in rb.covered() and game in rb.games_for(name)}}
+        for row in rows:
+            entry = records[game]["rows"].get(row) or {}
+            same = bool(entry) and served_now(entry.get("values"), entry.get("fromDefault"), params)
+            have = {m: t for m, t in (entry.get("months") or {}).items() if m in months} if same else {}
+            if same and entry.get("months") is not None:
+                entry["months"] = have
+            else:   # other settings, or a failed row: nothing of it stands
+                records[game]["rows"].pop(row, None)
+            missing = [m for m in months if m not in have]
+            if missing:
+                plan.extend((game, row, month) for month in missing)
+            else:
+                kept += 1
+        write_record(root, game, {**records[game], "updatedAt": now_iso()})
+    log(f"{kept} row(s) kept, {len(plan)} month(s) of {len({(g, r) for g, r, _ in plan})} row(s) to backtest")
+    left = {}
+    for game, row, _month in plan:
+        left[(game, row)] = left.get((game, row), 0) + 1
+    got, failed, late, started_at = {}, {}, {}, time.time()
+    with ThreadPoolExecutor(max_workers=max(1, int(workers))) as pool:
+        futures = {pool.submit(launch, game, row, month): (game, row, month) for game, row, month in plan}
+        for future in as_completed(futures):
+            game, row, month = futures[future]
+            key = (game, row)
+            try:
+                got.setdefault(key, []).append(future.result())
+            except NotStarted:
+                late[key] = late.get(key, 0) + 1
+            except Exception as error:  # noqa: BLE001 - a month's failure is said on the row; the others go on
+                failed.setdefault(key, []).append(f"{month}: {type(error).__name__}: {error}")
+            left[key] -= 1
+            if left[key]:
+                continue
+            params = params_of[game]
+            entry = records[game]["rows"].get(row) or {}
+            parts = got.get(key) or []
+            values = parts[0]["values"] if parts else None
+            agree = bool(parts) and all(p["values"] == values for p in parts) and served_now(values, parts[0]["fromDefault"], params) \
+                and (not entry or entry.get("values") == values)
+            if not parts and not failed.get(key):
+                continue   # out of time before any of its months: the row stays as it was
+            if not agree and parts:
+                failed.setdefault(key, []).append("the months were backtested on settings that differ from the served ones")
+            if agree:
+                all_months = dict(entry.get("months") or {})
+                plays = set(entry.get("plays") or [])
+                for part in parts:
+                    all_months.update(part["months"])
+                    plays.update(part["plays"])
+                entry = {"values": values, "fromDefault": parts[0]["fromDefault"], "plays": sorted(plays, key=lambda p: (len(p), p)),
+                         "months": {m: all_months[m] for m in months if m in all_months}, "testedAt": now_iso(),
+                         "seconds": sum(p.get("seconds", 0) for p in parts) + (entry.get("seconds") or 0 if entry.get("months") else 0),
+                         "worker": True}
+            if failed.get(key):
+                entry = {**entry, "error": "; ".join(failed[key])[:500], "errorAt": now_iso()}
+            records[game]["rows"][row] = entry
+            won, played = bm.profit_months(entry.get("months") or {})
+            log(f"  {game} {row}: {len(parts)} month(s) backtested ({sum(p.get('seconds', 0) for p in parts)} s of processor time)"
+                + (f" - profit in {won} of {played}" if entry.get("months") else "")
+                + (f" - {len(failed[key])} failed: {failed[key][0]}" if failed.get(key) else "")
+                + (f" - {late[key]} month(s) not started, out of time" if late.get(key) else ""))
+            write_record(root, game, {**records[game], "updatedAt": now_iso()})
+    log(f"done in {round(time.time() - started_at)} s: {len(left) - len(failed)} row(s) backtested, {len(failed)} with a failure"
+        + (f"; out of time: {sum(late.values())} month(s) of {len(late)} row(s) left for the next run" if late else ""))
+    return 0
+
+
 def now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -325,6 +505,7 @@ def _self_check():
             assert october["draws"] == 31 and october["bets"] == 31 and 93 <= october["stake"] <= 124 and october["unscored"] == 0, october
             assert all(len(first["random"]["months"][m]["ticket"]) == 40 for m in first["months"])
             assert not any("2025-12" <= m <= "2026-02" for m in first["months"]), "no lockbox month"
+            load_rows_first = {name: dict(first["rows"][name]) for name in rows}
             # a second run keeps every month: nothing is backtested again
             stamp = entry["testedAt"]
             done, kept, left = run_game(scratch, "pick3", first["months"], first["lockbox"], rows, None, 40)
@@ -347,6 +528,27 @@ def _self_check():
             json.dump(params, open(path, "w"))
             done, kept, left = run_game(scratch, "pick3", first["months"], first["lockbox"], ["Markov Model"], time.time() - 1, 40)
             assert (done, left) == (0, 1), (done, kept, left)
+            # side by side (the CPU worker's run): a process per row and month gives the months the serial run gave
+            os.remove(record_path(scratch, "pick3"))
+            from HyperoptStatistics import GAME_CONFIG as _config
+            import RunBacktest as _rb
+            _context = game_context(scratch, "pick3", _config["pick3"])
+
+            def in_process(game, row, month):
+                _t, row_params, _m = _rb.served_params(scratch, game, "served")
+                totals, plays, values, from_default = run_row(scratch, game, row, [month], row_params, _context, 600)
+                return {"months": totals, "plays": plays, "values": values, "fromDefault": from_default, "seconds": 1}
+            run_parallel(scratch, ["pick3"], 1, rows, "2026-11-22", 40, launch=in_process)
+            beside = load_record(scratch, "pick3")
+            assert sorted(beside["rows"]) == sorted(rows) and beside["rows"]["Markov Model"].get("worker") is True, sorted(beside["rows"])
+            for name in rows:
+                serial, apart = load_rows_first[name]["months"], beside["rows"][name]["months"]
+                assert sorted(serial) == sorted(apart), (name, sorted(apart))
+                assert all(serial[m]["draws"] == apart[m]["draws"] and serial[m]["stake"] == apart[m]["stake"] for m in serial), name
+                same_money = [m for m in serial if serial[m]["profit"] == apart[m]["profit"]]
+                print(f"  side by side, {name}: {len(same_money)} of {len(serial)} months with the serial run's result")
+            done, kept, left = run_game(scratch, "pick3", first["months"], first["lockbox"], rows, None, 40)
+            assert (done, kept, left) == (0, 2, 0), ("the daily job keeps what the worker's run wrote", done, kept, left)
             # a row cut off at its time limit: with an hour or more of its own it is marked slow and passed over until
             # its settings change, and it goes behind the other rows; cut off with less, it is left for the next run
             class TrialPruned(Exception):
@@ -400,8 +602,14 @@ def main():
     parser.add_argument("--rows", default="", help="only these rows (display names, comma separated)")
     parser.add_argument("--budget", type=float, default=None, help="seconds after which no new row is started")
     parser.add_argument("--today", default=None, help="the day the months are counted back from (default: today, UTC)")
+    parser.add_argument("--workers", type=int, default=0, help="processes side by side, one per row and month (the CPU worker); no budget")
+    parser.add_argument("--task-game"), parser.add_argument("--task-row"), parser.add_argument("--task-months"), parser.add_argument("--task-out")
     parser.add_argument("--self-check", action="store_true")
     args = parser.parse_args()
+    if args.task_game:   # one process of run_parallel: no lock (the parent holds it), the result into --task-out
+        os.chdir(ROOT)
+        globals()["log"] = lambda text: None
+        return run_task(ROOT, args.task_game, args.task_row, args.task_months.split(","), args.task_out)
     if args.self_check:
         _self_check()
         return 0
@@ -411,7 +619,10 @@ def main():
         print("another pipeline run holds process.lock")
         return 3
     try:
-        return run(ROOT, games, [r.strip() for r in args.rows.split(",") if r.strip()] or None, args.budget, args.today)
+        only = [r.strip() for r in args.rows.split(",") if r.strip()] or None
+        if args.workers > 0:
+            return run_parallel(ROOT, games, args.workers, only, args.today, budget=args.budget)
+        return run(ROOT, games, only, args.budget, args.today)
     finally:
         rb.remove_lock()
 
