@@ -145,12 +145,14 @@ def probe(call):
 # --- hyperoptSpaces.json ------------------------------------------------------------------------------------------
 
 SPACES_FILE = "hyperoptSpaces.json"
-TUNERS = {"statistics": "HyperoptStatistics", "boost": "HyperoptBoost"}
+TUNERS = {"statistics": "HyperoptStatistics", "boost": "HyperoptBoost", "deeplearning": "HyperoptDeepLearning",
+          "quantum": "HyperoptQuantum", "rlticket": "HyperoptRLTicket"}
 
 
 def spaces():
     """{tuner: {row: {game: [knob]}}} for every tuner that offers its ranges (its module's search_spaces())."""
     import importlib
+    os.environ.setdefault("CUDA_VISIBLE_DEVICES", "-1")   # the deep-learning tuner imports TensorFlow: no GPU for a listing
     return {tuner: importlib.import_module(module).search_spaces() for tuner, module in TUNERS.items()}
 
 

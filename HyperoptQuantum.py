@@ -21,6 +21,7 @@ from src.QuantumModels import fit_quantum_kernel, fit_quantum_vqc, fit_classical
 from src.Lockbox import load as load_lockbox, split_rows as lockbox_split, describe as describe_lockbox
 from src.TuningGate import challenge, make_defaults, evaluate_reference
 from src import TuningResult as tres
+from src import SearchRanges as sranges
 from src.TuningScore import score_bets_by_day, attrs_for_trial
 
 # Reuse the per-game min/max/draw_size/skip_last_columns/special_column_count
@@ -235,6 +236,10 @@ GATE_SE_MARGIN = 2.5
 # carry no input_blind and the rule changes nothing there. main() sets the line (--variety-line, else
 # config/tuning.json, else 0.95); tune_game(variety_line=None) leaves it off.
 VARIETY_LINE = tres.DEFAULT_VARIETY_LINE
+# This run's own search ranges and study tag (--ranges, --study-tag; src/SearchRanges.py, 1 Dec 2026). Module
+# globals like VARIETY_LINE: the trial processes inherit them through the fork.
+RANGES = {}
+STUDY_TAG = None
 # What the trial processes and the gate's reference children report as "current" in the result file (12 Nov 2026):
 # set in the parent before a reference is forked (the child inherits it), "trial" otherwise. A quantum fit takes
 # seconds to minutes on a fixed table, so "current" is per trial / per reference, without a draw (day/days None);
@@ -599,7 +604,14 @@ def study_name(dataset_name, variant_name):
     on 14 Oct 2026: their earlier trials are raw payouts, which would guide the sampler on another scale than the hit
     bound)."""
     slot_bound = helpers.is_positional_game(dataset_name) and not helpers.is_market_game(dataset_name)
-    return f"{dataset_name}-{variant_name}{'_slot_bound' if slot_bound else ''}"
+    return sranges.study_name(f"{dataset_name}-{variant_name}{'_slot_bound' if slot_bound else ''}", STUDY_TAG)
+
+
+def search_spaces():
+    """{row: {game: [knob]}}: each variant's search space, and under '' (all three rows) the three together."""
+    rows = {name: sranges.probe(suggest) for name, _, suggest in VARIANTS}
+    rows[""] = [knob for name, _, _ in VARIANTS for knob in rows[name]]
+    return {row: {game: knobs for game in GAME_CONFIG} for row, knobs in rows.items()}
 
 
 def _optimize(studyName, optunaDatabase, objective, n_trials, parallel, trialTimeout, on_trial_done):
@@ -722,6 +734,7 @@ def tune_variant(dataset_name, variant_name, fit_func, suggest_func, studyName, 
                  varietyLine, result_file):
     """One variant's study, its gate and the write (tune_game's loop body until 12 Nov 2026)."""
     global CURRENT_ROLE
+    suggest_func = sranges.with_ranges(suggest_func, RANGES)   # the run's own search ranges (--ranges)
     study = open_study(studyName, optunaDatabase, parallel=parallel)
     fail_stale_running_trials(study)
     # the trials that existed before this run: the gate judges only this run's (TuningGate.run_trials)
@@ -992,9 +1005,25 @@ if __name__ == "__main__":
             help='Comma-separated list of games, e.g. "keno,lotto"'
         )
 
+        parser.add_argument(
+            '--ranges', type=str, default='',
+            help='Other search ranges for this run (1 Dec 2026, src/SearchRanges.py): key,minimum,maximum for every '
+                 'key. The kind, step and log scale stay the tuner\'s own; the gate still scores what is served and '
+                 'the defaults as they are.')
+        parser.add_argument(
+            '--study-tag', type=str, default='',
+            help='Run the studies under their name with -<tag> added (letters and digits): studies of their own, so '
+                 'the trials of another search box do not steer this one.')
         args = parser.parse_args()
 
         print_intro()
+        RANGES = sranges.parse(args.ranges)
+        STUDY_TAG = args.study_tag or None
+        sranges.study_name("check", STUDY_TAG)
+        if RANGES:
+            print(f"Search ranges of this run: {sranges.describe(RANGES)}")
+        if STUDY_TAG:
+            print(f"Studies of their own: -{STUDY_TAG} added to their names")
 
         days_back = int(args.days)
         n_trials = int(args.trials)

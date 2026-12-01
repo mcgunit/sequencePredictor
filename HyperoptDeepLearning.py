@@ -40,6 +40,7 @@ from src.TuningGate import challenge, make_defaults
 from src.TuningScore import attrs_for_trial
 from src import TuningResult as tres
 from src import DeepLearningTuning as dlt
+from src import SearchRanges as sranges
 
 
 
@@ -463,6 +464,14 @@ def suggest_lstm_params(trial):
         "useTopPrediction": trial.suggest_categorical("useTopPrediction", [False]),
         "labelSmoothing": trial.suggest_float("labelSmoothing", 0.01, 0.1, step=0.01)
     }
+
+
+def search_spaces():
+    """{model type: {game: [knob]}}: each model's search space, the same on every game (src/SearchRanges.probe)."""
+    games = ("euromillions", "lotto", "eurodreams", "jokerplus", "keno", "pick3", "vikinglotto")
+    return {model_type: {game: knobs for game in games}
+            for model_type in MODEL_DISPLAY_NAMES
+            for knobs in [sranges.probe(lambda trial: suggest_model_params(trial, model_type))]}
 
 
 def suggest_model_params(trial, model_type):
@@ -1103,6 +1112,15 @@ if __name__ == "__main__":
         help='The variety aim\'s tolerance: nats of mean excess validation loss over the counts a candidate may '
              'carry for free (%g-%g, default %%(default)s).' % dlt.LOSS_TOLERANCE_RANGE)
     parser.add_argument(
+        '--ranges', type=str, default='',
+        help='Other search ranges for this run (1 Dec 2026, src/SearchRanges.py): key,minimum,maximum for every '
+             'key. The kind, step and choices stay the tuner\'s own; the gate still scores what is served and the '
+             'defaults as they are.')
+    parser.add_argument(
+        '--study-tag', type=str, default='',
+        help='Run the studies as <game>-<model>-<aim>-<tag> (letters and digits): studies of their own, so the '
+             'trials of another search box do not steer this one.')
+    parser.add_argument(
         '--fresh', action='store_true',
         help='Start a new run even if an unfinished one with the same settings is on disk (default: resume it).')
     parser.add_argument(
@@ -1143,6 +1161,13 @@ if __name__ == "__main__":
                    else tres.load_variety_line(path))
     print(f"Variety line: {tres.line_text(varietyLine)} of the validation windows (input-blind at or above it on half the draws)")
     SCORE_AIM = args.aim
+    searchRanges = sranges.parse(args.ranges)
+    studyTag = args.study_tag or None
+    studyNameOf = lambda game, model: sranges.study_name(dlt.study_name(game, model, scoreAim), studyTag)
+    if searchRanges:
+        print(f"Search ranges of this run: {sranges.describe(searchRanges)}")
+    if studyTag:
+        print(f"Studies of their own: -{studyTag} added to their names")
     LOSS_TOLERANCE = dlt.clamp_tolerance(args.loss_tolerance)
     scoreAim, lossTolerance = SCORE_AIM, LOSS_TOLERANCE
     print("Aim: " + (f"variety - how much the tickets follow the input, within {lossTolerance:g} nats of the counts' loss"
@@ -1205,8 +1230,8 @@ if __name__ == "__main__":
     runFolder = os.path.join(path, "data", "hyperOptCache")
     runMarker, resumed = dlt.open_run(runFolder, dlt.run_settings(
         games, dl_model_types, n_trials, daysToRebuild,
-        trainSeconds, gateEnabled, scoreAim, lossTolerance), fresh=args.fresh)
-    studyKeys = [dlt.study_name(d[0], d[1], scoreAim) for d in datasets if d[0] in games]
+        trainSeconds, gateEnabled, scoreAim, lossTolerance, searchRanges, studyTag), fresh=args.fresh)
+    studyKeys = [studyNameOf(d[0], d[1]) for d in datasets if d[0] in games]
     signal.signal(signal.SIGINT, onInterrupt)
     signal.signal(signal.SIGTERM, onInterrupt)
 
@@ -1216,7 +1241,7 @@ if __name__ == "__main__":
                 print(f"\n{dataset_name.capitalize()}")
                 # the score's own studies (src/DeepLearningTuning.STUDY_SUFFIX, 7 Nov 2026): the old ones hold
                 # minus-val_loss values, whose scale would mislead the sampler and the pruner's median
-                studyKey = dlt.study_name(dataset_name, model_type, scoreAim)
+                studyKey = studyNameOf(dataset_name, model_type)
                 if studyKey in runMarker["done"]:
                     print(f"{studyKey}: finished earlier in this run - skipped")
                     continue
@@ -1301,7 +1326,8 @@ if __name__ == "__main__":
                     totalProfit = 0
                     results = [] # Intermediate results
 
-                    modelParams = suggest_model_params(trial, model_type)
+                    # the run's own search ranges (--ranges) over the model's suggest calls
+                    modelParams = suggest_model_params(sranges.RangedTrial(trial, searchRanges) if searchRanges else trial, model_type)
 
                     # Optuna only logs when a trial FINISHES, and a healthy
                     # trial can be silent for minutes at a stretch (XLA
@@ -1458,7 +1484,7 @@ if __name__ == "__main__":
             except Exception as e:
                 print(f"Failed to Hyperopt {dataset_name.capitalize()}: {e}")
                 try:
-                    dlt.write_result(resultFile, dlt.study_name(dataset_name, model_type, scoreAim), status="failed", current=None, error=str(e)[:500])
+                    dlt.write_result(resultFile, studyNameOf(dataset_name, model_type), status="failed", current=None, error=str(e)[:500])
                 except Exception:
                     pass
 

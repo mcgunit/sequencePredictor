@@ -325,8 +325,9 @@ writeServed(served0);
     const fromPy = execFileSync('python3', ['-m', 'src.SearchRanges'], { cwd: path.join(__dirname, '..'), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024 });
     ok(fromPy === fs.readFileSync(path.join(__dirname, '..', 'hyperoptSpaces.json'), 'utf-8'), 'hyperoptSpaces.json is what the tuners search now (python3 -m src.SearchRanges --write after changing a range)');
     const sp = hyperopts.spaces();
-    ok(Object.keys(sp).sort().join() === 'boost,statistics' && !sp.statistics.KenoSubsetTuning, 'the statistics and boosting tuners offer their ranges, the keno subset tuning does not');
-    ok(Object.keys(sp.statistics).every((r) => r in hyperopts.TUNERS.statistics.rows) && Object.keys(sp.boost).every((r) => r in hyperopts.TUNERS.boost.rows), 'every row with ranges is a row of the form');
+    ok(Object.keys(sp).sort().join() === 'boost,deeplearning,quantum,rlticket,statistics' && !sp.statistics.KenoSubsetTuning, 'five tuners offer their ranges; the ensemble tuner and the keno subset tuning do not');
+    ok(Object.entries(sp).every(([t, rows]) => Object.keys(rows).every((r) => r in hyperopts.TUNERS[t].rows)), 'every row with ranges is a row of the form');
+    ok(Object.entries(hyperopts.TUNERS).filter(([t]) => sp[t]).every(([t, T]) => Object.keys(T.rows).filter((r) => r !== 'KenoSubsetTuning').every((r) => T.games.filter((g) => !T.rowGames[r] || T.rowGames[r].includes(g)).every((g) => g === 'jokerplus' && t === 'rlticket' ? true : hyperopts.spaceOf(t, r, g).length > 0))), 'and every row the form offers on a game has its knobs there');
     ok(Object.entries(sp.boost).every(([r, games]) => Object.keys(games).every((g) => (hyperopts.TUNERS.boost.rowGames[r] || hyperopts.GAMES).includes(g))), 'on the games the form offers it for');
     const alpha = hyperopts.spaceOf('statistics', 'Markov', 'lotto').find((k) => k.key === 'markovAlpha');
     ok(alpha && alpha.kind === 'float' && alpha.low === 0.1 && alpha.high === 1 && hyperopts.spaceOf('statistics', 'Markov', 'nope').length === 0, 'a knob carries the tuner\'s own minimum and maximum');
@@ -343,7 +344,7 @@ writeServed(served0);
       ok(!r.ok && r.status === 400 && why.test(r.message), `refused: ${r.message}`);
     }
     ok(/log scale/.test(hyperopts.parse({ tuner: 'boost', game: 'lotto', model: 'XGBoost', ranges: { xgBoostLearningRate: { low: 0, high: 1 } } }).message), 'a log-scale knob needs a minimum above 0');
-    ok(/does not take search ranges/.test(hyperopts.parse({ tuner: 'quantum', game: 'lotto', model: '', newStudy: true }).message) && hyperopts.parse({ tuner: 'quantum', game: 'lotto', model: '' }).ok, 'a tuner without a knob list takes neither ranges nor a study of its own');
+    ok(/does not take search ranges/.test(hyperopts.parse({ tuner: 'ensemble', game: 'lotto', model: '', newStudy: true }).message) && hyperopts.parse({ tuner: 'ensemble', game: 'lotto', model: '' }).ok, 'a tuner without a knob list takes neither ranges nor a study of its own');
     const queuedArgs = [];
     const lane = { config: () => ({ host: 'x' }), queue: (id, by, days, o) => { queuedArgs.push(o.hyperopt.args); return { ok: true, message: 'queued' }; }, backtestState: () => ({ current: null, queued: [] }) };
     const W = { lane: () => lane };
@@ -364,6 +365,15 @@ writeServed(served0);
     fs.writeFileSync(path.join(root, 'config', 'hyperopts', `${ra.id}.result.json`), JSON.stringify({ studies: { [`lotto_Markov-${ra.studyTag}`]: { status: 'running' }, lotto_Markov: { status: 'done' } } }));
     const sv = hyperopts.studiesOf(root, ra);
     ok(sv.length === 1 && sv[0].key === `lotto_Markov-${ra.studyTag}`, 'the page reads the run\'s own study from the result file');
+    const dl = hyperopts.parse({ tuner: 'deeplearning', game: 'lotto', model: 'gnn_model', aim: 'variety', ranges: { gnn_dropout: { low: 0.2, high: 0.3 } } });
+    ok(dl.ok && dl.params.ranges.length === 1 && hyperopts.argsOf({ ...dl.params, studyTag: 'rabc' }).join(' ').endsWith('--ranges gnn_dropout,0.2,0.3 --study-tag rabc')
+      && hyperopts.TUNERS.deeplearning.studyKeys({ ...dl.params, studyTag: 'rabc' })[0] === 'lotto-gnn_model-variety-rabc' && hyperopts.TUNERS.deeplearning.studyKeys(dl.params)[0] === 'lotto-gnn_model-variety', 'the deep-learning tuner: ranges, and the tag after the aim in its study key');
+    const qu = hyperopts.parse({ tuner: 'quantum', game: 'lotto', model: '', ranges: { quantumVqc_epochs: { low: 30, high: 60 }, classicalSvm_C: { low: 1, high: 10 } } });
+    const rl = hyperopts.parse({ tuner: 'rlticket', game: 'crypto', model: '', ranges: { rlPositionRiskAversion: { low: 0, high: 0.2 } } });
+    ok(qu.ok && qu.params.ranges.length === 2 && /--ranges classicalSvm_C,1,10,quantumVqc_epochs,30,60$/.test(hyperopts.argsOf(qu.params).join(' ')) && rl.ok && /--ranges rlPositionRiskAversion,0,0.2$/.test(hyperopts.argsOf(rl.params).join(' '))
+      && /not a setting/.test(hyperopts.parse({ tuner: 'rlticket', game: 'lotto', model: '', ranges: { rlPositionRiskAversion: { low: 0, high: 0.2 } } }).message), 'the quantum tuner (all three rows) and the RL tuner (the game decides the knobs) take them too');
+    const others = ['HyperoptQuantum.py', 'HyperoptRLTicket.py', 'HyperoptDeepLearning.py'].map((f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf-8'));
+    ok(others.every((src) => /'--ranges'/.test(src) && /'--study-tag'/.test(src) && /sranges\.study_name\(/.test(src) && /sranges\.(with_ranges|RangedTrial)\(/.test(src)), 'the other three tuners take the two arguments as well');
     const pySrc = ['HyperoptStatistics.py', 'HyperoptBoost.py'].map((f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf-8'));
     ok(pySrc.every((src) => /'--ranges'/.test(src) && /'--study-tag'/.test(src) && /sranges\.study_name\(f"\{dataset_name\}_\{strategy_name\}", STUDY_TAG\)/.test(src) && /sranges\.with_ranges\(strategy\["objective"\], RANGES\)/.test(src)), 'both tuners take the two arguments, name the study with the tag and lay the ranges over their objective');
   }

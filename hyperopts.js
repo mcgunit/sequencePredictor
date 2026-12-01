@@ -74,7 +74,8 @@ const num = (v) => String(v);
 // on each game ({tuner: {row: {game: [{key, kind, low, high, step?, log?} | {key, kind: 'choice', choices}]}}}, written by
 // python3 -m src.SearchRanges --write and checked against the tuners by the tests). A run may name another minimum and
 // maximum for the number knobs (--ranges); such a run gets a study of its own, one per set of ranges (--study-tag
-// r<hash>), and "new study" starts an empty one (n<time>). A tuner without an entry there offers neither.
+// r<hash>), and "new study" starts an empty one (n<time>). A tuner without an entry there offers neither: the ensemble
+// tuner, whose search is over which rows to include, not over numbers.
 const SPACES_FILE = path.join(__dirname, 'hyperoptSpaces.json');
 const RANGE_MAX = 1e9;
 let spacesCache = null;
@@ -130,8 +131,8 @@ const TUNERS = {
     args: (p) => ['-g', p.game, '-m', p.model, '-t', num(p.trials), '-d', num(p.days), '--train-seconds', num(p.trainSeconds),
       '--prune-after-days', num(p.pruneAfterDays), '--trial-timeout', num(p.trialTimeout), '--gate', p.gate ? 'true' : 'false',
       '--gate-se-margin', num(p.gateSeMargin), ...varietyArg(p),
-      '--aim', aimOf(p), ...(aimOf(p) === 'variety' ? ['--loss-tolerance', num(p.lossTolerance ?? TOLERANCE.default)] : []), ...(p.fresh ? ['--fresh'] : [])],
-    studyKeys: (p) => [studyKey(p.game, p.model, aimOf(p))],
+      '--aim', aimOf(p), ...(aimOf(p) === 'variety' ? ['--loss-tolerance', num(p.lossTolerance ?? TOLERANCE.default)] : []), ...(p.fresh ? ['--fresh'] : []), ...rangeArgs(p)],
+    studyKeys: (p) => [tagged(studyKey(p.game, p.model, aimOf(p)), p)],
   },
   statistics: {
     label: 'Statistics', script: 'HyperoptStatistics.py', lane: 'cpu', rowWord: 'Strategy',
@@ -176,7 +177,7 @@ const TUNERS = {
     rows: { '': 'all three rows', quantum_kernel: 'QuantumMetaLearner Model', quantum_vqc: 'QuantumVQC Model', classical_svm: 'ClassicalSVM Model' },
     games: [...GAMES, 'crypto', 'shares'], rowGames: {},
     fields: common(15, 300, 1800, 2.5), references: 2,
-    args: (p) => ['-g', p.game, ...(p.model ? ['-v', p.model] : []), '-t', num(p.trials), '-d', num(p.days), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p)],
+    args: (p) => ['-g', p.game, ...(p.model ? ['-v', p.model] : []), '-t', num(p.trials), '-d', num(p.days), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p)],
     studyKeys: null,
   },
   rlticket: {
@@ -186,7 +187,7 @@ const TUNERS = {
     fields: { trials: { default: 20, min: 1, max: 500, integer: true }, days: { default: 40, min: 5, max: 1000, integer: true },
       gateSeMargin: { default: 1, min: 0, max: 5, integer: false } },
     budget: () => 6 * 3600,
-    args: (p) => ['-g', p.game, '-t', num(p.trials), '-d', num(p.days), ...gateArgs(p), ...varietyArg(p)],
+    args: (p) => ['-g', p.game, '-t', num(p.trials), '-d', num(p.days), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p)],
     studyKeys: null,
   },
 };

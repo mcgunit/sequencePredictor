@@ -24,15 +24,13 @@ What was decided, built, fixed, measured and found in this project, by date, new
 
 ### Search ranges on the Hyperopts page
 
-**Built.** The statistics and boosting forms list the numbers the chosen row searches, with the tuner's own minimum and maximum; a changed one holds for that run ([tuning](tuning.md)).
+**Built.** The forms of the statistics, boosting, deep-learning, quantum and RL tuners list the numbers the chosen row searches, with the tuner's own minimum and maximum; a changed one holds for that run ([tuning](tuning.md)). The ensemble tuner has none: it searches which rows to include.
 
 **Decided.**
 
 - Changed ranges get a study of their own, one per set of ranges; the form can also start a new, empty study. Optuna would accept another range inside an existing study, but trials from one box would then steer the search in another.
 - The ranges are per run. The weekly chain keeps the tuner's own.
 - Choices (categorical settings) are not editable.
-
-**Open.** The same for the deep-learning, ensemble, quantum and RL tuners.
 
 ## 30 November 2026
 

@@ -298,7 +298,7 @@ Every tuner except the ensemble tuner (in-process evaluation) and the deep-learn
 
 Every tuner opens its study with `load_if_exists`: a second run of the same game and row (and, for deep learning, the same aim) adds its trials to the same study, and the sampler sees every earlier trial. The gate only lets a trial of the current run be the challenger; earlier runs' trials were scored on another window and are not compared.
 
-*Fresh* on the deep-learning form (`--fresh`) only restarts the count of the run's own trials, the resume marker; it does not start an empty study. The statistics and boosting forms can start one, and give changed search ranges a study of their own (see *Search ranges* under the Hyperopts page).
+*Fresh* on the deep-learning form (`--fresh`) only restarts the count of the run's own trials, the resume marker; it does not start an empty study. Every form but the ensemble tuner's can start one, and gives changed search ranges a study of their own (see *Search ranges* under the Hyperopts page).
 
 The studies live in `db.sqlite3` of the folder a run works in. The GPU worker, the DL360 and this server's fallback folder each have their own study history (see [operations](operations.md)), separate from the checkout the weekly chain uses.
 
@@ -342,7 +342,7 @@ Every form also has the variety line (50-100%, the setting by default). The page
 
 ### Search ranges
 
-The statistics and boosting forms have a folded *Search ranges* block: every number the chosen row searches on the chosen game, with the tuner's own minimum and maximum filled in. The keno sub-selection step and the other four tuners do not have it.
+Every form but the ensemble tuner's has a folded *Search ranges* block: every number the chosen row searches on the chosen game, with the tuner's own minimum and maximum filled in. The ensemble tuner searches which rows to include, not numbers, and the keno sub-selection step has no block either. The quantum form on *all three rows* lists the three rows' numbers together; the RL form lists the RL Ticket numbers on a lottery game and the RL Position numbers on a market game.
 
 - A changed minimum or maximum holds for that run only (`--ranges key,minimum,maximum,...`, `src/SearchRanges.py`). The kind of number, its step, a log scale and the choices of a categorical setting stay the tuner's own.
 - The weekly chain keeps the tuner's own ranges.
@@ -353,9 +353,11 @@ The statistics and boosting forms have a folded *Search ranges* block: every num
 
 | Choice on the form | Study on the worker |
 |---|---|
-| ranges unchanged, *Continue the row's study* | `<game>_<strategy>`, the study the weekly chain's copy also uses there |
-| ranges changed | `<game>_<strategy>-r<hash>`: one study per set of ranges, continued by a later run with the same ranges |
-| *Start a new, empty study* | `<game>_<strategy>-n<start time>`; *Run again* on that run continues it |
+| ranges unchanged, *Continue the row's study* | the row's own study on that worker |
+| ranges changed | the row's study name with `-r<hash>`: one study per set of ranges, continued by a later run with the same ranges |
+| *Start a new, empty study* | the row's study name with `-n<start time>`; *Run again* on that run continues it |
+
+For the deep-learning tuner the ranges and the study are also part of what makes two runs the same run: a stopped run resumes only with the same ones.
 
 `hyperoptSpaces.json` is the list the form is built from: per tuner, row and game the settings with their kind, minimum, maximum, step and log scale. It is read from the tuners' objectives (`python3 -m src.SearchRanges --write`, nothing is fitted) and a test fails when it no longer matches them, so it is regenerated after a range changes in a tuner.
 

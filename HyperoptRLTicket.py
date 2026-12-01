@@ -17,6 +17,7 @@ from src.MarketSettle import cash_pnl, leg_rate
 from src.TuningScore import score_bets_by_day, attrs_for_trial, describe
 from src.TuningGate import challenge, make_defaults, evaluate_reference
 from src import TuningResult as tres
+from src import SearchRanges as sranges
 from src.Lockbox import (load_or_warn as load_lockbox, covers as lockbox_covers, split_by_date as lockbox_split_days,
                          describe as describe_lockbox, describe_withheld as describe_lockbox_withheld)
 from src.Helpers import Helpers
@@ -124,6 +125,10 @@ SIT_OUT_SE_MARGIN = 1.0
 # the rule off.
 TICKET_VARIETY = True
 VARIETY_LINE = tres.DEFAULT_VARIETY_LINE
+# This run's own search ranges and study tag (--ranges, --study-tag; src/SearchRanges.py, 1 Dec 2026). Module
+# globals like VARIETY_LINE: the trial processes inherit them through the fork.
+RANGES = {}
+STUDY_TAG = None
 # The Hyperopts page's result file (--result-file, 12 Nov 2026): "current" per walk-forward day of a trial or a gate
 # reference (a day retrains the policy for up to rlTicketMaxTrainSeconds / rlPositionMaxTrainSeconds), at most every
 # RESULT_THROTTLE_SECONDS per process plus the last day. CURRENT_ROLE is set in the parent before the gate forks a
@@ -352,6 +357,7 @@ def objective_rl_position(trial, dataset_name, evaluation_days, historyDir, data
     result_file / study_key (12 Nov 2026): "current" per walked day (day_reporter). No variety fields: a size per
     instrument is not a ticket (TICKET_VARIETY's comment).
     """
+    trial = sranges.RangedTrial(trial, RANGES) if RANGES else trial   # the run's own search ranges (--ranges)
     report = day_reporter(result_file, study_key, trial, len(evaluation_days))
     policyDir = os.path.join(policyDir, f"trial_{os.getpid()}")
     clear_folder(policyDir)
@@ -535,11 +541,41 @@ def position_sit_out(served_score, served_tuning, enabled=True, previous=False, 
 
 
 def position_study_name(dataset_name):
-    return f"{dataset_name}-rl_position"
+    return sranges.study_name(f"{dataset_name}-rl_position", STUDY_TAG)
 
 
 def ticket_study_name(dataset_name):
-    return f"{dataset_name}-{TICKET_STUDY_SUFFIX}"
+    return sranges.study_name(f"{dataset_name}-{TICKET_STUDY_SUFFIX}", STUDY_TAG)
+
+
+class _ProbeModel:
+    """Stands in for the RL model while its knobs are read: every setter does nothing, the one after the last knob stops."""
+    def __getattr__(self, name):
+        return sranges.stop if name == "setMaxTrainSeconds" else (lambda *args, **kwargs: None)
+
+
+def search_spaces():
+    """
+    {'': {game: [knob]}}: the RL Position knobs on a market game, the RL Ticket knobs on a lottery game, read from
+    the objectives (src/SearchRanges.probe; the model, the scratch folder and the reporter are stubbed).
+    """
+    module = globals()
+    names = ("RLPositionModel", "RLTicketModel", "clear_folder", "day_reporter")
+    saved = {name: module[name] for name in names}
+    module.update(RLPositionModel=_ProbeModel, RLTicketModel=_ProbeModel, clear_folder=lambda *a, **k: None,
+                  day_reporter=lambda *a, **k: (lambda *x, **y: None))
+    try:
+        out = {}
+        for game, cfg in GAME_CONFIG.items():
+            if helpers.is_market_game(game):
+                out[game] = sranges.probe(lambda trial: objective_rl_position(
+                    trial, game, [], "/nonexistent", "/nonexistent", "/nonexistent", {}, 0, {}))
+            else:
+                out[game] = sranges.probe(lambda trial: objective_rl_ticket(
+                    trial, game, cfg, [], "/nonexistent", "/nonexistent", None, [], 0))
+        return {"": out}
+    finally:
+        module.update(saved)
 
 
 def _skipped(result_file, studyName, dataset_name, reason):
@@ -796,6 +832,7 @@ def objective_rl_ticket(trial, dataset_name, game_cfg, evaluation_days, historyD
     """
     is_pick3 = "pick3" in dataset_name
     is_keno = "keno" in dataset_name
+    trial = sranges.RangedTrial(trial, RANGES) if RANGES else trial   # the run's own search ranges (--ranges)
 
     # Fresh policy per trial - and pointed at the hyperopt cache, NEVER at
     # data/models/rl_model: the live policy there is what production warm
@@ -1198,6 +1235,15 @@ if __name__ == "__main__":
                  "same ticket on this share of the scored days or more are input-blind - neither written nor served "
                  "back (not the position studies: a size is not a ticket). 0.5-1.0 (or 50-100); default the "
                  "setting in config/tuning.json, else 0.95.")
+        parser.add_argument(
+            '--ranges', type=str, default='',
+            help='Other search ranges for this run (1 Dec 2026, src/SearchRanges.py): key,minimum,maximum for every '
+                 'key. The kind, step and log scale stay the tuner\'s own; the gate still scores what is served and '
+                 'the defaults as they are.')
+        parser.add_argument(
+            '--study-tag', type=str, default='',
+            help='Run the studies under their name with -<tag> added (letters and digits): studies of their own, so '
+                 'the trials of another search box do not steer this one.')
         args = parser.parse_args()
         GATE_ENABLED = not args.no_gate
         GATE_MARGIN = float(args.gate_margin)
@@ -1208,6 +1254,13 @@ if __name__ == "__main__":
                         else tres.load_variety_line(os.getcwd()))
 
         print_intro()
+        RANGES = sranges.parse(args.ranges)
+        STUDY_TAG = args.study_tag or None
+        sranges.study_name("check", STUDY_TAG)
+        if RANGES:
+            print(f"Search ranges of this run: {sranges.describe(RANGES)}")
+        if STUDY_TAG:
+            print(f"Studies of their own: -{STUDY_TAG} added to their names")
         print(f"Variety line: {tres.line_text(VARIETY_LINE)} of the scored days on one ticket = input-blind "
               f"(ticket studies{'' if TICKET_VARIETY else ' - switched off: TICKET_VARIETY'})")
 

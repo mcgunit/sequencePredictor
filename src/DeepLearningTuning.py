@@ -318,12 +318,18 @@ def read_progress(path):
 
 # --- A: the run marker ---
 
-def run_settings(games, models, trials, days, train_seconds, gate, aim="skill", tolerance=None):
-    """What makes two runs the same run: a resume only continues a run with these settings."""
+def run_settings(games, models, trials, days, train_seconds, gate, aim="skill", tolerance=None, ranges=None,
+                 study_tag=None):
+    """What makes two runs the same run: a resume only continues a run with these settings (its own search ranges
+    and study tag among them, when it has any - 1 Dec 2026)."""
     out = {"games": list(games), "models": list(models), "trials": int(trials), "days": int(days),
            "trainSeconds": int(train_seconds or 0), "gate": bool(gate), "score": AIMS.get(aim, SCORE_KIND)}
     if aim == "variety":
         out["lossTolerance"] = clamp_tolerance(tolerance)
+    if ranges:
+        out["ranges"] = {key: [float(low), float(high)] for key, (low, high) in sorted(ranges.items())}
+    if study_tag:
+        out["studyTag"] = str(study_tag)
     return out
 
 
@@ -482,6 +488,9 @@ def _self_check():
     settings = run_settings(["lotto"], ["gnn_model", "transformer_model"], 15, DAYS, 240, True)
     assert settings["score"] == SCORE_KIND and "lossTolerance" not in settings
     aimed = run_settings(["lotto"], ["gnn_model"], 15, DAYS, 240, True, "variety", 0.03)
+    assert run_settings(["lotto"], ["gnn_model"], 15, DAYS, 240, True, "variety", 0.03, {}, None) == aimed
+    boxed = run_settings(["lotto"], ["gnn_model"], 15, DAYS, 240, True, "variety", 0.03, {"gnn_dropout": (0.2, 0.3)}, "r1")
+    assert boxed != aimed and boxed["ranges"] == {"gnn_dropout": [0.2, 0.3]} and boxed["studyTag"] == "r1"
     assert aimed["score"] == VARIETY_KIND and aimed["lossTolerance"] == 0.03
     quiet = lambda message: None
     marker, resumed = open_run(folder, settings, log=quiet)
