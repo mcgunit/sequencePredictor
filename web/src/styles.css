@@ -601,6 +601,8 @@ select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .field select { font: inherit; font-size: 16px; padding: 8px 10px; min-height: 40px; width: 100%; min-width: 0; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
 .field select:focus-visible { border-color: var(--accent); }
 /* Try other values (BacktestStart): one compact line per setting, the changed ones marked */
+.pc-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 10px; }
+.pc-acts .mut { font-size: var(--fs-sm); }
 .tryvals { border: 1px solid var(--line); border-radius: 8px; margin: 12px 0 0; padding: 8px 10px 10px; min-width: 0; font-size: var(--fs-sm); }
 .tryvals legend { padding: 0 4px; font-weight: 500; }
 .tryvals legend .mut { font-weight: 400; }

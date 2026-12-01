@@ -327,26 +327,24 @@ function ModelCard({ c, open, onToggle, onAct, onBacktest }: { c: ParamCard; ope
       {open ? (
         <div id={`pm-${c.id}-b`} className="card-b">
           {c.backtest.length ? (
-            <p className="line">
-              <button type="button" className="linkbtn" onClick={() => onBacktest(false)}>
+            <div className="pc-acts">
+              <button type="button" className="btn" onClick={() => onBacktest(false)}>
                 Backtest {c.backtest.length === 1 ? short(c.backtest[0]) : 'this model'}
-              </button>{' '}
+              </button>
+              {c.params.some((l) => l.editable && l.type !== null) ? (
+                <button type="button" className="btn" onClick={() => onBacktest(true)}>
+                  Try other values
+                </button>
+              ) : null}
               <span className="mut">
                 {c.backtest.some((r) => c.backtestLimits[r]?.gpu)
-                  ? 'with these values over the newest draws (the deep-learning gate’s own score: a retrain per draw, on the GPU worker)'
+                  ? 'Over the newest draws, a retrain per draw, on the GPU worker.'
                   : c.backtest.some((r) => c.backtestLimits[r]?.where === 'cpu')
-                    ? 'with these values over the newest draws (the gate’s own score; on the DL360, switched on if it is off)'
-                    : 'with these values over the newest draws (the gate’s own score; queued behind the scheduled jobs)'}
+                    ? 'Over the newest draws, on the DL360 (switched on if it is off).'
+                    : 'Over the newest draws, queued behind the scheduled jobs.'}{' '}
+                A try changes nothing that is served.
               </span>
-            </p>
-          ) : null}
-          {c.backtest.length && c.params.some((l) => l.editable && l.type !== null) ? (
-            <p className="line">
-              <button type="button" className="linkbtn" onClick={() => onBacktest(true)}>
-                Try other values
-              </button>{' '}
-              <span className="mut">in a backtest first: nothing that is served changes. A finished try can be served from its result.</span>
-            </p>
+            </div>
           ) : null}
           {c.switches.length ? (
             <p className="line">
