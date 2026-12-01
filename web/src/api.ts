@@ -3004,6 +3004,8 @@ export type Hyperopt = {
   gate: boolean; gateSeMargin: number; fresh: boolean; varietyLine: number | null;
   // the deep-learning tuner's aim (null for the other tuners; a record from before 14 Nov 2026 is skill) and, for variety, its loss tolerance
   aim: 'variety' | 'skill' | null; lossTolerance: number | null;
+  // search ranges this run changed (1 Dec 2026) with the tuner's own, and the tag of its own study (r…: these ranges, n…: a new one)
+  ranges: HyperoptRange[]; studyTag: string | null;
   budget: number; by: string; requestedAt: string | null; startedAt: string | null; finishedAt: string | null;
   status: HyperoptStatus; place: number | null; runId: string | null; phase: string | null; error: string | null;
   applied: HyperoptApplied | null;
@@ -3013,6 +3015,9 @@ export type Hyperopt = {
   studies: HyperoptStudy[];
   apply: Record<string, { gate: HyperoptApplySide; challenger: HyperoptApplySide }>;
 };
+export type HyperoptRange = { key: string; low: number; high: number; defaultLow: number; defaultHigh: number };
+// a number a row's objective searches, with the tuner's own minimum and maximum (hyperoptSpaces.json; choices are left out)
+export type HyperoptKnob = { key: string; integer: boolean; low: number; high: number; step: number | null; log: boolean };
 export type HyperoptTuner = {
   label: string; script: string; lane: 'gpu' | 'cpu'; rowWord: string; rows: Record<string, string>; games: string[]; rowGames: Record<string, string[]>;
   fields: Record<string, HyperoptField>; references: number; fixedBudget: number | null;
@@ -3023,6 +3028,8 @@ export type HyperoptList = {
   tuners: Record<string, HyperoptTuner>;
   variety: HyperoptField & { varietyLine: number };
   aims: Record<string, string>; aimDefault: 'variety' | 'skill'; lossTolerance: HyperoptField;
+  // per tuner, the rows whose search ranges the form can change
+  ranged: Record<string, string[]>;
   gpu: HyperoptLane; cpu: HyperoptLane;
 };
 const HO_STATUS: HyperoptStatus[] = ['queued', 'running', 'done', 'failed', 'out of time', 'stopped', 'lost', 'cancelled', 'ended'];
@@ -3067,6 +3074,8 @@ function normHyperopt(v: unknown): Hyperopt {
     pruneAfterDays: num(h.pruneAfterDays, 0), trialTimeout: num(h.trialTimeout, 0), gate: h.gate !== false, gateSeMargin: num(h.gateSeMargin, 1), fresh: bool(h.fresh),
     varietyLine: opt(h.varietyLine),
     aim: (str(h.tuner) || 'deeplearning') !== 'deeplearning' ? null : h.aim === 'variety' ? 'variety' : 'skill', lossTolerance: h.aim === 'variety' ? opt(h.lossTolerance) : null,
+    ranges: arr(h.ranges as unknown[]).filter(has).map((x) => ({ key: str(o(x).key), low: num(o(x).low, 0), high: num(o(x).high, 0), defaultLow: num(o(x).defaultLow, 0), defaultHigh: num(o(x).defaultHigh, 0) })),
+    studyTag: ostr(h.studyTag),
     budget: num(h.budget, 0), by: str(h.by), requestedAt: ostr(h.requestedAt), startedAt: ostr(h.startedAt), finishedAt: ostr(h.finishedAt),
     status: HO_STATUS.includes(h.status as HyperoptStatus) ? (h.status as HyperoptStatus) : 'ended', place: opt(h.place), runId: ostr(h.runId), phase: ostr(h.phase), error: ostr(h.error),
     applied: normApplied(h.applied),
@@ -3100,8 +3109,14 @@ export const getAdminHyperopts = async (): Promise<HyperoptList> => {
     variety: { ...normField(vr), integer: false, varietyLine: num(vr.varietyLine, 95) },
     aims: strMap(r.aims), aimDefault: r.aimDefault === 'skill' ? 'skill' : 'variety',
     lossTolerance: has(r.lossTolerance) ? { ...normField(r.lossTolerance), integer: false } : { default: 0.025, min: 0.001, max: 1, integer: false },
+    ranged: Object.fromEntries(Object.entries(o(r.ranged)).map(([k, x]) => [k, strs(x)])),
     gpu: normLane(r.gpu), cpu: normLane(r.cpu),
   };
+};
+export const getAdminHyperoptSpace = async (tuner: string, game: string, model: string): Promise<HyperoptKnob[]> => {
+  const r = o(await getJson<unknown>(`/api/admin/hyperopts/space?tuner=${encodeURIComponent(tuner)}&game=${encodeURIComponent(game)}&model=${encodeURIComponent(model)}`));
+  return arr(r.knobs as unknown[]).filter(has).map(o).filter((k) => k.kind === 'int' || k.kind === 'float')
+    .map((k) => ({ key: str(k.key), integer: k.kind === 'int', low: num(k.low, 0), high: num(k.high, 0), step: opt(k.step), log: bool(k.log) }));
 };
 export const getAdminHyperopt = async (id: string): Promise<Hyperopt> => normHyperopt(await getJson<unknown>(`/api/admin/hyperopts/${encodeURIComponent(id)}`));
 export const getAdminHyperoptLog = async (id: string): Promise<{ size: number; text: string; truncated: boolean }> => {

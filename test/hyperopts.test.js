@@ -319,6 +319,55 @@ writeServed(served0);
     && /^hyperopt local \/opt\/test-local python3 noilo lotto-statistics-markov-1 999 cpu-hyperopt-\S+ HyperoptStatistics\.py -g lotto -s Markov$/.test(ccalls[1]), `the DL360 first, then this server in its own folder: ${ccalls.join(' | ')}`);
   ok(C.state.history[1].exit === 75 && /moved to this server/.test(C.state.history[1].note) && C.state.history[0].exit === 0, 'the history says it moved, and that the second run ended well');
 
+  // --- search ranges (1 Dec 2026): the knob list is the tuners', a changed range is checked and gets its own study ---
+  {
+    const { execFileSync } = require('child_process');
+    const fromPy = execFileSync('python3', ['-m', 'src.SearchRanges'], { cwd: path.join(__dirname, '..'), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024 });
+    ok(fromPy === fs.readFileSync(path.join(__dirname, '..', 'hyperoptSpaces.json'), 'utf-8'), 'hyperoptSpaces.json is what the tuners search now (python3 -m src.SearchRanges --write after changing a range)');
+    const sp = hyperopts.spaces();
+    ok(Object.keys(sp).sort().join() === 'boost,statistics' && !sp.statistics.KenoSubsetTuning, 'the statistics and boosting tuners offer their ranges, the keno subset tuning does not');
+    ok(Object.keys(sp.statistics).every((r) => r in hyperopts.TUNERS.statistics.rows) && Object.keys(sp.boost).every((r) => r in hyperopts.TUNERS.boost.rows), 'every row with ranges is a row of the form');
+    ok(Object.entries(sp.boost).every(([r, games]) => Object.keys(games).every((g) => (hyperopts.TUNERS.boost.rowGames[r] || hyperopts.GAMES).includes(g))), 'on the games the form offers it for');
+    const alpha = hyperopts.spaceOf('statistics', 'Markov', 'lotto').find((k) => k.key === 'markovAlpha');
+    ok(alpha && alpha.kind === 'float' && alpha.low === 0.1 && alpha.high === 1 && hyperopts.spaceOf('statistics', 'Markov', 'nope').length === 0, 'a knob carries the tuner\'s own minimum and maximum');
+    const base = { tuner: 'statistics', game: 'lotto', model: 'Markov' };
+    const plain = hyperopts.parse(base);
+    ok(plain.ok && !plain.params.ranges && plain.params.newStudy === false && !hyperopts.argsOf(plain.params).includes('--ranges') && hyperopts.TUNERS.statistics.studyKeys(plain.params)[0] === 'lotto_Markov', 'without ranges: the tuner\'s own study and arguments');
+    const same = hyperopts.parse({ ...base, ranges: { markovAlpha: { low: 0.1, high: 1 }, markovOrder: { low: '1', high: '3' } } });
+    ok(same.ok && !same.params.ranges, 'a range left at the tuner\'s own is not a change');
+    const ch = hyperopts.parse({ ...base, ranges: { markovAlpha: { low: 0.2, high: 0.8 }, markovOrder: { low: 2, high: 2 } } });
+    ok(ch.ok && JSON.stringify(ch.params.ranges) === JSON.stringify([{ key: 'markovAlpha', low: 0.2, high: 0.8, defaultLow: 0.1, defaultHigh: 1 }, { key: 'markovOrder', low: 2, high: 2, defaultLow: 1, defaultHigh: 3 }]), `changed ranges with what they replace: ${JSON.stringify(ch.params.ranges)}`);
+    for (const [bad, why] of [[{ markovAlpha: { low: 0.9, high: 0.1 } }, /above the maximum/], [{ nope: { low: 1, high: 2 } }, /not a setting/], [{ markovOrder: { low: 1.5, high: 2 } }, /whole number/],
+      [{ markovBlendMode: { low: 1, high: 2 } }, /a choice/], [{ markovAlpha: { low: '', high: 1 } }, /numbers/], [{ markovAlpha: { low: 0, high: 1e12 } }, /within/], [[1, 2], /ranges are/]]) {
+      const r = hyperopts.parse({ ...base, ranges: bad });
+      ok(!r.ok && r.status === 400 && why.test(r.message), `refused: ${r.message}`);
+    }
+    ok(/log scale/.test(hyperopts.parse({ tuner: 'boost', game: 'lotto', model: 'XGBoost', ranges: { xgBoostLearningRate: { low: 0, high: 1 } } }).message), 'a log-scale knob needs a minimum above 0');
+    ok(/does not take search ranges/.test(hyperopts.parse({ tuner: 'quantum', game: 'lotto', model: '', newStudy: true }).message) && hyperopts.parse({ tuner: 'quantum', game: 'lotto', model: '' }).ok, 'a tuner without a knob list takes neither ranges nor a study of its own');
+    const queuedArgs = [];
+    const lane = { config: () => ({ host: 'x' }), queue: (id, by, days, o) => { queuedArgs.push(o.hyperopt.args); return { ok: true, message: 'queued' }; }, backtestState: () => ({ current: null, queued: [] }) };
+    const W = { lane: () => lane };
+    const t0 = new Date('2026-12-01T10:00:00Z');
+    const a = hyperopts.start(root, { ...base, ranges: { markovAlpha: { low: 0.2, high: 0.8 } } }, 'tester', W, t0);
+    const b2 = hyperopts.start(root, { ...base, ranges: { markovAlpha: { low: 0.2, high: 0.8 } } }, 'tester', W, new Date('2026-12-01T10:00:01Z'));
+    const c2 = hyperopts.start(root, { ...base, ranges: { markovAlpha: { low: 0.3, high: 0.8 } } }, 'tester', W, new Date('2026-12-01T10:00:02Z'));
+    const n = hyperopts.start(root, { ...base, newStudy: true }, 'tester', W, new Date('2026-12-01T10:00:03Z'));
+    const d0 = hyperopts.start(root, base, 'tester', W, new Date('2026-12-01T10:00:04Z'));
+    const k = hyperopts.start(root, { ...base, studyTag: 'n261201100003', ranges: { markovAlpha: { low: 0.2, high: 0.8 } } }, 'tester', W, new Date('2026-12-01T10:00:05Z'));
+    ok(hyperopts.readRecord(root, k.id).studyTag === 'n261201100003' && !hyperopts.parse({ ...base, studyTag: 'r0123456789' }).params.studyTag && !hyperopts.parse({ ...base, studyTag: 'n1; rm' }).params.studyTag, 'run again carries a new study on by its tag; no other tag is taken from the form');
+    const [ra, rb, rc, rn, rd] = [a, b2, c2, n, d0].map((r) => hyperopts.readRecord(root, r.id));
+    ok(a.ok && /^r[0-9a-f]{10}$/.test(ra.studyTag) && ra.studyTag === rb.studyTag && rc.studyTag !== ra.studyTag, `the same ranges share a study, other ranges get another: ${ra.studyTag} ${rc.studyTag}`);
+    ok(rn.studyTag === 'n261201100003' && !rn.ranges && !('newStudy' in rn) && rd.studyTag === undefined, `a new study is named after its start, a plain run has none: ${rn.studyTag}`);
+    ok(queuedArgs[0].join(' ').endsWith(`--ranges markovAlpha,0.2,0.8 --study-tag ${ra.studyTag}`) && queuedArgs[3].join(' ').endsWith('--study-tag n261201100003') && !queuedArgs[4].includes('--study-tag'), `the tuner gets them: ${queuedArgs[0].join(' ')}`);
+    ok(queuedArgs.every((args) => args.every((x) => /^[A-Za-z0-9,._-]+$/.test(x))), 'in characters remote-hyperopt.sh lets through');
+    ok(/1 search range changed, in the study of these ranges/.test(a.message) && /in a new study/.test(n.message) && /ranges markovAlpha 0.2..0.8 study r/.test(a.detail), `the message and the audit line say so: ${a.message}`);
+    fs.writeFileSync(path.join(root, 'config', 'hyperopts', `${ra.id}.result.json`), JSON.stringify({ studies: { [`lotto_Markov-${ra.studyTag}`]: { status: 'running' }, lotto_Markov: { status: 'done' } } }));
+    const sv = hyperopts.studiesOf(root, ra);
+    ok(sv.length === 1 && sv[0].key === `lotto_Markov-${ra.studyTag}`, 'the page reads the run\'s own study from the result file');
+    const pySrc = ['HyperoptStatistics.py', 'HyperoptBoost.py'].map((f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf-8'));
+    ok(pySrc.every((src) => /'--ranges'/.test(src) && /'--study-tag'/.test(src) && /sranges\.study_name\(f"\{dataset_name\}_\{strategy_name\}", STUDY_TAG\)/.test(src) && /sranges\.with_ranges\(strategy\["objective"\], RANGES\)/.test(src)), 'both tuners take the two arguments, name the study with the tag and lay the ranges over their objective');
+  }
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`hyperopts.test.js: ${checks} checks passed`);
 })().catch((e) => { console.error(e); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(1); });

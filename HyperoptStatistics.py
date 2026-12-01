@@ -27,6 +27,7 @@ from src.MarketModels import GARCH_NAME, HMM_NAME, LOG_FLOOR, MARKET_DEFAULTS, b
 from src.TuningScore import score_rows, score_bets_by_day, attrs_for_trial, describe
 from src.TuningGate import challenge, make_defaults, prune_keno_flags, evaluate_reference
 import src.TuningResult as tres
+import src.SearchRanges as sranges
 from src.Lockbox import (load_or_warn as load_lockbox, split_rows as lockbox_split, window_counts as lockbox_window,
                          describe as describe_lockbox, describe_withheld as describe_lockbox_withheld)
 from src.Command import Command
@@ -1084,6 +1085,82 @@ STRATEGY_DISPLAY_NAMES = {
 }
 
 
+def search_spaces():
+    """
+    {strategy: {game: [knob]}}: what each strategy's objective searches on each game it is tuned on, read from the
+    objectives themselves (src/SearchRanges.probe - the backtest and the market model build are stubbed, nothing is
+    read or fitted). KenoSubsetTuning is left out: its objective needs the ensemble day table before it asks for a
+    knob, and its knobs are the sub-selection's mode and temperature, not a model's.
+    """
+    module = globals()
+    saved = module["run_backtest"], module["build_market_models"]
+    module["run_backtest"] = sranges.stop
+    module["build_market_models"] = sranges.stop
+    try:
+        out = {}
+        for name, strategy in STRATEGIES.items():
+            if name == "KenoSubsetTuning":
+                continue
+            for game, cfg in GAME_CONFIG.items():
+                if strategy.get("games") and game not in strategy["games"]:
+                    continue
+                if helpers.is_positional_game(game) and name in DISABLED_FOR_POSITIONAL:
+                    continue
+                out.setdefault(name, {})[game] = sranges.probe(
+                    lambda trial: strategy["objective"](trial, game, "/nonexistent", cfg, DEFAULT_DAYS, None))
+        return out
+    finally:
+        module["run_backtest"], module["build_market_models"] = saved
+
+
+def _self_check_ranges():
+    """A run's ranges (--ranges) reach the trials and leave the gate's references as they are."""
+    import warnings
+    module = globals()
+    saved = module["run_backtest"], module["finish_trial"]
+    module["run_backtest"] = lambda *args, **kwargs: {}
+    module["finish_trial"] = lambda trial, summary: float(trial.params["markovAlpha"])
+    verbosity = optuna.logging.get_verbosity()
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    try:
+        ranges = sranges.parse("markovAlpha,0.4,0.5,markovOrder,2,2")
+        assert ranges == {"markovAlpha": (0.4, 0.5), "markovOrder": (2.0, 2.0)}
+        objective = sranges.with_ranges(objective_markov, ranges)
+        study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=1))
+        study.optimize(lambda trial: objective(trial, "lotto", "/nonexistent", GAME_CONFIG["lotto"], DEFAULT_DAYS, None), n_trials=5)
+        assert all(0.4 <= t.params["markovAlpha"] <= 0.5 and t.params["markovOrder"] == 2 for t in study.trials)
+        assert all(0.1 <= t.params["markovRecencyWeight"] <= 2.0 for t in study.trials)   # an unnamed key keeps its own
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            served = {**study.trials[0].params, "markovAlpha": 0.9, "markovOrder": 3}
+            fixed = optuna.trial.FixedTrial(served)
+            assert objective(fixed, "lotto", "/nonexistent", GAME_CONFIG["lotto"], DEFAULT_DAYS, None) == 0.9
+        assert sranges.with_ranges(objective_markov, {}) is objective_markov
+        assert sranges.study_name("lotto_Markov", None) == "lotto_Markov" and sranges.study_name("lotto_Markov", "r1a2b") == "lotto_Markov-r1a2b"
+        for bad in ("markovAlpha,0.5", "markovAlpha,0.9,0.1", "1x,0,1", "markovAlpha,a,b"):
+            try:
+                sranges.parse(bad)
+            except ValueError:
+                continue
+            raise AssertionError(bad)
+        try:
+            sranges.study_name("lotto_Markov", "no good")
+            raise AssertionError("tag")
+        except ValueError:
+            pass
+    finally:
+        module["run_backtest"], module["finish_trial"] = saved
+        optuna.logging.set_verbosity(verbosity)
+    spaces = search_spaces()
+    keys = lambda strategy, game: {k["key"]: k for k in spaces[strategy][game]}
+    assert "KenoSubsetTuning" not in spaces and "pick3" not in spaces["MarkovBayesian"] and set(spaces["Garch"]) == set(MARKET_GAMES) & set(GAME_CONFIG)
+    assert keys("Markov", "lotto")["markovAlpha"] == {"key": "markovAlpha", "kind": "float", "low": 0.1, "high": 1.0}
+    assert "markovPairScoringWeight" in keys("Markov", "pick3") and "markovPairScoringWeight" not in keys("Markov", "lotto")
+    assert keys("MarkovMonteCarlo", "cryptoweek")["markovMcMinOccurences"]["high"] == 3
+    assert keys("MarkovMonteCarlo", "lotto")["markovMcNumSimulations"] == {"key": "markovMcNumSimulations", "kind": "int", "low": 100, "high": 2000, "step": 100}
+    assert keys("RegimeHmm", "crypto")["regimeHmmPenalty"]["log"] is True and keys("Garch", "shares")["garchMean"]["kind"] == "choice"
+
+
 def _self_check():
     """
     MarkovMonteCarlo's search box per game, without a backtest or a database
@@ -1133,6 +1210,7 @@ def _self_check():
     _self_check_lockbox()
     _self_check_gate()
     _self_check_page()
+    _self_check_ranges()
 
     # KenoSubsetTuning is a chain step of its own since 26 Oct 2026, after TrainMetaLearner.py (whose artifacts its day
     # table scores): a plain run leaves it out and keeps every other strategy in its order, -s can still name it
@@ -1528,6 +1606,16 @@ if __name__ == "__main__":
                  'only). 0.5-1.0 (or 50-100); default the setting in config/tuning.json, else %g.'
                  % tres.DEFAULT_VARIETY_LINE)
 
+        parser.add_argument(
+            '--ranges', type=str, default='',
+            help='Other search ranges for this run (1 Dec 2026, src/SearchRanges.py): key,minimum,maximum for every '
+                 'key, e.g. "markovAlpha,0.2,0.8,markovOrder,1,2". The kind, step and log scale stay the tuner\'s own; '
+                 'the gate still scores what is served and the defaults as they are.')
+        parser.add_argument(
+            '--study-tag', type=str, default='',
+            help='Run the studies as <game>_<strategy>-<tag> (letters and digits): a study of its own, so the trials '
+                 'of another search box do not steer this one. The Hyperopts page passes one with changed ranges.')
+
         args = parser.parse_args()
 
         print_intro()
@@ -1549,6 +1637,13 @@ if __name__ == "__main__":
                         else tres.load_variety_line(os.getcwd()))
         print(f"Variety line: {tres.line_text(VARIETY_LINE)} of the scored backtest draws (input-blind at or above it; "
               f"lottery games only)")
+        RANGES = sranges.parse(args.ranges)
+        STUDY_TAG = args.study_tag or None
+        sranges.study_name("check", STUDY_TAG)
+        if RANGES:
+            print(f"Search ranges of this run: {sranges.describe(RANGES)}")
+        if STUDY_TAG:
+            print(f"Studies of their own: <game>_<strategy>-{STUDY_TAG}")
         print("Push to git: ", pushToGit)
         if RESULT_FILE:
             print(f"Result file: {RESULT_FILE}")
@@ -1652,7 +1747,7 @@ if __name__ == "__main__":
                         print(f"Skipping {strategy_name} for {dataset_name} - only applies to: {', '.join(applicable_games)}")
                         continue
 
-                    studyName = f"{dataset_name}_{strategy_name}"
+                    studyName = sranges.study_name(f"{dataset_name}_{strategy_name}", STUDY_TAG)
                     display_name = STRATEGY_DISPLAY_NAMES.get(strategy_name, strategy_name)
                     # the Hyperopts page's result file (12 Nov 2026): this study's entry, and bestParams as it was
                     # before the study - what its decision changed is written as the difference (writes_between)
@@ -1688,8 +1783,9 @@ if __name__ == "__main__":
                         # only what this run adds (TuningGate.run_trials).
                         known_trials = {t.number for t in study.get_trials(deepcopy=False)}
 
+                        # the run's own search ranges (--ranges), laid over the objective's suggest calls
                         objective = lambda trial, strategy=strategy, dataset_name=dataset_name, dataPath=dataPath, \
-                                           game_cfg=game_cfg: strategy["objective"](
+                                           game_cfg=game_cfg: sranges.with_ranges(strategy["objective"], RANGES)(
                             trial, dataset_name, dataPath, game_cfg, daysToRebuild, years_back)
 
                         # the page's progress after every finished trial (HyperoptRunner's on_trial_done, coordinator)

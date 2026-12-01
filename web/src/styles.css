@@ -603,6 +603,16 @@ select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 /* Try other values (BacktestStart): one compact line per setting, the changed ones marked */
 .pc-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 10px; }
 .pc-acts .mut { font-size: var(--fs-sm); }
+.ranges { border: 1px solid var(--line); border-radius: 8px; margin: 12px 0 0; padding: 8px 10px; font-size: var(--fs-sm); }
+.ranges summary { cursor: pointer; font-weight: 500; }
+.ranges summary .mut { font-weight: 400; margin-left: 6px; }
+.ranges > small { display: block; margin-top: 6px; font-size: var(--fs-xs); }
+.rangeline { display: grid; grid-template-columns: minmax(0, 1fr) 84px 84px; gap: 8px; align-items: center; padding: 3px 0; }
+.rangeline.head { color: var(--muted); font-size: var(--fs-xs); margin-top: 6px; }
+.rangeline > span { min-width: 0; overflow-wrap: anywhere; }
+.rangeline small { display: block; color: var(--muted); font-size: var(--fs-xs); }
+.rangeline input { font: inherit; font-size: 16px; padding: 4px 8px; min-height: 34px; width: 100%; min-width: 0; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.rangeline.on input { border-color: var(--accent); }
 .tryvals { border: 1px solid var(--line); border-radius: 8px; margin: 12px 0 0; padding: 8px 10px 10px; min-width: 0; font-size: var(--fs-sm); }
 .tryvals legend { padding: 0 4px; font-weight: 500; }
 .tryvals legend .mut { font-weight: 400; }

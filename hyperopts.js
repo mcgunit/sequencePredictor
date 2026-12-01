@@ -25,6 +25,7 @@
 // served file when the run was queued. The run's output: log/hyperopts/<id>.log.
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const DIR = path.join('config', 'hyperopts');
 const LOG_DIR = path.join('log', 'hyperopts');
@@ -69,6 +70,53 @@ const AIM_DEFAULT = 'variety';
 const TOLERANCE = { default: 0.025, min: 0.001, max: 1, integer: false };
 const aimOf = (p) => (p && p.tuner && p.tuner !== 'deeplearning' ? null : p && p.aim === 'variety' ? 'variety' : 'skill');
 const num = (v) => String(v);
+// Search ranges (1 Dec 2026; src/SearchRanges.py): hyperoptSpaces.json lists what each row's objective searches
+// on each game ({tuner: {row: {game: [{key, kind, low, high, step?, log?} | {key, kind: 'choice', choices}]}}}, written by
+// python3 -m src.SearchRanges --write and checked against the tuners by the tests). A run may name another minimum and
+// maximum for the number knobs (--ranges); such a run gets a study of its own, one per set of ranges (--study-tag
+// r<hash>), and "new study" starts an empty one (n<time>). A tuner without an entry there offers neither.
+const SPACES_FILE = path.join(__dirname, 'hyperoptSpaces.json');
+const RANGE_MAX = 1e9;
+let spacesCache = null;
+function spaces() {
+  let mtime = 0;
+  try { mtime = fs.statSync(SPACES_FILE).mtimeMs; } catch (e) { return {}; }
+  if (!spacesCache || spacesCache.mtime !== mtime) {
+    let data = {};
+    try { data = JSON.parse(fs.readFileSync(SPACES_FILE, 'utf-8')); } catch (e) { data = {}; }
+    spacesCache = { mtime, data };
+  }
+  return spacesCache.data;
+}
+const spaceOf = (tuner, model, game) => (((spaces()[tuner] || {})[model] || {})[game] || []);
+// The form's ranges, checked against the row's knobs: {ranges: [{key, low, high, defaultLow, defaultHigh}]} - only
+// those that differ from the tuner's own - or {error}
+function rangesOf(tuner, model, game, raw) {
+  if (raw === undefined || raw === null || raw === '') return { ranges: [] };
+  if (typeof raw !== 'object' || Array.isArray(raw)) return { error: 'ranges are {key: {low, high}}' };
+  const knobs = Object.fromEntries(spaceOf(tuner, model, game).map((k) => [k.key, k]));
+  const out = [];
+  for (const key of Object.keys(raw).sort()) {
+    const k = knobs[key];
+    if (!k) return { error: `${key} is not a setting this row searches on ${game}` };
+    if (k.kind === 'choice') return { error: `${key} is a choice, not a range` };
+    const low = Number((raw[key] || {}).low);
+    const high = Number((raw[key] || {}).high);
+    if ((raw[key] || {}).low === '' || (raw[key] || {}).high === '' || !Number.isFinite(low) || !Number.isFinite(high)) return { error: `${key}: the minimum and the maximum are numbers` };
+    if (Math.abs(low) > RANGE_MAX || Math.abs(high) > RANGE_MAX) return { error: `${key}: a range stays within ${RANGE_MAX}` };
+    if (k.kind === 'int' && !(Number.isInteger(low) && Number.isInteger(high))) return { error: `${key} is a whole number: so are its minimum and maximum` };
+    if (low > high) return { error: `${key}: the minimum ${low} is above the maximum ${high}` };
+    if (k.log && low <= 0) return { error: `${key} is searched on a log scale: its minimum is above 0` };
+    if (low !== k.low || high !== k.high) out.push({ key, low, high, defaultLow: k.low, defaultHigh: k.high });
+  }
+  return { ranges: out };
+}
+const rangeTag = (ranges) => `r${crypto.createHash('sha1').update(ranges.map((r) => `${r.key},${r.low},${r.high}`).join(',')).digest('hex').slice(0, 10)}`;
+const rangeArgs = (p) => [
+  ...(p.ranges && p.ranges.length ? ['--ranges', p.ranges.map((r) => `${r.key},${num(r.low)},${num(r.high)}`).join(',')] : []),
+  ...(p.studyTag ? ['--study-tag', p.studyTag] : []),
+];
+const tagged = (name, p) => (p.studyTag ? `${name}-${p.studyTag}` : name);
 const gateArgs = (p) => (p.gate ? ['--gate-se-margin', num(p.gateSeMargin)] : ['--no-gate']);
 const varietyArg = (p) => ['--variety-line', num(Math.round(p.varietyLine * 10) / 1000)];
 // The tuners (test/hyperopts.test.js checks the rows and games against the Python files). Per tuner: its script, its
@@ -99,8 +147,8 @@ const TUNERS = {
       ...Object.fromEntries(['MarkovBayesian', 'MarkovBayesianEnhanced', 'PoissonMarkov', 'HybridStatistical'].map((r) => [r, [...GAMES, ...MARKETS].filter((g) => !POSITIONAL.includes(g))])),
     },
     fields: common(15, 90, 1200, 1), references: 2,
-    args: (p) => ['-g', p.game, '-s', p.model, '-t', num(p.trials), '-d', num(p.days), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p)],
-    studyKeys: (p) => [`${p.game}_${p.model}`],
+    args: (p) => ['-g', p.game, '-s', p.model, '-t', num(p.trials), '-d', num(p.days), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p)],
+    studyKeys: (p) => [tagged(`${p.game}_${p.model}`, p)],
   },
   boost: {
     label: 'Boosting', script: 'HyperoptBoost.py', lane: 'cpu', rowWord: 'Model',
@@ -111,8 +159,8 @@ const TUNERS = {
     games: GAMES,
     rowGames: Object.fromEntries(['XGBoostMultiLabel', 'LightGBMMultiLabel', 'CatBoostMultiLabel'].map((r) => [r, GAMES.filter((g) => !POSITIONAL.includes(g))])),
     fields: common(15, 90, 1200, 1), references: 2,
-    args: (p) => ['-g', p.game, '-s', p.model, '-t', num(p.trials), '-d', num(p.days), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p)],
-    studyKeys: (p) => [`${p.game}_${p.model}`],
+    args: (p) => ['-g', p.game, '-s', p.model, '-t', num(p.trials), '-d', num(p.days), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p)],
+    studyKeys: (p) => [tagged(`${p.game}_${p.model}`, p)],
   },
   ensemble: {
     label: 'Ensemble', script: 'HyperoptEnsemble.py', lane: 'cpu', rowWord: 'Row', rows: { '': 'SubsetEnsemble Model' }, games: GAMES, rowGames: {},
@@ -294,6 +342,7 @@ function list(root, laneStates) {
       rowGames: t.rowGames, fields: { ...t.fields, ...(k === 'deeplearning' ? {} : {}) }, references: t.references, fixedBudget: t.budget ? t.budget({}) : null,
     }])),
     variety: { ...VARIETY, ...settings(root) },
+    ranged: Object.fromEntries(Object.entries(spaces()).map(([k, rows]) => [k, Object.keys(rows)])),
     aims: AIMS, aimDefault: AIM_DEFAULT, lossTolerance: TOLERANCE,
     gpu: lanes.gpu, cpu: lanes.cpu,
   };
@@ -338,6 +387,16 @@ function parse(body, root = null) {
       p.lossTolerance = Math.round(tol * 10000) / 10000;
     }
   }
+  if (spaces()[tuner]) {
+    const r = rangesOf(tuner, model, game, b.ranges);
+    if (r.error) return { ok: false, status: 400, message: r.error };
+    if (r.ranges.length) p.ranges = r.ranges;
+    p.newStudy = b.newStudy === true || b.newStudy === 'true';
+    // Run again on a run that started a new study: its tag, to carry that study on
+    if (!p.newStudy && /^n\d{12}$/.test(String(b.studyTag || ''))) p.studyTag = String(b.studyTag);
+  } else if ((b.ranges && Object.keys(b.ranges).length) || b.newStudy === true || b.newStudy === 'true') {
+    return { ok: false, status: 400, message: `the ${t.label.toLowerCase()} tuner does not take search ranges or a study of its own from this page` };
+  }
   return { ok: true, params: p };
 }
 
@@ -353,6 +412,10 @@ function start(root, body, user, workers, now = new Date()) {
   const slug = `${p.game}-${p.tuner === 'deeplearning' ? p.model : `${p.tuner}${p.model ? `-${p.model}` : ''}`}`.replace(/_/g, '-').toLowerCase();
   const id = `${slug}-${now.toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}`;
   if (readRecord(root, id)) return { ok: false, status: 409, message: 'a hyperopt of this row was started this very second - try again' };
+  // a study of its own: an empty one when asked for, else one per set of changed ranges (the same ranges continue it)
+  if (p.newStudy) p.studyTag = `n${now.toISOString().replace(/[-:.TZ]/g, '').slice(2, 14)}`;
+  else if (!p.studyTag && p.ranges) p.studyTag = rangeTag(p.ranges);
+  delete p.newStudy;
   const rec = { id, ...p, row: t.rows[p.model], budget: budgetOf(p), by: String(user || 'admin').slice(0, 64),
     requestedAt: now.toISOString(), status: 'queued', worker: t.lane };
   writeJson(fileOf(root, id), rec);
@@ -364,8 +427,8 @@ function start(root, body, user, workers, now = new Date()) {
   }
   const what = p.tuner === 'deeplearning' ? MODELS[p.model].replace(/ Model$/, '') : `${t.label}${p.model ? ` (${t.rows[p.model]})` : ''}`;
   return { ok: true, status: 200, id,
-    message: `${what} on ${p.game}, ${p.trials} trials of ${p.days} draws${p.aim ? `, aim ${p.aim}` : ''}${p.fresh ? ', fresh' : ''}${local ? ' (on this server: no DL360 is set up)' : ''}: ${queued.message}`,
-    detail: `${p.tuner} ${p.game} ${p.model || 'all'} t${p.trials} d${p.days}${p.trainSeconds ? ` s${p.trainSeconds}` : ''} gate ${p.gate ? p.gateSeMargin : 'off'} variety ${p.varietyLine}%${p.aim ? ` aim ${p.aim}${p.aim === 'variety' ? ` tol ${p.lossTolerance}` : ''}` : ''}${p.fresh ? ' fresh' : ''}` };
+    message: `${what} on ${p.game}, ${p.trials} trials of ${p.days} draws${p.aim ? `, aim ${p.aim}` : ''}${p.fresh ? ', fresh' : ''}${p.ranges ? `, ${p.ranges.length} search range${p.ranges.length === 1 ? '' : 's'} changed` : ''}${p.studyTag ? `, in ${p.studyTag[0] === 'n' ? 'a new study' : 'the study of these ranges'}` : ''}${local ? ' (on this server: no DL360 is set up)' : ''}: ${queued.message}`,
+    detail: `${p.tuner} ${p.game} ${p.model || 'all'} t${p.trials} d${p.days}${p.trainSeconds ? ` s${p.trainSeconds}` : ''} gate ${p.gate ? p.gateSeMargin : 'off'} variety ${p.varietyLine}%${p.aim ? ` aim ${p.aim}${p.aim === 'variety' ? ` tol ${p.lossTolerance}` : ''}` : ''}${p.fresh ? ' fresh' : ''}${p.ranges ? ` ranges ${p.ranges.map((r) => `${r.key} ${r.low}..${r.high}`).join(' ')}` : ''}${p.studyTag ? ` study ${p.studyTag}` : ''}` };
 }
 
 function cancel(root, id, user, workers) {
@@ -503,6 +566,10 @@ function install(app, { root, workers = null, guard, jsonBody, csrf, safe, json,
     if (r.ok) audit.record('hyperopt.settings', req, req.user.name, r.detail);
     reply(res, r);
   }));
+  // before /:id: the knobs a row searches on a game, with the tuner's own minimum and maximum
+  app.get('/api/admin/hyperopts/space', guard, safe((req, res) => json(res, {
+    knobs: spaceOf(String(req.query.tuner || ''), String(req.query.model || ''), String(req.query.game || '')),
+  })));
   app.get('/api/admin/hyperopts/:id', guard, safe((req, res) => {
     const rec = readRecord(root, req.params.id);
     if (!rec) return json(res, { error: 'no such hyperopt' }, 404);
@@ -535,4 +602,4 @@ function install(app, { root, workers = null, guard, jsonBody, csrf, safe, json,
   }));
 }
 
-module.exports = { DIR, GAMES, MARKETS, MODELS, FIELDS, TUNERS, VARIETY, STATUSES, AIMS, TOLERANCE, budgetOf, argsOf, parse, studyKey, studiesOf, readRecord, list, viewOf, start, cancel, remove, apply, settings, saveSettings, logTail, lockHolder, install };
+module.exports = { DIR, GAMES, MARKETS, MODELS, FIELDS, TUNERS, VARIETY, STATUSES, AIMS, TOLERANCE, budgetOf, argsOf, parse, spaces, spaceOf, rangesOf, studyKey, studiesOf, readRecord, list, viewOf, start, cancel, remove, apply, settings, saveSettings, logTail, lockHolder, install };

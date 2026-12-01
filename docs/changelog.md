@@ -22,7 +22,17 @@ What was decided, built, fixed, measured and found in this project, by date, new
 - *Games in detail* is called *Games workbench*, like the Crypto and Stocks workbench.
 - The Crypto and Stocks workbench have a *Settings and tuning* card: per model and game the tuner's last judgement and the manual values in force, with links to Parameters, Backtests and Hyperopts ([markets](markets.md)). The market games were already covered by those three pages and by Saturday's weekly tuning; the workbench did not say so.
 
-**Open.** Search ranges (minimum and maximum) editable when starting a hyperopt, with a new study whenever a range changes.
+### Search ranges on the Hyperopts page
+
+**Built.** The statistics and boosting forms list the numbers the chosen row searches, with the tuner's own minimum and maximum; a changed one holds for that run ([tuning](tuning.md)).
+
+**Decided.**
+
+- Changed ranges get a study of their own, one per set of ranges; the form can also start a new, empty study. Optuna would accept another range inside an existing study, but trials from one box would then steer the search in another.
+- The ranges are per run. The weekly chain keeps the tuner's own.
+- Choices (categorical settings) are not editable.
+
+**Open.** The same for the deep-learning, ensemble, quantum and RL tuners.
 
 ## 30 November 2026
 

@@ -25,6 +25,7 @@ from src.BoostingBase import apply_boosting_params, BOOSTING_PARAM_SUFFIXES
 from src.TuningScore import score_rows, attrs_for_trial, describe
 from src.TuningGate import challenge, make_defaults, prune_keno_flags, evaluate_reference
 import src.TuningResult as tres
+import src.SearchRanges as sranges
 from src.Lockbox import (load_or_warn as load_lockbox, split_rows as lockbox_split, window_counts as lockbox_window,
                          describe as describe_lockbox, describe_withheld as describe_lockbox_withheld)
 from src.Command import Command
@@ -675,6 +676,16 @@ STRATEGIES = {
         "use_key": "useCatBoostMultiLabel", "games": NON_POSITIONAL_GAMES},
 }
 
+def search_spaces():
+    """
+    {strategy: {game: [knob]}}: the one shared search space under each model's prefix, on every game the model is
+    tuned on (src/SearchRanges.probe over suggest_boosting_params - nothing is read or fitted).
+    """
+    return {name: {game: sranges.probe(lambda trial: suggest_boosting_params(trial, strategy["objective"].prefix))
+                   for game in GAME_CONFIG if not strategy.get("games") or game in strategy["games"]}
+            for name, strategy in STRATEGIES.items()}
+
+
 # Maps a STRATEGIES key to the exact "name" Predictor.py gives that model's
 # prediction entry, so the backtest score saved here is looked up directly by
 # Helpers.count_number_frequencies_from_new_prediction when weighting
@@ -1098,6 +1109,16 @@ if __name__ == "__main__":
                  'its scored backtest draws or more is input-blind - neither written nor served back. 0.5-1.0 (or '
                  '50-100); default the setting in config/tuning.json, else %g.' % tres.DEFAULT_VARIETY_LINE)
 
+        parser.add_argument(
+            '--ranges', type=str, default='',
+            help='Other search ranges for this run (1 Dec 2026, src/SearchRanges.py): key,minimum,maximum for every '
+                 'key, e.g. "xgBoostEstimators,50,150,xgBoostMaxdepth,2,5". The kind, step and log scale stay the tuner\'s own; '
+                 'the gate still scores what is served and the defaults as they are.')
+        parser.add_argument(
+            '--study-tag', type=str, default='',
+            help='Run the studies as <game>_<strategy>-<tag> (letters and digits): a study of its own, so the trials '
+                 'of another search box do not steer this one. The Hyperopts page passes one with changed ranges.')
+
         args = parser.parse_args()
 
         print_intro()
@@ -1130,6 +1151,13 @@ if __name__ == "__main__":
         VARIETY_LINE = (tres.clamp_line(args.variety_line) if args.variety_line is not None
                         else tres.load_variety_line(os.getcwd()))
         print(f"Variety line: {tres.line_text(VARIETY_LINE)} of the scored backtest draws (input-blind at or above it)")
+        RANGES = sranges.parse(args.ranges)
+        STUDY_TAG = args.study_tag or None
+        sranges.study_name("check", STUDY_TAG)
+        if RANGES:
+            print(f"Search ranges of this run: {sranges.describe(RANGES)}")
+        if STUDY_TAG:
+            print(f"Studies of their own: <game>_<strategy>-{STUDY_TAG}")
         print("Push to git: ", pushToGit)
         if RESULT_FILE:
             print(f"Result file: {RESULT_FILE}")
@@ -1222,7 +1250,7 @@ if __name__ == "__main__":
                         print(f"Skipping {strategy_name} for {dataset_name} - only applies to: {', '.join(applicable_games)}")
                         continue
 
-                    studyName = f"{dataset_name}_{strategy_name}"
+                    studyName = sranges.study_name(f"{dataset_name}_{strategy_name}", STUDY_TAG)
                     display_name = STRATEGY_DISPLAY_NAMES.get(strategy_name, strategy_name)
                     # the Hyperopts page's result file (12 Nov 2026): this study's entry, and bestParams as it was
                     # before the study - what its decision changed is written as the difference (writes_between)
@@ -1245,8 +1273,9 @@ if __name__ == "__main__":
                         first_trial = max(known_trials) + 1 if known_trials else 0
                         pruner_factory = lambda days=pruneDays, first=first_trial: boost_pruner(days, first)
 
+                        # the run's own search ranges (--ranges), laid over the objective's suggest calls
                         objective = lambda trial, strategy=strategy, dataset_name=dataset_name, dataPath=dataPath, \
-                                           game_cfg=game_cfg: strategy["objective"](
+                                           game_cfg=game_cfg: sranges.with_ranges(strategy["objective"], RANGES)(
                             trial, dataset_name, dataPath, game_cfg, daysToRebuild, years_back)
 
                         # the page's progress after every finished trial (HyperoptRunner's on_trial_done, coordinator)

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getAdminHyperopt, getAdminHyperoptLog, getAdminHyperopts, type Hyperopt, type HyperoptApplySide, type HyperoptList, type HyperoptStudy, type ParamValue } from '../../api';
+import { getAdminHyperopt, getAdminHyperoptLog, getAdminHyperoptSpace, getAdminHyperopts, type Hyperopt, type HyperoptKnob, type HyperoptApplySide, type HyperoptList, type HyperoptStudy, type ParamValue } from '../../api';
 import { DASH, fixed, short, stamp } from '../../format';
 import { useLoad } from '../../hooks/useLoad';
 import { usePoll } from '../../hooks/usePoll';
@@ -282,6 +282,7 @@ function HyperoptTable({ d, onOpen, onStop, onAgain, onDelete }: {
                   {h.varietyLine !== null ? ` · variety ${h.varietyLine}%` : ''}
                   {h.aim ? ` · ${aimText(h)}` : ''}
                   {h.fresh ? ' · fresh' : ''}
+                  {h.ranges.length ? ` · ${h.ranges.length} range${h.ranges.length === 1 ? '' : 's'} changed` : h.studyTag ? ' · new study' : ''}
                 </span>
               </td>
               <td data-l="Status">
@@ -361,6 +362,34 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
   const [fresh, setFresh] = useState(false);
   const [aim, setAim] = useState<string>(from.id ? from.aim ?? 'skill' : d.aimDefault);
   const [tolerance, setTolerance] = useState(String(from.lossTolerance ?? d.lossTolerance.default));
+  // Search ranges (1 Dec 2026): the row's number knobs with the tuner's own minimum and maximum; only a changed one is sent
+  const ranged = Boolean(d.ranged[tuner]?.includes(model));
+  const [knobs, setKnobs] = useState<HyperoptKnob[]>([]);
+  const [edits, setEdits] = useState<Record<string, { low: string; high: string }>>(
+    Object.fromEntries((from.ranges ?? []).map((r) => [r.key, { low: String(r.low), high: String(r.high) }])),
+  );
+  // Run again on a run that started a new study carries that study on unless another is picked
+  const keptTag = from.studyTag?.startsWith('n') ? from.studyTag : null;
+  const [study, setStudy] = useState<'same' | 'new' | 'kept'>(keptTag ? 'kept' : 'same');
+  useEffect(() => {
+    let live = true;
+    setKnobs([]);
+    if (ranged) getAdminHyperoptSpace(tuner, game, model).then((k) => { if (live) setKnobs(k); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [ranged, tuner, game, model]);
+  const rangeOf = (k: HyperoptKnob) => edits[k.key] ?? { low: String(k.low), high: String(k.high) };
+  const changed = knobs.filter((k) => Number(rangeOf(k).low) !== k.low || Number(rangeOf(k).high) !== k.high || rangeOf(k).low === '' || rangeOf(k).high === '');
+  const badRange = changed
+    .map((k) => {
+      const { low, high } = rangeOf(k);
+      const [lo, hi] = [Number(low), Number(high)];
+      if (low === '' || high === '' || !Number.isFinite(lo) || !Number.isFinite(hi)) return `${k.key}: a minimum and a maximum`;
+      if (k.integer && !(Number.isInteger(lo) && Number.isInteger(hi))) return `${k.key}: whole numbers`;
+      if (lo > hi) return `${k.key}: the minimum is above the maximum`;
+      if (k.log && lo <= 0) return `${k.key}: a minimum above 0`;
+      return null;
+    })
+    .find(Boolean) ?? null;
   const tn = Number(tolerance);
   const isVariety = tuner === 'deeplearning' && aim === 'variety';
   const pickTuner = (tk: string) => {
@@ -388,6 +417,7 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
       .find(Boolean) ??
     (tuner === 'deeplearning' && Number(v.pruneAfterDays) > Number(v.days) ? 'Prune after: at most the draws per trial (0 = no pruning)' : null) ??
     (variety === '' || !Number.isFinite(vn) || vn < d.variety.min || vn > d.variety.max ? `Variety line: a percentage from ${d.variety.min} to ${d.variety.max}` : null) ??
+    (ranged ? badRange : null) ??
     (isVariety && (tolerance === '' || !Number.isFinite(tn) || tn < d.lossTolerance.min || tn > d.lossTolerance.max) ? `Loss tolerance: a number from ${d.lossTolerance.min} to ${d.lossTolerance.max}` : null) ??
     (!t ? 'Pick a tuner' : t.lane === 'gpu' && !d.gpu.configured ? 'No GPU worker is set up: the deep-learning tuner runs there' : !rowsFor(tuner, game).includes(model) ? `Pick a ${t.rowWord.toLowerCase()}` : null);
   const wake = t && t.lane === 'cpu' ? 1800 : 0;
@@ -397,6 +427,11 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
     if (bad) return;
     const body: Record<string, unknown> = { tuner, model, game, gate, varietyLine: vn, ...(tuner === 'deeplearning' ? { fresh, aim, ...(isVariety ? { lossTolerance: tn } : {}) } : {}) };
     Object.entries(v).forEach(([k, s]) => { body[k] = Number(s); });
+    if (ranged) {
+      if (changed.length) body.ranges = Object.fromEntries(changed.map((k) => [k.key, { low: Number(rangeOf(k).low), high: Number(rangeOf(k).high) }]));
+      body.newStudy = study === 'new';
+      if (study === 'kept' && keptTag) body.studyTag = keptTag;
+    }
     const done = await sender.send<{ ok: true; message: string; id?: string }>('/api/admin/hyperopts/start', body);
     if (done) onDone();
   };
@@ -474,6 +509,52 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
             A candidate that gives the same ticket on this share or more{tuner === 'deeplearning' ? ' of its validation windows, on at least half of its draws,' : ' of its scored draws'} is input-blind: never written or served back. The setting is{' '}
             {d.variety.varietyLine}%.
           </small>
+        </label>
+      ) : null}
+      {ranged && knobs.length ? (
+        <details className="ranges" open={Boolean(from.ranges?.length)}>
+          <summary>
+            Search ranges <span className="mut">{changed.length ? `${changed.length} changed` : 'the tuner’s own'}</span>
+          </summary>
+          <div className="rangeline head">
+            <span>Setting</span>
+            <span>Minimum</span>
+            <span>Maximum</span>
+          </div>
+          {knobs.map((k) => {
+            const r = rangeOf(k);
+            const on = changed.includes(k);
+            const edit = (side: 'low' | 'high') => (e: { target: { value: string } }) => setEdits((x) => ({ ...x, [k.key]: { ...rangeOf(k), [side]: e.target.value } }));
+            return (
+              <div key={k.key} className={on ? 'rangeline on' : 'rangeline'}>
+                <span>
+                  <code>{k.key}</code>
+                  <small>
+                    {k.integer ? 'whole number' : 'number'}
+                    {k.step ? `, steps of ${k.step}` : ''}
+                    {k.log ? ', log scale' : ''}
+                    {on ? ` · tuner’s own ${k.low} to ${k.high}` : ''}
+                  </small>
+                </span>
+                <input value={r.low} onChange={edit('low')} inputMode="decimal" autoComplete="off" aria-label={`${k.key} minimum`} />
+                <input value={r.high} onChange={edit('high')} inputMode="decimal" autoComplete="off" aria-label={`${k.key} maximum`} />
+              </div>
+            );
+          })}
+          <small className="mut">
+            A value outside the tuner’s own range is untested: a trial may fail or run long. The gate still scores what is served and the defaults as they are.
+          </small>
+        </details>
+      ) : null}
+      {ranged ? (
+        <label className="field">
+          <span>Study</span>
+          <select value={study} onChange={(e) => setStudy(e.target.value as 'same' | 'new' | 'kept')}>
+            {keptTag ? <option value="kept">Continue the study that run started</option> : null}
+            <option value="same">{changed.length ? 'The study of these ranges (new if they were not run before)' : 'Continue the row’s study'}</option>
+            <option value="new">Start a new, empty study</option>
+          </select>
+          <small>{study === 'kept' ? 'Its trials so far steer the search.' : changed.length ? 'Changed ranges never share a study with the tuner’s own: earlier trials from another box would steer the search.' : 'A new study learns nothing from earlier trials.'}</small>
         </label>
       ) : null}
       {tuner === 'deeplearning' ? (
@@ -561,6 +642,12 @@ function DrawerBody({ h, onChanged }: { h: Hyperopt; onChanged: () => void }) {
           {h.aim ? `, ${aimText(h)}` : ''}
           {h.fresh ? ', fresh' : ''} · budget {hours(h.budget)}
         </p>
+        {h.ranges.length || h.studyTag ? (
+          <p className="line mut">
+            {h.ranges.length ? `Search ranges changed: ${h.ranges.map((r) => `${r.key} ${r.low} to ${r.high} (tuner’s own ${r.defaultLow} to ${r.defaultHigh})`).join(', ')}. ` : ''}
+            {h.studyTag ? (h.studyTag.startsWith('n') ? 'A new study, started empty with this run.' : 'In the study of these ranges.') : ''}
+          </p>
+        ) : null}
         {h.status === 'running' && nowText(h) ? (
           <p className="line">
             Now: {nowText(h)}

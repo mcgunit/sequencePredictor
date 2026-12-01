@@ -298,7 +298,7 @@ Every tuner except the ensemble tuner (in-process evaluation) and the deep-learn
 
 Every tuner opens its study with `load_if_exists`: a second run of the same game and row (and, for deep learning, the same aim) adds its trials to the same study, and the sampler sees every earlier trial. The gate only lets a trial of the current run be the challenger; earlier runs' trials were scored on another window and are not compared.
 
-*Fresh* on the deep-learning form (`--fresh`) only restarts the count of the run's own trials, the resume marker; it does not start an empty study.
+*Fresh* on the deep-learning form (`--fresh`) only restarts the count of the run's own trials, the resume marker; it does not start an empty study. The statistics and boosting forms can start one, and give changed search ranges a study of their own (see *Search ranges* under the Hyperopts page).
 
 The studies live in `db.sqlite3` of the folder a run works in. The GPU worker, the DL360 and this server's fallback folder each have their own study history (see [operations](operations.md)), separate from the checkout the weekly chain uses.
 
@@ -340,6 +340,25 @@ The schedule, the queue and the Jobs page are in [operations](operations.md).
 
 Every form also has the variety line (50-100%, the setting by default). The page offers a strategy only on the games it applies to.
 
+### Search ranges
+
+The statistics and boosting forms have a folded *Search ranges* block: every number the chosen row searches on the chosen game, with the tuner's own minimum and maximum filled in. The keno sub-selection step and the other four tuners do not have it.
+
+- A changed minimum or maximum holds for that run only (`--ranges key,minimum,maximum,...`, `src/SearchRanges.py`). The kind of number, its step, a log scale and the choices of a categorical setting stay the tuner's own.
+- The weekly chain keeps the tuner's own ranges.
+- The gate scores the served values and the defaults as they are, also when they lie outside the changed range.
+- A value outside the tuner's own range is untested: a trial may fail or run into its time limit.
+
+**Study.** Trials found in one box would steer the search in another, so changed ranges never share a study with the tuner's own:
+
+| Choice on the form | Study on the worker |
+|---|---|
+| ranges unchanged, *Continue the row's study* | `<game>_<strategy>`, the study the weekly chain's copy also uses there |
+| ranges changed | `<game>_<strategy>-r<hash>`: one study per set of ranges, continued by a later run with the same ranges |
+| *Start a new, empty study* | `<game>_<strategy>-n<start time>`; *Run again* on that run continues it |
+
+`hyperoptSpaces.json` is the list the form is built from: per tuner, row and game the settings with their kind, minimum, maximum, step and log scale. It is read from the tuners' objectives (`python3 -m src.SearchRanges --write`, nothing is fitted) and a test fails when it no longer matches them, so it is regenerated after a range changes in a tuner.
+
 ### Where a run goes
 
 - Deep learning runs on the GPU worker; without one the start is refused (503).
@@ -375,6 +394,7 @@ Nothing a run finds is served by itself. The page shows each study's progress, t
 | Route | Does | Audit |
 |---|---|---|
 | `GET /api/admin/hyperopts` | the list, forms and setting | |
+| `GET /api/admin/hyperopts/space` | the settings a row searches on a game (`tuner`, `game`, `model`) | |
 | `GET /api/admin/hyperopts/:id` | one run with its studies | |
 | `GET /api/admin/hyperopts/:id/log` | the last 64 KB of the log | |
 | `POST /api/admin/hyperopts/start` | start a run | `hyperopt.started` |
