@@ -5938,5 +5938,59 @@
     "type": "FIXED"
    }
   ]
+ },
+ "2026-11-30": {
+  "price": 2.5,
+  "jackpot": null,
+  "tiers": [
+   {
+    "name": "6+1",
+    "mains": 6,
+    "special": 1,
+    "amount": 0.0,
+    "winners": 0,
+    "type": "FIXED"
+   },
+   {
+    "name": "6+0",
+    "mains": 6,
+    "special": 0,
+    "amount": 0.0,
+    "winners": 0,
+    "type": "FIXED"
+   },
+   {
+    "name": "5/",
+    "mains": 5,
+    "special": null,
+    "amount": 811.2,
+    "winners": 14,
+    "type": "PARAMUTUEL"
+   },
+   {
+    "name": "4/",
+    "mains": 4,
+    "special": null,
+    "amount": 44.5,
+    "winners": 473,
+    "type": "PARAMUTUEL"
+   },
+   {
+    "name": "3/",
+    "mains": 3,
+    "special": null,
+    "amount": 6.0,
+    "winners": 7076,
+    "type": "PARAMUTUEL"
+   },
+   {
+    "name": "2/",
+    "mains": 2,
+    "special": null,
+    "amount": 2.5,
+    "winners": 41140,
+    "type": "FIXED"
+   }
+  ]
  }
 }
