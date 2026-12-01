@@ -180,7 +180,7 @@ Self-check: `python3 -m src.MultiPick` (part of `npm test`).
 
 A day file (`data/database/<game>/YYYY-M-D.json`, day and month not zero padded) is named after the draw it scored. Its `newPrediction` is the prediction for the **next** draw of that game: the rows that reappear as the following file's `currentPrediction`.
 
-- The coming draw's table (Home, the Lottery pages, the newest draw under *Games in detail*) is labelled with the draw it applies to.
+- The coming draw's table (Home, the Lottery pages, the newest draw under *Games workbench*) is labelled with the draw it applies to.
 - The date comes from the game's own stored history, not a hardcoded calendar (`nextDrawDate` / `nextDrawDay` in `draws.js`): the weekdays of the last 40 draws up to that file are the game's schedule, and the prediction applies to the first later date on one of them. A schedule change is picked up by itself, and an older page is read with the schedule of its own time.
 - No date is shown when no such day falls within two weeks.
 - The coming draw also shows its sales close ("sales close 13:00"), with a warning when its tickets were made after it.

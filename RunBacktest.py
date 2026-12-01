@@ -264,6 +264,17 @@ def served_params(root, game, values):
     return tuned, params, [{"key": k, "value": v, "tuned": t} for k, v, t in applied]
 
 
+def with_tried(params, tried):
+    """
+    (the values with the request's tried ones laid over them, [{key, value, served}]) - try settings, 1 Dec 2026:
+    values for this backtest only; `served` is what the backtest would have run with instead (None: the code default).
+    """
+    if not isinstance(tried, dict) or not tried:
+        return params, []
+    lines = [{"key": key, "value": tried[key], "served": params.get(key)} for key in sorted(tried)]
+    return {**params, **tried}, lines
+
+
 def gate_of(tuned, row):
     """The weekend gate's scores of this row on its own window (comparable when the windows are the same size)."""
     gate = (tuned.get("tuningGate") or {}).get(row) or {}
@@ -287,6 +298,7 @@ def run(record, budget):
 
     root = os.getcwd()
     tuned, params, manual = served_params(root, game, values)
+    params, tried = with_tried(params, req.get("tried"))
     # the tuner's module globals its objective reads, as its own __main__ sets them
     tuner.LOCKBOX = load_or_warn(root)
     tuner.SERVED_KENO_SUBSETS = tuner.keno_subsets_served(params) if game == "keno" else None
@@ -297,7 +309,7 @@ def run(record, budget):
     captured = {}
     watch_backtests(tuner, record, captured)
     trial = make_trial(params, defaults_for(params))
-    record.update(status="running", startedAt=now_iso(), pid=os.getpid(), manual=manual,
+    record.update(status="running", startedAt=now_iso(), pid=os.getpid(), manual=manual, tried=tried,
                   progress={"done": 0, "total": days, "seconds": 0, "eta": None})
     started = time.time()
     import optuna
@@ -319,6 +331,8 @@ def run(record, budget):
         result={
             "score": float(score) if finite else None, "tuning": tuning, "days": lines, "lockboxWithheld": withheld,
             "values": trial.used, "fromDefault": sorted(set(trial.from_default)),
+            # a tried setting the row never asked for changed nothing
+            "triedUnused": sorted(line["key"] for line in tried if line["key"] not in trial.used),
             "gate": gate_of(tuned, row),
         })
     return 0
@@ -338,6 +352,7 @@ def run_deep_learning(record, budget, game, row, days, values):
 
     root = os.getcwd()
     tuned, params, manual = served_params(root, game, values)
+    params, tried = with_tried(params, record.data.get("tried"))
     model_type = GPU_ROWS[row]
     # Predictor.py's values for a key the file lacks, as the deep-learning gate's defaults
     trial = make_trial(params, make_defaults(dlt.predictor_defaults(hdl.MODEL_PARAM_PREFIX.get(model_type), params), params))
@@ -350,7 +365,7 @@ def run_deep_learning(record, budget, game, row, days, values):
     hdl.TRIAL_TIMEOUT_SECONDS = max(60, int(budget))
     dates = [entry[0] for entry in (hdl.helpers.getLatestPrediction(data_path, dateRange=days) or [])]
 
-    record.update(status="running", startedAt=now_iso(), pid=os.getpid(), manual=manual,
+    record.update(status="running", startedAt=now_iso(), pid=os.getpid(), manual=manual, tried=tried,
                   progress={"done": 0, "total": days, "seconds": 0, "eta": None})
     started = time.time()
     finished = threading.Event()
@@ -417,6 +432,7 @@ def run_deep_learning(record, budget, game, row, days, values):
         progress={"done": len(day_excess), "total": days, "seconds": round(time.time() - started), "eta": 0},
         result={"score": float(score) if finite else None, "tuning": tuning, "days": lines, "lockboxWithheld": withheld,
                 "values": trial.used, "fromDefault": sorted(set(trial.from_default)), "gate": gate_of(tuned, row),
+                "triedUnused": sorted(line["key"] for line in tried if line["key"] not in trial.used),
                 "worker": os.uname().nodename})
     return 0
 

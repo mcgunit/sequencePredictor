@@ -2,6 +2,28 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 1 December 2026
+
+### Backtest record: the first full reading
+
+**Found.** With every row of every lottery game backtested (84 rows, ten months each), 67 rows end above the median random player and 13 are among the best 5% of random players, where 42 and about 4 would be chance. In money 77 rows lose over the ten months, and six of the seven others hang on one month with a large prize.
+
+**Checked.** Rows and random players play the same draws at the same price. Lotto's bonus number is not counted twice. Keno's reference of six separate tickets scores about the same as random nested tickets (0.65 against 0.56 months in profit).
+
+**Read as.** The settings were chosen with these months in view, which is what the pattern above looks like: the record is a count for the settings in use, not evidence that a row predicts draws ([tuning](tuning.md)). A row's settings changed about seven times in seventeen weekends.
+
+**Decided.** No second, out-of-sample count beside the backtest, and no deep-learning rows in the record for now.
+
+### Manual controls: try other values, Games workbench, the markets' settings in view
+
+**Built.**
+
+- *Try other values* on a model's card on Parameters: a backtest with changed values for that backtest only. Its result shows the tried values beside the score, and *Serve these values* turns them into manual values ([tuning](tuning.md)).
+- *Games in detail* is called *Games workbench*, like the Crypto and Stocks workbench.
+- The Crypto and Stocks workbench have a *Settings and tuning* card: per model and game the tuner's last judgement and the manual values in force, with links to Parameters, Backtests and Hyperopts ([markets](markets.md)). The market games were already covered by those three pages and by Saturday's weekly tuning; the workbench did not say so.
+
+**Open.** Search ranges (minimum and maximum) editable when starting a hyperopt, with a new study whenever a range changes.
+
 ## 30 November 2026
 
 ### Backtest record: a weekly run on the DL360, a process per row and month

@@ -157,7 +157,7 @@ The interface is a React application in `web/` (Vite, TypeScript, ECharts), buil
 | `api.js` | `GET /api/me`, `/api/markets/:market`, `/api/quotes/:market` | who is signed in; the user view of Crypto and Stocks and the live quotes ([markets](markets.md)) |
 | `lottery.js` | `GET /api/home`, `/api/lottery`, `/api/lottery/:game`, `/api/lottery/:game/:date` | Home and the users' Lottery pages ([scoring](scoring.md) for the top five) |
 | `admin.js` | `GET /api/admin/week`, `/controls`, `/models`, `/phase-shift`, `/randomness`, `/tuning` (each also per game) | This week and the admin record pages |
-| `workbench.js` | `GET /api/admin/history/:game`, `/draw/:game/:date`, `/market/:market/workbench...` | Games in detail and the market workbench ([markets](markets.md)) |
+| `workbench.js` | `GET /api/admin/history/:game`, `/draw/:game/:date`, `/market/:market/workbench...` | Games workbench and the market workbench ([markets](markets.md)) |
 | `system.js` | `/api/admin/jobs...`, `/api/admin/services/:name/:action`, `/api/admin/people...`, `/api/account...`, `/api/whats-new...` | Jobs & services, People, Account, What's new |
 | `notifications.js` | `GET /api/admin/notifications`, `POST /api/admin/notifications/read` | Notifications (see [Notifications](#notifications)) |
 | `params.js`, `backtests.js`, `hyperopts.js` | `/api/admin/parameters/:game...`, `/api/admin/backtests...`, `/api/admin/hyperopts...` | Parameters, Backtests, Hyperopts ([tuning](tuning.md)) |
@@ -195,7 +195,7 @@ The administrator also sees the Admin menu:
 | Models | Best model & rankings | `/app/admin/models` |
 | Models | Phase-shift | `/app/admin/phase-shift` |
 | Models | Randomness watch | `/app/admin/randomness` |
-| Models | Games in detail | `/app/admin/games`, `/app/admin/games/<game>`, `/app/admin/games/<game>/<date>` |
+| Models | Games workbench | `/app/admin/games`, `/app/admin/games/<game>`, `/app/admin/games/<game>/<date>` |
 | Models | Crypto workbench, Stocks workbench | `/app/admin/markets/crypto`, `/app/admin/markets/shares` |
 | System | Jobs & services | `/app/admin/jobs` |
 | System | People | `/app/admin/people` |

@@ -53,7 +53,7 @@ const ADMIN_GROUPS: Group[] = [
       { label: 'Best model & rankings', to: '/admin/models' },
       { label: 'Phase-shift', to: '/admin/phase-shift' },
       { label: 'Randomness watch', to: '/admin/randomness' },
-      { label: 'Games in detail', to: '/admin/games', prefix: true },
+      { label: 'Games workbench', to: '/admin/games', prefix: true },
       // the market workbench, one item per market (31 Oct 2026: the one line with two small links was unclear)
       { label: 'Crypto workbench', to: '/admin/markets/crypto' },
       { label: 'Stocks workbench', to: '/admin/markets/shares' },
@@ -88,7 +88,7 @@ const HERE: [string, string][] = [
   ['/admin/people', 'People'],
   ['/admin/notifications', 'Notifications'],
   ['/admin/wiki', 'Wiki'],
-  ['/admin/games', 'Games in detail'],
+  ['/admin/games', 'Games workbench'],
   ['/admin/markets/crypto', 'Crypto workbench'],
   ['/admin/markets/shares', 'Stocks workbench'],
   ['/admin', 'This week'],

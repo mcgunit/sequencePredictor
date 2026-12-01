@@ -2896,10 +2896,12 @@ export type Backtest = {
   status: BacktestStatus; place: number | null; runId: string | null; startedAt: string | null; finishedAt: string | null; seconds: number | null;
   error: string | null; progress: { done: number; total: number; seconds: number; eta: number | null } | null;
   manual: { key: string; value: ParamValue; tuned: ParamValue }[];
+  // try settings (1 Dec 2026): the values this backtest tried over the served ones; served afterwards on request
+  tried: { key: string; value: ParamValue; served: ParamValue }[]; servedAt: string | null; servedBy: string | null;
   result: {
     score: number | null; tuning: Record<string, unknown>; lockboxWithheld: number; dayCount: number; fromDefault: string[];
     gate: { date: string | null; windowDays: number | null; incumbent: number | null; default: number | null; decision: string | null } | null;
-    days: BacktestDay[]; values: Record<string, ParamValue>; worker: string | null;
+    days: BacktestDay[]; values: Record<string, ParamValue>; worker: string | null; triedUnused: string[];
   } | null;
 };
 export type BacktestList = {
@@ -2920,13 +2922,18 @@ function normBacktest(v: unknown): Backtest {
     place: opt(b.place), runId: ostr(b.runId), startedAt: ostr(b.startedAt), finishedAt: ostr(b.finishedAt), seconds: opt(b.seconds), error: ostr(b.error),
     progress: p ? { done: num(p.done, 0), total: num(p.total, 0), seconds: num(p.seconds, 0), eta: opt(p.eta) } : null,
     manual: arr(b.manual as unknown[]).filter(has).map((x) => ({ key: str(o(x).key), value: o(x).value, tuned: o(x).tuned })),
+    // queued: the request's table {key: value}; once running: the script's lines with what was served instead
+    tried: Array.isArray(b.tried)
+      ? arr(b.tried as unknown[]).filter(has).map((x) => ({ key: str(o(x).key), value: o(x).value, served: o(x).served }))
+      : Object.entries(o(b.tried)).map(([key, value]) => ({ key, value, served: undefined })),
+    servedAt: ostr(b.servedAt), servedBy: ostr(b.servedBy),
     result: r
       ? {
           score: opt(r.score), tuning: o(r.tuning), lockboxWithheld: num(r.lockboxWithheld, 0), fromDefault: strs(r.fromDefault),
           dayCount: Array.isArray(r.days) ? r.days.length : num(r.dayCount, 0),
           gate: g ? { date: ostr(g.date), windowDays: opt(g.windowDays), incumbent: opt(g.incumbent), default: opt(g.default), decision: ostr(g.decision) } : null,
           days: arr(r.days as unknown[]).filter(has).map((x) => ({ date: ostr(o(x).date), hits: opt(o(x).hits), profit: opt(o(x).profit), excess: opt(o(x).excess), verdict: ostr(o(x).verdict) })),
-          values: o(r.values), worker: ostr(r.worker),
+          values: o(r.values), worker: ostr(r.worker), triedUnused: strs(r.triedUnused),
         }
       : null,
   };

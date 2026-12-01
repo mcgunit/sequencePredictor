@@ -160,4 +160,42 @@ const s1 = bt.start(root, { game: 'lotto', row: 'Markov Model' }, 'finn', jobs, 
 ok(s1.ok && jobs.queued.includes(s1.id) && bt.readRecord(root, s1.id).worker === 'server', 'no CPU worker: the scheduler, as before');
 
 fs.rmSync(root, { recursive: true, force: true });
+// --- try settings (1 Dec 2026): tried values for one backtest, served afterwards on request ----------------------------
+{
+  const troot = fs.mkdtempSync(path.join(os.tmpdir(), 'backtests-tried-'));
+  fs.writeFileSync(path.join(troot, 'bestParams_lotto.json'), JSON.stringify({ markovAlpha: 0.5, markovOrder: 2, markovBlendMode: 'log', xgBoostEstimators: 100 }));
+  const tjobs = scheduler();
+  const at = new Date('2026-12-01T10:00:00Z');
+  const tryIt = (tried, row = 'Markov Model') => bt.start(troot, { game: 'lotto', row, tried }, 'dana', tjobs, at);
+  refused(tryIt([1]), /table of settings/, 'tried is a table');
+  refused(tryIt({ nope: 1 }), /not a setting|not in bestParams/, 'an unknown setting');
+  refused(tryIt({ xgBoostEstimators: 50 }), /not a setting of Markov Model/, "another model's setting");
+  refused(tryIt({ markovOrder: 1.5 }), /whole number/, 'a wrong kind of value');
+  refused(tryIt({ markovBlendMode: 3 }), /word/, 'a number for a word');
+  refused(tryIt({ 'sampleTemperatures/Markov Model': 2 }), /temperature/, 'a sampled temperature');
+  ok(tjobs.queued.length === 0 && bt.triedOf(troot, 'lotto', 'Markov Model', {}).tried === null, 'nothing queued by a refused try; an empty table is no try');
+  const t1 = tryIt({ markovOrder: 3, markovAlpha: 0.25 });
+  ok(t1.ok && /trying 2 other values/.test(t1.message) && /markovAlpha=0.25 markovOrder=3/.test(t1.detail), `a try: ${t1.message}`);
+  const trec = bt.readRecord(troot, t1.id);
+  ok(JSON.stringify(trec.tried) === JSON.stringify({ markovAlpha: 0.25, markovOrder: 3 }) && trec.values === 'served', 'the record keeps the tried values, over the served ones');
+  ok(!fs.existsSync(path.join(troot, 'config', 'paramOverrides.json')), 'a try serves nothing');
+  refused(bt.serve(troot, t1.id, 'dana', at), /only a finished one/, 'serve a queued try');
+  const plain = bt.start(troot, { game: 'lotto', row: 'Markov Model' }, 'dana', tjobs, new Date('2026-12-01T10:00:01Z'));
+  bt.writeRecord(troot, { ...bt.readRecord(troot, plain.id), status: 'done' });
+  refused(bt.serve(troot, plain.id, 'dana', at), /nothing to serve/, 'serve a backtest without tried values');
+  ok(bt.serve(troot, 'nope', 'dana', at).status === 404, 'serve an unknown one: 404');
+  bt.writeRecord(troot, { ...trec, status: 'done' });
+  const sv = bt.serve(troot, t1.id, 'erin', at);
+  const over = JSON.parse(fs.readFileSync(path.join(troot, 'config', 'paramOverrides.json'), 'utf-8')).games.lotto.overrides;
+  ok(sv.ok && /2 values are now served/.test(sv.message) && over.markovOrder.value === 3 && over.markovAlpha.value === 0.25
+    && over.markovOrder.by === 'erin' && over.markovOrder.note === `tried in backtest ${t1.id}`, `served as manual values: ${sv.message}`);
+  ok(bt.readRecord(troot, t1.id).servedBy === 'erin' && bt.readRecord(troot, t1.id).servedAt === at.toISOString(), 'the record says who served it and when');
+  if (py) {
+    const out = JSON.parse(execFileSync('python3', ['-c', 'import json, RunBacktest as r; print(json.dumps([r.with_tried({"a": 1, "b": 2}, {"b": 3, "c": 4}), r.with_tried({"a": 1}, None)]))'],
+      { cwd: path.join(__dirname, '..'), encoding: 'utf-8', env: { ...process.env, CUDA_VISIBLE_DEVICES: '-1' } }).trim().split('\n').pop());
+    ok(JSON.stringify(out[0][0]) === JSON.stringify({ a: 1, b: 3, c: 4 }) && JSON.stringify(out[0][1]) === JSON.stringify([{ key: 'b', value: 3, served: 2 }, { key: 'c', value: 4, served: null }])
+      && JSON.stringify(out[1]) === JSON.stringify([{ a: 1 }, []]), 'RunBacktest.with_tried: the tried values over the served ones, each with what was served');
+  }
+}
+
 console.log(`backtests.test.js: ${checks} checks passed${py ? '' : ' (python3 not available: the row table was not compared)'}`);

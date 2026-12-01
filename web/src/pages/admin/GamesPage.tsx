@@ -18,11 +18,11 @@ const LOTTERY_NOTE: Record<string, string> = {
 
 export default function GamesPage() {
   useEffect(() => {
-    document.title = 'Games · Predictor';
+    document.title = 'Games workbench · Predictor';
   }, []);
   return (
     <div className="admin">
-      <PageHead title="Games" sub="every stored draw of each game, scored · All or the top 5 as ranked before each draw" />
+      <PageHead title="Games workbench" sub="every stored draw of each game, scored · All or the top 5 as ranked before each draw" />
       <div className="stack">
         <div className="grp-label">Lottery</div>
         <div className="games">

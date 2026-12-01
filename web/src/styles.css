@@ -600,6 +600,16 @@ select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .field input:focus-visible { border-color: var(--accent); }
 .field select { font: inherit; font-size: 16px; padding: 8px 10px; min-height: 40px; width: 100%; min-width: 0; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
 .field select:focus-visible { border-color: var(--accent); }
+/* Try other values (BacktestStart): one compact line per setting, the changed ones marked */
+.tryvals { border: 1px solid var(--line); border-radius: 8px; margin: 12px 0 0; padding: 8px 10px 10px; min-width: 0; font-size: var(--fs-sm); }
+.tryvals legend { padding: 0 4px; font-weight: 500; }
+.tryvals legend .mut { font-weight: 400; }
+.tryval { display: grid; grid-template-columns: minmax(0, 1fr) minmax(96px, 40%); gap: 8px; align-items: center; padding: 3px 0; }
+.tryval > span { min-width: 0; overflow-wrap: anywhere; }
+.tryval small { color: var(--muted); font-size: var(--fs-xs); }
+.tryval input, .tryval select { font: inherit; font-size: 16px; padding: 4px 8px; min-height: 34px; width: 100%; min-width: 0; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.tryval.on input, .tryval.on select { border-color: var(--accent); }
+.tryvals > small { display: block; margin-top: 6px; font-size: var(--fs-xs); }
 .ferr { color: var(--down); font-size: var(--fs-sm); margin: 12px 0 0; }
 .pwform { display: grid; max-width: 420px; }
 .pwform .acts { margin: 16px 0 10px; }

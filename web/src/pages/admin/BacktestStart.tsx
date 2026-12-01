@@ -1,14 +1,19 @@
 import { useState } from 'react';
-import { GAMES, type BacktestLimits } from '../../api';
+import { GAMES, type BacktestLimits, type ParamLine, type ParamValue } from '../../api';
 import { short } from '../../format';
 import type { Sender } from '../../hooks/useSend';
 import Confirm from '../../components/admin/Confirm';
+import { parseValue } from './paramValue';
 
 // Starting a backtest (POST /api/admin/backtests/start, backtests.js): one row on one game over the newest N draws,
 // with the served values (the tuned file and the manual values, as the daily run) or the tuned ones alone. Opened
 // from a Parameters card (game and row fixed, `rows` the card's backtestable rows) or from the Backtests page (both
 // chosen from `table`, {row: [games]}). `limits` gives each row's draws: the deep-learning rows run on the GPU worker,
 // 3 draws by default and 30 at most (each draw is a retrain); the others take the props' 90 / 1000.
+// Try other values (1 Dec 2026): from a card, `settings` are the model's editable settings; a changed one is sent as
+// `tried` and used for this backtest only (backtests.js triedOf). `tryValues` opens the form on that choice.
+const text = (v: ParamValue) => (v === null || v === undefined ? '' : String(v));
+const servedOf = (l: ParamLine): ParamValue => (l.override ? l.override.value : l.value);
 export default function BacktestStart({
   sender,
   game: fixedGame,
@@ -17,6 +22,8 @@ export default function BacktestStart({
   daysDefault = 90,
   daysMax = 1000,
   limits,
+  settings = [],
+  tryValues = false,
   onStarted,
   onCancel,
 }: {
@@ -27,6 +34,8 @@ export default function BacktestStart({
   daysDefault?: number;
   daysMax?: number;
   limits?: Record<string, BacktestLimits>;
+  settings?: ParamLine[];
+  tryValues?: boolean;
   onStarted: (id: string | null) => void;
   onCancel: () => void;
 }) {
@@ -37,20 +46,39 @@ export default function BacktestStart({
   const limitOf = (r: string): BacktestLimits => limits?.[r] ?? { daysDefault, daysMax, gpu: false, where: 'server' };
   const lim = limitOf(row);
   const [days, setDays] = useState(String(limitOf(allRows[0] ?? '').daysDefault));
-  const [values, setValues] = useState<'served' | 'tuned'>('served');
+  const canTry = settings.length > 0;
+  const [values, setValues] = useState<'served' | 'tuned' | 'try'>(tryValues && canTry ? 'try' : 'served');
+  const [typed, setTyped] = useState<Record<string, string>>(() => Object.fromEntries(settings.map((l) => [l.key, text(servedOf(l))])));
   const n = Number(days);
-  const bad = !Number.isInteger(n) || n < 1 || n > lim.daysMax ? `a whole number of draws from 1 to ${lim.daysMax}` : null;
+  // the changed settings, each parsed as its kind: {tried} or the first one that is not a value
+  const tried: Record<string, ParamValue> = {};
+  let badValue: string | null = null;
+  if (values === 'try') {
+    settings.forEach((l) => {
+      const raw = typed[l.key] ?? '';
+      if (raw.trim() === text(servedOf(l))) return;
+      const p = parseValue(l.type, raw);
+      if ('error' in p) badValue = badValue ?? `${l.key}: ${p.error}`;
+      else tried[l.key] = p.value;
+    });
+  }
+  const changed = Object.keys(tried).length;
+  const bad =
+    !Number.isInteger(n) || n < 1 || n > lim.daysMax
+      ? `a whole number of draws from 1 to ${lim.daysMax}`
+      : badValue ?? (values === 'try' && !changed ? 'change at least one value to try' : null);
   const start = async () => {
     if (bad) return;
-    const done = await sender.send<{ ok: true; message: string; id?: string }>('/api/admin/backtests/start', { game, row, days: n, values });
+    const body = values === 'try' ? { game, row, days: n, values: 'served', tried } : { game, row, days: n, values };
+    const done = await sender.send<{ ok: true; message: string; id?: string }>('/api/admin/backtests/start', body);
     if (done) onStarted(done.id ?? null);
   };
   return (
     <Confirm
-      title={fixedGame && allRows.length === 1 ? `Backtest ${short(row)} on ${game}` : 'Start a backtest'}
-      action="Start backtest"
+      title={fixedGame && allRows.length === 1 ? `${values === 'try' ? 'Try other values for' : 'Backtest'} ${short(row)} on ${game}` : 'Start a backtest'}
+      action={values === 'try' ? `Backtest with ${changed || 'the'} changed ${changed === 1 ? 'value' : 'values'}` : 'Start backtest'}
       busy={sender.busy}
-      error={sender.error ?? (days !== '' ? bad : null)}
+      error={sender.error ?? (days !== '' && !(values === 'try' && !changed && !badValue) ? bad : null)}
       disabled={Boolean(bad) || !row}
       onConfirm={() => void start()}
       onCancel={onCancel}
@@ -113,11 +141,44 @@ export default function BacktestStart({
       </label>
       <label className="field">
         <span>Values</span>
-        <select value={values} onChange={(e) => setValues(e.target.value === 'tuned' ? 'tuned' : 'served')}>
+        <select value={values} onChange={(e) => setValues(e.target.value === 'tuned' ? 'tuned' : e.target.value === 'try' && canTry ? 'try' : 'served')}>
           <option value="served">Served: the tuned values with the manual ones (as the daily run)</option>
           <option value="tuned">Tuned: the tuners’ values only, no manual ones</option>
+          {canTry ? <option value="try">Try: other values, for this backtest only</option> : null}
         </select>
+        {canTry ? null : <small>To try other values, start from the model’s card on Parameters.</small>}
       </label>
+      {values === 'try' ? (
+        <fieldset className="tryvals">
+          <legend>
+            Values to try <span className="mut">· {changed ? `${changed} changed` : 'change one or more'} · the others stay as served</span>
+          </legend>
+          {settings.map((l) => {
+            const raw = typed[l.key] ?? '';
+            const isChanged = raw.trim() !== text(servedOf(l));
+            const set = (v: string) => setTyped((t) => ({ ...t, [l.key]: v }));
+            return (
+              <label key={l.key} className={isChanged ? 'tryval on' : 'tryval'}>
+                <span>
+                  <code>{l.key}</code>
+                  {isChanged ? <small> served {text(servedOf(l)) || 'not set'}</small> : null}
+                </span>
+                {l.type === 'bool' ? (
+                  <select value={raw} onChange={(e) => set(e.target.value)}>
+                    <option value="true">true</option>
+                    <option value="false">false</option>
+                  </select>
+                ) : (
+                  <input value={raw} onChange={(e) => set(e.target.value)} inputMode={l.type === 'int' ? 'numeric' : l.type === 'float' ? 'decimal' : 'text'} autoComplete="off" />
+                )}
+              </label>
+            );
+          })}
+          <small className="mut">
+            Nothing that is served changes. When the backtest is done, its result shows these values beside the score, with a button to serve them as manual values.
+          </small>
+        </fieldset>
+      ) : null}
     </Confirm>
   );
 }

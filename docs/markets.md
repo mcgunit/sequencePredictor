@@ -471,11 +471,14 @@ The web app has two user pages, `/crypto` (Crypto) and `/shares` (Stocks), serve
 | Paper books | daily, hold, open to close and their long-and-short twins, every model switchable, against the market |
 | Models | per model the rates against chance and the totals of each book |
 | Accuracy per day | mean exact rate of every row, the day's best row, chance |
+| Settings and tuning | per model and game (day and week): when a tuner last judged it, what it decided, how many manual values are in force; links to Parameters, Backtests, Hyperopts and Tuning gates |
 | Coins / Stocks | per instrument the closes or moves with a model's calls and bands |
 | Day by day | the newest 30 settled days as returns, bins and money |
 | The guard on the week positions | the guarded book, week by week |
 | Regime reading | which regime template the HMM rows believe the market is in |
 | Background: how a day becomes a draw | the worked example, the calendar and the chance levels |
+
+The market games are steered with the same three admin pages as the lottery games ([tuning](tuning.md)): Parameters shows and sets a model's values, a backtest scores them or tries other values first, and Hyperopts starts a tuner run. The weekly tuning on Saturday covers the market rows: the statistical rows, GARCH and Regime HMM, RL Position, the ensemble selection, the quantum rows on the day games and the meta-learner.
 
 Routes (`workbench.js`, read-only, admin only):
 

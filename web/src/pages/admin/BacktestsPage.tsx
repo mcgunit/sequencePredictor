@@ -34,6 +34,8 @@ export default function BacktestsPage() {
   const [starting, setStarting] = useState(false);
   const [stop, setStop] = useState<Backtest | null>(null);
   const [del, setDel] = useState<Backtest | null>(null);
+  const [serve, setServe] = useState<Backtest | null>(null);
+  const [served, setServed] = useState(0);   // reloads the open drawer after its values were served
 
   useEffect(() => {
     document.title = 'Backtests · Predictor';
@@ -84,7 +86,7 @@ export default function BacktestsPage() {
         time, beside the schedule, each draw a retrain with the daily run&apos;s 240 s of training.
       </p>
       {d.backtests.length ? <BacktestTable d={d} onOpen={drawer.open} onStop={(b) => { sender.reset(); setStop(b); }} onDelete={(b) => { sender.reset(); setDel(b); }} /> : <p className="note">No backtest yet.</p>}
-      {drawer.value ? <BacktestDrawer key={drawer.value} id={drawer.value} onClose={drawer.close} /> : null}
+      {drawer.value ? <BacktestDrawer key={`${drawer.value}-${served}`} id={drawer.value} onClose={drawer.close} onServe={(b) => { sender.reset(); setServe(b); }} /> : null}
       {starting ? (
         <BacktestStart
           sender={sender}
@@ -118,6 +120,21 @@ export default function BacktestsPage() {
           onConfirm={() => void sender.send(`/api/admin/backtests/${encodeURIComponent(del.id)}/delete`).then((done) => { if (done) setDel(null); })}
           onCancel={() => setDel(null)}
           lines={['Its record and result leave this list. This cannot be undone. Nothing that is served changes: a backtest writes none of it.']}
+        />
+      ) : null}
+      {serve ? (
+        <Confirm
+          title={`Serve the tried values of ${short(serve.row)} on ${serve.game}`}
+          action={`Serve ${serve.tried.length === 1 ? 'this value' : `these ${serve.tried.length} values`}`}
+          busy={sender.busy}
+          error={sender.error}
+          onConfirm={() => void sender.send(`/api/admin/backtests/${encodeURIComponent(serve.id)}/serve`).then((done) => { if (done) { setServe(null); setServed((n) => n + 1); } })}
+          onCancel={() => setServe(null)}
+          lines={[
+            serve.tried.map((t) => `${t.key} = ${String(t.value)}`).join(' · '),
+            'They become manual values on Parameters: used from the game’s next run, and they win over the tuners until you release them there.',
+            'A backtest score on past draws is no promise for the next ones.',
+          ]}
         />
       ) : null}
       <Toast toast={sender.toast} onClose={sender.dismiss} />
@@ -189,6 +206,7 @@ function BacktestTable({ d, onOpen, onStop, onDelete }: { d: BacktestList; onOpe
                   {short(b.row)}
                 </button>
                 {b.values === 'tuned' ? <span className="sub">tuned values only</span> : b.manual.length ? <span className="sub">with {b.manual.length} manual</span> : null}
+                {b.tried.length ? <span className="sub">trying {b.tried.length} other {b.tried.length === 1 ? 'value' : 'values'}{b.servedAt ? ' · served since' : ''}</span> : null}
                 {b.worker === 'gpu' ? <span className="sub">GPU worker</span> : b.worker === 'cpu' ? <span className="sub">DL360</span> : null}
               </td>
               <td data-l="Game">{b.game}</td>
@@ -224,19 +242,19 @@ function BacktestTable({ d, onOpen, onStop, onDelete }: { d: BacktestList; onOpe
 }
 
 // Every scored draw as a bar (its hits), the values the backtest ran with, and the manual ones among them.
-function BacktestDrawer({ id, onClose }: { id: string; onClose: () => void }) {
+function BacktestDrawer({ id, onClose, onServe }: { id: string; onClose: () => void; onServe: (b: Backtest) => void }) {
   const load = useLoad(() => getAdminBacktest(id), [id]);
   const b = load.kind === 'ok' ? load.data : null;
   return (
-    <Drawer title={b ? `${short(b.row)} · ${b.game}` : 'Backtest'} sub={b ? `${b.days} draws · ${b.values} values · ${b.status}` : undefined} onClose={onClose}>
+    <Drawer title={b ? `${short(b.row)} · ${b.game}` : 'Backtest'} sub={b ? `${b.days} draws · ${b.values} values${b.tried.length ? ` · trying ${b.tried.length} other` : ''} · ${b.status}` : undefined} onClose={onClose}>
       {load.kind === 'loading' ? <Loading /> : null}
       {load.kind === 'error' ? <Failed error={load.error} retry={load.retry} bare /> : null}
-      {b ? <DrawerBody b={b} /> : null}
+      {b ? <DrawerBody b={b} onServe={onServe} /> : null}
     </Drawer>
   );
 }
 
-function DrawerBody({ b }: { b: Backtest }) {
+function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => void }) {
   const r = b.result;
   const days = r ? r.days : [];
   const max = Math.max(1, ...days.map((x) => x.hits ?? 0));
@@ -323,6 +341,32 @@ function DrawerBody({ b }: { b: Backtest }) {
           <p className="line mut">
             {days[0].date} → {days[days.length - 1].date} · at most {max} {max === 1 ? 'hit' : 'hits'} in a draw
           </p>
+        </Section>
+      ) : null}
+      {b.tried.length ? (
+        <Section title="Values tried in this backtest">
+          {b.tried.map((t) => (
+            <p key={t.key} className="line">
+              <code>{t.key}</code> {String(t.value)}{' '}
+              {t.served !== undefined ? <span className="mut">(served {t.served === null ? 'not set: the code default' : String(t.served)})</span> : null}
+              {r && r.triedUnused.includes(t.key) ? <span className="mut"> · not read by this model: it changed nothing</span> : null}
+            </p>
+          ))}
+          {b.servedAt ? (
+            <p className="line mut">
+              Served as manual values since {stamp(b.servedAt)}
+              {b.servedBy ? ` by ${b.servedBy}` : ''}; release them on Parameters.
+            </p>
+          ) : b.status === 'done' ? (
+            <p className="line">
+              <button type="button" className="btn" onClick={() => onServe(b)}>
+                Serve {b.tried.length === 1 ? 'this value' : 'these values'}
+              </button>{' '}
+              <span className="mut">as manual values on Parameters. Until then nothing that is served has changed.</span>
+            </p>
+          ) : (
+            <p className="line mut">Nothing that is served has changed.</p>
+          )}
         </Section>
       ) : null}
       {b.manual.length ? (

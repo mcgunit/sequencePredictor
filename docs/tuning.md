@@ -454,6 +454,15 @@ python3 RunBacktest.py --gpu-rows    # the rows that run on the GPU worker, as J
 - The Backtests page reads the record every 5 seconds; *Stop* ends the run and the record says *stopped*.
 - The finished record holds the score (mean over the scored draws minus one standard error), every scored draw's hits (and profit where the game pays), the values it ran with, the manual ones among them, and the gate's own scores for the row.
 
+### Trying other values
+
+*Try other values* on a model's card on Parameters opens the same form with the model's settings as fields. A changed field is sent as a tried value and is used for that one backtest only, laid over the served values. Nothing that is served changes.
+
+- Only the model's own settings can be tried, each checked as a manual value is: the same kind as the stored value, a number not below 0. A setting the file does not hold cannot be tried.
+- The record keeps the tried values with what was served in their place. A tried setting the model never read is marked: it changed nothing.
+- *Serve these values* on a finished try turns every tried value into a manual value (`config/paramOverrides.json`): used from the game's next run, and winning over the tuners until released on Parameters. All values are checked before the first is set.
+- A try is one evaluation on past draws that were also used to pick it. Compare its score with the served values' score on the same number of draws, and read a small difference as no difference.
+
 ### The deep-learning rows
 
 LSTM, TCN, the two Unified rows, Transformer, GNN and Autoencoder are backtested with the deep-learning tuner's evaluation: every backtested draw is a retrain on the history before it with the 240 s training budget, in a spawned child. The score is the tuner's *skill* score: minus the mean excess loss over the counts (`DeepLearningTuning.day_score`), with its standard error over the draws and the learning check's verdict per draw. The settings come from the tuner's search space (`HyperoptDeepLearning.suggest_model_params`), answered with the served or tuned values and `Predictor.py`'s default where the file has none. Hits are on the record, not in the score. Each retrain's own validation split still contains the lockbox period, and the result says so.
@@ -464,8 +473,9 @@ LSTM, TCN, the two Unified rows, Transformer, GNN and Autoencoder are backtested
 |---|---|---|
 | `GET /api/admin/backtests` | the list, the rows table, the lanes | |
 | `GET /api/admin/backtests/:id` | one backtest | |
-| `POST /api/admin/backtests/start` | start (`game`, `row`, `days`, `values`: `served` or `tuned`) | `backtest.started` |
+| `POST /api/admin/backtests/start` | start (`game`, `row`, `days`, `values`: `served` or `tuned`, optional `tried`: the values to try) | `backtest.started` |
 | `POST /api/admin/backtests/:id/cancel` | cancel a queued backtest or stop the running one | `backtest.cancelled` |
+| `POST /api/admin/backtests/:id/serve` | serve a finished backtest's tried values as manual values | `backtest.served` |
 | `POST /api/admin/backtests/:id/delete` | delete the record | `backtest.deleted` |
 
 *Delete* removes the backtest's record; it is refused while the backtest is queued or running. The lane's log keeps its lines.

@@ -21,6 +21,7 @@ import Confirm from '../../components/admin/Confirm';
 import Toast from '../../components/admin/Toast';
 import { useNavigate } from 'react-router-dom';
 import BacktestStart from './BacktestStart';
+import { parseValue } from './paramValue';
 import { Failed, Loading, PageHead } from '../../components/admin/States';
 
 // /admin/parameters (roadmap steps 2 and 3, 8 Nov 2026): every setting in one game's bestParams_<game>.json,
@@ -50,7 +51,7 @@ export default function ParametersPage() {
   const [ask, setAsk] = useState<Ask | null>(null);
   const [value, setValue] = useState('');
   const [note, setNote] = useState('');
-  const [backtest, setBacktest] = useState<ParamCard | null>(null);
+  const [backtest, setBacktest] = useState<{ card: ParamCard; tryValues: boolean } | null>(null);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -138,7 +139,7 @@ export default function ParametersPage() {
           <div key={g.label} className="stack">
             <div className="grp-label">{g.label}</div>
             {g.cards.map((c) => (
-              <ModelCard key={c.id} c={c} open={open.has(c.id)} onToggle={() => toggle(c.id)} onAct={start} onBacktest={() => { sender.reset(); setBacktest(c); }} />
+              <ModelCard key={c.id} c={c} open={open.has(c.id)} onToggle={() => toggle(c.id)} onAct={start} onBacktest={(tryValues) => { sender.reset(); setBacktest({ card: c, tryValues }); }} />
             ))}
           </div>
         ))}
@@ -211,8 +212,10 @@ export default function ParametersPage() {
         <BacktestStart
           sender={sender}
           game={game}
-          rows={backtest.backtest}
-          limits={backtest.backtestLimits}
+          rows={backtest.card.backtest}
+          limits={backtest.card.backtestLimits}
+          settings={backtest.card.params.filter((l) => l.editable && l.type !== null)}
+          tryValues={backtest.tryValues}
           onStarted={() => {
             setBacktest(null);
             navigate('/admin/backtests');
@@ -227,19 +230,6 @@ export default function ParametersPage() {
 
 const kindText = (t: ParamKind) =>
   t === 'int' ? 'A whole number, 0 or more.' : t === 'float' ? 'A number, 0 or more (a temperature: above 0).' : t === 'bool' ? 'On (true) or off (false).' : 'A word, as the tuners write it.';
-
-// The typed value from the field, or why it is not one.
-function parseValue(t: ParamKind, raw: string): { value: ParamValue } | { error: string } {
-  const s = raw.trim();
-  if (t === 'bool') return s === 'true' || s === 'false' ? { value: s === 'true' } : { error: 'choose true or false' };
-  if (t === 'string') return s ? { value: s } : { error: 'type a value' };
-  if (!s) return { error: 'type a number' };
-  const n = Number(s.replace(',', '.'));
-  if (!Number.isFinite(n)) return { error: 'not a number' };
-  if (t === 'int' && !Number.isInteger(n)) return { error: 'a whole number' };
-  if (n < 0) return { error: 'not below 0' };
-  return { value: n };
-}
 
 function shownValue(v: ParamValue): string {
   if (v === null || v === undefined) return DASH;
@@ -307,7 +297,7 @@ function SharedCard({ d, onAct }: { d: ParametersView; onAct: (mode: 'set' | 're
   );
 }
 
-function ModelCard({ c, open, onToggle, onAct, onBacktest }: { c: ParamCard; open: boolean; onToggle: () => void; onAct: (mode: 'set' | 'release', t: Target) => void; onBacktest: () => void }) {
+function ModelCard({ c, open, onToggle, onAct, onBacktest }: { c: ParamCard; open: boolean; onToggle: () => void; onAct: (mode: 'set' | 'release', t: Target) => void; onBacktest: (tryValues: boolean) => void }) {
   const off = c.switches.filter((s) => (s.override ? s.override.value === false : s.set && s.value === false));
   const newest = [...c.gates].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''))[0];
   const pending = c.retrain.filter((r) => r.pending);
@@ -338,7 +328,7 @@ function ModelCard({ c, open, onToggle, onAct, onBacktest }: { c: ParamCard; ope
         <div id={`pm-${c.id}-b`} className="card-b">
           {c.backtest.length ? (
             <p className="line">
-              <button type="button" className="linkbtn" onClick={onBacktest}>
+              <button type="button" className="linkbtn" onClick={() => onBacktest(false)}>
                 Backtest {c.backtest.length === 1 ? short(c.backtest[0]) : 'this model'}
               </button>{' '}
               <span className="mut">
@@ -348,6 +338,14 @@ function ModelCard({ c, open, onToggle, onAct, onBacktest }: { c: ParamCard; ope
                     ? 'with these values over the newest draws (the gate’s own score; on the DL360, switched on if it is off)'
                     : 'with these values over the newest draws (the gate’s own score; queued behind the scheduled jobs)'}
               </span>
+            </p>
+          ) : null}
+          {c.backtest.length && c.params.some((l) => l.editable && l.type !== null) ? (
+            <p className="line">
+              <button type="button" className="linkbtn" onClick={() => onBacktest(true)}>
+                Try other values
+              </button>{' '}
+              <span className="mut">in a backtest first: nothing that is served changes. A finished try can be served from its result.</span>
             </p>
           ) : null}
           {c.switches.length ? (

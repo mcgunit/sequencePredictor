@@ -19,6 +19,11 @@ const KEPT = 100;                // the newest records the list shows
 const DAYS_MAX = 1000;
 const DAYS_DEFAULT = 90;         // the weekend tuners' window (HyperoptStatistics/HyperoptBoost DEFAULT_DAYS)
 const VALUES = ['served', 'tuned'];
+// Try settings (1 Dec 2026): a backtest may carry `tried`, {setting: value} laid over the values it starts from, for
+// this backtest only - nothing that is served changes. A finished one can be served afterwards (serve below: each
+// tried value becomes a manual value on Parameters). Only the row's own settings, checked as a manual value is.
+const TRIED_MAX = 40;
+const TEMPERATURE = 'sampleTemperatures/';   // a sampled row's temperature is not a setting the backtest reads
 
 // What RunBacktest.py can backtest: {row: [games]} - the same table as its covered(), checked by test/backtests.test.js.
 const LOTTERY = ['lotto', 'euromillions', 'eurodreams', 'vikinglotto', 'jokerplus', 'pick3', 'keno'];
@@ -114,6 +119,28 @@ function list(root, js, ws = null, cs = null) {
   };
 }
 
+// The request's tried values as the record keeps them: { tried } (null when none) or { error }.
+function triedOf(root, game, row, tried) {
+  if (tried === undefined || tried === null) return { tried: null };
+  if (typeof tried !== 'object' || Array.isArray(tried)) return { error: 'tried is a table of settings and values' };
+  const keys = Object.keys(tried);
+  if (!keys.length) return { tried: null };
+  if (keys.length > TRIED_MAX) return { error: `at most ${TRIED_MAX} settings can be tried in one backtest` };
+  const params = require('./params');
+  const file = params.readParams(root, game).params;
+  const out = {};
+  for (const key of keys.sort()) {
+    if (key.startsWith(TEMPERATURE)) return { error: `${key}: a sampled row's temperature is not read by a backtest` };
+    const t = params.targetOf(game, file, key);
+    if (t.error) return { error: t.error };
+    if (!t.rows.includes(row)) return { error: `${key} is not a setting of ${row}` };
+    const v = params.checkValue(t, tried[key]);
+    if (v.error) return { error: `${key}: ${v.error}` };
+    out[key] = v.value;
+  }
+  return { tried: out };
+}
+
 // Starts one: validates, writes the record, queues the scheduler's job (or the GPU worker's). {ok, status, message, id}
 function start(root, body, user, jobs, now = new Date(), workers = null) {
   const b = body || {};
@@ -126,6 +153,9 @@ function start(root, body, user, jobs, now = new Date(), workers = null) {
   if (!Number.isInteger(days) || days < 1 || days > lim.daysMax) return { ok: false, status: 400, message: `days is a whole number from 1 to ${lim.daysMax}${lim.gpu ? ' for a deep-learning row (each draw is a retrain)' : ''}` };
   const values = b.values === undefined ? 'served' : String(b.values);
   if (!VALUES.includes(values)) return { ok: false, status: 400, message: 'values is served (with the manual values) or tuned' };
+  const tr = triedOf(root, game, row, b.tried);
+  if (tr.error) return { ok: false, status: 400, message: tr.error };
+  const triedCount = tr.tried ? Object.keys(tr.tried).length : 0;
   // the lane: the GPU worker for a deep-learning row; the CPU worker for the others when one is set up; else the scheduler
   const gpuLane = workers && typeof workers.lane === 'function' ? workers.lane('gpu') : null;
   const cpuLane = workers && typeof workers.lane === 'function' ? workers.lane('cpu') : null;
@@ -135,15 +165,15 @@ function start(root, body, user, jobs, now = new Date(), workers = null) {
   if (where === 'server' && (!jobs || typeof jobs.queueBacktest !== 'function')) return { ok: false, status: 503, message: 'the schedule is not available here' };
   const id = `${game}-${slug(row)}-${now.toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}`;
   if (readRecord(root, id)) return { ok: false, status: 409, message: 'a backtest of this row was started this very second - try again' };
-  const rec = { id, game, row, days, values, by: String(user || 'admin').slice(0, 64), requestedAt: now.toISOString(), status: 'queued', worker: where };
+  const rec = { id, game, row, days, values, by: String(user || 'admin').slice(0, 64), requestedAt: now.toISOString(), status: 'queued', worker: where, ...(tr.tried ? { tried: tr.tried } : {}) };
   writeRecord(root, rec);
   const queued = where === 'server' ? lane.queueBacktest(id, rec.by) : lane.queue(id, rec.by, days);
   if (!queued.ok) {
     try { fs.unlinkSync(fileOf(root, id)); } catch (e) { /* gone */ }
     return queued;
   }
-  return { ok: true, status: 200, id, message: `${row.replace(/ Model$/, '')} on ${game}, ${days} draws (${values} values): ${queued.message}`,
-    detail: `${game} ${row} ${days} ${values}${where === 'server' ? '' : ` ${where}`}` };
+  return { ok: true, status: 200, id, message: `${row.replace(/ Model$/, '')} on ${game}, ${days} draws (${values} values${triedCount ? `, trying ${triedCount} other ${triedCount === 1 ? 'value' : 'values'}` : ''}): ${queued.message}`,
+    detail: `${game} ${row} ${days} ${values}${where === 'server' ? '' : ` ${where}`}${triedCount ? ` tried ${Object.entries(tr.tried).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(' ')}` : ''}` };
 }
 
 // Cancels a queued backtest or stops the running one. {ok, status, message}
@@ -180,6 +210,33 @@ function remove(root, id, user, jobs, workers = null) {
   return { ok: true, status: 200, message: 'Backtest deleted', detail: `${rec.id} ${rec.game} ${rec.row} ${rec.status}` };
 }
 
+// Serve (1 Dec 2026): the values a finished backtest tried become manual values on Parameters (params.setOverride:
+// they win over the tuners until released). Every value is checked before the first is set, so it is all or nothing.
+function serve(root, id, user, now = new Date()) {
+  const rec = readRecord(root, id);
+  if (!rec) return { ok: false, status: 404, message: 'no such backtest' };
+  const tried = rec.tried && typeof rec.tried === 'object' ? rec.tried : {};
+  const keys = Object.keys(tried).sort();
+  if (!keys.length) return { ok: false, status: 409, message: 'that backtest tried no other values: there is nothing to serve' };
+  if (rec.status !== 'done') return { ok: false, status: 409, message: `that backtest is ${rec.status}: only a finished one can be served` };
+  const params = require('./params');
+  const file = params.readParams(root, rec.game).params;
+  for (const key of keys) {
+    const t = params.targetOf(rec.game, file, key);
+    if (t.error) return { ok: false, status: 409, message: t.error };
+    const v = params.checkValue(t, tried[key]);
+    if (v.error) return { ok: false, status: 409, message: `${key}: ${v.error}` };
+  }
+  let last = null;
+  for (const key of keys) {
+    last = params.setOverride(root, rec.game, key, tried[key], `tried in backtest ${rec.id}`, user, now);
+    if (!last.ok) return last;
+  }
+  writeRecord(root, { ...rec, servedAt: now.toISOString(), servedBy: String(user || 'admin').slice(0, 64) });
+  return { ok: true, status: 200, detail: `${rec.id} ${keys.map((k) => `${k}=${JSON.stringify(tried[k])}`).join(' ')}`,
+    message: `${keys.length} ${keys.length === 1 ? 'value is' : 'values are'} now served for ${rec.game} as manual values (Parameters): ${keys.join(', ')}. ${last.message.split('; ').slice(1).join('; ')}` };
+}
+
 // The routes (administrator only; system.js passes its guard, form token, JSON body and audit log).
 function install(app, { root, jobs, workers = null, guard, jsonBody, csrf, safe, json, reply, audit }) {
   const state = () => (jobs && typeof jobs.backtestState === 'function' ? jobs.backtestState() : null);
@@ -201,6 +258,11 @@ function install(app, { root, jobs, workers = null, guard, jsonBody, csrf, safe,
     if (r.ok) audit.record('backtest.cancelled', req, req.user.name, String(req.params.id));
     return reply(res, r);
   }));
+  app.post('/api/admin/backtests/:id/serve', guard, jsonBody, csrf, safe((req, res) => {
+    const r = serve(root, String(req.params.id || ''), req.user.name);
+    if (r.ok) audit.record('backtest.served', req, req.user.name, r.detail);
+    return reply(res, r);
+  }));
   app.post('/api/admin/backtests/:id/delete', guard, jsonBody, csrf, safe((req, res) => {
     const r = remove(root, String(req.params.id || ''), req.user.name, jobs && typeof jobs.backtestState === 'function' ? jobs : null, workers);
     if (r.ok) audit.record('backtest.deleted', req, req.user.name, r.detail);
@@ -208,4 +270,4 @@ function install(app, { root, jobs, workers = null, guard, jsonBody, csrf, safe,
   }));
 }
 
-module.exports = { DIR, ROWS, GPU_ROWS, LIMITS, DAYS_DEFAULT, DAYS_MAX, GPU_DAYS_DEFAULT, GPU_DAYS_MAX, canBacktest, onGpu, limitsFor, readRecord, writeRecord, list, start, cancel, remove, viewOf, install };
+module.exports = { DIR, ROWS, GPU_ROWS, LIMITS, DAYS_DEFAULT, DAYS_MAX, GPU_DAYS_DEFAULT, GPU_DAYS_MAX, canBacktest, onGpu, limitsFor, readRecord, writeRecord, list, start, cancel, remove, serve, triedOf, viewOf, install };
