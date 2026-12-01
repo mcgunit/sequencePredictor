@@ -47,6 +47,7 @@ MONEY = {"vikinglotto": 2}
 # given with less is not honoured.
 SLOW_SECONDS = 6600
 WORKER_DIR = "worker"   # data/backtestRecord/worker/: the files copied back from the CPU worker's weekly run
+CATBOOST_SHARE = 8        # run_parallel: the threads a CatBoost month gets at most (HyperoptBoost.CATBOOST_MAX_THREADS)
 TASK_SECONDS = 48 * 3600   # run_parallel: one row's month has no limit worth the name
 
 
@@ -125,7 +126,7 @@ def full_draws(root, game, config):
     return [(str(day)[:10], [int(v) for v in row]) for day, row in zip(loader.dates, numbers)]
 
 
-SIDE_BY_SIDE = False   # True in a process of run_parallel (run_task)
+SIDE_BY_SIDE = 0   # in a process of run_parallel (run_task): the threads a CatBoost fit may use (1 or more)
 SPAN = {}       # the days the patched Backtester walks: {"first": ISO day, "last": ISO day}, and what it captured
 
 
@@ -161,7 +162,7 @@ def backtest_span(root, game, row, first, last, params, seconds):
     tuner.SERVED_KENO_SUBSETS = tuner.keno_subsets_served(params) if game == "keno" else None
     tuner.TRIAL_TIMEOUT_SECONDS = max(60, int(seconds))
     if SIDE_BY_SIDE and hasattr(tuner, "CATBOOST_MAX_THREADS"):
-        tuner.CATBOOST_MAX_THREADS = 1   # the processors are shared by the months run beside this one
+        tuner.CATBOOST_MAX_THREADS = max(1, int(SIDE_BY_SIDE))   # the processors are shared by the months beside this one
     patch_backtester(tuner)
     SPAN.clear()
     SPAN.update(first=first, last=last, results=[], names=[], dates=[])
@@ -304,11 +305,16 @@ def run_game(root, game, months, lockbox, only_rows=None, deadline=None, sims=No
     return done, kept, left
 
 
-def run_task(root, game, row, months, out):
+def catboost_threads(slots, months):
+    """The threads each CatBoost month gets when `months` of them share `slots` processors."""
+    return max(1, min(CATBOOST_SHARE, slots // months)) if months else 1
+
+
+def run_task(root, game, row, months, out, threads=1):
     """One row's months in a process of its own (run_parallel): the result as JSON in `out`."""
     import RunBacktest as rb
     from HyperoptStatistics import GAME_CONFIG
-    globals()["SIDE_BY_SIDE"] = True
+    globals()["SIDE_BY_SIDE"] = max(1, int(threads))
     context = game_context(root, game, GAME_CONFIG[game])
     _tuned, params, _manual = rb.served_params(root, game, "served")
     started = time.time()
@@ -344,12 +350,12 @@ def run_parallel(root, games, workers, only_rows=None, today=None, sims=None, la
     months = bm.wanted_months(today, lockbox)
     log(f"Backtest record over {months[0]} .. {months[-1]} ({len(months)} months), {workers} processes side by side")
 
-    def process(game, row, month):
+    def process(game, row, month, threads=1):
         fd, out = tempfile.mkstemp(prefix="backtest-task-", suffix=".json")
         os.close(fd)
         try:
             done = subprocess.run([sys.executable, os.path.abspath(__file__), "--task-game", game, "--task-row", row,
-                                   "--task-months", month, "--task-out", out], cwd=root, capture_output=True, text=True,
+                                   "--task-months", month, "--task-out", out, "--task-threads", str(threads)], cwd=root, capture_output=True, text=True,
                                   env={**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"})
             if done.returncode != 0:
                 tail = (done.stderr or done.stdout or "").strip().splitlines()[-1:] or ["no output"]
@@ -366,10 +372,29 @@ def run_parallel(root, games, workers, only_rows=None, today=None, sims=None, la
     deadline = time.time() + budget if budget else None
     inner = launch or process
 
-    def launch(game, row, month):   # noqa: F811 - the budget in front of the task
-        if deadline is not None and time.time() >= deadline:
-            raise NotStarted()
-        return inner(game, row, month)
+    # The processors (30 Nov 2026). A task takes one, except a CatBoost month when the CatBoost months are few: the
+    # first run on the DL360 ended with ten CatBoost months on ten processors and fourteen idle, and CatBoost is
+    # the one library here that gets faster with threads (four threads: 3.1 times, HyperoptBoost). So the CatBoost
+    # months go last, each with as many threads as the processors divided by their number allow (CATBOOST_SHARE at
+    # most), and a task waits until that many processors are free.
+    import threading
+    slots = max(1, int(workers))
+    free, gate = [slots], threading.Condition()
+
+    def launch(game, row, month):   # noqa: F811 - the budget and the processors in front of the task
+        threads = cat_threads if row.startswith("CatBoost") else 1
+        with gate:
+            while free[0] < threads:
+                gate.wait()
+            free[0] -= threads
+        try:
+            if deadline is not None and time.time() >= deadline:
+                raise NotStarted()
+            return inner(game, row, month, threads) if inner is process else inner(game, row, month)
+        finally:
+            with gate:
+                free[0] += threads
+                gate.notify_all()
     records, params_of, plan = {}, {}, []   # plan: (game, row, month)
     kept = 0
     for game in games:
@@ -399,7 +424,11 @@ def run_parallel(root, games, workers, only_rows=None, today=None, sims=None, la
             else:
                 kept += 1
         write_record(root, game, {**records[game], "updatedAt": now_iso()})
-    log(f"{kept} row(s) kept, {len(plan)} month(s) of {len({(g, r) for g, r, _ in plan})} row(s) to backtest")
+    plan.sort(key=lambda task: task[1].startswith("CatBoost"))   # stable: the CatBoost months behind the others
+    cat = sum(1 for _g, row, _m in plan if row.startswith("CatBoost"))
+    cat_threads = catboost_threads(slots, cat)
+    log(f"{kept} row(s) kept, {len(plan)} month(s) of {len({(g, r) for g, r, _ in plan})} row(s) to backtest"
+        + (f"; {cat} CatBoost month(s) with {cat_threads} thread(s) each" if cat else ""))
     left = {}
     for game, row, _month in plan:
         left[(game, row)] = left.get((game, row), 0) + 1
@@ -585,6 +614,7 @@ def _self_check():
                 json.dump(params, open(path, "w"))
             finally:
                 globals()["run_row"] = real_row
+            assert [catboost_threads(20, n) for n in (0, 1, 4, 10, 20, 30)] == [1, 8, 5, 2, 1, 1], "CatBoost months share the processors"
             assert served_now({"a": 1}, [], {"a": 1}) and not served_now({"a": 1}, [], {"a": 2})
             assert served_now({"a": 1}, ["a"], {}) and not served_now({"a": 1}, [], {}), "a value that was tuned then and is gone now is a change"
             globals()["log"] = quiet
@@ -604,12 +634,13 @@ def main():
     parser.add_argument("--today", default=None, help="the day the months are counted back from (default: today, UTC)")
     parser.add_argument("--workers", type=int, default=0, help="processes side by side, one per row and month (the CPU worker); no budget")
     parser.add_argument("--task-game"), parser.add_argument("--task-row"), parser.add_argument("--task-months"), parser.add_argument("--task-out")
+    parser.add_argument("--task-threads", type=int, default=1)
     parser.add_argument("--self-check", action="store_true")
     args = parser.parse_args()
     if args.task_game:   # one process of run_parallel: no lock (the parent holds it), the result into --task-out
         os.chdir(ROOT)
         globals()["log"] = lambda text: None
-        return run_task(ROOT, args.task_game, args.task_row, args.task_months.split(","), args.task_out)
+        return run_task(ROOT, args.task_game, args.task_row, args.task_months.split(","), args.task_out, args.task_threads)
     if args.self_check:
         _self_check()
         return 0

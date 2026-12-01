@@ -2,6 +2,28 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 30 November 2026
+
+### Backtest record: a weekly run on the DL360, a process per row and month
+
+**Found.** After the weekend tuning of 28 and 29 November the daily job needed Keno's boosting rows again: on Sunday LightGBM was cut off behind another row, on Monday CatBoost had the full two hours and was marked too slow. The tuner replaces one to three of Keno's six boosting rows a weekend, so at one row a morning the record never catches up.
+
+**Measured (30 November).**
+
+- A row's backtest keeps one processor busy, on the main server (16 processors) and on the DL360 (24).
+- One processor of the DL360 is 3.2 times slower: the same five draws took 39 s against 119 s (XGBoostMultiLabel) and 123 s against 411 s (LightGBM).
+- A first run on the DL360 with every row's every month as a process of its own, twenty side by side, over Keno's six boosting rows (60 months): XGBoostMultiLabel was done after 8 minutes, LightGBM after 37, LightGBMMultiLabel after 1 h 18, CatBoostMultiLabel after 4 h 19 and XGBoost after 4 h 22. XGBoost alone took 36.9 hours of processor time. CatBoost's ten months were still running after six and a half hours, on ten processors, with fourteen idle.
+
+**Built.**
+
+- `BacktestRecord.py --workers N`: a process per row and month. A month backtested on its own gives the same result as in a longer stretch (the self-check compares them). No `slow` mark; with `--budget` no new month is started after that time, and the months done stand.
+- The CatBoost months go last and share the processors: each gets as many threads as the processors divided by their number allow, eight at most.
+- The job `backtestRecordWorker`: Sundays when the lottery predictors have ended, on the DL360 only, behind the Sunday controls, twenty wide, no new month after twelve hours. No fallback to the main server: when the DL360 does not come up the job is skipped and an administrator is notified.
+- Two files, two writers: the run's files come back as `data/backtestRecord/worker/<game>.json`; the daily job and the pages read, per row, the entry with months that was backtested last. A `slow` mark given after the worker's backtest stands.
+- The first run's Keno file was copied into production's `worker/` folder on 30 November: five boosting rows read their months in profit (3, 3, 1, 3 and 0 of 10; random tickets 0.7 on average).
+
+Open: whether the daily job on the main server runs side by side as well. Its processors are faster, but it shares them with the pages and the Council.
+
 ## 29 November 2026
 
 ### Home: labelled lines instead of chips
