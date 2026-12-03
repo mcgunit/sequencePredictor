@@ -60,7 +60,9 @@ export default function MarketWorkbenchPage() {
           <a href="#trader-rules">trader rules ›</a>
         </span>
       </p>
-      <div className="stack">
+      {/* keyed by the market (3 Dec 2026): one route serves both workbenches, and a card's own choices (the picked
+          coin, a half-filled rules form) must not travel from one market to the other */}
+      <div className="stack" key={w.market}>
         <PlanCard w={w} />
         <WeekGameCard w={w} />
         <OrdersCard w={w} />
