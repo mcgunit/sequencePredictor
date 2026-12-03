@@ -11,9 +11,9 @@
  },
  "from": "2026-11-19",
  "first_day": "2026-11-19",
- "last_day": "2026-12-01",
- "days": 9,
- "running": "2026-12-02",
+ "last_day": "2026-12-03",
+ "days": 11,
+ "running": "2026-12-04",
  "exec_hour": 10,
  "symbols": {
   "SHELL": {
@@ -30,8 +30,8 @@
     "up_days": 0,
     "down_days": 0
    },
-   "hold": 22.2801,
-   "hold_move": 4.2262,
+   "hold": 31.1041,
+   "hold_move": 5.1202,
    "closed_money": 0,
    "open_money": null,
    "days_in": 0,
@@ -67,12 +67,12 @@
     "up_days": 0,
     "down_days": 0
    },
-   "hold": -48.0261,
-   "hold_move": -3.1939,
+   "hold": -46.5015,
+   "hold_move": -3.0377,
    "closed_money": -78.519,
    "open_money": null,
    "days_in": 5,
-   "random_mean": -26.4933
+   "random_mean": -16.6987
   },
   "ABI": {
    "positions": [],
@@ -80,11 +80,11 @@
     "side": 1,
     "entry": "2026-11-19",
     "entry_price": 73.68000030517578,
-    "held": 9,
+    "held": 11,
     "best": 73.68000030517578,
-    "last_close": 71.42,
-    "money": -45.9821,
-    "move": -3.0673,
+    "last_close": 72.08,
+    "money": -37.4321,
+    "move": -2.1716,
     "stop_price": 67.7856,
     "take_price": null,
     "followable": true,
@@ -101,12 +101,12 @@
     "up_days": 0,
     "down_days": 0
    },
-   "hold": -45.9821,
-   "hold_move": -3.0673,
+   "hold": -37.4321,
+   "hold_move": -2.1716,
    "closed_money": 0,
-   "open_money": -45.9821,
-   "days_in": 9,
-   "random_mean": -45.9821
+   "open_money": -37.4321,
+   "days_in": 11,
+   "random_mean": -37.4321
   },
   "KBC": {
    "positions": [],
@@ -114,12 +114,12 @@
     "side": 1,
     "entry": "2026-12-01",
     "entry_price": 111.4000015258789,
-    "held": 1,
-    "best": 111.4000015258789,
-    "last_close": 111.0,
-    "money": -19.4272,
-    "move": -0.3591,
-    "stop_price": 102.488001,
+    "held": 3,
+    "best": 112.0,
+    "last_close": 111.55,
+    "money": -15.0426,
+    "move": 0.1346,
+    "stop_price": 103.04,
     "take_price": null,
     "followable": true,
     "live": true
@@ -128,19 +128,19 @@
     "action": "hold",
     "reason": null,
     "side": 1,
-    "stop": 102.488001,
+    "stop": 103.04,
     "day_call": "flat",
     "week_call": "up",
     "month_call": "up",
     "up_days": 0,
     "down_days": 0
    },
-   "hold": -36.6874,
-   "hold_move": -2.2457,
+   "hold": -32.3028,
+   "hold_move": -1.7613,
    "closed_money": 0,
-   "open_money": -19.4272,
-   "days_in": 1,
-   "random_mean": -19.3244
+   "open_money": -15.0426,
+   "days_in": 3,
+   "random_mean": -16.2911
   },
   "UCB": {
    "positions": [],
@@ -156,8 +156,8 @@
     "up_days": 0,
     "down_days": 0
    },
-   "hold": 29.4932,
-   "hold_move": 5.3672,
+   "hold": 43.2449,
+   "hold_move": 6.9915,
    "closed_money": 0,
    "open_money": null,
    "days_in": 0,
@@ -167,32 +167,32 @@
  "stake": 1000.0,
  "diverged": [],
  "totals": {
-  "hold": -78.9224,
-  "days_possible": 45,
+  "hold": -41.8875,
+  "days_possible": 55,
   "all": {
-   "total": -143.9283,
+   "total": -130.9937,
    "closed": -78.519,
-   "open": -65.4093,
+   "open": -52.4747,
    "positions": 3,
    "wins": 0,
-   "days_in": 15,
-   "live_total": -143.9283,
+   "days_in": 19,
+   "live_total": -130.9937,
    "live_positions": 3,
-   "random_mean": -91.7997,
-   "random_beaten": 0.0425,
+   "random_mean": -70.4219,
+   "random_beaten": 0.0695,
    "random_runs": 2000
   },
   "long": {
-   "total": -143.9283,
+   "total": -130.9937,
    "closed": -78.519,
-   "open": -65.4093,
+   "open": -52.4747,
    "positions": 3,
    "wins": 0,
-   "days_in": 15,
-   "live_total": -143.9283,
+   "days_in": 19,
+   "live_total": -130.9937,
    "live_positions": 3,
-   "random_mean": -91.5848,
-   "random_beaten": 0.0425,
+   "random_mean": -70.0382,
+   "random_beaten": 0.068,
    "random_runs": 2000
   }
  },
@@ -241,10 +241,20 @@
    "date": "2026-12-01",
    "long": -143.9283,
    "hold": -78.9224
+  },
+  {
+   "date": "2026-12-02",
+   "long": -114.97,
+   "hold": -11.28
+  },
+  {
+   "date": "2026-12-03",
+   "long": -130.9937,
+   "hold": -41.8875
   }
  ],
  "schema": 2,
- "generated_at": "2026-12-01T17:16:56+00:00",
+ "generated_at": "2026-12-03T17:21:28+00:00",
  "decisions": [
   {
    "symbol": "ABI",
@@ -795,6 +805,116 @@
    "month_call": "up",
    "stop": null,
    "made_at": "2026-12-01T17:16:47+00:00"
+  },
+  {
+   "symbol": "ABI",
+   "day": "2026-12-03",
+   "action": "hold",
+   "reason": null,
+   "day_call": "flat",
+   "week_call": "up",
+   "month_call": "up",
+   "stop": 67.7856,
+   "made_at": "2026-12-02T17:17:08+00:00"
+  },
+  {
+   "symbol": "INGA",
+   "day": "2026-12-03",
+   "action": "wait",
+   "reason": null,
+   "day_call": "flat",
+   "week_call": "flat",
+   "month_call": "up",
+   "stop": null,
+   "made_at": "2026-12-02T17:17:08+00:00"
+  },
+  {
+   "symbol": "KBC",
+   "day": "2026-12-03",
+   "action": "hold",
+   "reason": null,
+   "day_call": "flat",
+   "week_call": "up",
+   "month_call": "up",
+   "stop": 103.04,
+   "made_at": "2026-12-02T17:17:08+00:00"
+  },
+  {
+   "symbol": "SHELL",
+   "day": "2026-12-03",
+   "action": "wait",
+   "reason": null,
+   "day_call": "flat",
+   "week_call": "up",
+   "month_call": "flat",
+   "stop": null,
+   "made_at": "2026-12-02T17:17:08+00:00"
+  },
+  {
+   "symbol": "UCB",
+   "day": "2026-12-03",
+   "action": "wait",
+   "reason": null,
+   "day_call": "flat",
+   "week_call": "down",
+   "month_call": "up",
+   "stop": null,
+   "made_at": "2026-12-02T17:17:08+00:00"
+  },
+  {
+   "symbol": "ABI",
+   "day": "2026-12-04",
+   "action": "hold",
+   "reason": null,
+   "day_call": "flat",
+   "week_call": "up",
+   "month_call": "up",
+   "stop": 67.7856,
+   "made_at": "2026-12-03T17:21:17+00:00"
+  },
+  {
+   "symbol": "INGA",
+   "day": "2026-12-04",
+   "action": "wait",
+   "reason": null,
+   "day_call": "flat",
+   "week_call": "flat",
+   "month_call": "up",
+   "stop": null,
+   "made_at": "2026-12-03T17:21:17+00:00"
+  },
+  {
+   "symbol": "KBC",
+   "day": "2026-12-04",
+   "action": "hold",
+   "reason": null,
+   "day_call": "flat",
+   "week_call": "up",
+   "month_call": "up",
+   "stop": 103.04,
+   "made_at": "2026-12-03T17:21:17+00:00"
+  },
+  {
+   "symbol": "SHELL",
+   "day": "2026-12-04",
+   "action": "wait",
+   "reason": null,
+   "day_call": "flat",
+   "week_call": "up",
+   "month_call": "flat",
+   "stop": null,
+   "made_at": "2026-12-03T17:21:17+00:00"
+  },
+  {
+   "symbol": "UCB",
+   "day": "2026-12-04",
+   "action": "wait",
+   "reason": null,
+   "day_call": "flat",
+   "week_call": "down",
+   "month_call": "up",
+   "stop": null,
+   "made_at": "2026-12-03T17:21:17+00:00"
   }
  ]
 }

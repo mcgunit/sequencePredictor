@@ -6234,6 +6234,30 @@
         "tries": 1,
         "prompt": "046a4fb0ad3c7310"
       }
+    },
+    {
+      "name": "Council (draws): Llama-3.1-8B",
+      "predictions": [
+        [
+          3,
+          28,
+          30,
+          8,
+          20,
+          4,
+          4
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Llama-3.1-8B",
+        "lab": "Meta",
+        "model": "llama-3.1-8b",
+        "temperature": 0.7,
+        "seed": 1954472289,
+        "tries": 1,
+        "prompt": "1b7ac18150f1f485"
+      }
     }
   ],
   "newPredictionRaw": [
