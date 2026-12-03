@@ -124,7 +124,7 @@ When the week ticket is made:
 - A month is cut by the first run after its last close (`month_closed_by`): crypto's at 00:05 UTC on the 1st, the shares' on the evening of the month's last Euronext session. The shares' month ticket is therefore up before the next month's first open.
 - The history is short: 51 crypto months and 106 share months can be binned (crypto's joint history starts in August 2020).
 - Every row runs on them that has enough history. On the crypto months (51 draws) that is the statistical rows, GARCH, the two LSTM rows, the boosting rows, the ensemble and the RL Position row: the Regime HMM rows and the other deep-learning rows leave no row. On the share months (106 draws) nearly every row has a ticket.
-- The month games are settled and exported like every market game. They are in no tuner and no control, and the admin pages do not list them.
+- The month games are settled and exported like every market game. They are in no control and no weekly tuning. By hand they can be backtested (Backtests) and tuned (Hyperopts, the statistics tuner), and Parameters lists them ([tuning](tuning.md), *The month games*); the other admin pages do not list them.
 - The ranking of a month's draw is read on the 1st of that month (`rankhistory.js`).
 
 ## The daily runs
@@ -294,6 +294,27 @@ The Crypto and Stocks pages open with the card "Trader" (`api.js`, `traderView`;
 ### The replay
 
 `python3 -m src.MarketTrader --replay <crypto|shares> --db <store> --root <checkout> [--grid]` prints what the trader would have done over the stored record; it opens the store read-only and writes nothing. `--grid` prints the same record under other rule values.
+
+### Changing the rules
+
+The Crypto and Stocks workbench have a card *Trader rules* (`traderRules.js`, `web/src/pages/admin/workbench/TraderRulesCard.tsx`) with the rules in force, a form and two actions. There is no tuner for the rules: the record is too short to choose from.
+
+| Rule | Values |
+|---|---|
+| Up days before a buy (`persist`) | 1 to 10 |
+| Stop (`stop`) | 1% to 50%, or off |
+| Stop follows the price (`trail`) | yes, or fixed at the buy price |
+| Sell limit (`take`) | 1% to 100%, or off |
+| Longest hold (`longest`) | 1 to 365 game days |
+
+Whether a market has shorts and whether its stop is a standing order are not rules to set: they say how the market is booked.
+
+- **Replay with these rules** runs `python3 -m src.MarketTrader --try <market> --rules ...` on the server: the trader's record under the form's values for every day since its first, beside the record as it is served. It reads only, takes a second or two and stores nothing. The table shows the long positions' result, the positions, the days in the market and the share of random placements beaten, with what holding everything made. A replay over a short record says little, and rules picked because they did best there are fitted to those days.
+- **Serve these rules** adds a dated change to `config/traderRules.json` (written by the server only). It counts from the day after the one the card is for, never from a day that has begun: the positions and decisions already in the record stay as they were booked, and an open position gets the new stop and longest hold from that day. The users' card words its rules from the record, so it follows.
+- **Back to the built-in rules** is a change of its own with its own day. An earlier change is never removed, as that would replay its days under other rules; only a change that has not started yet is taken back.
+- A sell limit can be replayed but not served: the users' card has no instruction for a standing limit order.
+- The daily export copies the changes into the record (`rule_changes`) and reads them from both places (`load_changes`), so the record does not depend on the config file. Each day is traded under the rules of that day (`RuleSchedule`).
+- Routes: `GET /api/admin/trader-rules/:market`, `POST /api/admin/trader-rules/:market/try`, `POST /api/admin/trader-rules/:market/serve` (audit `trader.rules`).
 
 ## The crypto order book
 

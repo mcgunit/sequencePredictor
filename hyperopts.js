@@ -33,7 +33,10 @@ const SETTINGS_FILE = path.join('config', 'tuning.json');
 const KEPT = 100;
 const GAMES = ['lotto', 'euromillions', 'eurodreams', 'vikinglotto', 'jokerplus', 'pick3', 'keno'];
 const MARKETS = ['crypto', 'shares', 'cryptoweek', 'sharesweek'];
-const POSITIONAL = ['pick3', 'jokerplus', ...MARKETS];
+// the month games (1 Dec 2026): the statistics tuner only, and only from this page - the weekend chain does not name
+// them (HyperoptStatistics.BY_HAND_GAME_CONFIG)
+const MONTHS = ['cryptomonth', 'sharesmonth'];
+const POSITIONAL = ['pick3', 'jokerplus', ...MARKETS, ...MONTHS];
 // HyperoptDeepLearning.MODEL_DISPLAY_NAMES (test/hyperopts.test.js checks it against the file)
 const MODELS = {
   lstm_model: 'LSTM Base Model',
@@ -142,10 +145,10 @@ const TUNERS = {
       LaPlaceMonteCarlo: 'LaplaceMonteCarlo Model', HybridStatistical: 'HybridStatisticalModel', KenoSubsetTuning: 'KenoSubsetTuning',
       Garch: 'GARCH Model', RegimeHmm: 'Regime HMM Model',
     },
-    games: [...GAMES, ...MARKETS],
+    games: [...GAMES, ...MARKETS, ...MONTHS],
     rowGames: {
-      KenoSubsetTuning: ['keno'], Garch: MARKETS, RegimeHmm: MARKETS,
-      ...Object.fromEntries(['MarkovBayesian', 'MarkovBayesianEnhanced', 'PoissonMarkov', 'HybridStatistical'].map((r) => [r, [...GAMES, ...MARKETS].filter((g) => !POSITIONAL.includes(g))])),
+      KenoSubsetTuning: ['keno'], Garch: [...MARKETS, ...MONTHS], RegimeHmm: [...MARKETS, ...MONTHS],
+      ...Object.fromEntries(['MarkovBayesian', 'MarkovBayesianEnhanced', 'PoissonMarkov', 'HybridStatistical'].map((r) => [r, GAMES.filter((g) => !POSITIONAL.includes(g))])),
     },
     fields: common(15, 90, 1200, 1), references: 2,
     args: (p) => ['-g', p.game, '-s', p.model, '-t', num(p.trials), '-d', num(p.days), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p)],
@@ -505,7 +508,8 @@ function apply(root, id, body, user, now = new Date(), deps = {}) {
   const holder = (deps.lockHolder || lockHolder)(root);
   if (holder) return { ok: false, status: 409, message: `a job is running (process.lock, PID ${holder}) and may be writing bestParams_${rec.game}.json - apply when it has finished` };
   const file = path.join(root, `bestParams_${rec.game}.json`);
-  const served = readJson(file);
+  // a game no tuner has written for yet (a month game) has no file: the first apply makes it
+  const served = fs.existsSync(file) ? readJson(file) : {};
   if (!served || typeof served !== 'object') return { ok: false, status: 500, message: `bestParams_${rec.game}.json does not read` };
   const before = readJson(fileOf(root, id, 'served')) || {};
   const changed = [...Object.keys(w.params), ...w.remove].filter((k) => JSON.stringify(served[k]) !== JSON.stringify(before[k]));
@@ -603,4 +607,4 @@ function install(app, { root, workers = null, guard, jsonBody, csrf, safe, json,
   }));
 }
 
-module.exports = { DIR, GAMES, MARKETS, MODELS, FIELDS, TUNERS, VARIETY, STATUSES, AIMS, TOLERANCE, budgetOf, argsOf, parse, spaces, spaceOf, rangesOf, studyKey, studiesOf, readRecord, list, viewOf, start, cancel, remove, apply, settings, saveSettings, logTail, lockHolder, install };
+module.exports = { DIR, GAMES, MARKETS, MONTHS, MODELS, FIELDS, TUNERS, VARIETY, STATUSES, AIMS, TOLERANCE, budgetOf, argsOf, parse, spaces, spaceOf, rangesOf, studyKey, studiesOf, readRecord, list, viewOf, start, cancel, remove, apply, settings, saveSettings, logTail, lockHolder, install };

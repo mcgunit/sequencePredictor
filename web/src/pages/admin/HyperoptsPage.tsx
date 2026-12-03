@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getAdminHyperopt, getAdminHyperoptLog, getAdminHyperoptSpace, getAdminHyperopts, type Hyperopt, type HyperoptKnob, type HyperoptApplySide, type HyperoptList, type HyperoptStudy, type ParamValue } from '../../api';
+import { MONTH_GAMES, getAdminHyperopt, getAdminHyperoptLog, getAdminHyperoptSpace, getAdminHyperopts, type Hyperopt, type HyperoptKnob, type HyperoptApplySide, type HyperoptList, type HyperoptStudy, type ParamValue } from '../../api';
 import { DASH, fixed, short, stamp } from '../../format';
 import { useLoad } from '../../hooks/useLoad';
 import { usePoll } from '../../hooks/usePoll';
@@ -340,6 +340,8 @@ const HELP: Record<string, string> = {
   trialTimeout: 'Wall-clock limit of one trial, in seconds: a trial over it is recorded as pruned.',
   gateSeMargin: 'How many standard errors of its own score the best trial must win by.',
 };
+// a month game has a draw a month: the tuner keeps 24 of them as history before the first it scores (HyperoptStatistics.window_draws)
+const MONTH_DAYS_HELP = 'Months per trial. A month game has few draws: the tuner walks at most what leaves 24 months of history before the first.';
 const HELP_BY: Record<string, Record<string, string>> = {
   deeplearning: { days: 'Draws retrained per trial (3 is the gate’s window; the warm-started draws barely differ, so more mostly cost time).' },
   ensemble: { trials: 'Row combinations the search evaluates (the stored predictions are scored, nothing is retrained).' },
@@ -439,7 +441,7 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
     <label className="field" key={k}>
       <span>{LABEL[k] ?? k}</span>
       <input value={v[k] ?? ''} onChange={set(k)} inputMode="decimal" autoComplete="off" />
-      <small>{HELP_BY[tuner]?.[k] ?? HELP[k] ?? ''}</small>
+      <small>{k === 'days' && MONTH_GAMES.includes(game) ? MONTH_DAYS_HELP : (HELP_BY[tuner]?.[k] ?? HELP[k] ?? '')}</small>
     </label>
   );
   const rows = rowsFor(tuner, game);

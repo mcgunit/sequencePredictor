@@ -1182,7 +1182,9 @@ if (fs.existsSync(path.join(PROD, 'database', 'modelPerformance.json'))) {
     // so a normal week's growth does not fail the suite - a jump past it means raw records leaked into a response
     // a game's model list grew with research step 1 (the memorise and sampled rows, first in production 9 Nov 2026:
     // keno's 32 rows became 80, 54 KB): those pages get 100 KB, the rest stay at 40 KB
-    const limit = /^\/api\/admin\/models\/[a-z]+(\?|$)/.test(url) ? 100 : 40;
+    // a game's phase-shift page is one line per row too: keno's reached 87 rows and 42.8 KB on 3 Dec 2026 (about
+    // 480 bytes a row, no raw records), so those pages get 60 KB
+    const limit = /^\/api\/admin\/models\/[a-z]+(\?|$)/.test(url) ? 100 : /^\/api\/admin\/phase-shift\/[a-z]+$/.test(url) ? 60 : 40;
     ok(text.length < limit * 1024, `production ${url}: ${text.length} bytes, under ${limit} KB`);
   });
   console.log(`admin.js on production: the largest model page ${sizes.filter(([u]) => /\/models\//.test(u)).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([u, n]) => `${u} ${n}`).join(', ')}`);

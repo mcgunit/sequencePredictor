@@ -176,7 +176,7 @@ function ResultCell({ b }: { b: Backtest }) {
         <span className="sub">
           gate {stamp(g.date)}: served {fixed(g.incumbent, 4)}
           {g.default !== null ? `, default ${fixed(g.default, 4)}` : ''}
-          {same ? ' (same window size)' : ` on its ${g.windowDays ?? '?'}-draw window: not comparable`}
+          {g.aim === 'variety' ? ' on variety: another score, not comparable' : same ? ' (same window size)' : ` on its ${g.windowDays ?? '?'}-draw window: not comparable`}
         </span>
       ) : null}
     </span>
@@ -286,7 +286,7 @@ function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => voi
             {r.dayCount} draws scored{r.lockboxWithheld ? `; ${r.lockboxWithheld} lockbox draws retrained but not scored or shown` : ''}. Each retrain&apos;s own validation split
             still contains the lockbox period, as in the tuner.{r.worker ? ` Ran on ${r.worker}.` : ''}
             {r.gate && r.gate.incumbent !== null
-              ? ` The deep-learning gate (${stamp(r.gate.date)}, ${r.gate.windowDays ?? '?'} draws) scored the served values ${fixed(r.gate.incumbent, 4)}${r.gate.default !== null ? ` and the defaults ${fixed(r.gate.default, 4)}` : ''}${r.gate.windowDays === b.days ? '; same window size, so comparable (the window moves with each new draw)' : ': another window size, not comparable'}.`
+              ? ` The deep-learning gate (${stamp(r.gate.date)}, ${r.gate.windowDays ?? '?'} draws) scored the served values ${fixed(r.gate.incumbent, 4)}${r.gate.default !== null ? ` and the defaults ${fixed(r.gate.default, 4)}` : ''}${r.gate.aim === 'variety' ? ': that gate scored variety, another score than this one, so the two are not comparable' : r.gate.windowDays === b.days ? '; same window size, so comparable (the window moves with each new draw)' : ': another window size, not comparable'}.`
               : ''}
           </p>
         </Section>

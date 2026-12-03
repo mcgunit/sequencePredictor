@@ -184,11 +184,23 @@ fs.rmSync(root, { recursive: true, force: true });
   bt.writeRecord(troot, { ...bt.readRecord(troot, plain.id), status: 'done' });
   refused(bt.serve(troot, plain.id, 'dana', at), /nothing to serve/, 'serve a backtest without tried values');
   ok(bt.serve(troot, 'nope', 'dana', at).status === 404, 'serve an unknown one: 404');
-  bt.writeRecord(troot, { ...trec, status: 'done' });
+  // a finished record holds the tried values as RunBacktest.py rewrote them, [{key, value, served}] - serve reads
+  // that form (until 3 Dec 2026 it read only the request's, and refused every finished try: "0 is not a setting")
+  const asRun = JSON.parse(execFileSync('python3', ['-c', `import json, RunBacktest as r; print(json.dumps(r.with_tried({"markovAlpha": 0.6, "markovOrder": 1}, ${JSON.stringify(trec.tried)})[1]))`],
+    { cwd: path.join(__dirname, '..'), env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } }).toString());
+  ok(Array.isArray(asRun) && asRun.length === 2 && asRun[0].key === 'markovAlpha' && asRun[0].served === 0.6, 'the script stores the tried values as lines');
+  ok(JSON.stringify(bt.triedTable(asRun)) === JSON.stringify(trec.tried) && JSON.stringify(bt.triedTable(trec.tried)) === JSON.stringify(trec.tried)
+    && JSON.stringify(bt.triedTable(null)) === '{}' && JSON.stringify(bt.triedTable([null, { key: 3 }])) === '{}', 'both forms read as {setting: value}');
+  bt.writeRecord(troot, { ...trec, status: 'done', tried: asRun });
   const sv = bt.serve(troot, t1.id, 'erin', at);
   const over = JSON.parse(fs.readFileSync(path.join(troot, 'config', 'paramOverrides.json'), 'utf-8')).games.lotto.overrides;
   ok(sv.ok && /2 values are now served/.test(sv.message) && over.markovOrder.value === 3 && over.markovAlpha.value === 0.25
     && over.markovOrder.by === 'erin' && over.markovOrder.note === `tried in backtest ${t1.id}`, `served as manual values: ${sv.message}`);
+  // the gate's aim beside its scores: a variety gate is not on a backtest's scale; an old record gets it from the file
+  fs.writeFileSync(path.join(troot, 'bestParams_pick3.json'), JSON.stringify({ tuningGate: { 'LSTM Base Model': { date: 'd1', aim: 'variety' } } }));
+  const gv = (gate) => bt.withGateAim(troot, { game: 'pick3', row: 'LSTM Base Model', result: { gate } }).result.gate;
+  ok(gv({ date: 'd1', incumbent: 0.7 }).aim === 'variety' && gv({ date: 'd0', incumbent: 0.7 }).aim === null && gv({ date: 'd1', aim: 'skill' }).aim === 'skill'
+    && bt.withGateAim(troot, { game: 'pick3', row: 'x', result: {} }).result.gate === undefined, 'the gate record\'s aim, when it is the same gate record');
   ok(bt.readRecord(troot, t1.id).servedBy === 'erin' && bt.readRecord(troot, t1.id).servedAt === at.toISOString(), 'the record says who served it and when');
   if (py) {
     const out = JSON.parse(execFileSync('python3', ['-c', 'import json, RunBacktest as r; print(json.dumps([r.with_tried({"a": 1, "b": 2}, {"b": 3, "c": 4}), r.with_tried({"a": 1}, None)]))'],

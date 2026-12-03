@@ -135,6 +135,14 @@ After a Markov study the tuner also writes `markovSortedPrediction`, `markovUseP
 - The served score stays out of `modelScores`: a log-score is not a vote weight.
 - The models and the search space are in [markets](markets.md).
 
+### The month games
+
+`cryptomonth` and `sharesmonth` are tuned by hand only (`BY_HAND_GAME_CONFIG`): a run that names one with `-g` tunes it, which is what the Hyperopts page does, and a backtest can walk it. A run without `-g`, so the weekly chain, leaves them out, as do the controls, the meta-learners and the other tuners.
+
+- The rows are the ones a market game runs: the four statistical rows, `Garch` and `RegimeHmm`.
+- A month game has few draws (about 50 crypto months, about 110 share months). A backtest keeps 24 of them as history before the first draw it walks (`window_draws`): asked for 90 draws, the crypto month game walks 28. The lockbox months among them are not scored.
+- The month games have no `bestParams_<game>.json` until a run is applied; until then every row runs on its code defaults, and *Try other values* has no stored value to start from.
+
 ### The keno sub-selection step
 
 `KenoSubsetTuning` tunes how the vote rows and the meta-learner rows (the quantum ones included) slice their keno sub-selections (mode and temperature keys). It is keno-only and not part of a plain run (`DEFAULT_STRATEGIES`); `-s KenoSubsetTuning` names it:
@@ -332,7 +340,7 @@ The schedule, the queue and the Jobs page are in [operations](operations.md).
 | Tuner | Choice | Games | Form defaults |
 |---|---|---|---|
 | Deep learning | one model type | lottery | 15 trials, 3 draws, 240 s training, prune after 2, trial limit 7200 s, gate margin 1 SE, aim, loss tolerance, fresh |
-| Statistics | one strategy | lottery and markets | 15 trials, 90 draws, trial limit 1200 s, margin 1 SE |
+| Statistics | one strategy | lottery, markets and the two month games | 15 trials, 90 draws, trial limit 1200 s, margin 1 SE |
 | Boosting | one strategy | lottery | 15 trials, 90 draws, trial limit 1200 s, margin 1 SE |
 | Ensemble | the row | lottery | 16384 evaluations, 120 days, margin 1 SE |
 | Quantum | one row or all three | lottery, crypto, shares | 15 trials, 300 days, trial limit 1800 s, margin 2.5 SE |
@@ -427,8 +435,8 @@ Tests: `node test/hyperopts.test.js`, `python3 -m src.TuningResult`.
 
 From a card, an administrator can set a manual value for a setting in the file, a model's switch, a shared setting (`yearsOfHistory`, `memoriseWindowDraws`, `useMemoriseRows`) or a row's sample temperature.
 
-- A manual value wins over the tuners from the game's next predictor run until it is released.
-- The values are kept in `config/paramOverrides.json` (gitignored, written only by the server), never in `bestParams_<game>.json`. The tuners keep writing their file underneath; a release puts the tuned value back.
+- A manual value wins over the tuners from the game's next predictor run until it is removed there (*Remove*).
+- The values are kept in `config/paramOverrides.json` (gitignored, written only by the server), never in `bestParams_<game>.json`. The tuners keep writing their file underneath; removing a manual value puts the tuned value back.
 - A value must be of the tuned value's kind (whole number, number, true/false or word), not below 0; a temperature above 0. Lists and objects are not editable.
 - Routes: `GET /api/admin/parameters/:game`, `POST /api/admin/parameters/:game/override` (audit `params.override`), `POST /api/admin/parameters/:game/release` (audit `params.released`).
 
@@ -441,7 +449,7 @@ Where overrides apply:
 
 ### Fresh retrain
 
-Setting or releasing a deep-learning row's setting (or the shared `yearsOfHistory`, for the rows that read it) asks that row to train once from new weights (`fresh` in the overrides file). The predictor honours the request on the row's next successful training and records it in `data/models/fresh-<game>.json`; that run takes longer than usual. Statistical and boosting rows refit every run anyway.
+Setting or removing a manual value of a deep-learning row (or the shared `yearsOfHistory`, for the rows that read it) asks that row to train once from new weights (`fresh` in the overrides file). The predictor honours the request on the row's next successful training and records it in `data/models/fresh-<game>.json`; that run takes longer than usual. Statistical and boosting rows refit every run anyway.
 
 Tests: `node test/params.test.js`, `python3 -m src.ParamOverrides`.
 
@@ -453,8 +461,8 @@ The backtest is the tuner's own evaluation: `RunBacktest.py` drives the row's tu
 
 | Rows | Games | Draws (default / max) | Runs on |
 |---|---|---|---|
-| Statistical | lottery; the four that run there also on the markets | 90 / 1000 | DL360 when configured, else this server |
-| GARCH, Regime HMM | the four market games | 90 / 1000 | DL360 when configured, else this server |
+| Statistical | lottery; the four that run there also on the markets and the month games | 90 / 1000 | DL360 when configured, else this server |
+| GARCH, Regime HMM | the four market games and the two month games | 90 / 1000 | DL360 when configured, else this server |
 | Six boosting rows | lottery | 90 / 1000 | DL360 when configured, else this server |
 | Seven deep-learning rows | lottery | 3 / 30 | GPU worker |
 
@@ -482,7 +490,7 @@ python3 RunBacktest.py --gpu-rows    # the rows that run on the GPU worker, as J
 
 - Only the model's own settings can be tried, each checked as a manual value is: the same kind as the stored value, a number not below 0. A setting the file does not hold cannot be tried.
 - The record keeps the tried values with what was served in their place. A tried setting the model never read is marked: it changed nothing.
-- *Serve these values* on a finished try turns every tried value into a manual value (`config/paramOverrides.json`): used from the game's next run, and winning over the tuners until released on Parameters. All values are checked before the first is set.
+- *Serve these values* on a finished try turns every tried value into a manual value (`config/paramOverrides.json`): used from the game's next run, and winning over the tuners until removed on Parameters. All values are checked before the first is set.
 - A try is one evaluation on past draws that were also used to pick it. Compare its score with the served values' score on the same number of draws, and read a small difference as no difference.
 
 ### The deep-learning rows

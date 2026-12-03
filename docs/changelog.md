@@ -2,6 +2,18 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 3 December 2026
+
+### Serving a tried backtest, and the wording of manual values
+
+**Found.** *Serve these values* refused every finished try with "0 is not a setting of a model": the backtest script stores the tried values as lines, and the action read only the form the request has. On Parameters, *Release* was read as "publish": two manual values were set and removed again a minute later, so the next run trained from new weights with the tuned values.
+
+**Fixed.**
+
+- *Serve these values* reads both forms ([tuning](tuning.md)).
+- *Release* is called *Remove* on Parameters, in its dialog and in the messages.
+- A backtest of a deep-learning row no longer calls its score comparable with a gate that scored variety.
+
 ## 1 December 2026
 
 ### Backtest record: the first full reading
@@ -21,6 +33,22 @@ What was decided, built, fixed, measured and found in this project, by date, new
 - *Try other values* on a model's card on Parameters: a backtest with changed values for that backtest only. Its result shows the tried values beside the score, and *Serve these values* turns them into manual values ([tuning](tuning.md)).
 - *Games in detail* is called *Games workbench*, like the Crypto and Stocks workbench.
 - The Crypto and Stocks workbench have a *Settings and tuning* card: per model and game the tuner's last judgement and the manual values in force, with links to Parameters, Backtests and Hyperopts ([markets](markets.md)). The market games were already covered by those three pages and by Saturday's weekly tuning; the workbench did not say so.
+
+### The month games by hand, and the trader's rules
+
+**Decided.**
+
+- The month games are backtested and tuned by hand only. They have about 50 (crypto) and 110 (shares) draws: a weekly tune on that would mostly fit noise, so the weekly chain keeps leaving them out.
+- The trader's rules can be tried and served by hand; there is no tuner for them. The trader's record is 12 crypto days and 9 share sessions.
+- A served rule change counts from the next decision on and rewrites nothing in the record.
+
+**Built.**
+
+- Backtests and the statistics tuner on the Hyperopts page take `cryptomonth` and `sharesmonth`, with 24 months of history kept before the first backtested draw; Parameters lists them ([tuning](tuning.md)).
+- A *Trader rules* card on the Crypto and Stocks workbench: a read-only replay of the record under other values, and dated rule changes ([markets](markets.md)).
+- The users' trader card says "under the buy price" for a stop that does not follow the price.
+
+**Open.** A sell limit can be replayed but not served: the users' card has no instruction for it.
 
 ### Search ranges on the Hyperopts page
 

@@ -36,6 +36,7 @@ const LABELS = {
   'session.rejected': 'session no longer valid',
   'params.override': 'set a manual parameter override',
   'params.released': 'released a manual parameter override',
+  'trader.rules': 'changed the paper trader\'s rules',
   'backtest.started': 'started a backtest',
   'backtest.cancelled': 'cancelled or stopped a backtest',
   'backtest.deleted': 'deleted a backtest',

@@ -27,7 +27,9 @@ const TEMPERATURE = 'sampleTemperatures/';   // a sampled row's temperature is n
 
 // What RunBacktest.py can backtest: {row: [games]} - the same table as its covered(), checked by test/backtests.test.js.
 const LOTTERY = ['lotto', 'euromillions', 'eurodreams', 'vikinglotto', 'jokerplus', 'pick3', 'keno'];
-const MARKETS = ['crypto', 'shares', 'cryptoweek', 'sharesweek'];
+// the month games since 1 Dec 2026, by hand only (HyperoptStatistics.BY_HAND_GAME_CONFIG)
+const MONTH_GAMES = ['cryptomonth', 'sharesmonth'];
+const MARKETS = ['crypto', 'shares', 'cryptoweek', 'sharesweek', ...MONTH_GAMES];
 const POSITIONAL = ['pick3', 'jokerplus'];
 const NOT_POSITIONAL = ['MarkovBayesian Model', 'MarkovBayesianEnhanched Model', 'PoissonMarkov Model', 'HybridStatisticalModel',
   'XGBoostMultiLabel Model', 'LightGBMMultiLabel Model', 'CatBoostMultiLabel Model'];
@@ -109,7 +111,7 @@ function viewOf(rec, js, { full = false } = {}) {
 // ws: the GPU worker's state, cs: the CPU worker's (workers.lane(kind).backtestState), null without one
 function list(root, js, ws = null, cs = null) {
   const states = { gpu: ws, cpu: cs, server: js };
-  const recs = allRecords(root).slice(0, KEPT).map((r) => viewOf(r, states[laneOf(r)]));
+  const recs = allRecords(root).slice(0, KEPT).map((r) => withGateAim(root, viewOf(r, states[laneOf(r)])));
   return {
     backtests: recs, rows: ROWS, limits: limitsAll(Boolean(cs && cs.configured)), daysDefault: DAYS_DEFAULT, daysMax: DAYS_MAX,
     // when a backtest queued now could start: budget 0 = after the next scheduled run
@@ -210,12 +212,32 @@ function remove(root, id, user, jobs, workers = null) {
   return { ok: true, status: 200, message: 'Backtest deleted', detail: `${rec.id} ${rec.game} ${rec.row} ${rec.status}` };
 }
 
+// The tried values as {setting: value}. The request stores them that way; RunBacktest.py rewrites them when it starts
+// as [{key, value, served}] (with_tried), which is what a finished record holds. Until 3 Dec 2026 serve read only the
+// first form, so every finished try was refused with "0 is not a setting of a model <game> runs".
+function triedTable(tried) {
+  if (Array.isArray(tried)) return Object.fromEntries(tried.filter((l) => l && typeof l === 'object' && typeof l.key === 'string').map((l) => [l.key, l.value]));
+  return tried && typeof tried === 'object' ? tried : {};
+}
+// The gate record's aim beside a result's gate scores (3 Dec 2026): a deep-learning gate may have scored variety,
+// which is another score than a backtest's. A record written before RunBacktest.gate_of kept the aim gets it from
+// the gate record of the same date in the settings file.
+function withGateAim(root, view) {
+  const g = view && view.result && view.result.gate;
+  if (!g || g.aim !== undefined) return view;
+  const now = ((readJsonFile(path.join(root, `bestParams_${view.game}.json`)) || {}).tuningGate || {})[view.row];
+  return { ...view, result: { ...view.result, gate: { ...g, aim: now && now.date === g.date ? (now.aim || null) : null } } };
+}
+function readJsonFile(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf-8')); } catch (e) { return null; }
+}
+
 // Serve (1 Dec 2026): the values a finished backtest tried become manual values on Parameters (params.setOverride:
 // they win over the tuners until released). Every value is checked before the first is set, so it is all or nothing.
 function serve(root, id, user, now = new Date()) {
   const rec = readRecord(root, id);
   if (!rec) return { ok: false, status: 404, message: 'no such backtest' };
-  const tried = rec.tried && typeof rec.tried === 'object' ? rec.tried : {};
+  const tried = triedTable(rec.tried);
   const keys = Object.keys(tried).sort();
   if (!keys.length) return { ok: false, status: 409, message: 'that backtest tried no other values: there is nothing to serve' };
   if (rec.status !== 'done') return { ok: false, status: 409, message: `that backtest is ${rec.status}: only a finished one can be served` };
@@ -234,7 +256,7 @@ function serve(root, id, user, now = new Date()) {
   }
   writeRecord(root, { ...rec, servedAt: now.toISOString(), servedBy: String(user || 'admin').slice(0, 64) });
   return { ok: true, status: 200, detail: `${rec.id} ${keys.map((k) => `${k}=${JSON.stringify(tried[k])}`).join(' ')}`,
-    message: `${keys.length} ${keys.length === 1 ? 'value is' : 'values are'} now served for ${rec.game} as manual values (Parameters): ${keys.join(', ')}. ${last.message.split('; ').slice(1).join('; ')}` };
+    message: `${keys.length} ${keys.length === 1 ? 'value is' : 'values are'} now served for ${rec.game} as manual values (Parameters): ${keys.join(', ')}. They win over the tuners until removed there. ${last.message.slice(Math.max(0, last.message.indexOf('Used from')))}` };
 }
 
 // The routes (administrator only; system.js passes its guard, form token, JSON body and audit log).
@@ -246,7 +268,7 @@ function install(app, { root, jobs, workers = null, guard, jsonBody, csrf, safe,
     const rec = readRecord(root, req.params.id);
     if (!rec) return json(res, { error: 'no such backtest' }, 404);
     const lane = laneOf(rec);
-    return json(res, viewOf(rec, lane === 'server' ? state() : laneState(lane), { full: true }));
+    return json(res, withGateAim(root, viewOf(rec, lane === 'server' ? state() : laneState(lane), { full: true })));
   }));
   app.post('/api/admin/backtests/start', guard, jsonBody, csrf, safe((req, res) => {
     const r = start(root, req.body, req.user.name, jobs, new Date(), workers);
@@ -270,4 +292,4 @@ function install(app, { root, jobs, workers = null, guard, jsonBody, csrf, safe,
   }));
 }
 
-module.exports = { DIR, ROWS, GPU_ROWS, LIMITS, DAYS_DEFAULT, DAYS_MAX, GPU_DAYS_DEFAULT, GPU_DAYS_MAX, canBacktest, onGpu, limitsFor, readRecord, writeRecord, list, start, cancel, remove, serve, triedOf, viewOf, install };
+module.exports = { DIR, ROWS, GPU_ROWS, LIMITS, DAYS_DEFAULT, DAYS_MAX, GPU_DAYS_DEFAULT, GPU_DAYS_MAX, canBacktest, onGpu, limitsFor, readRecord, writeRecord, list, start, cancel, remove, serve, triedTable, withGateAim, triedOf, viewOf, install };

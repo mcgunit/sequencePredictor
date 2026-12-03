@@ -3,6 +3,7 @@ import {
   GAMES,
   LOTTERY_GAMES,
   MARKET_GAMES,
+  MONTH_GAMES,
   getAdminParameters,
   type ParamCard,
   type ParamKind,
@@ -44,7 +45,7 @@ type Target = {
 type Ask = { mode: 'set' | 'release'; t: Target };
 
 export default function ParametersPage() {
-  const [game, setGame] = useSwitchParam('game', GAMES, 'lotto');
+  const [game, setGame] = useSwitchParam('game', [...GAMES, ...MONTH_GAMES], 'lotto');
   const load = useLoad(() => getAdminParameters(game), [game]);
   const sender = useSend(() => load.retry());
   const [open, setOpen] = useState<Set<string>>(() => new Set());
@@ -85,7 +86,7 @@ export default function ParametersPage() {
   );
   const picker = (
     <div className="segbar">
-      {[LOTTERY_GAMES, MARKET_GAMES].map((list, i) => (
+      {[LOTTERY_GAMES, [...MARKET_GAMES, ...MONTH_GAMES]].map((list, i) => (
         <div key={i} className="seg" role="group" aria-label={i ? 'Market games' : 'Lottery games'}>
           {list.map((g) => (
             <button key={g} type="button" aria-pressed={g === game} onClick={() => setGame(g)}>
@@ -122,7 +123,7 @@ export default function ParametersPage() {
       ) : null}
       <p className="note">
         The values the tuners last wrote for {game}. A setting marked <i>not set</i> is missing from the file, and the model uses the default in its code. A manual
-        override wins over the tuners from {d.nextRun} until someone releases it; the tuners keep tuning underneath. The meta-learner training uses the manual values too;
+        override wins over the tuners from {d.nextRun} until someone removes it; the tuners keep tuning underneath. The meta-learner training uses the manual values too;
         the weekend tuners and the controls keep scoring the tuned ones.{' '}
         <button type="button" className="linkbtn" onClick={() => setOpen(new Set(all))}>
           Open all
@@ -161,8 +162,8 @@ export default function ParametersPage() {
       </div>
       {ask ? (
         <Confirm
-          title={ask.mode === 'set' ? `${ask.t.override ? 'Change' : 'Set'} a manual value: ${ask.t.label}` : `Release the manual value: ${ask.t.label}`}
-          action={ask.mode === 'set' ? 'Set manual value' : 'Release'}
+          title={ask.mode === 'set' ? `${ask.t.override ? 'Change' : 'Set'} a manual value: ${ask.t.label}` : `Remove the manual value: ${ask.t.label}`}
+          action={ask.mode === 'set' ? 'Set manual value' : 'Remove manual value'}
           danger={ask.mode === 'release'}
           busy={sender.busy}
           error={sender.error ?? (ask.mode === 'set' && parsed && 'error' in parsed && value !== '' ? parsed.error : null)}
@@ -174,7 +175,7 @@ export default function ParametersPage() {
             paramHelp(ask.t.key),
             `Tuned value: ${ask.t.tunedSet ? shownValue(ask.t.tuned) : 'not set (the code default)'}${ask.t.override ? ` · manual now: ${shownValue(ask.t.override.value)}` : ''}`,
             ask.mode === 'set'
-              ? `It wins over the tuners from ${d.nextRun} until someone releases it.`
+              ? `It wins over the tuners from ${d.nextRun} until someone removes it.`
               : `The tuned value is used again from ${d.nextRun}.`,
             ask.t.retrains.length
               ? `${ask.t.retrains.map(short).join(', ')} ${ask.t.retrains.length === 1 ? 'trains' : 'train'} from new weights on that run, without the weights it has now: the run takes longer than usual.`
@@ -239,7 +240,7 @@ function shownValue(v: ParamValue): string {
 
 function OverridesCard({ d, onRelease }: { d: ParametersView; onRelease: (t: Target) => void }) {
   return (
-    <Card title="Manual values" meta={[`${d.overrides.length} in force`, `from ${d.nextRun}`]} help="Every manual value of this game. Each wins over the tuners until it is released; the tuned value underneath keeps being tuned.">
+    <Card title="Manual values" meta={[`${d.overrides.length} in force`, `from ${d.nextRun}`]} help="Every manual value of this game. Each wins over the tuners until it is removed; the tuned value underneath keeps being tuned.">
       <table className="tbl">
         <thead>
           <tr>
@@ -272,7 +273,7 @@ function OverridesCard({ d, onRelease }: { d: ParametersView; onRelease: (t: Tar
                   className="linkbtn"
                   onClick={() => onRelease({ key: o.key, label: o.key, type: null, tuned: o.tuned, tunedSet: o.tuned !== null && o.tuned !== undefined, override: o, rows: o.rows, retrains: o.retrains })}
                 >
-                  Release
+                  Remove
                 </button>
               </td>
             </tr>
@@ -438,7 +439,7 @@ function Actions({ override, onSet, onRelease }: { override: ParamOverride | nul
         <>
           {' · '}
           <button type="button" className="linkbtn" onClick={onRelease}>
-            Release
+            Remove
           </button>
         </>
       ) : null}

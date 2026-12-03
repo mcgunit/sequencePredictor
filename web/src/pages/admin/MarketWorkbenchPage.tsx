@@ -14,6 +14,7 @@ import OrdersCard from './workbench/OrdersCard';
 import { BackgroundCard, DaysCard, GuardCard, RegimesCard } from './workbench/MoreCards';
 import { PlanCard, WeekGameCard } from './workbench/PlanCards';
 import TuningCard from './workbench/TuningCard';
+import TraderRulesCard from './workbench/TraderRulesCard';
 
 // /admin/markets/:market: the market workbench (the old /markets/:market page), everything /app/crypto and /app/shares
 // and the other admin pages do not already show, one card per section. The record's own stamps are in the head; the
@@ -56,6 +57,7 @@ export default function MarketWorkbenchPage() {
           {w.weekGame ? <Link to={`/admin/games/${w.weekGame}`}>{w.weekGame} draws ›</Link> : null}
           <Link to={`/${market}`}>the users&apos; {TITLES[market]} page ›</Link>
           <a href="#tuning">settings and tuning ›</a>
+          <a href="#trader-rules">trader rules ›</a>
         </span>
       </p>
       <div className="stack">
@@ -67,6 +69,7 @@ export default function MarketWorkbenchPage() {
         <ModelsCard w={w} />
         <AccuracyCard w={w} />
         <TuningCard w={w} />
+        <TraderRulesCard w={w} />
         <InstrumentsCard w={w} />
         <DaysCard w={w} />
         <GuardCard w={w} />

@@ -622,6 +622,11 @@ select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .tryval input, .tryval select { font: inherit; font-size: 16px; padding: 4px 8px; min-height: 34px; width: 100%; min-width: 0; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
 .tryval.on input, .tryval.on select { border-color: var(--accent); }
 .tryvals > small { display: block; margin-top: 6px; font-size: var(--fs-xs); }
+.tr-rules { padding: 0 var(--pad) var(--pad); }
+.tr-rules .scroll { margin: 12px 0 0; }
+.tr-rules .note { margin-top: 8px; }
+.tr-rules .pc-acts { margin: 12px 0 0; }
+.tr-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 12px; }
 .ferr { color: var(--down); font-size: var(--fs-sm); margin: 12px 0 0; }
 .pwform { display: grid; max-width: 420px; }
 .pwform .acts { margin: 16px 0 10px; }

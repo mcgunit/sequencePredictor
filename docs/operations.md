@@ -161,6 +161,7 @@ The interface is a React application in `web/` (Vite, TypeScript, ECharts), buil
 | `system.js` | `/api/admin/jobs...`, `/api/admin/services/:name/:action`, `/api/admin/people...`, `/api/account...`, `/api/whats-new...` | Jobs & services, People, Account, What's new |
 | `notifications.js` | `GET /api/admin/notifications`, `POST /api/admin/notifications/read` | Notifications (see [Notifications](#notifications)) |
 | `params.js`, `backtests.js`, `hyperopts.js` | `/api/admin/parameters/:game...`, `/api/admin/backtests...`, `/api/admin/hyperopts...` | Parameters, Backtests, Hyperopts ([tuning](tuning.md)) |
+| `traderRules.js` | `GET /api/admin/trader-rules/:market`, `POST .../try`, `POST .../serve` | the Trader rules card on the market workbench ([markets](markets.md)) |
 | `docs.js` | `GET /api/admin/docs`, `/api/admin/docs/:page` | the wiki |
 | `workers.js` | `GET /api/admin/workers`, `POST /api/admin/workers/cpu/on`, `/off` | the Workers card |
 | `council.js` | `/council/api/*` | the Council |

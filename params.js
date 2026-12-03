@@ -288,7 +288,7 @@ function setOverride(root, game, key, value, note, user, now = new Date()) {
   data.version = 1;
   writeOverrides(root, data);
   return { ok: true, detail: `${game} ${key} = ${shown(v.value)}`,
-    message: `${key} is set to ${shown(v.value)} for ${game}; it wins over the tuners until it is released. Used from ${nextRun(game)}.${retrainText(game, t.dl)}` };
+    message: `${key} is set to ${shown(v.value)} for ${game}; it wins over the tuners until it is removed. Used from ${nextRun(game)}.${retrainText(game, t.dl)}` };
 }
 
 // Releases one override: the tuned value is served again from the next run.
@@ -296,7 +296,7 @@ function releaseOverride(root, game, key, user, now = new Date()) {
   if (!GAMES.includes(game)) return { ok: false, status: 404, message: 'unknown game' };
   const data = readOverrides(root);
   const entry = data.games[game];
-  if (!entry || !entry.overrides || !has(entry.overrides, key)) return { ok: false, status: 409, message: `${key} has no manual override for ${game} (released already?)` };
+  if (!entry || !entry.overrides || !has(entry.overrides, key)) return { ok: false, status: 409, message: `${key} has no manual value for ${game} (removed already?)` };
   const rec = entry.overrides[key];
   delete entry.overrides[key];
   // a deep-learning row trains from new weights again: its value goes back to the tuned one
@@ -309,7 +309,7 @@ function releaseOverride(root, game, key, user, now = new Date()) {
   }
   writeOverrides(root, data);
   return { ok: true, detail: `${game} ${key} released by ${String(user || 'admin').slice(0, 64)}`,
-    message: `${key} is released for ${game}: the tuned value${t.tuned === null || t.tuned === undefined ? ' (or the code default)' : ` ${shown(t.tuned)}`} is used again from ${nextRun(game)}.${retrainText(game, dl)}` };
+    message: `The manual value of ${key} is removed for ${game}: the tuned value${t.tuned === null || t.tuned === undefined ? ' (or the code default)' : ` ${shown(t.tuned)}`} is used again from ${nextRun(game)}.${retrainText(game, dl)}` };
 }
 
 // One game's view. params: the parsed file (null when there is none); stat: its fs.Stats or null; manual: the game's

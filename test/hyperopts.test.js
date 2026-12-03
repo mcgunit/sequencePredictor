@@ -378,6 +378,24 @@ writeServed(served0);
     ok(pySrc.every((src) => /'--ranges'/.test(src) && /'--study-tag'/.test(src) && /sranges\.study_name\(f"\{dataset_name\}_\{strategy_name\}", STUDY_TAG\)/.test(src) && /sranges\.with_ranges\(strategy\["objective"\], RANGES\)/.test(src)), 'both tuners take the two arguments, name the study with the tag and lay the ranges over their objective');
   }
 
+  // --- the month games (1 Dec 2026): the statistics tuner only, by hand only -------------------------------------------
+  {
+    const { execFileSync } = require('child_process');
+    const T = hyperopts.TUNERS;
+    ok(hyperopts.MONTHS.every((g) => T.statistics.games.includes(g) && T.statistics.rowGames.Garch.includes(g) && !T.statistics.rowGames.MarkovBayesian.includes(g)),
+      'the statistics form offers the month games for the rows a market game runs');
+    ok(['deeplearning', 'boost', 'ensemble', 'quantum', 'rlticket'].every((t) => hyperopts.MONTHS.every((g) => !T[t].games.includes(g))), 'no other tuner takes a month game');
+    ok(hyperopts.spaceOf('statistics', 'Garch', 'cryptomonth').length > 0 && hyperopts.spaceOf('statistics', 'Markov', 'sharesmonth').length > 0, 'and its ranges are listed');
+    const py = JSON.parse(execFileSync('python3', ['-c',
+      'import json, HyperoptStatistics as h; print(json.dumps([sorted(h.BY_HAND_GAME_CONFIG), [g for g in h.BY_HAND_GAME_CONFIG if g in h.GAME_CONFIG], h.window_draws("cryptomonth", 52, 90), h.window_draws("x/sharesmonth", 107, 30), h.window_draws("crypto", 52, 90), h.window_draws("cryptomonth", 10, 90)]))'],
+    { cwd: path.join(__dirname, '..'), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } }));
+    ok(JSON.stringify(py[0]) === JSON.stringify([...hyperopts.MONTHS].sort()) && py[1].length === 0, 'the tuner knows them as by-hand games, outside the list its default run (the weekend chain) takes');
+    ok(py[2] === 28 && py[3] === 30 && py[4] === 90 && py[5] === 0, 'a month game keeps 24 draws of history before the first it backtests');
+    // a month game has no settings file until its first apply: apply makes it
+    const src = fs.readFileSync(path.join(__dirname, '..', 'hyperopts.js'), 'utf-8');
+    ok(/fs\.existsSync\(file\) \? readJson\(file\) : \{\}/.test(src), 'apply writes a first settings file for a game that has none');
+  }
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`hyperopts.test.js: ${checks} checks passed`);
 })().catch((e) => { console.error(e); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(1); });

@@ -564,8 +564,10 @@ export type Scope = 'all' | 'top';
 export type GroupName = 'Lottery' | 'Markets';
 
 export const LOTTERY_GAMES = ['lotto', 'euromillions', 'eurodreams', 'vikinglotto', 'jokerplus', 'pick3', 'keno'];
-// the month games (cryptomonth, sharesmonth) are not listed: the admin pages do not show them yet (admin.js MARKET_GAMES)
+// the month games are not in MARKET_GAMES: they are in no control and no weekend tuner (admin.js MARKET_GAMES). Since
+// 1 Dec 2026 they are tuned and backtested by hand: Parameters lists them, Backtests and Hyperopts offer them
 export const MARKET_GAMES = ['crypto', 'shares', 'cryptoweek', 'sharesweek'];
+export const MONTH_GAMES = ['cryptomonth', 'sharesmonth'];
 export const GAMES = [...LOTTERY_GAMES, ...MARKET_GAMES];
 export const isGame = (s: unknown): s is string => typeof s === 'string' && GAMES.includes(s);
 export const groupOf = (game: string): GroupName => (MARKET_GAMES.includes(game) ? 'Markets' : 'Lottery');
@@ -2900,7 +2902,8 @@ export type Backtest = {
   tried: { key: string; value: ParamValue; served: ParamValue }[]; servedAt: string | null; servedBy: string | null;
   result: {
     score: number | null; tuning: Record<string, unknown>; lockboxWithheld: number; dayCount: number; fromDefault: string[];
-    gate: { date: string | null; windowDays: number | null; incumbent: number | null; default: number | null; decision: string | null } | null;
+    // aim: the deep-learning gate's (variety is another score than a backtest's); null for the other gates
+    gate: { date: string | null; windowDays: number | null; incumbent: number | null; default: number | null; decision: string | null; aim: string | null } | null;
     days: BacktestDay[]; values: Record<string, ParamValue>; worker: string | null; triedUnused: string[];
   } | null;
 };
@@ -2931,7 +2934,7 @@ function normBacktest(v: unknown): Backtest {
       ? {
           score: opt(r.score), tuning: o(r.tuning), lockboxWithheld: num(r.lockboxWithheld, 0), fromDefault: strs(r.fromDefault),
           dayCount: Array.isArray(r.days) ? r.days.length : num(r.dayCount, 0),
-          gate: g ? { date: ostr(g.date), windowDays: opt(g.windowDays), incumbent: opt(g.incumbent), default: opt(g.default), decision: ostr(g.decision) } : null,
+          gate: g ? { date: ostr(g.date), windowDays: opt(g.windowDays), incumbent: opt(g.incumbent), default: opt(g.default), decision: ostr(g.decision), aim: ostr(g.aim) } : null,
           days: arr(r.days as unknown[]).filter(has).map((x) => ({ date: ostr(o(x).date), hits: opt(o(x).hits), profit: opt(o(x).profit), excess: opt(o(x).excess), verdict: ostr(o(x).verdict) })),
           values: o(r.values), worker: ostr(r.worker), triedUnused: strs(r.triedUnused),
         }
@@ -3117,6 +3120,51 @@ export const getAdminHyperoptSpace = async (tuner: string, game: string, model: 
   const r = o(await getJson<unknown>(`/api/admin/hyperopts/space?tuner=${encodeURIComponent(tuner)}&game=${encodeURIComponent(game)}&model=${encodeURIComponent(model)}`));
   return arr(r.knobs as unknown[]).filter(has).map(o).filter((k) => k.kind === 'int' || k.kind === 'float')
     .map((k) => ({ key: str(k.key), integer: k.kind === 'int', low: num(k.low, 0), high: num(k.high, 0), step: opt(k.step), log: bool(k.log) }));
+};
+// The paper trader's rules from the market workbench (traderRules.js, src/MarketTrader.py; 1 Dec 2026). stop and take
+// are shares of the price (0.08 = 8%), null = off. A served change counts from its `from` day on.
+export interface TraderRuleSet { persist: number; stop: number | null; trail: boolean; take: number | null; longest: number }
+export interface TraderRuleChange { from: string; rules: TraderRuleSet; builtin: boolean; by: string | null; at: string | null; note: string | null; pending: boolean }
+export interface TraderRulesView {
+  market: string;
+  builtin: TraderRuleSet;
+  served: TraderRuleSet; // what the card's day is decided by
+  next: TraderRuleSet; // after every served change
+  nextDay: string; // the first day a change served now counts from
+  changes: TraderRuleChange[];
+  record: { from: string; lastDay: string | null; days: number; running: string | null } | null;
+}
+// one side of a replay: the long positions (what a reader can follow), and with the shorts where the market has them
+export interface TraderTrySide {
+  rules: TraderRuleSet;
+  total: number | null; positions: number; wins: number; daysIn: number; randomBeaten: number | null;
+  allTotal: number | null; allPositions: number;
+  hold: number | null; daysPossible: number;
+}
+export interface TraderTry { market: string; from: string | null; to: string | null; days: number; randomRuns: number; served: TraderTrySide; tried: TraderTrySide }
+const normRuleSet = (v: unknown): TraderRuleSet => {
+  const r = o(v);
+  return { persist: num(r.persist, 0), stop: opt(r.stop), trail: bool(r.trail), take: opt(r.take), longest: num(r.longest, 0) };
+};
+export const getAdminTraderRules = async (market: string): Promise<TraderRulesView> => {
+  const r = o(await getJson<unknown>(`/api/admin/trader-rules/${encodeURIComponent(market)}`));
+  const rec = has(r.record) ? o(r.record) : null;
+  return {
+    market: str(r.market, market), builtin: normRuleSet(r.builtin), served: normRuleSet(r.served), next: normRuleSet(r.next), nextDay: str(r.nextDay),
+    changes: arr(r.changes as unknown[]).filter(has).map(o).map((c) => ({ from: str(c.from), rules: normRuleSet(c.rules), builtin: bool(c.builtin), by: ostr(c.by), at: ostr(c.at), note: ostr(c.note), pending: bool(c.pending) })),
+    record: rec ? { from: str(rec.from), lastDay: ostr(rec.lastDay), days: num(rec.days, 0), running: ostr(rec.running) } : null,
+  };
+};
+export const normTraderTry = (v: unknown): TraderTry => {
+  const r = o(v);
+  const side = (x: unknown): TraderTrySide => {
+    const s = o(x);
+    const long = o(s.long);
+    const all = o(s.all);
+    return { rules: normRuleSet(s.rules), total: opt(long.total), positions: num(long.positions, 0), wins: num(long.wins, 0), daysIn: num(long.days_in, 0), randomBeaten: opt(long.random_beaten),
+      allTotal: opt(all.total), allPositions: num(all.positions, 0), hold: opt(s.hold), daysPossible: num(s.days_possible, 0) };
+  };
+  return { market: str(r.market), from: ostr(r.from), to: ostr(r.to), days: num(r.days, 0), randomRuns: num(r.random_runs, 0), served: side(r.served), tried: side(r.tried) };
 };
 export const getAdminHyperopt = async (id: string): Promise<Hyperopt> => normHyperopt(await getJson<unknown>(`/api/admin/hyperopts/${encodeURIComponent(id)}`));
 export const getAdminHyperoptLog = async (id: string): Promise<{ size: number; text: string; truncated: boolean }> => {

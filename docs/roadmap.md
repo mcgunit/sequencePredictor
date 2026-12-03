@@ -87,8 +87,8 @@ This page lists what is open or partly open in the project: for each item, what 
 **Remains.**
 
 - **The day and week figures in the answer.** The user pages show the trader's record only; `GET /api/markets/:market` still computes the day and week games' status, charts and tables, which no page reads.
-- **A tuner and a backtest for the trader.** The rule values stay the hand-chosen ones (decided 18 November 2026). Later the trader's rules get a hyperopt and a backtest that are started from the menu, like the lottery games' ones.
-- **The month games elsewhere.** They are in no tuner, no control and on no admin page.
+- **A tuner for the trader.** The rules can be replayed under other values and served by hand from the market workbench ([markets](markets.md), *Changing the rules*). A hyperopt over them waits until the record is long enough to choose from; a sell limit waits for an instruction on the users' card.
+- **The month games elsewhere.** They are backtested and tuned by hand only (the statistics tuner); they are in no control, no weekly tuning and no other tuner.
 - **Shares: long term, long only.** No shorts (the costs), and never a buy and a sale of the same position on one day. The month prediction weighs most, and later the sentiment feeds (item 4).
 - **Crypto: both directions.** Shorts are allowed, and in an extreme case a buy and a sale on the same day.
 - **The card.** The instruction follows from the trader's state: hold or sell for a reader who has the position, buy or wait for one who has not. Beside it the trader's own result since its first day, with two comparisons: holding the instrument throughout, and entries at random with the same time in the market. Without those a good result cannot be told from a rising market or from holding less.

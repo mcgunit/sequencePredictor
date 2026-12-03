@@ -78,6 +78,27 @@ GAME_CONFIG = {
     "jokerplus":    {"min": 0, "max": 9, "draw_size": 6, "skip_last_columns": 0, "special_column_count": 1},
 }
 
+# The month games (src/MarketGame.py, 18 Nov 2026), tuned BY HAND ONLY (decided 1 Dec 2026): a run that names one
+# with -g - the Hyperopts page - tunes it, and a backtest can walk it; a run without -g (the weekend chain) and
+# everything else that reads GAME_CONFIG (the controls, the meta-learners, the other tuners) leave them alone. They
+# have about 50 (crypto) and 110 (shares) draws in all: a weekly tune on that would mostly fit noise.
+BY_HAND_GAME_CONFIG = {
+    "cryptomonth":  {"min": 0, "max": 9, "draw_size": 5, "skip_last_columns": 0, "special_column_count": 0},
+    "sharesmonth":  {"min": 0, "max": 9, "draw_size": 5, "skip_last_columns": 0, "special_column_count": 0},
+}
+ALL_GAME_CONFIG = {**GAME_CONFIG, **BY_HAND_GAME_CONFIG}
+# A game with so short a history keeps this many draws before the first backtested one: asked for more draws than
+# that leaves, the window is what is left (window_draws) - a draw fitted on a handful of months is not a test.
+MIN_FIT_DRAWS = 24
+
+
+def window_draws(game, total_rows, days_to_rebuild):
+    """The newest draws a backtest walks: days_to_rebuild; for a month game at most total_rows - MIN_FIT_DRAWS."""
+    if any(name in str(game or "").lower() for name in BY_HAND_GAME_CONFIG):
+        return max(0, min(int(days_to_rebuild), total_rows - MIN_FIT_DRAWS))
+    return days_to_rebuild
+
+
 KENO_SUBSET_VALUES = [5, 6, 7, 8, 9, 10]
 
 # Games with a real payout table (Helpers.keno_ticket_profit /
@@ -321,7 +342,8 @@ def lockbox_days(dataPath, game_cfg, days_to_rebuild, years_back=None):
     probe.setGameRange(game_cfg["min"], game_cfg["max"])
     probe.setDrawSize(game_cfg["draw_size"])
     probe.load_numbers(skipLastColumns=game_cfg["skip_last_columns"], years_back=years_back)
-    return lockbox_window(getattr(probe, "dates", []), days_to_rebuild, LOCKBOX)
+    dates = getattr(probe, "dates", [])
+    return lockbox_window(dates, window_draws(dataPath, len(dates), days_to_rebuild), LOCKBOX)
 
 
 def run_backtest(model_name, model, dataset_name, dataPath, game_cfg, subsets, days_to_rebuild, years_back,
@@ -359,7 +381,9 @@ def run_backtest(model_name, model, dataset_name, dataPath, game_cfg, subsets, d
     if total_rows == 0:
         return {}
 
-    start_index = max(0, total_rows - days_to_rebuild)
+    start_index = max(0, total_rows - window_draws(dataset_name, total_rows, days_to_rebuild))
+    if start_index >= total_rows:
+        return {}
 
     backtester = Backtester(loader)
     backtester.add_model(model_name, model)
@@ -1101,7 +1125,7 @@ def search_spaces():
         for name, strategy in STRATEGIES.items():
             if name == "KenoSubsetTuning":
                 continue
-            for game, cfg in GAME_CONFIG.items():
+            for game, cfg in ALL_GAME_CONFIG.items():
                 if strategy.get("games") and game not in strategy["games"]:
                     continue
                 if helpers.is_positional_game(game) and name in DISABLED_FOR_POSITIONAL:
@@ -1153,7 +1177,7 @@ def _self_check_ranges():
         optuna.logging.set_verbosity(verbosity)
     spaces = search_spaces()
     keys = lambda strategy, game: {k["key"]: k for k in spaces[strategy][game]}
-    assert "KenoSubsetTuning" not in spaces and "pick3" not in spaces["MarkovBayesian"] and set(spaces["Garch"]) == set(MARKET_GAMES) & set(GAME_CONFIG)
+    assert "KenoSubsetTuning" not in spaces and "pick3" not in spaces["MarkovBayesian"] and set(spaces["Garch"]) == set(MARKET_GAMES) == set(MARKET_GAMES) & set(ALL_GAME_CONFIG)
     assert keys("Markov", "lotto")["markovAlpha"] == {"key": "markovAlpha", "kind": "float", "low": 0.1, "high": 1.0}
     assert "markovPairScoringWeight" in keys("Markov", "pick3") and "markovPairScoringWeight" not in keys("Markov", "lotto")
     assert keys("MarkovMonteCarlo", "cryptoweek")["markovMcMinOccurences"]["high"] == 3
@@ -1652,7 +1676,7 @@ if __name__ == "__main__":
         print("Selected strategies:", strategies)
 
         games = [g.strip() for g in args.games.split(',') if g.strip()]
-        unknown_games = [g for g in games if g not in GAME_CONFIG]
+        unknown_games = [g for g in games if g not in ALL_GAME_CONFIG]
         if unknown_games:
             print(f"Unknown game(s), ignoring: {unknown_games}")
         print("Selected games:", games)
@@ -1666,7 +1690,8 @@ if __name__ == "__main__":
         if LOCKBOX:
             print(f"Tuning under the {describe_lockbox(LOCKBOX)}: its days are backtested but never scored")
 
-        for dataset_name, game_cfg in GAME_CONFIG.items():
+        # the month games only when named (BY_HAND_GAME_CONFIG): the default of -g is GAME_CONFIG
+        for dataset_name, game_cfg in ALL_GAME_CONFIG.items():
             if dataset_name not in games:
                 continue
             try:

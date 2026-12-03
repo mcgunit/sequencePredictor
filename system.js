@@ -35,6 +35,7 @@ const audit = require('./audit');
 const params = require('./params');
 const backtests = require('./backtests');
 const hyperopts = require('./hyperopts');
+const traderRules = require('./traderRules');
 const docs = require('./docs');
 const auth = require('./auth');
 const brussels = require('./brussels');
@@ -577,6 +578,8 @@ function install(app, options = {}) {
   // --- Backtests started from Admin › Parameters (backtests.js; the scheduler's backtest job runs RunBacktest.py) ---
   backtests.install(app, { root: options.paramsRoot || dirs.root, jobs, workers: options.workers || null, guard: admin.guard, jsonBody, csrf, safe, json, reply, audit });
   hyperopts.install(app, { root: options.paramsRoot || dirs.root, workers: options.workers || null, guard: admin.guard, jsonBody, csrf, safe, json, reply, audit });
+  // the paper trader's rules from the market workbench: a read-only replay under other values, and dated changes (1 Dec 2026)
+  traderRules.install(app, { root: options.paramsRoot || dirs.root, guard: admin.guard, jsonBody, csrf, safe, json, reply, audit });
   // --- The wiki: README.md and docs/*.md as text, for administrators (docs.js) ---
   docs.install(app, { root: options.docsRoot || dirs.root, guard: admin.guard, safe, json });
   // --- The worker machines' state and the DL360's power (workers.js) ---

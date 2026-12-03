@@ -69,7 +69,9 @@ GPU_DAYS_MAX = 30
 # the columns the deep-learning tuner drops (its datasets): lotto's bonus number
 GPU_SKIP_LAST_COLUMNS = {"lotto": 1}
 LOTTERY_GAMES = ["lotto", "euromillions", "eurodreams", "vikinglotto", "jokerplus", "pick3", "keno"]
-MARKET_GAMES = ["crypto", "shares", "cryptoweek", "sharesweek"]
+# the month games since 1 Dec 2026: backtested (and tuned) by hand only - HyperoptStatistics.BY_HAND_GAME_CONFIG; a
+# backtest of one walks at most what leaves 24 months of history before its first draw (window_draws)
+MARKET_GAMES = ["crypto", "shares", "cryptoweek", "sharesweek", "cryptomonth", "sharesmonth"]
 POSITIONAL = ["pick3", "jokerplus"]
 # the rows a positional game does not run (HyperoptStatistics/ModelFactory DISABLED_FOR_PICK3, the multi-label
 # boosting rows), and the market rows that only the market games run
@@ -279,7 +281,9 @@ def gate_of(tuned, row):
     """The weekend gate's scores of this row on its own window (comparable when the windows are the same size)."""
     gate = (tuned.get("tuningGate") or {}).get(row) or {}
     return {"date": gate.get("date"), "windowDays": gate.get("window_days"), "incumbent": gate.get("incumbent"),
-            "default": gate.get("default"), "decision": gate.get("decision")} if gate else None
+            "default": gate.get("default"), "decision": gate.get("decision"),
+            # the deep-learning gate's aim (3 Dec 2026): a gate that scored variety is not on a backtest's scale
+            "aim": gate.get("aim")} if gate else None
 
 
 def run(record, budget):
@@ -294,7 +298,7 @@ def run(record, budget):
         return run_deep_learning(record, budget, game, row, days, values)
     tuner, objective, defaults_for = resolve(row, game)
     from src.Lockbox import load_or_warn
-    from HyperoptStatistics import GAME_CONFIG
+    from HyperoptStatistics import ALL_GAME_CONFIG as GAME_CONFIG
 
     root = os.getcwd()
     tuned, params, manual = served_params(root, game, values)

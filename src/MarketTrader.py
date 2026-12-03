@@ -85,9 +85,15 @@ or from holding less:
            at random over the same days (RANDOM_RUNS times): the mean, and
            the share of those runs the trader beat
 
-This module only reads. Nothing here is on a page yet: `python3 -m
-src.MarketTrader --replay crypto --db <store> --root <checkout>` prints what
-the trader would have done over the stored record.
+The rules can be changed from the market workbench (1 Dec 2026): "Try other
+rules" replays the record under other values and stores nothing (try_rules,
+`--try <market> --rules persist=3,stop=0.05`); "Serve these rules" adds a
+dated change (RuleSchedule, config/traderRules.json) that counts from the
+next decision on - what is already in the record stays as it was booked.
+There is no tuner for them: the record is far too short to choose from.
+
+`python3 -m src.MarketTrader --replay crypto --db <store> --root <checkout>`
+prints what the trader would have done over the stored record.
 
 Self-check: python3 -m src.MarketTrader (part of npm test; no network).
 """
@@ -154,6 +160,106 @@ def rules_for(market, **over):
     out = dict(RULES[base_market(market)])
     out.update({k: v for k, v in over.items() if k in out})
     return out
+
+
+# The rules an administrator can try and serve from the market workbench (1 Dec 2026): key -> (kind, lowest,
+# highest). `stop` and `take` may also be None (off). `shorts` and `intraday` are not here: they say how the market
+# is booked (a standing order or a decision on the close), not how the trader is tuned.
+EDITABLE = {
+    "persist": ("int", 1, 10),
+    "stop": ("share", 0.01, 0.5),
+    "trail": ("bool", None, None),
+    "take": ("share", 0.01, 1.0),
+    "longest": ("int", 1, 365),
+}
+# Served rule changes (1 Dec 2026): config/traderRules.json, written by the server only (traderRules.js) -
+#   {"version": 1, "markets": {"crypto": [{"from": "2026-12-02", "rules": {"persist": 3}, "by": "...", "at": "..."}]}}
+# A change counts from the decision of its `from` day on; `rules` are laid over the code's RULES (an empty one is the
+# code's rules again). Nothing before `from` is replayed under it: the positions and decisions already in the record
+# stay as they were booked. trader_export copies the changes into the tracked record ("rule_changes"), and reads
+# them back from there, so a lost config file does not rewrite the record.
+RULES_FILE = os.path.join("config", "traderRules.json")
+
+
+def clean_rules(raw):
+    """The editable rules among `raw`, each checked: {key: value}; ValueError names the first that is not one."""
+    out = {}
+    for key, value in (raw or {}).items():
+        if key not in EDITABLE:
+            raise ValueError(f"{key} is not a rule that can be set")
+        kind, low, high = EDITABLE[key]
+        if kind == "bool":
+            if not isinstance(value, bool):
+                raise ValueError(f"{key} is true or false")
+        elif value is None:
+            if kind != "share":
+                raise ValueError(f"{key} is a whole number from {low} to {high}")
+        elif isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
+            raise ValueError(f"{key} is {'a whole number ' if kind == 'int' else ''}from {low:g} to {high:g}{' or off' if kind == 'share' else ''}")
+        elif kind == "int" and int(value) != value:
+            raise ValueError(f"{key} is a whole number from {low} to {high}")
+        out[key] = int(value) if kind == "int" and value is not None else value
+    return out
+
+
+def parse_rules(text):
+    """'persist=3,stop=0.05,trail=true,take=none' -> the checked rules (the command line of --try)."""
+    raw = {}
+    for part in [p for p in str(text or "").split(",") if p.strip()]:
+        key, _, value = part.partition("=")
+        key, value = key.strip(), value.strip().lower()
+        if key not in EDITABLE:
+            raise ValueError(f"{key} is not a rule that can be set")
+        kind = EDITABLE[key][0]
+        if kind == "bool":
+            if value not in ("true", "false"):
+                raise ValueError(f"{key} is true or false")
+            raw[key] = value == "true"
+        elif value in ("none", "off"):
+            raw[key] = None
+        else:
+            raw[key] = float(value)
+    return clean_rules(raw)
+
+
+class RuleSchedule:
+    """The rules of every day: the market's own, with each served change laid over them from its `from` day on."""
+
+    def __init__(self, market, changes=None):
+        self.base = rules_for(market)
+        self.changes = sorted((c for c in changes or []), key=lambda c: (c["from"], c.get("at") or ""))
+
+    def on(self, day):
+        rules = self.base
+        for change in self.changes:
+            if day is not None and change["from"] <= day:
+                rules = {**self.base, **change["rules"]}
+        return rules
+
+
+def load_changes(path, market, previous=None):
+    """
+    The served rule changes of the market, oldest first: those in the stored record (`previous`, load_trader) and
+    those in config/traderRules.json that the record does not hold yet. A change that does not read is left out.
+    """
+    base = base_market(market)
+    try:
+        with open(os.path.join(path, RULES_FILE)) as handle:
+            filed = ((json.load(handle).get("markets") or {}).get(base)) or []
+    except (OSError, ValueError, AttributeError):
+        filed = []
+    out, seen = [], set()
+    for change in list((previous or {}).get("rule_changes") or []) + list(filed):
+        try:
+            day = date.fromisoformat(str(change["from"])).isoformat()
+            entry = {"from": day, "rules": clean_rules(change.get("rules") or {}), "by": change.get("by"), "at": change.get("at")}
+        except (KeyError, TypeError, ValueError):
+            continue
+        key = (entry["from"], entry["at"], json.dumps(entry["rules"], sort_keys=True))
+        if key not in seen:
+            seen.add(key)
+            out.append(entry)
+    return sorted(out, key=lambda c: (c["from"], c.get("at") or ""))
 
 
 def week_call_known(market, day):
@@ -327,6 +433,7 @@ def trade(days, signal, prices, rules, running=None, start=None):
       signal(day)  -> (day word, week word, month word): 'up', 'flat',
                       'down' or None
       prices       -> a Prices (or anything with its five methods)
+      rules        -> the rules (rules_for), or a RuleSchedule: each day's own
       running      -> a day after the last of `days` that has signals but no
                       prices yet: the day the card is for
       start        -> the first day a position may be opened on (the calls
@@ -345,6 +452,7 @@ def trade(days, signal, prices, rules, running=None, start=None):
     A day without an execution price changes nothing (nothing can be booked
     on it); the runs of day calls still read its call.
     """
+    rules_on = rules.on if isinstance(rules, RuleSchedule) else (lambda day, fixed=rules: fixed)
     runs = Runs()
     positions, position = [], None
 
@@ -370,6 +478,7 @@ def trade(days, signal, prices, rules, running=None, start=None):
 
     previous_close = None
     for day in days:
+        rules = rules_on(day)      # a served change counts from its day on (RuleSchedule); the closures below read it
         day_word, week_word, month_word = signal(day)
         runs.read(day_word)
         price = prices.exec_price(day)
@@ -404,6 +513,7 @@ def trade(days, signal, prices, rules, running=None, start=None):
 
     now = None
     if running is not None:
+        rules = rules_on(running)
         day_word, week_word, month_word = signal(running)
         runs.read(day_word)
         if position is not None:
@@ -665,10 +775,13 @@ def trader_record(conn, market, path, k=K_BINS, rules=None, runs=RANDOM_RUNS, se
     the two are the same.
     """
     base = base_market(market)
-    rules = rules or rules_for(base)
+    schedule = rules if isinstance(rules, RuleSchedule) else None
     data = read or inputs(conn, base, path, k)
     all_days = data["days"]
     days = [d for d in all_days if start is None or d >= start]
+    traded = rules or rules_for(base)
+    # the rules as they stand now - the card's day, else the newest day: what the open positions' stops are read by
+    rules = schedule.on(data["running"] or (all_days[-1] if all_days else None)) if schedule else traded
     costs, stake = settle.costs_for(base), settle.stake_for(base)
     out = {"market": base, "rules": rules, "from": start, "first_day": days[0] if days else None, "last_day": days[-1] if days else None, "days": len(days),
            "running": data["running"], "exec_hour": EXEC_HOURS[base], "symbols": {}, "stake": stake, "diverged": []}
@@ -680,7 +793,7 @@ def trader_record(conn, market, path, k=K_BINS, rules=None, runs=RANDOM_RUNS, se
     worth = [[0.0, 0.0] for _ in days]      # per day: the long positions' and the hold's worth at its close (day_values)
     for n, symbol in enumerate(data["symbols"]):
         prices = data["prices"][symbol]
-        result = trade(all_days, data["signal"](symbol), prices, rules, running=data["running"], start=start)
+        result = trade(all_days, data["signal"](symbol), prices, traded, running=data["running"], start=start)
         closed = []
         for p in result["positions"]:
             money, move = position_money(costs, stake, p["side"], p["entry_price"], p["exit_price"])
@@ -747,6 +860,7 @@ def trader_record(conn, market, path, k=K_BINS, rules=None, runs=RANDOM_RUNS, se
         out["symbols"][symbol] = entry
     out["totals"] = {"hold": round(hold_total, 4), "days_possible": len(days) * len(data["symbols"])}
     out["series"] = [{"date": d, "long": round(worth[i][0], 4), "hold": round(worth[i][1], 4)} for i, d in enumerate(days)]
+    out["rule_changes"] = list(schedule.changes) if schedule else []
     for view, t in sums.items():
         total = t["closed"] + t["open"]
         out["totals"][view] = {
@@ -806,7 +920,9 @@ def trader_export(conn, path, market, now=None, log=print, fetch=False, http=Non
     if start is None:
         return None
     by_key = {(d["symbol"], d["day"]): d for d in stored}
-    record = trader_record(conn, base, path, read=data, start=start, decisions=by_key)
+    # the served rule changes, each from its own day on (config/traderRules.json and the record's own copy of them)
+    schedule = RuleSchedule(base, load_changes(path, base, previous))
+    record = trader_record(conn, base, path, rules=schedule, read=data, start=start, decisions=by_key)
     if running is not None:
         for symbol, entry in record["symbols"].items():
             said = entry["now"]
@@ -888,6 +1004,36 @@ def print_grid(conn, market, path, out=print):
             out(f"   persist {persist}, take {'off' if take is None else format(take, '.0%'):>3}:  " + "   ".join(cells))
 
 
+def _summary(record):
+    """What a try compares: the totals of a record, its rules, and one line per instrument."""
+    totals = record["totals"]
+    keep = ("total", "closed", "open", "positions", "wins", "days_in", "random_mean", "random_beaten")
+    return {"rules": {key: record["rules"][key] for key in EDITABLE},
+            "all": {key: totals["all"][key] for key in keep}, "long": {key: totals["long"][key] for key in keep},
+            "hold": totals["hold"], "days_possible": totals["days_possible"],
+            "symbols": {symbol: {"positions": len(entry["positions"]) + (1 if entry["open"] else 0),
+                                 "money": round((entry.get("closed_money") or 0.0) + (entry.get("open_money") or 0.0), 4),
+                                 "now": (entry["now"] or {}).get("action")} for symbol, entry in record["symbols"].items()}}
+
+
+def try_rules(conn, market, path, tried, runs=RANDOM_RUNS):
+    """
+    The record of `market` replayed under other rules (the market workbench's "Try other rules", 1 Dec 2026):
+    `tried` (clean_rules) laid over the market's own rules for EVERY day since the trader's first, beside the record
+    as it is served (the served changes each from their own day). Reads only; nothing is stored. A try over a short
+    record says little, and a rule chosen because it did best here is fitted to these days: the answer carries the
+    day count so the page can say so.
+    """
+    base = base_market(market)
+    previous = load_trader(path, base)
+    start = previous.get("from")
+    data = inputs(conn, base, path)
+    served = trader_record(conn, base, path, rules=RuleSchedule(base, load_changes(path, base, previous)), runs=runs, read=data, start=start)
+    other = trader_record(conn, base, path, rules=rules_for(base, **clean_rules(tried)), runs=runs, read=data, start=start)
+    return {"market": base, "from": served["first_day"], "to": served["last_day"], "days": served["days"], "running": served["running"],
+            "random_runs": runs, "served": _summary(served), "tried": _summary(other)}
+
+
 # ---------------------------------------------------------------------------
 # Self-check (no network, no store)
 # ---------------------------------------------------------------------------
@@ -951,6 +1097,35 @@ def _self_check():
     r = run(["up"] * 9, "up", "up", rules_for("shares", longest=3))
     assert [(p["entry"], p["exit"], p["reason"], p["held"]) for p in r["positions"]] == [(days[1], days[4], "longest", 3)], r
     assert (r["open"]["entry"], r["open"]["held"]) == (days[6], 3), r
+
+    # 3b. served rule changes (1 Dec 2026): a change counts from its day on and rewrites nothing before it
+    assert clean_rules({"persist": 3.0, "stop": None, "trail": False, "take": 0.05, "longest": 40}) == {"persist": 3, "stop": None, "trail": False, "take": 0.05, "longest": 40}
+    assert parse_rules("persist=3,stop=0.05,trail=true,take=none") == {"persist": 3, "stop": 0.05, "trail": True, "take": None} and parse_rules("") == {}
+    for bad in ({"shorts": True}, {"intraday": False}, {"persist": 0}, {"persist": 2.5}, {"persist": None}, {"stop": 0.9}, {"stop": True}, {"trail": 1}, {"longest": 400}, {"take": float("nan")}):
+        try:
+            clean_rules(bad)
+            raise AssertionError(f"{bad} was accepted")
+        except ValueError:
+            pass
+    later = RuleSchedule("shares", [{"from": days[5], "rules": {"longest": 3}, "at": "b"}, {"from": days[12], "rules": {}, "at": "c"}])
+    assert later.on(days[4]) == shares and later.on(days[5])["longest"] == 3 and later.on(days[11])["longest"] == 3 and later.on(days[12]) == shares and later.on(None) == shares
+    r = run(["up"] * 16, "up", "up", later)
+    # bought on day 2 under the code's rules and kept (longest 60); from day 6 the longest hold is 3 days: sold that
+    # morning, bought back after two up days, sold again after 3; from day 13 the code's rules again: kept
+    assert [(q["entry"], q["exit"], q["reason"]) for q in r["positions"]] == [(days[1], days[5], "longest"), (days[7], days[10], "longest")], r["positions"]
+    assert r["open"]["entry"] == days[12] and run(["up"] * 5, "up", "up", later)["open"] == run(["up"] * 5, "up", "up", shares)["open"], "nothing before the change's day moves"
+    import tempfile
+    with tempfile.TemporaryDirectory() as scratch:
+        assert load_changes(scratch, "sharesweek") == []
+        os.makedirs(os.path.join(scratch, "config"))
+        first = {"from": "2026-12-02", "rules": {"persist": 3}, "by": "tester", "at": "2026-12-01T20:00:00+00:00"}
+        with open(os.path.join(scratch, RULES_FILE), "w") as handle:
+            json.dump({"version": 1, "markets": {"shares": [first, {"from": "soon", "rules": {}}, {"from": "2026-12-05", "rules": {"shorts": True}}]}}, handle)
+        assert load_changes(scratch, "shares") == [first] and load_changes(scratch, "crypto") == [], "a change that does not read is left out"
+        kept = {"rule_changes": [{"from": "2026-11-25", "rules": {"stop": 0.05}, "by": "tester", "at": "2026-11-24T20:00:00+00:00"}, first]}
+        assert [c["from"] for c in load_changes(scratch, "shares", kept)] == ["2026-11-25", "2026-12-02"], "the record's own copy and the file, each change once"
+        os.remove(os.path.join(scratch, RULES_FILE))
+        assert len(load_changes(scratch, "shares", kept)) == 2, "a lost config file does not rewrite the record"
 
     # 4. the shares' stop reads the close and sells at the NEXT decision: never on the entry day
     falling = dict(bars)
@@ -1094,17 +1269,26 @@ def _self_check():
 
 
 def main(argv):
-    if "--replay" not in argv:
+    if "--replay" not in argv and "--try" not in argv:
         _self_check()
         return 0
     import os
     import sqlite3
-    market = argv[argv.index("--replay") + 1]
+    market = argv[argv.index("--try" if "--try" in argv else "--replay") + 1]
     root = argv[argv.index("--root") + 1] if "--root" in argv else os.getcwd()
     db = argv[argv.index("--db") + 1] if "--db" in argv else os.path.join(root, "data", "markets.sqlite3")
     conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)      # read-only: the replay never writes
     conn.row_factory = sqlite3.Row
     try:
+        if "--try" in argv:
+            # the market workbench (traderRules.js): --try <market> --rules persist=3,stop=0.05 -> one JSON object
+            try:
+                tried = parse_rules(argv[argv.index("--rules") + 1] if "--rules" in argv else "")
+            except ValueError as e:
+                print(json.dumps({"error": str(e)}))
+                return 2
+            print(json.dumps(try_rules(conn, market, root, tried)))
+            return 0
         print_replay(trader_record(conn, market, root))
         if "--grid" in argv:
             print_grid(conn, market, root)

@@ -401,8 +401,8 @@ function traderView(market, trader, now, unit) {
     randomRuns: num(long.random_runs) || 0, stake: num(trader.stake),
   };
   const stopHelp = stopPct === null ? 'There is no stop.'
-    : standing ? `The stop is a stop-market sell order ${stopPct}% under the best close since the buy${rules.trail ? '; it only moves up, once a morning' : ''}. It stands at the exchange and can sell during the day.`
-      : `The stop is ${stopPct}% under the best close since the buy${rules.trail ? ' and only moves up' : ''}. It is read on the close: after a close under it the trader sells the next morning, so there is no standing order to place.`;
+    : standing ? `The stop is a stop-market sell order ${stopPct}% under ${rules.trail ? 'the best close since the buy; it only moves up, once a morning' : 'the buy price; it does not move'}. It stands at the exchange and can sell during the day.`
+      : `The stop is ${stopPct}% under ${rules.trail ? 'the best close since the buy and only moves up' : 'the buy price and does not move'}. It is read on the close: after a close under it the trader sells the next morning, so there is no standing order to place.`;
   return {
     from: trader.from || null, day: running, dayText: dayText(running), bookAt: at, booked, past,
     stateText: past ? `last instructions: ${dayText(running)}` : `for ${today === running ? 'today' : dayText(running)} · ${booked ? `the record traded at ${at}` : `the record trades at ${at}`}`,
