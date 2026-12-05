@@ -444,42 +444,42 @@
             "served_mean_nonzero_size": null
         },
         "SubsetEnsemble Model": {
-            "date": "2026-11-29T00:34:31+00:00",
+            "date": "2026-12-05T22:35:39+00:00",
             "tuner": "HyperoptEnsemble",
-            "window_days": 88,
+            "window_days": 95,
             "margin_se": 1.0,
             "lockbox_days_withheld": 0,
             "study_best": 0.09211921736190101,
-            "margin": 0.1539410838454952,
+            "margin": 0.14301957945011687,
             "revert_margin": 0.0,
-            "decision": "kept",
-            "run_trials": 218,
-            "study_trials": 1949,
-            "reason": "challenger -0.1374 does not beat incumbent -0.2376 by 0.153941 (margin 1 x the challenger's standard error 0.1539)",
-            "trial": 1731,
-            "challenger": -0.13744108384549525,
-            "incumbent": -0.2375734915777923,
-            "default": -0.4623346937752276,
+            "decision": "replaced",
+            "run_trials": 176,
+            "study_trials": 2125,
+            "reason": "challenger -0.1392 beats incumbent -0.3374 and default -0.4594 (margin 1 x the challenger's standard error 0.1430)",
+            "trial": 1949,
+            "challenger": -0.1392090531343274,
+            "incumbent": -0.3374319871369369,
+            "default": -0.4593832833489284,
             "challenger_tuning": {
-                "score": -0.13744108384549525,
+                "score": -0.1392090531343274,
                 "kind": "subset_bound",
-                "days": 88,
-                "mean": 0.01477272727272725,
-                "score_se": 0.1539410838454952
+                "days": 95,
+                "mean": 0.0021052631578947155,
+                "score_se": 0.14301957945011687
             },
             "incumbent_tuning": {
-                "score": -0.2375734915777923,
+                "score": -0.3374319871369369,
                 "kind": "subset_bound",
-                "days": 88,
-                "mean": -0.037500000000000006,
-                "score_se": 0.20118712794142868
+                "days": 95,
+                "mean": -0.14526315789473684,
+                "score_se": 0.1932846187158843
             },
             "default_tuning": {
-                "score": -0.4623346937752276,
+                "score": -0.4593832833489284,
                 "kind": "subset_bound",
-                "days": 88,
-                "mean": -0.2852272727272727,
-                "score_se": 0.17881196650250034
+                "days": 95,
+                "mean": -0.2936842105263158,
+                "score_se": 0.1674043359805073
             },
             "candidates": [
                 "Autoencoder Model",
@@ -499,26 +499,26 @@
                 "XGBoost Model"
             ],
             "memberScores": {
-                "Autoencoder Model": -0.4216,
-                "CatBoost Model": -0.5928,
-                "GARCH Model": -0.5336,
-                "GNN Model": -0.4954,
-                "LaplaceMonteCarlo Model": -0.4932,
-                "LightGBM Model": -0.635,
-                "Markov Model": -0.6095,
-                "MarkovMonteCarlo Model": -0.6748,
-                "OrderStatistics Baseline": -0.5097,
-                "PoissonMonteCarlo Model": -1.0637,
-                "Regime HMM Model": -0.579,
-                "Regime HMM Single Model": -0.7894,
-                "Regime HMM ZeroMean Model": -0.7923,
-                "Transformer Model": -0.3773,
-                "XGBoost Model": -0.6067
+                "Autoencoder Model": -0.4751,
+                "CatBoost Model": -0.6341,
+                "GARCH Model": -0.5391,
+                "GNN Model": -0.5377,
+                "LaplaceMonteCarlo Model": -0.5126,
+                "LightGBM Model": -0.6575,
+                "Markov Model": -0.7142,
+                "MarkovMonteCarlo Model": -0.7203,
+                "OrderStatistics Baseline": -0.5554,
+                "PoissonMonteCarlo Model": -1.1682,
+                "Regime HMM Model": -0.5994,
+                "Regime HMM Single Model": -0.8569,
+                "Regime HMM ZeroMean Model": -0.8152,
+                "Transformer Model": -0.4795,
+                "XGBoost Model": -0.6196
             },
             "effectiveMembers": [
+                "GARCH Model",
                 "GNN Model",
-                "PoissonMonteCarlo Model",
-                "Transformer Model"
+                "Regime HMM Model"
             ],
             "weightedEqualsFlat": false
         },
@@ -715,38 +715,40 @@
     "rlPositionTrainDays": 120,
     "rlPositionRiskAversion": 0.45808768938356254,
     "subsetEnsembleModels": [
+        "GARCH Model",
         "GNN Model",
-        "PoissonMonteCarlo Model",
-        "Transformer Model"
+        "Regime HMM Model"
     ],
-    "subsetEnsembleWeighted": true,
-    "subsetEnsembleObjective": 0.0538,
-    "subsetEnsembleMean": 0.2077,
+    "subsetEnsembleWeighted": false,
+    "subsetEnsembleObjective": -0.1392,
+    "subsetEnsembleMean": 0.0021,
     "subsetEnsembleTunedOn": {
-        "days": 39,
+        "days": 95,
         "from": "2026-09-01",
-        "to": "2026-10-09",
+        "to": "2026-12-04",
+        "lockboxDaysWithheld": 0,
         "candidates": 15,
         "evaluated": 284,
         "search": "local search",
-        "confidencePenalty": 1.0
+        "confidencePenalty": 1.0,
+        "decision": "replaced"
     },
     "rlPositionSitOut": true,
     "subsetEnsembleWeights": {
-        "Autoencoder Model": 1.9355,
-        "CatBoost Model": 1.686,
-        "GARCH Model": 1.7723,
-        "GNN Model": 1.8279,
-        "LaplaceMonteCarlo Model": 1.8311,
-        "LightGBM Model": 1.6246,
-        "Markov Model": 1.6617,
-        "MarkovMonteCarlo Model": 1.5666,
-        "OrderStatistics Baseline": 1.8071,
+        "Autoencoder Model": 2.0,
+        "CatBoost Model": 1.7705,
+        "GARCH Model": 1.9076,
+        "GNN Model": 1.9097,
+        "LaplaceMonteCarlo Model": 1.9459,
+        "LightGBM Model": 1.7368,
+        "Markov Model": 1.655,
+        "MarkovMonteCarlo Model": 1.6462,
+        "OrderStatistics Baseline": 1.884,
         "PoissonMonteCarlo Model": 1.0,
-        "Regime HMM Model": 1.7061,
-        "Regime HMM Single Model": 1.3997,
-        "Regime HMM ZeroMean Model": 1.3954,
-        "Transformer Model": 2.0,
-        "XGBoost Model": 1.6658
+        "Regime HMM Model": 1.8206,
+        "Regime HMM Single Model": 1.4491,
+        "Regime HMM ZeroMean Model": 1.5093,
+        "Transformer Model": 1.9936,
+        "XGBoost Model": 1.7915
     }
 }
