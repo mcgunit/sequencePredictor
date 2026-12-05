@@ -362,7 +362,7 @@
             "features": "returns,vol"
         },
         "RL Position Model": {
-            "date": "2026-11-29T00:21:32+00:00",
+            "date": "2026-12-05T22:24:57+00:00",
             "tuner": "HyperoptRLTicket",
             "window_days": 40,
             "margin_se": 1.0,
@@ -372,9 +372,9 @@
             "revert_margin": 0.0,
             "decision": "kept",
             "run_trials": 20,
-            "study_trials": 80,
+            "study_trials": 100,
             "reason": "no standard error - kept: challenger +0.0000 has score_se 0.0, so its margin of 1 standard error cannot be measured",
-            "trial": 60,
+            "trial": 80,
             "challenger": 0.0,
             "incumbent": 0.0,
             "default": 0.0,
@@ -424,17 +424,17 @@
                 "mean_nonzero_size": null
             },
             "plain_rule": {
-                "score": -1.136681679359982,
+                "score": -1.2084257989339315,
                 "kind": "capped_profit",
                 "days": 40,
                 "bets": 200,
-                "profit_per_bet": -0.9749583201022165,
-                "capped_profit_bound": -1.136681679359982,
+                "profit_per_bet": -1.041991196104845,
+                "capped_profit_bound": -1.2084257989339315,
                 "fair_capped_per_bet": null,
                 "hits_mean": null,
                 "hits_bound": null,
                 "lucky_strikes": 0,
-                "score_se": 0.161723359257766
+                "score_se": 0.16643460282908645
             },
             "sit_out": true,
             "sit_out_reason": "served sizing +0.0000 has no standard error (0.0), so its lead over the 0 of never betting cannot be measured - mean size 0.000 - the row sits out",
