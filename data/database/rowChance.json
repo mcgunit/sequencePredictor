@@ -3,7 +3,7 @@
   "rule": "per row on its live draws: lottery against the exact fair-draw null (hypergeometric, pick3 distinct digits, Joker+ runs), markets against its own tickets shuffled within blocks of 7 live days or weeks (20000 permutations); Holm at 0.05 over the rows with at least minDrawsForRanking live draws; followed from the first Sunday its record read p < 0.05, judged once on as many new live draws as flagged it (at most 52): confirmed at p < 0.01",
   "games": {
     "crypto": {
-      "checkedThrough": "2026-11-29",
+      "checkedThrough": "2026-12-06",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rows": {
@@ -12,19 +12,19 @@
       }
     },
     "cryptomonth": {
-      "checkedThrough": "2026-11-29",
+      "checkedThrough": "2026-12-06",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rows": {}
     },
     "cryptoweek": {
-      "checkedThrough": "2026-11-29",
+      "checkedThrough": "2026-12-06",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rows": {}
     },
     "eurodreams": {
-      "checkedThrough": "2026-11-29",
+      "checkedThrough": "2026-12-06",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rows": {
@@ -33,7 +33,7 @@
       }
     },
     "euromillions": {
-      "checkedThrough": "2026-11-29",
+      "checkedThrough": "2026-12-06",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rows": {
@@ -41,7 +41,7 @@
       }
     },
     "jokerplus": {
-      "checkedThrough": "2026-11-29",
+      "checkedThrough": "2026-12-06",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rows": {
@@ -49,7 +49,7 @@
       }
     },
     "keno": {
-      "checkedThrough": "2026-11-29",
+      "checkedThrough": "2026-12-06",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rows": {
@@ -65,7 +65,7 @@
       }
     },
     "lotto": {
-      "checkedThrough": "2026-11-29",
+      "checkedThrough": "2026-12-06",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rows": {
@@ -76,18 +76,19 @@
       }
     },
     "pick3": {
-      "checkedThrough": "2026-11-29",
+      "checkedThrough": "2026-12-06",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rows": {
         "LSTM Smoothed Model": {"decidedOn": null, "flagDraws": 25, "flagMean": 1.04, "flagNull": 0.7588, "flagP": 0.02775, "mean": null, "null": null, "p": null, "since": "2026-11-22", "state": "running", "verdictAt": null, "verdictLength": 25},
         "LightGBM Model": {"decidedOn": "2026-11-22", "flagDraws": 41, "flagMean": 0.9268, "flagNull": 0.7337, "flagP": 0.0419, "mean": 0.7561, "null": 0.7205, "p": 0.4058, "since": "2026-10-11", "state": "not confirmed", "verdictAt": "2026-11-21", "verdictLength": 41},
+        "Markov Model": {"decidedOn": null, "flagDraws": 282, "flagMean": 0.8333, "flagNull": 0.7601, "flagP": 0.0379, "mean": null, "null": null, "p": null, "since": "2026-12-06", "state": "running", "verdictAt": null, "verdictLength": 52},
         "TCN Base Model": {"decidedOn": "2026-11-07", "flagDraws": 26, "flagMean": 1.0385, "flagNull": 0.7192, "flagP": 0.01143, "mean": 0.6923, "null": 0.7922, "p": 0.8124, "since": "2026-10-11", "state": "not confirmed", "verdictAt": "2026-11-06", "verdictLength": 26},
         "UnifiedLstmGruTcn Model": {"decidedOn": "2026-10-28", "flagDraws": 14, "flagMean": 1.2857, "flagNull": 0.7356, "flagP": 0.002385, "mean": 0.6429, "null": 0.7356, "p": 0.7626, "since": "2026-09-27", "state": "not confirmed", "verdictAt": "2026-10-10", "verdictLength": 14}
       }
     },
     "shares": {
-      "checkedThrough": "2026-11-29",
+      "checkedThrough": "2026-12-06",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rows": {
@@ -95,19 +96,19 @@
       }
     },
     "sharesmonth": {
-      "checkedThrough": "2026-11-29",
+      "checkedThrough": "2026-12-06",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rows": {}
     },
     "sharesweek": {
-      "checkedThrough": "2026-11-29",
+      "checkedThrough": "2026-12-06",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rows": {}
     },
     "vikinglotto": {
-      "checkedThrough": "2026-11-29",
+      "checkedThrough": "2026-12-06",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rows": {
