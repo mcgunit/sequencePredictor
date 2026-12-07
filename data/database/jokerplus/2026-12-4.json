@@ -1,0 +1,2754 @@
+{
+  "currentPredictionRaw": [
+    [
+      0.09133521467447281,
+      0.09912100434303284,
+      0.09637577086687088,
+      0.09220696240663528,
+      0.10591527074575424,
+      0.09841397404670715,
+      0.10726284980773926,
+      0.09641550481319427,
+      0.10936907678842545,
+      0.10358431190252304,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.1025727391242981,
+      0.0984487235546112,
+      0.09846864640712738,
+      0.09905499964952469,
+      0.09790726751089096,
+      0.0939723551273346,
+      0.10629625618457794,
+      0.09600720554590225,
+      0.10508576035499573,
+      0.10218609124422073,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.10376272350549698,
+      0.1025417149066925,
+      0.10060862451791763,
+      0.10479534417390823,
+      0.09452900290489197,
+      0.09286035597324371,
+      0.10293380171060562,
+      0.10977458208799362,
+      0.09297113120555878,
+      0.09522271156311035,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.09580232203006744,
+      0.10011696815490723,
+      0.10210765153169632,
+      0.0977262482047081,
+      0.09916435927152634,
+      0.10805170238018036,
+      0.09904544055461884,
+      0.09881749004125595,
+      0.10688097029924393,
+      0.09228682518005371,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.09877525269985199,
+      0.10201811045408249,
+      0.09915905445814133,
+      0.09923167526721954,
+      0.09351982921361923,
+      0.09518420696258545,
+      0.11320769786834717,
+      0.09181072562932968,
+      0.10146167874336243,
+      0.10563178360462189,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.10066777467727661,
+      0.09818360954523087,
+      0.09658262133598328,
+      0.09962015599012375,
+      0.09657394886016846,
+      0.10471797734498978,
+      0.10361574590206146,
+      0.0910915955901146,
+      0.10431059449911118,
+      0.10463594645261765,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.09324559569358826,
+      0.08808749914169312,
+      0.0867842361330986,
+      0.07604406774044037,
+      0.08391066640615463,
+      0.08716325461864471,
+      0.08861792087554932,
+      0.07529808580875397,
+      0.07913249731063843,
+      0.08118602633476257,
+      0.07658982276916504,
+      0.08394026011228561
+    ]
+  ],
+  "currentPrediction": [
+    {
+      "name": "Transformer Model",
+      "predictions": [
+        [
+          6,
+          6,
+          3,
+          5,
+          4,
+          5,
+          1
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.8053,
+        "baselineLoss": 4.7881,
+        "margin": 0.0119,
+        "excessLoss": 0.016375,
+        "verdict": "counts-only",
+        "sameTicket": 0.024,
+        "inputBlind": false,
+        "windows": 701
+      }
+    },
+    {
+      "name": "GNN Model",
+      "predictions": [
+        [
+          6,
+          9,
+          1,
+          5,
+          6,
+          5,
+          9
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.7888,
+        "baselineLoss": 4.7888,
+        "margin": 0.0127,
+        "excessLoss": -0.000313,
+        "verdict": "counts-only",
+        "sameTicket": 0.376,
+        "inputBlind": false,
+        "windows": 711
+      }
+    },
+    {
+      "name": "Autoencoder Model",
+      "predictions": [
+        [
+          6,
+          8,
+          3,
+          5,
+          6,
+          5,
+          9
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.7882,
+        "baselineLoss": 4.7889,
+        "margin": 0.014,
+        "excessLoss": -0.000705,
+        "verdict": "counts-only",
+        "sameTicket": 1.0,
+        "inputBlind": true,
+        "windows": 711
+      }
+    },
+    {
+      "name": "LSTM Base Model",
+      "predictions": [
+        [
+          8,
+          6,
+          7,
+          5,
+          6,
+          5,
+          0
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.7868,
+        "baselineLoss": 4.7892,
+        "margin": 0.0158,
+        "excessLoss": -0.002431,
+        "verdict": "counts-only",
+        "sameTicket": 0.027,
+        "inputBlind": false,
+        "windows": 731
+      }
+    },
+    {
+      "name": "LSTM Smoothed Model",
+      "predictions": [
+        [
+          8,
+          9,
+          3,
+          5,
+          6,
+          9,
+          9
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.787,
+        "baselineLoss": 4.7889,
+        "margin": 0.0128,
+        "excessLoss": -0.002417,
+        "verdict": "counts-only",
+        "sameTicket": 0.435,
+        "inputBlind": false,
+        "windows": 731
+      }
+    },
+    {
+      "name": "TCN Base Model",
+      "predictions": [
+        [
+          6,
+          8,
+          1,
+          5,
+          6,
+          8,
+          9
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.7864,
+        "baselineLoss": 4.7888,
+        "margin": 0.0127,
+        "excessLoss": -0.002956,
+        "verdict": "counts-only",
+        "sameTicket": 0.619,
+        "inputBlind": false,
+        "windows": 711
+      }
+    },
+    {
+      "name": "UnifiedLstmTcn Model",
+      "predictions": [
+        [
+          6,
+          8,
+          0,
+          5,
+          6,
+          5,
+          9
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.7863,
+        "baselineLoss": 4.7888,
+        "margin": 0.0127,
+        "excessLoss": -0.002967,
+        "verdict": "counts-only",
+        "sameTicket": 1.0,
+        "inputBlind": true,
+        "windows": 711
+      }
+    },
+    {
+      "name": "UnifiedLstmGruTcn Model",
+      "predictions": [
+        [
+          8,
+          8,
+          3,
+          5,
+          1,
+          9,
+          9
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.7863,
+        "baselineLoss": 4.7888,
+        "margin": 0.0127,
+        "excessLoss": -0.002827,
+        "verdict": "counts-only",
+        "sameTicket": 1.0,
+        "inputBlind": true,
+        "windows": 711
+      }
+    },
+    {
+      "name": "Markov Model",
+      "predictions": [
+        [
+          6,
+          3,
+          2,
+          8,
+          7,
+          8,
+          4
+        ]
+      ]
+    },
+    {
+      "name": "MarkovMonteCarlo Model",
+      "predictions": [
+        [
+          6,
+          8,
+          3,
+          7,
+          1,
+          4,
+          4
+        ]
+      ]
+    },
+    {
+      "name": "PoissonMonteCarlo Model",
+      "predictions": [
+        [
+          9,
+          5,
+          2,
+          0,
+          3,
+          8,
+          9
+        ]
+      ]
+    },
+    {
+      "name": "LaplaceMonteCarlo Model",
+      "predictions": [
+        [
+          5,
+          3,
+          4,
+          3,
+          2,
+          3,
+          4
+        ]
+      ]
+    },
+    {
+      "name": "Chronos Model",
+      "predictions": [
+        [
+          8,
+          1,
+          8,
+          1,
+          4,
+          8,
+          10
+        ]
+      ]
+    },
+    {
+      "name": "TimesFM Model",
+      "predictions": [
+        [
+          0,
+          9,
+          0,
+          3,
+          4,
+          9,
+          4
+        ]
+      ]
+    },
+    {
+      "name": "OrderStatistics Baseline",
+      "predictions": [
+        [
+          8,
+          6,
+          3,
+          5,
+          6,
+          8,
+          6
+        ]
+      ]
+    },
+    {
+      "name": "MetaLearner Model",
+      "predictions": [
+        [
+          6,
+          3,
+          4,
+          8,
+          4,
+          4,
+          4
+        ]
+      ]
+    },
+    {
+      "name": "MetaLearnerV2 Model",
+      "predictions": [
+        [
+          7,
+          8,
+          3,
+          1,
+          0,
+          9,
+          9
+        ]
+      ]
+    },
+    {
+      "name": "QuantumMetaLearner Model",
+      "predictions": [
+        [
+          7,
+          4,
+          6,
+          9,
+          6,
+          8,
+          0
+        ]
+      ]
+    },
+    {
+      "name": "QuantumVQC Model",
+      "predictions": [
+        [
+          5,
+          5,
+          8,
+          0,
+          6,
+          4,
+          4
+        ]
+      ]
+    },
+    {
+      "name": "ClassicalSVM Model",
+      "predictions": [
+        [
+          1,
+          4,
+          2,
+          1,
+          6,
+          2,
+          10
+        ]
+      ]
+    },
+    {
+      "name": "XGBoost Model",
+      "predictions": [
+        [
+          7,
+          2,
+          3,
+          5,
+          0,
+          4,
+          6
+        ]
+      ]
+    },
+    {
+      "name": "LightGBM Model",
+      "predictions": [
+        [
+          9,
+          1,
+          8,
+          0,
+          1,
+          6,
+          4
+        ]
+      ]
+    },
+    {
+      "name": "CatBoost Model",
+      "predictions": [
+        [
+          6,
+          1,
+          0,
+          8,
+          1,
+          1,
+          3
+        ]
+      ]
+    },
+    {
+      "name": "LSTM Base Model \u00b7 Memorise",
+      "predictions": [
+        [
+          6,
+          0,
+          7,
+          3,
+          3,
+          8,
+          2
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 5.0184,
+        "baselineLoss": 4.7892,
+        "margin": 0.0158,
+        "excessLoss": 0.229214,
+        "verdict": "counts-only",
+        "sameTicket": 0.003,
+        "inputBlind": false,
+        "windows": 731
+      },
+      "variant": "Memorise",
+      "parent": "LSTM Base Model"
+    },
+    {
+      "name": "TCN Base Model \u00b7 Memorise",
+      "predictions": [
+        [
+          4,
+          8,
+          7,
+          8,
+          1,
+          6,
+          0
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.8887,
+        "baselineLoss": 4.7889,
+        "margin": 0.014,
+        "excessLoss": 0.099728,
+        "verdict": "counts-only",
+        "sameTicket": 0.353,
+        "inputBlind": false,
+        "windows": 711
+      },
+      "variant": "Memorise",
+      "parent": "TCN Base Model"
+    },
+    {
+      "name": "UnifiedLstmTcn Model \u00b7 Memorise",
+      "predictions": [
+        [
+          9,
+          8,
+          6,
+          6,
+          1,
+          7,
+          4
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.8137,
+        "baselineLoss": 4.7889,
+        "margin": 0.014,
+        "excessLoss": 0.024756,
+        "verdict": "counts-only",
+        "sameTicket": 0.862,
+        "inputBlind": false,
+        "windows": 711
+      },
+      "variant": "Memorise",
+      "parent": "UnifiedLstmTcn Model"
+    },
+    {
+      "name": "UnifiedLstmGruTcn Model \u00b7 Memorise",
+      "predictions": [
+        [
+          8,
+          4,
+          0,
+          7,
+          8,
+          6,
+          6
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.8171,
+        "baselineLoss": 4.7889,
+        "margin": 0.014,
+        "excessLoss": 0.028209,
+        "verdict": "counts-only",
+        "sameTicket": 0.57,
+        "inputBlind": false,
+        "windows": 711
+      },
+      "variant": "Memorise",
+      "parent": "UnifiedLstmGruTcn Model"
+    },
+    {
+      "name": "Transformer Model \u00b7 Memorise",
+      "predictions": [
+        [
+          0,
+          7,
+          4,
+          5,
+          0,
+          5,
+          2
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 13.2449,
+        "baselineLoss": 4.7882,
+        "margin": 0.0132,
+        "excessLoss": 8.456723,
+        "verdict": "counts-only",
+        "sameTicket": 0.001,
+        "inputBlind": false,
+        "windows": 701
+      },
+      "variant": "Memorise",
+      "parent": "Transformer Model"
+    },
+    {
+      "name": "GNN Model \u00b7 Memorise",
+      "predictions": [
+        [
+          5,
+          1,
+          8,
+          5,
+          7,
+          5,
+          11
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 7.1099,
+        "baselineLoss": 4.7889,
+        "margin": 0.014,
+        "excessLoss": 2.320949,
+        "verdict": "counts-only",
+        "sameTicket": 0.001,
+        "inputBlind": false,
+        "windows": 711
+      },
+      "variant": "Memorise",
+      "parent": "GNN Model"
+    },
+    {
+      "name": "Autoencoder Model \u00b7 Memorise",
+      "predictions": [
+        [
+          2,
+          5,
+          0,
+          4,
+          2,
+          3,
+          9
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 16.1539,
+        "baselineLoss": 4.7889,
+        "margin": 0.014,
+        "excessLoss": 11.364933,
+        "verdict": "counts-only",
+        "sameTicket": 0.008,
+        "inputBlind": false,
+        "windows": 711
+      },
+      "variant": "Memorise",
+      "parent": "Autoencoder Model"
+    },
+    {
+      "name": "Markov Model \u00b7 Memorise",
+      "predictions": [
+        [
+          2,
+          2,
+          8,
+          8,
+          8,
+          6,
+          2
+        ]
+      ],
+      "variant": "Memorise",
+      "parent": "Markov Model",
+      "memoriseWindowDraws": 30
+    },
+    {
+      "name": "MarkovMonteCarlo Model \u00b7 Memorise",
+      "predictions": [
+        [
+          0,
+          1,
+          2,
+          4,
+          3,
+          4,
+          4
+        ]
+      ],
+      "variant": "Memorise",
+      "parent": "MarkovMonteCarlo Model",
+      "memoriseWindowDraws": 30
+    },
+    {
+      "name": "PoissonMonteCarlo Model \u00b7 Memorise",
+      "predictions": [
+        [
+          6,
+          2,
+          2,
+          8,
+          9,
+          4,
+          7
+        ]
+      ],
+      "variant": "Memorise",
+      "parent": "PoissonMonteCarlo Model",
+      "memoriseWindowDraws": 30
+    },
+    {
+      "name": "LaplaceMonteCarlo Model \u00b7 Memorise",
+      "predictions": [
+        [
+          2,
+          4,
+          3,
+          2,
+          4,
+          3,
+          4
+        ]
+      ],
+      "variant": "Memorise",
+      "parent": "LaplaceMonteCarlo Model",
+      "memoriseWindowDraws": 30
+    },
+    {
+      "name": "XGBoost Model \u00b7 Memorise",
+      "predictions": [
+        [
+          5,
+          1,
+          7,
+          5,
+          1,
+          9,
+          3
+        ]
+      ],
+      "variant": "Memorise",
+      "parent": "XGBoost Model"
+    },
+    {
+      "name": "LightGBM Model \u00b7 Memorise",
+      "predictions": [
+        [
+          7,
+          9,
+          7,
+          2,
+          8,
+          3,
+          3
+        ]
+      ],
+      "variant": "Memorise",
+      "parent": "LightGBM Model"
+    },
+    {
+      "name": "Council (record): Gemma-4-26B",
+      "predictions": [
+        [
+          6,
+          8,
+          0,
+          5,
+          6,
+          5,
+          9
+        ]
+      ],
+      "council": {
+        "kind": "record",
+        "member": "Gemma-4-26B",
+        "lab": "Google",
+        "model": "gemma-4-26b-a4b",
+        "temperature": 0.7,
+        "seed": 257192803,
+        "tries": 1,
+        "prompt": "acfc83add78f0316"
+      }
+    },
+    {
+      "name": "Council (draws): Granite-4.2-8B",
+      "predictions": [
+        [
+          3,
+          7,
+          1,
+          5,
+          9,
+          2,
+          5
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Granite-4.2-8B",
+        "lab": "IBM",
+        "model": "granite-4.2-8b",
+        "temperature": 0.7,
+        "seed": 1898438984,
+        "tries": 1,
+        "prompt": "4626affbf6c651a9"
+      }
+    },
+    {
+      "name": "Council (draws): Nemotron-3.5-Bolt",
+      "predictions": [
+        [
+          7,
+          5,
+          2,
+          8,
+          4,
+          8,
+          9
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Nemotron-3.5-Bolt",
+        "lab": "NVIDIA",
+        "model": "nemotron-3.5-bolt-e4b",
+        "temperature": 0.7,
+        "seed": 338041183,
+        "tries": 1,
+        "prompt": "4626affbf6c651a9"
+      }
+    },
+    {
+      "name": "Council (draws): Llama-3.1-8B",
+      "predictions": [
+        [
+          8,
+          6,
+          2,
+          7,
+          4,
+          5,
+          10
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Llama-3.1-8B",
+        "lab": "Meta",
+        "model": "llama-3.1-8b",
+        "temperature": 0.7,
+        "seed": 1560686887,
+        "tries": 1,
+        "prompt": "4626affbf6c651a9"
+      }
+    },
+    {
+      "name": "Council (draws): Gemma-4-26B",
+      "predictions": [
+        [
+          4,
+          2,
+          5,
+          0,
+          7,
+          3,
+          5
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Gemma-4-26B",
+        "lab": "Google",
+        "model": "gemma-4-26b-a4b",
+        "temperature": 0.7,
+        "seed": 1925884754,
+        "tries": 1,
+        "prompt": "4626affbf6c651a9"
+      }
+    },
+    {
+      "name": "Council (draws): gpt-oss-20b",
+      "predictions": [
+        [
+          8,
+          9,
+          3,
+          4,
+          6,
+          7,
+          10
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "gpt-oss-20b",
+        "lab": "OpenAI",
+        "model": "gpt-oss-20b",
+        "temperature": 0.7,
+        "seed": 1279260723,
+        "tries": 1,
+        "prompt": "4626affbf6c651a9"
+      }
+    },
+    {
+      "name": "Council (draws): combined",
+      "predictions": [
+        [
+          8,
+          7,
+          2,
+          8,
+          4,
+          3,
+          5
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "combined",
+        "lab": "Alibaba",
+        "model": "qwen3.6-35b-a3b",
+        "head": "head-Qwen3.6-35B",
+        "combines": [
+          "Granite-4.2-8B",
+          "Nemotron-3.5-Bolt",
+          "Llama-3.1-8B",
+          "Gemma-4-26B",
+          "gpt-oss-20b"
+        ],
+        "temperature": 0.0,
+        "seed": 42,
+        "tries": 1,
+        "prompt": "ccb87757f1caeea4"
+      }
+    }
+  ],
+  "currentNumberFrequency": {
+    "6": 0.16678465053970215,
+    "3": 0.1081475705663382,
+    "5": 0.12843951088486502,
+    "4": 0.08538132510594384,
+    "9": 0.06611385215316884,
+    "1": 0.11371413616405127,
+    "8": 0.1638393970485164,
+    "7": 0.04912981661033762,
+    "0": 0.07125686170308301,
+    "2": 0.04719287922399361
+  },
+  "realResult": [
+    1,
+    3,
+    2,
+    1,
+    5,
+    4,
+    10
+  ],
+  "newPrediction": [
+    {
+      "name": "Transformer Model",
+      "predictions": [
+        [
+          6,
+          1,
+          3,
+          5,
+          4,
+          5,
+          1
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.8047,
+        "baselineLoss": 4.7885,
+        "margin": 0.0121,
+        "excessLoss": 0.01542,
+        "verdict": "counts-only",
+        "sameTicket": 0.024,
+        "inputBlind": false,
+        "windows": 701
+      }
+    },
+    {
+      "name": "GNN Model",
+      "predictions": [
+        [
+          6,
+          8,
+          3,
+          5,
+          6,
+          5,
+          9
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.7891,
+        "baselineLoss": 4.789,
+        "margin": 0.0124,
+        "excessLoss": -0.000146,
+        "verdict": "counts-only",
+        "sameTicket": 0.376,
+        "inputBlind": false,
+        "windows": 711
+      }
+    },
+    {
+      "name": "Autoencoder Model",
+      "predictions": [
+        [
+          6,
+          8,
+          3,
+          5,
+          6,
+          5,
+          9
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.7885,
+        "baselineLoss": 4.7891,
+        "margin": 0.0138,
+        "excessLoss": -0.000608,
+        "verdict": "counts-only",
+        "sameTicket": 1.0,
+        "inputBlind": true,
+        "windows": 711
+      }
+    },
+    {
+      "name": "LSTM Base Model",
+      "predictions": [
+        [
+          6,
+          9,
+          0,
+          5,
+          6,
+          8,
+          0
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.787,
+        "baselineLoss": 4.7896,
+        "margin": 0.0159,
+        "excessLoss": -0.002573,
+        "verdict": "counts-only",
+        "sameTicket": 0.027,
+        "inputBlind": false,
+        "windows": 731
+      }
+    },
+    {
+      "name": "LSTM Smoothed Model",
+      "predictions": [
+        [
+          8,
+          9,
+          0,
+          5,
+          6,
+          8,
+          9
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.7871,
+        "baselineLoss": 4.7892,
+        "margin": 0.0128,
+        "excessLoss": -0.002632,
+        "verdict": "counts-only",
+        "sameTicket": 0.435,
+        "inputBlind": false,
+        "windows": 731
+      }
+    },
+    {
+      "name": "TCN Base Model",
+      "predictions": [
+        [
+          8,
+          2,
+          3,
+          5,
+          6,
+          5,
+          9
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.7866,
+        "baselineLoss": 4.789,
+        "margin": 0.0124,
+        "excessLoss": -0.002892,
+        "verdict": "counts-only",
+        "sameTicket": 0.619,
+        "inputBlind": false,
+        "windows": 711
+      }
+    },
+    {
+      "name": "UnifiedLstmTcn Model",
+      "predictions": [
+        [
+          6,
+          8,
+          0,
+          5,
+          6,
+          5,
+          9
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.7866,
+        "baselineLoss": 4.789,
+        "margin": 0.0124,
+        "excessLoss": -0.002824,
+        "verdict": "counts-only",
+        "sameTicket": 1.0,
+        "inputBlind": true,
+        "windows": 711
+      }
+    },
+    {
+      "name": "UnifiedLstmGruTcn Model",
+      "predictions": [
+        [
+          6,
+          8,
+          1,
+          5,
+          6,
+          5,
+          0
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.7859,
+        "baselineLoss": 4.789,
+        "margin": 0.0124,
+        "excessLoss": -0.003503,
+        "verdict": "counts-only",
+        "sameTicket": 1.0,
+        "inputBlind": true,
+        "windows": 711
+      }
+    },
+    {
+      "name": "Markov Model",
+      "predictions": [
+        [
+          4,
+          5,
+          3,
+          1,
+          1,
+          1,
+          6
+        ]
+      ]
+    },
+    {
+      "name": "MarkovMonteCarlo Model",
+      "predictions": [
+        [
+          9,
+          5,
+          4,
+          3,
+          6,
+          0,
+          0
+        ]
+      ]
+    },
+    {
+      "name": "PoissonMonteCarlo Model",
+      "predictions": [
+        [
+          2,
+          9,
+          2,
+          1,
+          1,
+          4,
+          0
+        ]
+      ]
+    },
+    {
+      "name": "LaplaceMonteCarlo Model",
+      "predictions": [
+        [
+          5,
+          3,
+          5,
+          5,
+          4,
+          3,
+          6
+        ]
+      ]
+    },
+    {
+      "name": "Chronos Model",
+      "predictions": [
+        [
+          8,
+          0,
+          1,
+          1,
+          4,
+          8,
+          10
+        ]
+      ]
+    },
+    {
+      "name": "TimesFM Model",
+      "predictions": [
+        [
+          1,
+          3,
+          0,
+          0,
+          4,
+          9,
+          4
+        ]
+      ]
+    },
+    {
+      "name": "OrderStatistics Baseline",
+      "predictions": [
+        [
+          8,
+          6,
+          3,
+          5,
+          6,
+          8,
+          6
+        ]
+      ]
+    },
+    {
+      "name": "MetaLearner Model",
+      "predictions": [
+        [
+          9,
+          3,
+          4,
+          8,
+          4,
+          0,
+          7
+        ]
+      ]
+    },
+    {
+      "name": "MetaLearnerV2 Model",
+      "predictions": [
+        [
+          4,
+          4,
+          4,
+          9,
+          4,
+          0,
+          2
+        ]
+      ]
+    },
+    {
+      "name": "QuantumMetaLearner Model",
+      "predictions": [
+        [
+          7,
+          4,
+          1,
+          1,
+          9,
+          6,
+          0
+        ]
+      ]
+    },
+    {
+      "name": "QuantumVQC Model",
+      "predictions": [
+        [
+          6,
+          8,
+          2,
+          0,
+          5,
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "name": "ClassicalSVM Model",
+      "predictions": [
+        [
+          4,
+          4,
+          3,
+          3,
+          5,
+          3,
+          6
+        ]
+      ]
+    },
+    {
+      "name": "XGBoost Model",
+      "predictions": [
+        [
+          7,
+          3,
+          0,
+          1,
+          1,
+          1,
+          6
+        ]
+      ]
+    },
+    {
+      "name": "LightGBM Model",
+      "predictions": [
+        [
+          4,
+          5,
+          2,
+          1,
+          6,
+          4,
+          6
+        ]
+      ]
+    },
+    {
+      "name": "CatBoost Model",
+      "predictions": [
+        [
+          4,
+          9,
+          2,
+          6,
+          2,
+          7,
+          5
+        ]
+      ]
+    },
+    {
+      "name": "LSTM Base Model \u00b7 Memorise",
+      "predictions": [
+        [
+          6,
+          5,
+          3,
+          7,
+          7,
+          3,
+          5
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.964,
+        "baselineLoss": 4.7896,
+        "margin": 0.0159,
+        "excessLoss": 0.174418,
+        "verdict": "counts-only",
+        "sameTicket": 0.003,
+        "inputBlind": false,
+        "windows": 731
+      },
+      "variant": "Memorise",
+      "parent": "LSTM Base Model"
+    },
+    {
+      "name": "TCN Base Model \u00b7 Memorise",
+      "predictions": [
+        [
+          6,
+          8,
+          3,
+          3,
+          0,
+          8,
+          2
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.9592,
+        "baselineLoss": 4.7891,
+        "margin": 0.0138,
+        "excessLoss": 0.170075,
+        "verdict": "counts-only",
+        "sameTicket": 0.56,
+        "inputBlind": false,
+        "windows": 711
+      },
+      "variant": "Memorise",
+      "parent": "TCN Base Model"
+    },
+    {
+      "name": "UnifiedLstmTcn Model \u00b7 Memorise",
+      "predictions": [
+        [
+          9,
+          2,
+          0,
+          0,
+          2,
+          5,
+          9
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.8135,
+        "baselineLoss": 4.7891,
+        "margin": 0.0138,
+        "excessLoss": 0.024411,
+        "verdict": "counts-only",
+        "sameTicket": 1.0,
+        "inputBlind": true,
+        "windows": 711
+      },
+      "variant": "Memorise",
+      "parent": "UnifiedLstmTcn Model"
+    },
+    {
+      "name": "UnifiedLstmGruTcn Model \u00b7 Memorise",
+      "predictions": [
+        [
+          1,
+          5,
+          7,
+          5,
+          8,
+          9,
+          6
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 4.8109,
+        "baselineLoss": 4.7891,
+        "margin": 0.0138,
+        "excessLoss": 0.02176,
+        "verdict": "counts-only",
+        "sameTicket": 1.0,
+        "inputBlind": true,
+        "windows": 711
+      },
+      "variant": "Memorise",
+      "parent": "UnifiedLstmGruTcn Model"
+    },
+    {
+      "name": "Transformer Model \u00b7 Memorise",
+      "predictions": [
+        [
+          8,
+          4,
+          6,
+          8,
+          9,
+          8,
+          4
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 11.9487,
+        "baselineLoss": 4.7886,
+        "margin": 0.0134,
+        "excessLoss": 7.160112,
+        "verdict": "counts-only",
+        "sameTicket": 0.003,
+        "inputBlind": false,
+        "windows": 701
+      },
+      "variant": "Memorise",
+      "parent": "Transformer Model"
+    },
+    {
+      "name": "GNN Model \u00b7 Memorise",
+      "predictions": [
+        [
+          1,
+          9,
+          6,
+          9,
+          6,
+          3,
+          6
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 6.9068,
+        "baselineLoss": 4.7891,
+        "margin": 0.0138,
+        "excessLoss": 2.117677,
+        "verdict": "counts-only",
+        "sameTicket": 0.001,
+        "inputBlind": false,
+        "windows": 711
+      },
+      "variant": "Memorise",
+      "parent": "GNN Model"
+    },
+    {
+      "name": "Autoencoder Model \u00b7 Memorise",
+      "predictions": [
+        [
+          2,
+          2,
+          5,
+          6,
+          1,
+          9,
+          3
+        ]
+      ],
+      "learningCheck": {
+        "valLoss": 15.9353,
+        "baselineLoss": 4.7891,
+        "margin": 0.0138,
+        "excessLoss": 11.146211,
+        "verdict": "counts-only",
+        "sameTicket": 0.006,
+        "inputBlind": false,
+        "windows": 711
+      },
+      "variant": "Memorise",
+      "parent": "Autoencoder Model"
+    },
+    {
+      "name": "Markov Model \u00b7 Memorise",
+      "predictions": [
+        [
+          2,
+          1,
+          2,
+          1,
+          3,
+          0,
+          10
+        ]
+      ],
+      "variant": "Memorise",
+      "parent": "Markov Model",
+      "memoriseWindowDraws": 30
+    },
+    {
+      "name": "MarkovMonteCarlo Model \u00b7 Memorise",
+      "predictions": [
+        [
+          6,
+          6,
+          2,
+          5,
+          6,
+          0,
+          4
+        ]
+      ],
+      "variant": "Memorise",
+      "parent": "MarkovMonteCarlo Model",
+      "memoriseWindowDraws": 30
+    },
+    {
+      "name": "PoissonMonteCarlo Model \u00b7 Memorise",
+      "predictions": [
+        [
+          1,
+          1,
+          9,
+          0,
+          6,
+          4,
+          4
+        ]
+      ],
+      "variant": "Memorise",
+      "parent": "PoissonMonteCarlo Model",
+      "memoriseWindowDraws": 30
+    },
+    {
+      "name": "LaplaceMonteCarlo Model \u00b7 Memorise",
+      "predictions": [
+        [
+          3,
+          2,
+          3,
+          3,
+          4,
+          4,
+          6
+        ]
+      ],
+      "variant": "Memorise",
+      "parent": "LaplaceMonteCarlo Model",
+      "memoriseWindowDraws": 30
+    },
+    {
+      "name": "XGBoost Model \u00b7 Memorise",
+      "predictions": [
+        [
+          5,
+          0,
+          5,
+          3,
+          2,
+          8,
+          6
+        ]
+      ],
+      "variant": "Memorise",
+      "parent": "XGBoost Model"
+    },
+    {
+      "name": "LightGBM Model \u00b7 Memorise",
+      "predictions": [
+        [
+          2,
+          8,
+          4,
+          3,
+          2,
+          9,
+          1
+        ]
+      ],
+      "variant": "Memorise",
+      "parent": "LightGBM Model"
+    },
+    {
+      "name": "Council (record): Gemma-4-26B",
+      "predictions": [
+        [
+          4,
+          9,
+          2,
+          6,
+          2,
+          7,
+          5
+        ]
+      ],
+      "council": {
+        "kind": "record",
+        "member": "Gemma-4-26B",
+        "lab": "Google",
+        "model": "gemma-4-26b-a4b",
+        "temperature": 0.7,
+        "seed": 22157879,
+        "tries": 1,
+        "prompt": "92fb5b396d119c5e"
+      }
+    },
+    {
+      "name": "Council (draws): Granite-4.2-8B",
+      "predictions": [
+        [
+          3,
+          7,
+          1,
+          5,
+          9,
+          2,
+          11
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Granite-4.2-8B",
+        "lab": "IBM",
+        "model": "granite-4.2-8b",
+        "temperature": 0.7,
+        "seed": 714448286,
+        "tries": 1,
+        "prompt": "ded40d44c66a189d"
+      }
+    },
+    {
+      "name": "Council (draws): Nemotron-3.5-Bolt",
+      "predictions": [
+        [
+          1,
+          5,
+          3,
+          4,
+          2,
+          3,
+          5
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Nemotron-3.5-Bolt",
+        "lab": "NVIDIA",
+        "model": "nemotron-3.5-bolt-e4b",
+        "temperature": 0.7,
+        "seed": 1631520721,
+        "tries": 1,
+        "prompt": "ded40d44c66a189d"
+      }
+    },
+    {
+      "name": "Council (draws): Llama-3.1-8B",
+      "predictions": [
+        [
+          8,
+          5,
+          3,
+          4,
+          1,
+          9,
+          1
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Llama-3.1-8B",
+        "lab": "Meta",
+        "model": "llama-3.1-8b",
+        "temperature": 0.7,
+        "seed": 442592326,
+        "tries": 1,
+        "prompt": "ded40d44c66a189d"
+      }
+    },
+    {
+      "name": "Council (draws): Gemma-4-26B",
+      "predictions": [
+        [
+          4,
+          7,
+          2,
+          5,
+          0,
+          8,
+          5
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Gemma-4-26B",
+        "lab": "Google",
+        "model": "gemma-4-26b-a4b",
+        "temperature": 0.7,
+        "seed": 1149391085,
+        "tries": 1,
+        "prompt": "ded40d44c66a189d"
+      }
+    },
+    {
+      "name": "Council (draws): gpt-oss-20b",
+      "predictions": [
+        [
+          5,
+          2,
+          8,
+          0,
+          3,
+          6,
+          4
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "gpt-oss-20b",
+        "lab": "OpenAI",
+        "model": "gpt-oss-20b",
+        "temperature": 0.7,
+        "seed": 1978669234,
+        "tries": 1,
+        "prompt": "ded40d44c66a189d"
+      }
+    },
+    {
+      "name": "Council (draws): combined",
+      "predictions": [
+        [
+          5,
+          5,
+          3,
+          5,
+          2,
+          9,
+          5
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "combined",
+        "lab": "Alibaba",
+        "model": "qwen3.6-35b-a3b",
+        "head": "head-Qwen3.6-35B",
+        "combines": [
+          "Granite-4.2-8B",
+          "Nemotron-3.5-Bolt",
+          "Llama-3.1-8B",
+          "Gemma-4-26B",
+          "gpt-oss-20b"
+        ],
+        "temperature": 0.0,
+        "seed": 42,
+        "tries": 1,
+        "prompt": "c68fb2b4afe2a8ae"
+      }
+    }
+  ],
+  "newPredictionRaw": [
+    [
+      0.08427776396274567,
+      0.10101637989282608,
+      0.09790429472923279,
+      0.08905204385519028,
+      0.10425132513046265,
+      0.09800711274147034,
+      0.11218954622745514,
+      0.09869509935379028,
+      0.10794094204902649,
+      0.10666541010141373,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.1032985970377922,
+      0.09470560401678085,
+      0.10332371294498444,
+      0.09781142324209213,
+      0.09735353291034698,
+      0.0982048287987709,
+      0.1016399934887886,
+      0.09298261255025864,
+      0.10234033316373825,
+      0.1083393320441246,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.10644213855266571,
+      0.10210868716239929,
+      0.10114084184169769,
+      0.10557665675878525,
+      0.09639103710651398,
+      0.09548760205507278,
+      0.09834080189466476,
+      0.10461429506540298,
+      0.0932687520980835,
+      0.09662916511297226,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.09346376359462738,
+      0.10146774351596832,
+      0.0982566773891449,
+      0.10090214014053345,
+      0.10105660557746887,
+      0.10932361334562302,
+      0.10206606239080429,
+      0.1008962094783783,
+      0.10273642092943192,
+      0.08983080834150314,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0931561067700386,
+      0.10734529793262482,
+      0.10102830082178116,
+      0.09694881737232208,
+      0.09835141152143478,
+      0.09884889423847198,
+      0.1092451736330986,
+      0.09476971626281738,
+      0.09770701080560684,
+      0.10259931534528732,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.10151369124650955,
+      0.09753980487585068,
+      0.09299089759588242,
+      0.09987663477659225,
+      0.09826745837926865,
+      0.10495276004076004,
+      0.10407879203557968,
+      0.09307272732257843,
+      0.10501931607723236,
+      0.10268796235322952,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.09523451328277588,
+      0.0760602205991745,
+      0.08750569820404053,
+      0.08216342329978943,
+      0.08588381856679916,
+      0.09201604127883911,
+      0.08531524986028671,
+      0.07399878650903702,
+      0.07953920215368271,
+      0.08660604804754257,
+      0.07305258512496948,
+      0.08262446522712708
+    ]
+  ],
+  "matchingNumbers": {
+    "model": "ClassicalSVM Model",
+    "prediction": [
+      1,
+      4,
+      2,
+      1,
+      6,
+      2,
+      10
+    ],
+    "matching_numbers": [
+      1
+    ],
+    "match_count": 1,
+    "special_matching_numbers": [
+      10
+    ],
+    "special_match_count": 1,
+    "left_run": 1,
+    "right_run": 0
+  },
+  "labels": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11
+  ],
+  "numberFrequency": {
+    "6": 0.1387574116563581,
+    "1": 0.13465210507841366,
+    "3": 0.10698068925139283,
+    "5": 0.15392890106391208,
+    "4": 0.1364803816244456,
+    "8": 0.08999024633053034,
+    "9": 0.06854944739518494,
+    "0": 0.0789534503680488,
+    "2": 0.06085285873021915,
+    "7": 0.03085450850149427
+  },
+  "anomalyWatch": {
+    "model": "Autoencoder Model",
+    "latest_z": 1.7947789418692033,
+    "min_z_recent": -2.216,
+    "alert": false,
+    "scores": [
+      {
+        "index": 119,
+        "nll": 16.279733180999756,
+        "z": -0.1296755140588798
+      },
+      {
+        "index": 118,
+        "nll": 16.071539402008057,
+        "z": -1.6471868416482611
+      },
+      {
+        "index": 117,
+        "nll": 16.391515254974365,
+        "z": 0.6650730998980969
+      },
+      {
+        "index": 116,
+        "nll": 16.037092685699463,
+        "z": -1.8279197227916595
+      },
+      {
+        "index": 115,
+        "nll": 16.469079732894897,
+        "z": 1.1841958754541977
+      },
+      {
+        "index": 114,
+        "nll": 16.551353693008423,
+        "z": 1.7158479487778524
+      },
+      {
+        "index": 113,
+        "nll": 16.26539444923401,
+        "z": -0.27081307055322223
+      },
+      {
+        "index": 112,
+        "nll": 16.16182017326355,
+        "z": -0.9647211663540122
+      },
+      {
+        "index": 111,
+        "nll": 16.458433866500854,
+        "z": 1.0440118891800465
+      },
+      {
+        "index": 110,
+        "nll": 16.265808582305908,
+        "z": -0.2537900096813871
+      },
+      {
+        "index": 109,
+        "nll": 16.36738634109497,
+        "z": 0.4387351019359992
+      },
+      {
+        "index": 108,
+        "nll": 16.096832990646362,
+        "z": -1.3881532127806933
+      },
+      {
+        "index": 107,
+        "nll": 16.356899738311768,
+        "z": 0.38528942551718937
+      },
+      {
+        "index": 106,
+        "nll": 16.421244144439697,
+        "z": 0.8074057412469804
+      },
+      {
+        "index": 105,
+        "nll": 16.262722492218018,
+        "z": -0.2640079183011367
+      },
+      {
+        "index": 104,
+        "nll": 16.271329641342163,
+        "z": -0.1980032868466964
+      },
+      {
+        "index": 103,
+        "nll": 16.142592191696167,
+        "z": -1.043451179606556
+      },
+      {
+        "index": 102,
+        "nll": 16.259048223495483,
+        "z": -0.25471858545655296
+      },
+      {
+        "index": 101,
+        "nll": 16.471952199935913,
+        "z": 1.194615694636896
+      },
+      {
+        "index": 100,
+        "nll": 16.197279930114746,
+        "z": -0.6890052077961745
+      },
+      {
+        "index": 99,
+        "nll": 16.358013153076172,
+        "z": 0.3875044587821152
+      },
+      {
+        "index": 98,
+        "nll": 16.37374448776245,
+        "z": 0.49687271933425625
+      },
+      {
+        "index": 97,
+        "nll": 16.586314916610718,
+        "z": 1.9185637930945059
+      },
+      {
+        "index": 96,
+        "nll": 16.344878435134888,
+        "z": 0.249779705350652
+      },
+      {
+        "index": 95,
+        "nll": 16.295028924942017,
+        "z": -0.12670114923654274
+      },
+      {
+        "index": 94,
+        "nll": 16.49640130996704,
+        "z": 1.272663161324554
+      },
+      {
+        "index": 93,
+        "nll": 16.321893215179443,
+        "z": 0.041552684310196306
+      },
+      {
+        "index": 92,
+        "nll": 16.31950831413269,
+        "z": 0.009275301588519332
+      },
+      {
+        "index": 91,
+        "nll": 16.32280993461609,
+        "z": 0.06009703522762191
+      },
+      {
+        "index": 90,
+        "nll": 16.385087490081787,
+        "z": 0.4994233392824515
+      },
+      {
+        "index": 89,
+        "nll": 16.304476261138916,
+        "z": -0.0557078251545853
+      },
+      {
+        "index": 88,
+        "nll": 16.485565900802612,
+        "z": 1.2630588646566263
+      },
+      {
+        "index": 87,
+        "nll": 16.28519368171692,
+        "z": -0.22428184670380402
+      },
+      {
+        "index": 86,
+        "nll": 16.141878843307495,
+        "z": -1.261837414367739
+      },
+      {
+        "index": 85,
+        "nll": 16.603703260421753,
+        "z": 2.072457005252892
+      },
+      {
+        "index": 84,
+        "nll": 16.33751106262207,
+        "z": 0.1143869903072123
+      },
+      {
+        "index": 83,
+        "nll": 16.348978757858276,
+        "z": 0.1887241237448523
+      },
+      {
+        "index": 82,
+        "nll": 16.249857664108276,
+        "z": -0.5285021416890876
+      },
+      {
+        "index": 81,
+        "nll": 16.381494998931885,
+        "z": 0.44214074930121305
+      },
+      {
+        "index": 80,
+        "nll": 16.288504362106323,
+        "z": -0.2390414127731311
+      },
+      {
+        "index": 79,
+        "nll": 16.277092456817627,
+        "z": -0.3051976188940598
+      },
+      {
+        "index": 78,
+        "nll": 16.504299879074097,
+        "z": 1.3720233446228676
+      },
+      {
+        "index": 77,
+        "nll": 16.12123155593872,
+        "z": -1.4177867498721395
+      },
+      {
+        "index": 76,
+        "nll": 16.508444786071777,
+        "z": 1.3590385260054225
+      },
+      {
+        "index": 75,
+        "nll": 16.542896509170532,
+        "z": 1.5903834959164453
+      },
+      {
+        "index": 74,
+        "nll": 16.273136377334595,
+        "z": -0.37546157321420737
+      },
+      {
+        "index": 73,
+        "nll": 16.32876682281494,
+        "z": 0.00839210740225943
+      },
+      {
+        "index": 72,
+        "nll": 16.255393028259277,
+        "z": -0.5336164484519439
+      },
+      {
+        "index": 71,
+        "nll": 16.334465503692627,
+        "z": 0.01915382858234642
+      },
+      {
+        "index": 70,
+        "nll": 16.472111463546753,
+        "z": 1.0203851763560678
+      },
+      {
+        "index": 69,
+        "nll": 16.150601863861084,
+        "z": -1.37230979363622
+      },
+      {
+        "index": 68,
+        "nll": 16.54767870903015,
+        "z": 1.623996118150812
+      },
+      {
+        "index": 67,
+        "nll": 16.295064449310303,
+        "z": -0.29786870647412506
+      },
+      {
+        "index": 66,
+        "nll": 16.47575807571411,
+        "z": 1.0390644775900437
+      },
+      {
+        "index": 65,
+        "nll": 16.078551054000854,
+        "z": -1.8780335725048978
+      },
+      {
+        "index": 64,
+        "nll": 16.12564492225647,
+        "z": -1.5377668258295598
+      },
+      {
+        "index": 63,
+        "nll": 16.346245527267456,
+        "z": 0.08829018938764369
+      },
+      {
+        "index": 62,
+        "nll": 16.247377157211304,
+        "z": -0.6154424894527804
+      },
+      {
+        "index": 61,
+        "nll": 16.2644362449646,
+        "z": -0.465794033307245
+      },
+      {
+        "index": 60,
+        "nll": 16.335360288619995,
+        "z": 0.048384248506754886
+      },
+      {
+        "index": 59,
+        "nll": 16.26566195487976,
+        "z": -0.4440306355487345
+      },
+      {
+        "index": 58,
+        "nll": 16.543902158737183,
+        "z": 1.6302721664632032
+      },
+      {
+        "index": 57,
+        "nll": 16.194164037704468,
+        "z": -1.042820188392321
+      },
+      {
+        "index": 56,
+        "nll": 16.214564323425293,
+        "z": -0.8586231011686914
+      },
+      {
+        "index": 55,
+        "nll": 16.293715476989746,
+        "z": -0.3002016713044999
+      },
+      {
+        "index": 54,
+        "nll": 16.04015302658081,
+        "z": -2.2577515626931666
+      },
+      {
+        "index": 53,
+        "nll": 16.456159353256226,
+        "z": 1.037558119366841
+      },
+      {
+        "index": 52,
+        "nll": 16.578503131866455,
+        "z": 1.939232877184866
+      },
+      {
+        "index": 51,
+        "nll": 16.506537199020386,
+        "z": 1.3149425674328692
+      },
+      {
+        "index": 50,
+        "nll": 16.42989706993103,
+        "z": 0.7291253710575842
+      },
+      {
+        "index": 49,
+        "nll": 16.185132026672363,
+        "z": -1.1123686445884142
+      },
+      {
+        "index": 48,
+        "nll": 16.431182861328125,
+        "z": 0.7323671307790929
+      },
+      {
+        "index": 47,
+        "nll": 16.123691082000732,
+        "z": -1.6076084412297797
+      },
+      {
+        "index": 46,
+        "nll": 16.250253438949585,
+        "z": -0.613158398149947
+      },
+      {
+        "index": 45,
+        "nll": 16.229366064071655,
+        "z": -0.7465876571369084
+      },
+      {
+        "index": 44,
+        "nll": 15.98971939086914,
+        "z": -2.5041033549414657
+      },
+      {
+        "index": 43,
+        "nll": 16.407981395721436,
+        "z": 0.5799602563991091
+      },
+      {
+        "index": 42,
+        "nll": 16.583117246627808,
+        "z": 1.7981867303269135
+      },
+      {
+        "index": 41,
+        "nll": 16.213572025299072,
+        "z": -0.8426571256696039
+      },
+      {
+        "index": 40,
+        "nll": 16.38576316833496,
+        "z": 0.3815312451247218
+      },
+      {
+        "index": 39,
+        "nll": 16.453715085983276,
+        "z": 0.8368867504795874
+      },
+      {
+        "index": 38,
+        "nll": 16.294892072677612,
+        "z": -0.28273472004137645
+      },
+      {
+        "index": 37,
+        "nll": 16.437901258468628,
+        "z": 0.720392409694266
+      },
+      {
+        "index": 36,
+        "nll": 16.38041377067566,
+        "z": 0.34549394555336155
+      },
+      {
+        "index": 35,
+        "nll": 16.47713041305542,
+        "z": 1.0274398139506793
+      },
+      {
+        "index": 34,
+        "nll": 16.190521240234375,
+        "z": -1.0202561284578913
+      },
+      {
+        "index": 33,
+        "nll": 16.182093143463135,
+        "z": -1.0465141752963745
+      },
+      {
+        "index": 32,
+        "nll": 16.145057201385498,
+        "z": -1.280139970064219
+      },
+      {
+        "index": 31,
+        "nll": 16.06273365020752,
+        "z": -1.8117590441022888
+      },
+      {
+        "index": 30,
+        "nll": 16.115960121154785,
+        "z": -1.3776541440096792
+      },
+      {
+        "index": 29,
+        "nll": 16.200093507766724,
+        "z": -0.7709019651393944
+      },
+      {
+        "index": 28,
+        "nll": 16.24958896636963,
+        "z": -0.4288071274386377
+      },
+      {
+        "index": 27,
+        "nll": 15.985251188278198,
+        "z": -2.169289194298165
+      },
+      {
+        "index": 26,
+        "nll": 16.22269582748413,
+        "z": -0.5325945315890878
+      },
+      {
+        "index": 25,
+        "nll": 16.220072269439697,
+        "z": -0.561995788529393
+      },
+      {
+        "index": 24,
+        "nll": 16.440685987472534,
+        "z": 0.9342959812973484
+      },
+      {
+        "index": 23,
+        "nll": 16.41469430923462,
+        "z": 0.7445900463406036
+      },
+      {
+        "index": 22,
+        "nll": 16.220503568649292,
+        "z": -0.5465399871703361
+      },
+      {
+        "index": 21,
+        "nll": 16.18325185775757,
+        "z": -0.7879266752069569
+      },
+      {
+        "index": 20,
+        "nll": 16.304277420043945,
+        "z": 0.031019809957723965
+      },
+      {
+        "index": 19,
+        "nll": 16.274306774139404,
+        "z": -0.1676162952443289
+      },
+      {
+        "index": 18,
+        "nll": 16.274818658828735,
+        "z": -0.16394020902010079
+      },
+      {
+        "index": 17,
+        "nll": 16.371447324752808,
+        "z": 0.5036998504992832
+      },
+      {
+        "index": 16,
+        "nll": 16.441378355026245,
+        "z": 0.9516010818584295
+      },
+      {
+        "index": 15,
+        "nll": 16.312637090682983,
+        "z": 0.09269351702838212
+      },
+      {
+        "index": 14,
+        "nll": 16.16350817680359,
+        "z": -0.9163705986531132
+      },
+      {
+        "index": 13,
+        "nll": 16.091431856155396,
+        "z": -1.3959839715201952
+      },
+      {
+        "index": 12,
+        "nll": 16.469829082489014,
+        "z": 1.2289072879757401
+      },
+      {
+        "index": 11,
+        "nll": 16.213019847869873,
+        "z": -0.5380361415612249
+      },
+      {
+        "index": 10,
+        "nll": 16.25420641899109,
+        "z": -0.24677289293376492
+      },
+      {
+        "index": 9,
+        "nll": 16.161437034606934,
+        "z": -0.8562220640291455
+      },
+      {
+        "index": 8,
+        "nll": 16.284260272979736,
+        "z": -0.02191702752073267
+      },
+      {
+        "index": 7,
+        "nll": 16.356080770492554,
+        "z": 0.5108912553879356
+      },
+      {
+        "index": 6,
+        "nll": 15.966899394989014,
+        "z": -2.2155627425765805
+      },
+      {
+        "index": 5,
+        "nll": 16.406486988067627,
+        "z": 0.8926645812215468
+      },
+      {
+        "index": 4,
+        "nll": 16.401692867279053,
+        "z": 0.8302814511204111
+      },
+      {
+        "index": 3,
+        "nll": 16.57198977470398,
+        "z": 1.979532022523826
+      },
+      {
+        "index": 2,
+        "nll": 16.220036029815674,
+        "z": -0.46580502226550313
+      },
+      {
+        "index": 1,
+        "nll": 16.085907459259033,
+        "z": -1.3612347052594425
+      },
+      {
+        "index": 0,
+        "nll": 16.557785511016846,
+        "z": 1.7947789418692033
+      }
+    ]
+  },
+  "madeAt": "2026-12-05T06:21:26+00:00"
+}

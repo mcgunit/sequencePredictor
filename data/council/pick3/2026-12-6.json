@@ -1,0 +1,127 @@
+{
+  "game": "pick3",
+  "day": "2026-12-6",
+  "runs": [
+    {
+      "game": "pick3",
+      "day": "2026-12-6",
+      "askedAt": "2026-12-07T08:31:23+00:00",
+      "kinds": {
+        "record": {
+          "prompt": "Game: Pick3. Choose a ticket for the next draw.\n\nThe last 8 draws, oldest first:\n9 7 3\n0 1 9\n1 9 4\n5 2 1\n0 1 1\n5 3 7\n7 6 4\n9 4 1\n\nPrediction models, the best of the long record first. For each: how many numbers it had right on each of those draws (oldest first, - when it did not play), and what it plays for the next draw:\nUnifiedLstmTcn Model | right on those draws: 0 0 1 0 0 0 1 0 | plays now: 6 0 4\nLSTM Base Model | right on those draws: 0 0 1 0 0 0 1 0 | plays now: 8 9 4\nTransformer Model | right on those draws: 0 1 1 1 0 0 0 0 | plays now: 8 0 6\nGNN Model | right on those draws: 0 0 1 0 0 0 1 0 | plays now: 6 0 4\nAutoencoder Model | right on those draws: 0 0 1 0 0 0 1 0 | plays now: 6 0 4\nLightGBM Model | right on those draws: 0 0 0 0 0 0 1 0 | plays now: 7 9 2\nXGBoost Model | right on those draws: 0 1 1 0 0 0 0 0 | plays now: 8 5 7\nUnifiedLstmGruTcn Model | right on those draws: 0 0 1 0 0 0 0 1 | plays now: 1 7 8\nLaplaceMonteCarlo Model | right on those draws: 1 0 0 1 0 0 0 0 | plays now: 4 5 5\nOrderStatistics Baseline | right on those draws: 0 0 0 0 0 0 0 0 | plays now: 8 0 0\n\nAnswer with one line: TICKET: followed by 3 digits from 0 to 9, one per position in the order drawn (a digit may repeat). That is exactly 3 numbers in all, no more and no fewer.\nFormat: TICKET: N N N",
+          "members": {
+            "Gemma-4-26B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1049418866,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 8 0 4",
+                  "seconds": 185.1
+                }
+              ],
+              "seed": 1049418866,
+              "ticket": [
+                8,
+                0,
+                4
+              ]
+            }
+          },
+          "head": null
+        },
+        "draws": {
+          "prompt": "Game: Pick3. Choose a ticket for the next draw.\n\nThe last 30 draws, oldest first:\n3 1 4\n9 5 1\n1 8 7\n4 0 5\n6 9 0\n7 4 1\n1 6 5\n4 3 4\n5 0 8\n6 0 2\n7 0 5\n5 3 1\n9 6 3\n7 8 1\n7 8 4\n4 4 9\n6 0 6\n0 7 1\n7 7 6\n7 2 4\n6 5 9\n3 9 5\n9 7 3\n0 1 9\n1 9 4\n5 2 1\n0 1 1\n5 3 7\n7 6 4\n9 4 1\n\nAnswer with one line: TICKET: followed by 3 digits from 0 to 9, one per position in the order drawn (a digit may repeat). That is exactly 3 numbers in all, no more and no fewer.\nFormat: TICKET: N N N",
+          "members": {
+            "Granite-4.2-8B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 733485077,
+                  "temperature": 0.7,
+                  "answer": "</think>TICKET: 7 1 3",
+                  "seconds": 0.4
+                }
+              ],
+              "seed": 733485077,
+              "ticket": [
+                7,
+                1,
+                3
+              ]
+            },
+            "Nemotron-3.5-Bolt": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1707526331,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 1 9 4",
+                  "seconds": 0.4
+                }
+              ],
+              "seed": 1707526331,
+              "ticket": [
+                1,
+                9,
+                4
+              ]
+            },
+            "Llama-3.1-8B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1022109136,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 6 8 3",
+                  "seconds": 0.4
+                }
+              ],
+              "seed": 1022109136,
+              "ticket": [
+                6,
+                8,
+                3
+              ]
+            },
+            "Gemma-4-26B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 603660165,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 4 1 5",
+                  "seconds": 137.4
+                }
+              ],
+              "seed": 603660165,
+              "ticket": [
+                4,
+                1,
+                5
+              ]
+            },
+            "gpt-oss-20b": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1433085442,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 7 5 8",
+                  "seconds": 331.9
+                }
+              ],
+              "seed": 1433085442,
+              "ticket": [
+                7,
+                5,
+                8
+              ]
+            }
+          },
+          "head": null
+        }
+      }
+    }
+  ]
+}
