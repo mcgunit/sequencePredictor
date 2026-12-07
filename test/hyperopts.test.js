@@ -319,6 +319,7 @@ writeServed(served0);
     && /^hyperopt local \/opt\/test-local python3 noilo lotto-statistics-markov-1 999 cpu-hyperopt-\S+ HyperoptStatistics\.py -g lotto -s Markov$/.test(ccalls[1]), `the DL360 first, then this server in its own folder: ${ccalls.join(' | ')}`);
   ok(C.state.history[1].exit === 75 && /moved to this server/.test(C.state.history[1].note) && C.state.history[0].exit === 0, 'the history says it moved, and that the second run ended well');
 
+  const pySrcAll = ['HyperoptStatistics', 'HyperoptBoost', 'HyperoptQuantum', 'HyperoptRLTicket', 'HyperoptDeepLearning'].map((n) => fs.readFileSync(path.join(__dirname, '..', `${n}.py`), 'utf-8'));
   // --- search ranges (1 Dec 2026): the knob list is the tuners', a changed range is checked and gets its own study ---
   {
     const { execFileSync } = require('child_process');
@@ -339,7 +340,7 @@ writeServed(served0);
     const ch = hyperopts.parse({ ...base, ranges: { markovAlpha: { low: 0.2, high: 0.8 }, markovOrder: { low: 2, high: 2 } } });
     ok(ch.ok && JSON.stringify(ch.params.ranges) === JSON.stringify([{ key: 'markovAlpha', low: 0.2, high: 0.8, defaultLow: 0.1, defaultHigh: 1 }, { key: 'markovOrder', low: 2, high: 2, defaultLow: 1, defaultHigh: 3 }]), `changed ranges with what they replace: ${JSON.stringify(ch.params.ranges)}`);
     for (const [bad, why] of [[{ markovAlpha: { low: 0.9, high: 0.1 } }, /above the maximum/], [{ nope: { low: 1, high: 2 } }, /not a setting/], [{ markovOrder: { low: 1.5, high: 2 } }, /whole number/],
-      [{ markovBlendMode: { low: 1, high: 2 } }, /a choice/], [{ markovAlpha: { low: '', high: 1 } }, /numbers/], [{ markovAlpha: { low: 0, high: 1e12 } }, /within/], [[1, 2], /ranges are/]]) {
+      [{ markovBlendMode: { low: 1, high: 2 } }, /is a list/], [{ markovBlendMode: { choices: [] } }, /at least one/], [{ markovBlendMode: { choices: ['cubic'] } }, /not one of linear, harmonic, log/], [{ markovAlpha: { low: '', high: 1 } }, /numbers/], [{ markovAlpha: { low: 0, high: 1e12 } }, /within/], [[1, 2], /ranges are/]]) {
       const r = hyperopts.parse({ ...base, ranges: bad });
       ok(!r.ok && r.status === 400 && why.test(r.message), `refused: ${r.message}`);
     }
@@ -363,6 +364,17 @@ writeServed(served0);
     ok(queuedArgs.every((args) => args.every((x) => /^[A-Za-z0-9,._-]+$/.test(x))), 'in characters remote-hyperopt.sh lets through');
     ok(/1 search range changed, in the study of these ranges/.test(a.message) && /in a new study/.test(n.message) && /ranges markovAlpha 0.2..0.8 study r/.test(a.detail), `the message and the audit line say so: ${a.message}`);
     fs.writeFileSync(path.join(root, 'config', 'hyperopts', `${ra.id}.result.json`), JSON.stringify({ studies: { [`lotto_Markov-${ra.studyTag}`]: { status: 'running' }, lotto_Markov: { status: 'done' } } }));
+    // a list knob held to some of its values (6 Dec 2026): the tuner's order, its own study, --choices key,count,values
+    const li = hyperopts.parse({ tuner: 'deeplearning', game: 'pick3', model: 'lstm_model', aim: 'variety',
+      ranges: { lstm_units: { choices: [32, 16] }, bidirectional_lstm_units: { choices: [16, 32, 64, 128, 256] }, dropout: { low: 0.2, high: 0.4 } } });
+    ok(li.ok && JSON.stringify(li.params.ranges) === JSON.stringify([{ key: 'dropout', low: 0.2, high: 0.4, defaultLow: 0.1, defaultHigh: 0.5 }, { key: 'lstm_units', choices: [16, 32], defaultChoices: [16, 32, 64, 128, 256] }])
+      && hyperopts.argsOf({ ...li.params, studyTag: 'rabc' }).join(' ').endsWith('--ranges dropout,0.2,0.4 --choices lstm_units,2,16,32 --study-tag rabc'), `a list held to two values; a list left whole is not a change: ${JSON.stringify(li.params.ranges)}`);
+    const l1 = hyperopts.start(root, { ...base, ranges: { markovBlendMode: { choices: ['log', 'linear'] } } }, 'tester', W, new Date('2026-12-06T10:00:00Z'));
+    const l2 = hyperopts.start(root, { ...base, ranges: { markovBlendMode: { choices: ['linear'] } } }, 'tester', W, new Date('2026-12-06T10:00:01Z'));
+    const [r1, r2] = [l1, l2].map((x) => hyperopts.readRecord(root, x.id));
+    ok(l1.ok && l2.ok && /^r[0-9a-f]{10}$/.test(r1.studyTag) && r1.studyTag !== r2.studyTag && /ranges markovBlendMode linear\/log study r/.test(l1.detail)
+      && hyperopts.argsOf(r1).join(' ').endsWith(`--choices markovBlendMode,2,linear,log --study-tag ${r1.studyTag}`), `other kept values, another study: ${l1.detail}`);
+    ok(pySrcAll.every((src) => /'--choices'/.test(src) && /sranges\.parse\(args\.ranges, args\.choices\)/.test(src)), 'all five tuners take --choices');
     const sv = hyperopts.studiesOf(root, ra);
     ok(sv.length === 1 && sv[0].key === `lotto_Markov-${ra.studyTag}`, 'the page reads the run\'s own study from the result file');
     const dl = hyperopts.parse({ tuner: 'deeplearning', game: 'lotto', model: 'gnn_model', aim: 'variety', ranges: { gnn_dropout: { low: 0.2, high: 0.3 } } });

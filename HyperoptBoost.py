@@ -1115,6 +1115,10 @@ if __name__ == "__main__":
                  'key, e.g. "xgBoostEstimators,50,150,xgBoostMaxdepth,2,5". The kind, step and log scale stay the tuner\'s own; '
                  'the gate still scores what is served and the defaults as they are.')
         parser.add_argument(
+            '--choices', type=str, default='',
+            help='List knobs held to some of their values for this run (6 Dec 2026, src/SearchRanges.py): key,how many,'
+                 'values for every key, e.g. lstm_units,2,16,32. With --study-tag, like --ranges.')
+        parser.add_argument(
             '--study-tag', type=str, default='',
             help='Run the studies as <game>_<strategy>-<tag> (letters and digits): a study of its own, so the trials '
                  'of another search box do not steer this one. The Hyperopts page passes one with changed ranges.')
@@ -1151,7 +1155,7 @@ if __name__ == "__main__":
         VARIETY_LINE = (tres.clamp_line(args.variety_line) if args.variety_line is not None
                         else tres.load_variety_line(os.getcwd()))
         print(f"Variety line: {tres.line_text(VARIETY_LINE)} of the scored backtest draws (input-blind at or above it)")
-        RANGES = sranges.parse(args.ranges)
+        RANGES = sranges.parse(args.ranges, args.choices)
         STUDY_TAG = args.study_tag or None
         sranges.study_name("check", STUDY_TAG)
         if RANGES:

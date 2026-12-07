@@ -2,6 +2,17 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 6 December 2026
+
+### Lists in the search ranges
+
+**Decided.** A hyperopt from the page can hold a list setting to some of its values, so that a search stays within small networks (for example `lstm_units` 16 and 32 only) instead of each row being corrected by hand afterwards.
+
+**Built.**
+
+- The *Search ranges* block shows every list a row picks from, a tick per value; a run with unticked values gets a study of its own, like changed ranges ([tuning](tuning.md)).
+- All five tuners take `--choices`; the gate still scores the served values and the defaults as they are.
+
 ## 3 December 2026
 
 ### Serving a tried backtest, and the wording of manual values
@@ -13,6 +24,7 @@ What was decided, built, fixed, measured and found in this project, by date, new
 - *Serve these values* reads both forms ([tuning](tuning.md)).
 - *Release* is called *Remove* on Parameters, in its dialog and in the messages.
 - A backtest of a deep-learning row no longer calls its score comparable with a gate that scored variety.
+- The Crypto and Stocks workbenches are one page: a card kept its own choices when going from one to the other, so the Stocks card asked for the coin picked on Crypto and failed. The cards are built anew per market.
 
 ## 1 December 2026
 

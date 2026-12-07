@@ -1160,6 +1160,27 @@ def _self_check_ranges():
             fixed = optuna.trial.FixedTrial(served)
             assert objective(fixed, "lotto", "/nonexistent", GAME_CONFIG["lotto"], DEFAULT_DAYS, None) == 0.9
         assert sranges.with_ranges(objective_markov, {}) is objective_markov
+        # a list knob held to some of its values (--choices, 6 Dec 2026): the trials pick among those, a gate
+        # reference keeps what it holds
+        held = sranges.parse("markovAlpha,0.4,0.5", "markovBlendMode,2,log,linear")
+        assert isinstance(held["markovBlendMode"], sranges.Choices) and held["markovAlpha"] == (0.4, 0.5)
+        assert sranges.describe(held) == "markovAlpha 0.4 to 0.5, markovBlendMode from log / linear"
+        objective = sranges.with_ranges(objective_markov, held)
+        study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=1))
+        study.optimize(lambda trial: objective(trial, "lotto", "/nonexistent", GAME_CONFIG["lotto"], DEFAULT_DAYS, None), n_trials=12)
+        assert {t.params["markovBlendMode"] for t in study.trials} == {"linear", "log"}
+        assert study.trials[0].distributions["markovBlendMode"].choices == ("linear", "log")   # the tuner's order
+        fixed = optuna.trial.FixedTrial({**study.trials[0].params, "markovAlpha": 0.45, "markovBlendMode": "harmonic"})
+        assert objective(fixed, "lotto", "/nonexistent", GAME_CONFIG["lotto"], DEFAULT_DAYS, None) == 0.45 and fixed.params["markovBlendMode"] == "harmonic"
+        same = sranges.Choices(("16", "true", "none", "0.00001", "Adam"))
+        assert all(same.has(v) for v in (16, 16.0, True, None, 1e-05, "adam")) and not any(same.has(v) for v in (32, False, 1, "sgd"))
+        for bad, why in (("markovBlendMode,2,log", "announced"), ("markovBlendMode,log", "how many"), ("markovAlpha,1,x", "range and as a list")):
+            try:
+                sranges.parse("markovAlpha,0.4,0.5", bad)
+            except ValueError as e:
+                assert why in str(e), e
+                continue
+            raise AssertionError(bad)
         assert sranges.study_name("lotto_Markov", None) == "lotto_Markov" and sranges.study_name("lotto_Markov", "r1a2b") == "lotto_Markov-r1a2b"
         for bad in ("markovAlpha,0.5", "markovAlpha,0.9,0.1", "1x,0,1", "markovAlpha,a,b"):
             try:
@@ -1636,6 +1657,10 @@ if __name__ == "__main__":
                  'key, e.g. "markovAlpha,0.2,0.8,markovOrder,1,2". The kind, step and log scale stay the tuner\'s own; '
                  'the gate still scores what is served and the defaults as they are.')
         parser.add_argument(
+            '--choices', type=str, default='',
+            help='List knobs held to some of their values for this run (6 Dec 2026, src/SearchRanges.py): key,how many,'
+                 'values for every key, e.g. lstm_units,2,16,32. With --study-tag, like --ranges.')
+        parser.add_argument(
             '--study-tag', type=str, default='',
             help='Run the studies as <game>_<strategy>-<tag> (letters and digits): a study of its own, so the trials '
                  'of another search box do not steer this one. The Hyperopts page passes one with changed ranges.')
@@ -1661,7 +1686,7 @@ if __name__ == "__main__":
                         else tres.load_variety_line(os.getcwd()))
         print(f"Variety line: {tres.line_text(VARIETY_LINE)} of the scored backtest draws (input-blind at or above it; "
               f"lottery games only)")
-        RANGES = sranges.parse(args.ranges)
+        RANGES = sranges.parse(args.ranges, args.choices)
         STUDY_TAG = args.study_tag or None
         sranges.study_name("check", STUDY_TAG)
         if RANGES:

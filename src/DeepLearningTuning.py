@@ -327,7 +327,13 @@ def run_settings(games, models, trials, days, train_seconds, gate, aim="skill", 
     if aim == "variety":
         out["lossTolerance"] = clamp_tolerance(tolerance)
     if ranges:
-        out["ranges"] = {key: [float(low), float(high)] for key, (low, high) in sorted(ranges.items())}
+        # a list knob held to some values (6 Dec 2026, SearchRanges.Choices) is kept as those values' names
+        numbers = {key: [float(v[0]), float(v[1])] for key, v in sorted(ranges.items()) if not hasattr(v, "has")}
+        lists = {key: [str(x) for x in v] for key, v in sorted(ranges.items()) if hasattr(v, "has")}
+        if numbers:
+            out["ranges"] = numbers
+        if lists:
+            out["choices"] = lists
     if study_tag:
         out["studyTag"] = str(study_tag)
     return out
@@ -491,6 +497,9 @@ def _self_check():
     assert run_settings(["lotto"], ["gnn_model"], 15, DAYS, 240, True, "variety", 0.03, {}, None) == aimed
     boxed = run_settings(["lotto"], ["gnn_model"], 15, DAYS, 240, True, "variety", 0.03, {"gnn_dropout": (0.2, 0.3)}, "r1")
     assert boxed != aimed and boxed["ranges"] == {"gnn_dropout": [0.2, 0.3]} and boxed["studyTag"] == "r1"
+    from src import SearchRanges as _sr
+    listed = run_settings(["pick3"], ["lstm_model"], 15, DAYS, 240, True, "variety", 0.03, _sr.parse("dropout,0.2,0.3", "lstm_units,2,16,32"), "r2")
+    assert listed["ranges"] == {"dropout": [0.2, 0.3]} and listed["choices"] == {"lstm_units": ["16", "32"]}
     assert aimed["score"] == VARIETY_KIND and aimed["lossTolerance"] == 0.03
     quiet = lambda message: None
     marker, resumed = open_run(folder, settings, log=quiet)

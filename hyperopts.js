@@ -76,11 +76,14 @@ const num = (v) => String(v);
 // Search ranges (1 Dec 2026; src/SearchRanges.py): hyperoptSpaces.json lists what each row's objective searches
 // on each game ({tuner: {row: {game: [{key, kind, low, high, step?, log?} | {key, kind: 'choice', choices}]}}}, written by
 // python3 -m src.SearchRanges --write and checked against the tuners by the tests). A run may name another minimum and
-// maximum for the number knobs (--ranges); such a run gets a study of its own, one per set of ranges (--study-tag
+// maximum for the number knobs (--ranges) and, since 6 Dec 2026, the values to keep of a list knob (--choices); such a run gets a study of its own, one per set of ranges (--study-tag
 // r<hash>), and "new study" starts an empty one (n<time>). A tuner without an entry there offers neither: the ensemble
 // tuner, whose search is over which rows to include, not over numbers.
 const SPACES_FILE = path.join(__dirname, 'hyperoptSpaces.json');
 const RANGE_MAX = 1e9;
+// A list value as the command line names it (src/SearchRanges.py _same): a number, true, false, none or a word
+const choiceToken = (c) => (c === null ? 'none' : String(c));
+const CHOICE_TOKEN = /^[A-Za-z0-9._-]+$/;
 let spacesCache = null;
 function spaces() {
   let mtime = 0;
@@ -97,13 +100,25 @@ const spaceOf = (tuner, model, game) => (((spaces()[tuner] || {})[model] || {})[
 // those that differ from the tuner's own - or {error}
 function rangesOf(tuner, model, game, raw) {
   if (raw === undefined || raw === null || raw === '') return { ranges: [] };
-  if (typeof raw !== 'object' || Array.isArray(raw)) return { error: 'ranges are {key: {low, high}}' };
+  if (typeof raw !== 'object' || Array.isArray(raw)) return { error: 'ranges are {key: {low, high}} or {key: {choices}}' };
   const knobs = Object.fromEntries(spaceOf(tuner, model, game).map((k) => [k.key, k]));
   const out = [];
   for (const key of Object.keys(raw).sort()) {
     const k = knobs[key];
     if (!k) return { error: `${key} is not a setting this row searches on ${game}` };
-    if (k.kind === 'choice') return { error: `${key} is a choice, not a range` };
+    if (k.kind === 'choice') {
+      // a list knob (6 Dec 2026): held to some of the tuner's own values, in the tuner's order
+      const picked = (raw[key] || {}).choices;
+      if (!Array.isArray(picked)) return { error: `${key} is a list: name the values to keep, not a range` };
+      const names = picked.map(choiceToken);
+      const stray = names.find((n) => !k.choices.some((c) => choiceToken(c) === n));
+      if (stray !== undefined) return { error: `${key}: ${stray} is not one of ${k.choices.map(choiceToken).join(', ')}` };
+      const kept = k.choices.filter((c) => names.includes(choiceToken(c)));
+      if (!kept.length) return { error: `${key}: keep at least one value` };
+      if (kept.some((c) => !CHOICE_TOKEN.test(choiceToken(c)))) return { error: `${key}: its values cannot be named on a command line` };
+      if (kept.length !== k.choices.length) out.push({ key, choices: kept, defaultChoices: k.choices });
+      continue;
+    }
     const low = Number((raw[key] || {}).low);
     const high = Number((raw[key] || {}).high);
     if ((raw[key] || {}).low === '' || (raw[key] || {}).high === '' || !Number.isFinite(low) || !Number.isFinite(high)) return { error: `${key}: the minimum and the maximum are numbers` };
@@ -115,9 +130,12 @@ function rangesOf(tuner, model, game, raw) {
   }
   return { ranges: out };
 }
-const rangeTag = (ranges) => `r${crypto.createHash('sha1').update(ranges.map((r) => `${r.key},${r.low},${r.high}`).join(',')).digest('hex').slice(0, 10)}`;
+// number ranges keep the tag they had before lists could be held (6 Dec 2026)
+const rangeTag = (ranges) => `r${crypto.createHash('sha1').update(ranges.map((r) => (r.choices ? `${r.key},c,${r.choices.map(choiceToken).join(',')}` : `${r.key},${r.low},${r.high}`)).join(',')).digest('hex').slice(0, 10)}`;
+const rangeText = (r) => (r.choices ? `${r.key} ${r.choices.map(choiceToken).join('/')}` : `${r.key} ${r.low}..${r.high}`);
 const rangeArgs = (p) => [
-  ...(p.ranges && p.ranges.length ? ['--ranges', p.ranges.map((r) => `${r.key},${num(r.low)},${num(r.high)}`).join(',')] : []),
+  ...((p.ranges || []).some((r) => !r.choices) ? ['--ranges', p.ranges.filter((r) => !r.choices).map((r) => `${r.key},${num(r.low)},${num(r.high)}`).join(',')] : []),
+  ...((p.ranges || []).some((r) => r.choices) ? ['--choices', p.ranges.filter((r) => r.choices).map((r) => `${r.key},${r.choices.length},${r.choices.map(choiceToken).join(',')}`).join(',')] : []),
   ...(p.studyTag ? ['--study-tag', p.studyTag] : []),
 ];
 const tagged = (name, p) => (p.studyTag ? `${name}-${p.studyTag}` : name);
@@ -432,7 +450,7 @@ function start(root, body, user, workers, now = new Date()) {
   const what = p.tuner === 'deeplearning' ? MODELS[p.model].replace(/ Model$/, '') : `${t.label}${p.model ? ` (${t.rows[p.model]})` : ''}`;
   return { ok: true, status: 200, id,
     message: `${what} on ${p.game}, ${p.trials} trials of ${p.days} draws${p.aim ? `, aim ${p.aim}` : ''}${p.fresh ? ', fresh' : ''}${p.ranges ? `, ${p.ranges.length} search range${p.ranges.length === 1 ? '' : 's'} changed` : ''}${p.studyTag ? `, in ${p.studyTag[0] === 'n' ? 'a new study' : 'the study of these ranges'}` : ''}${local ? ' (on this server: no DL360 is set up)' : ''}: ${queued.message}`,
-    detail: `${p.tuner} ${p.game} ${p.model || 'all'} t${p.trials} d${p.days}${p.trainSeconds ? ` s${p.trainSeconds}` : ''} gate ${p.gate ? p.gateSeMargin : 'off'} variety ${p.varietyLine}%${p.aim ? ` aim ${p.aim}${p.aim === 'variety' ? ` tol ${p.lossTolerance}` : ''}` : ''}${p.fresh ? ' fresh' : ''}${p.ranges ? ` ranges ${p.ranges.map((r) => `${r.key} ${r.low}..${r.high}`).join(' ')}` : ''}${p.studyTag ? ` study ${p.studyTag}` : ''}` };
+    detail: `${p.tuner} ${p.game} ${p.model || 'all'} t${p.trials} d${p.days}${p.trainSeconds ? ` s${p.trainSeconds}` : ''} gate ${p.gate ? p.gateSeMargin : 'off'} variety ${p.varietyLine}%${p.aim ? ` aim ${p.aim}${p.aim === 'variety' ? ` tol ${p.lossTolerance}` : ''}` : ''}${p.fresh ? ' fresh' : ''}${p.ranges ? ` ranges ${p.ranges.map(rangeText).join(' ')}` : ''}${p.studyTag ? ` study ${p.studyTag}` : ''}` };
 }
 
 function cancel(root, id, user, workers) {

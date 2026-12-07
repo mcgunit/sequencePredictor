@@ -14,7 +14,10 @@ those calls without moving them:
   tuners.
 
 On the command line a range is three values: --ranges markovAlpha,0.2,0.8,markovOrder,1,2 (letters, digits and
-, . - only: worker/remote-hyperopt.sh passes nothing else). --study-tag <tag> runs the study as
+, . _ - only: worker/remote-hyperopt.sh passes nothing else). A knob that is a list (lstm_units from 16, 32, 64, 128,
+256) can be held to some of its values (6 Dec 2026): --choices lstm_units,2,16,32,optimizer_type,1,adam - the key,
+how many values, the values. A value is named as the tuner writes it (a number, true, false, none, a word); the
+trials then pick among the tuner's own choices that are named, in the tuner's order. --study-tag <tag> runs the study as
 <game>_<strategy>-<tag>: the Hyperopts page gives changed ranges a study of their own (one per set of ranges), so
 trials found in one box do not steer the search in another.
 """
@@ -28,8 +31,51 @@ TAG = re.compile(r"^[A-Za-z0-9]{1,24}$")
 KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 
 
-def parse(text):
-    """'key,low,high,key,low,high' -> {key: (low, high)}; ValueError says what is wrong."""
+class Choices(tuple):
+    """The values a list knob is held to, as written on the command line."""
+
+    def has(self, choice):
+        return any(_same(token, choice) for token in self)
+
+
+def _same(token, choice):
+    """Whether the command line's `token` names the tuner's `choice`."""
+    token = str(token).lower()
+    if choice is None:
+        return token == "none"
+    if isinstance(choice, bool):
+        return token == ("true" if choice else "false")
+    if isinstance(choice, (int, float)):
+        try:
+            return float(token) == float(choice)
+        except ValueError:
+            return False
+    return token == str(choice).lower()
+
+
+def parse_choices(text):
+    """'key,2,16,32,key,1,adam' -> {key: Choices(('16', '32'))}; ValueError says what is wrong."""
+    parts = [p.strip() for p in str(text or "").split(",") if p.strip()]
+    out, i = {}, 0
+    while i < len(parts):
+        key = parts[i]
+        if not KEY.match(key):
+            raise ValueError(f"{key} is not a parameter name")
+        if i + 1 >= len(parts) or not parts[i + 1].isdigit() or int(parts[i + 1]) < 1:
+            raise ValueError(f"--choices is key,how many,values for every key ({key})")
+        count = int(parts[i + 1])
+        values = parts[i + 2:i + 2 + count]
+        if len(values) != count:
+            raise ValueError(f"{key}: {count} values announced, {len(values)} given")
+        out[key] = Choices(values)
+        i += 2 + count
+    return out
+
+
+def parse(text, choices=None):
+    """'key,low,high,key,low,high' -> {key: (low, high)}, with the list knobs of --choices as {key: Choices};
+    ValueError says what is wrong."""
+    held = parse_choices(choices)
     parts = [p.strip() for p in str(text or "").split(",") if p.strip()]
     if len(parts) % 3:
         raise ValueError("--ranges is key,minimum,maximum for every key")
@@ -40,7 +86,10 @@ def parse(text):
             raise ValueError(f"{key} is not a parameter name")
         if not (math.isfinite(low) and math.isfinite(high)) or low > high:
             raise ValueError(f"{key}: the minimum {low:g} is above the maximum {high:g}")
+        if key in held:
+            raise ValueError(f"{key} is named as a range and as a list")
         ranges[key] = (low, high)
+    ranges.update(held)
     return ranges
 
 
@@ -54,7 +103,8 @@ def study_name(base, tag):
 
 
 def describe(ranges):
-    return ", ".join(f"{key} {low:g} to {high:g}" for key, (low, high) in sorted(ranges.items()))
+    return ", ".join(f"{key} from {' / '.join(value)}" if isinstance(value, Choices) else f"{key} {value[0]:g} to {value[1]:g}"
+                     for key, value in sorted(ranges.items()))
 
 
 class RangedTrial:
@@ -67,17 +117,36 @@ class RangedTrial:
     def __getattr__(self, name):
         return getattr(self._trial, name)
 
+    def _range(self, name):
+        value = self._ranges.get(name)
+        return None if value is None or isinstance(value, Choices) else value
+
+    def suggest_categorical(self, name, choices):
+        held = self._ranges.get(name)
+        if isinstance(held, Choices) and not _holds_values(self._trial):
+            kept = [c for c in choices if held.has(c)]
+            if not kept:
+                raise ValueError(f"{name}: none of {', '.join(held)} is a value the tuner picks from ({', '.join(map(str, choices))})")
+            choices = kept
+        return self._trial.suggest_categorical(name, choices)
+
     def suggest_float(self, name, low, high, **kwargs):
-        if name in self._ranges:
+        if self._range(name):
             low, high = self._ranges[name]
             if kwargs.get("log") and low <= 0:
                 raise ValueError(f"{name} is searched on a log scale: its minimum must be above 0")
         return self._trial.suggest_float(name, low, high, **kwargs)
 
     def suggest_int(self, name, low, high, **kwargs):
-        if name in self._ranges:
+        if self._range(name):
             low, high = (int(round(v)) for v in self._ranges[name])
         return self._trial.suggest_int(name, low, high, **kwargs)
+
+
+def _holds_values(trial):
+    """A gate reference (a FixedTrial: the served parameters, the defaults) is scored as it is, whatever the list."""
+    import optuna
+    return isinstance(trial, optuna.trial.FixedTrial)
 
 
 def with_ranges(objective, ranges):

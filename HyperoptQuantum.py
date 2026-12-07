@@ -1011,13 +1011,17 @@ if __name__ == "__main__":
                  'key. The kind, step and log scale stay the tuner\'s own; the gate still scores what is served and '
                  'the defaults as they are.')
         parser.add_argument(
+            '--choices', type=str, default='',
+            help='List knobs held to some of their values for this run (6 Dec 2026, src/SearchRanges.py): key,how many,'
+                 'values for every key, e.g. lstm_units,2,16,32. With --study-tag, like --ranges.')
+        parser.add_argument(
             '--study-tag', type=str, default='',
             help='Run the studies under their name with -<tag> added (letters and digits): studies of their own, so '
                  'the trials of another search box do not steer this one.')
         args = parser.parse_args()
 
         print_intro()
-        RANGES = sranges.parse(args.ranges)
+        RANGES = sranges.parse(args.ranges, args.choices)
         STUDY_TAG = args.study_tag or None
         sranges.study_name("check", STUDY_TAG)
         if RANGES:

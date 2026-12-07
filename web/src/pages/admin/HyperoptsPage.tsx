@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { MONTH_GAMES, getAdminHyperopt, getAdminHyperoptLog, getAdminHyperoptSpace, getAdminHyperopts, type Hyperopt, type HyperoptKnob, type HyperoptApplySide, type HyperoptList, type HyperoptStudy, type ParamValue } from '../../api';
+import { MONTH_GAMES, choiceName, getAdminHyperopt, getAdminHyperoptLog, getAdminHyperoptSpace, getAdminHyperopts, type Hyperopt, type HyperoptKnob, type HyperoptApplySide, type HyperoptList, type HyperoptStudy, type ParamValue } from '../../api';
 import { DASH, fixed, short, stamp } from '../../format';
 import { useLoad } from '../../hooks/useLoad';
 import { usePoll } from '../../hooks/usePoll';
@@ -368,7 +368,11 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
   const ranged = Boolean(d.ranged[tuner]?.includes(model));
   const [knobs, setKnobs] = useState<HyperoptKnob[]>([]);
   const [edits, setEdits] = useState<Record<string, { low: string; high: string }>>(
-    Object.fromEntries((from.ranges ?? []).map((r) => [r.key, { low: String(r.low), high: String(r.high) }])),
+    Object.fromEntries((from.ranges ?? []).filter((r) => !r.choices).map((r) => [r.key, { low: String(r.low), high: String(r.high) }])),
+  );
+  // a list knob (6 Dec 2026): the names of the values the search may pick; none recorded = all of them
+  const [picks, setPicks] = useState<Record<string, string[]>>(
+    Object.fromEntries((from.ranges ?? []).filter((r) => r.choices).map((r) => [r.key, (r.choices ?? []).map(choiceName)])),
   );
   // Run again on a run that started a new study carries that study on unless another is picked
   const keptTag = from.studyTag?.startsWith('n') ? from.studyTag : null;
@@ -380,9 +384,12 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
     return () => { live = false; };
   }, [ranged, tuner, game, model]);
   const rangeOf = (k: HyperoptKnob) => edits[k.key] ?? { low: String(k.low), high: String(k.high) };
-  const changed = knobs.filter((k) => Number(rangeOf(k).low) !== k.low || Number(rangeOf(k).high) !== k.high || rangeOf(k).low === '' || rangeOf(k).high === '');
+  const keptOf = (k: HyperoptKnob) => (k.choices ?? []).filter((c) => !picks[k.key] || picks[k.key].includes(choiceName(c)));
+  const changed = knobs.filter((k) => (k.choices ? keptOf(k).length !== k.choices.length
+    : Number(rangeOf(k).low) !== k.low || Number(rangeOf(k).high) !== k.high || rangeOf(k).low === '' || rangeOf(k).high === ''));
   const badRange = changed
     .map((k) => {
+      if (k.choices) return keptOf(k).length ? null : `${k.key}: keep at least one value`;
       const { low, high } = rangeOf(k);
       const [lo, hi] = [Number(low), Number(high)];
       if (low === '' || high === '' || !Number.isFinite(lo) || !Number.isFinite(hi)) return `${k.key}: a minimum and a maximum`;
@@ -430,7 +437,7 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
     const body: Record<string, unknown> = { tuner, model, game, gate, varietyLine: vn, ...(tuner === 'deeplearning' ? { fresh, aim, ...(isVariety ? { lossTolerance: tn } : {}) } : {}) };
     Object.entries(v).forEach(([k, s]) => { body[k] = Number(s); });
     if (ranged) {
-      if (changed.length) body.ranges = Object.fromEntries(changed.map((k) => [k.key, { low: Number(rangeOf(k).low), high: Number(rangeOf(k).high) }]));
+      if (changed.length) body.ranges = Object.fromEntries(changed.map((k) => [k.key, k.choices ? { choices: keptOf(k) } : { low: Number(rangeOf(k).low), high: Number(rangeOf(k).high) }]));
       body.newStudy = study === 'new';
       if (study === 'kept' && keptTag) body.studyTag = keptTag;
     }
@@ -527,6 +534,25 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
             const r = rangeOf(k);
             const on = changed.includes(k);
             const edit = (side: 'low' | 'high') => (e: { target: { value: string } }) => setEdits((x) => ({ ...x, [k.key]: { ...rangeOf(k), [side]: e.target.value } }));
+            if (k.choices) {
+              const kept = keptOf(k).map(choiceName);
+              const toggle = (name: string) => setPicks((x) => ({ ...x, [k.key]: kept.includes(name) ? kept.filter((n) => n !== name) : [...kept, name] }));
+              return (
+                <div key={k.key} className={on ? 'rangeline list on' : 'rangeline list'}>
+                  <span>
+                    <code>{k.key}</code>
+                    <small>a list: tick the values to keep{on ? ` · ${kept.length} of ${k.choices.length} kept` : ''}</small>
+                  </span>
+                  <span className="rangepicks">
+                    {k.choices.map(choiceName).map((name) => (
+                      <label key={name}>
+                        <input type="checkbox" checked={kept.includes(name)} onChange={() => toggle(name)} /> {name}
+                      </label>
+                    ))}
+                  </span>
+                </div>
+              );
+            }
             return (
               <div key={k.key} className={on ? 'rangeline on' : 'rangeline'}>
                 <span>
@@ -544,7 +570,7 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
             );
           })}
           <small className="mut">
-            A value outside the tuner’s own range is untested: a trial may fail or run long. The gate still scores what is served and the defaults as they are.
+            A value outside the tuner’s own range is untested: a trial may fail or run long. A list is held to the ticked values. The gate still scores what is served and the defaults as they are.
           </small>
         </details>
       ) : null}
@@ -646,7 +672,7 @@ function DrawerBody({ h, onChanged }: { h: Hyperopt; onChanged: () => void }) {
         </p>
         {h.ranges.length || h.studyTag ? (
           <p className="line mut">
-            {h.ranges.length ? `Search ranges changed: ${h.ranges.map((r) => `${r.key} ${r.low} to ${r.high} (tuner’s own ${r.defaultLow} to ${r.defaultHigh})`).join(', ')}. ` : ''}
+            {h.ranges.length ? `Search ranges changed: ${h.ranges.map((r) => (r.choices ? `${r.key} from ${r.choices.map(choiceName).join(' / ')} (tuner’s own ${(r.defaultChoices ?? []).map(choiceName).join(' / ')})` : `${r.key} ${r.low} to ${r.high} (tuner’s own ${r.defaultLow} to ${r.defaultHigh})`)).join(', ')}. ` : ''}
             {h.studyTag ? (h.studyTag.startsWith('n') ? 'A new study, started empty with this run.' : 'In the study of these ranges.') : ''}
           </p>
         ) : null}

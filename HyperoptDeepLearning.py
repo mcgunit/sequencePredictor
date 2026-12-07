@@ -1117,6 +1117,10 @@ if __name__ == "__main__":
              'key. The kind, step and choices stay the tuner\'s own; the gate still scores what is served and the '
              'defaults as they are.')
     parser.add_argument(
+        '--choices', type=str, default='',
+        help='List knobs held to some of their values for this run (6 Dec 2026, src/SearchRanges.py): key,how many,'
+             'values for every key, e.g. lstm_units,2,16,32. With --study-tag, like --ranges.')
+    parser.add_argument(
         '--study-tag', type=str, default='',
         help='Run the studies as <game>-<model>-<aim>-<tag> (letters and digits): studies of their own, so the '
              'trials of another search box do not steer this one.')
@@ -1161,7 +1165,7 @@ if __name__ == "__main__":
                    else tres.load_variety_line(path))
     print(f"Variety line: {tres.line_text(varietyLine)} of the validation windows (input-blind at or above it on half the draws)")
     SCORE_AIM = args.aim
-    searchRanges = sranges.parse(args.ranges)
+    searchRanges = sranges.parse(args.ranges, args.choices)
     studyTag = args.study_tag or None
     studyNameOf = lambda game, model: sranges.study_name(dlt.study_name(game, model, scoreAim), studyTag)
     if searchRanges:

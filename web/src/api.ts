@@ -3018,9 +3018,15 @@ export type Hyperopt = {
   studies: HyperoptStudy[];
   apply: Record<string, { gate: HyperoptApplySide; challenger: HyperoptApplySide }>;
 };
-export type HyperoptRange = { key: string; low: number; high: number; defaultLow: number; defaultHigh: number };
-// a number a row's objective searches, with the tuner's own minimum and maximum (hyperoptSpaces.json; choices are left out)
-export type HyperoptKnob = { key: string; integer: boolean; low: number; high: number; step: number | null; log: boolean };
+// a changed number range, or (6 Dec 2026) a list knob held to some of its values: choices and defaultChoices are then set
+export type HyperoptChoice = string | number | boolean | null;
+export type HyperoptRange = { key: string; low: number; high: number; defaultLow: number; defaultHigh: number; choices: HyperoptChoice[] | null; defaultChoices: HyperoptChoice[] | null };
+export const choiceName = (c: HyperoptChoice): string => (c === null ? 'none' : String(c));
+const choices = (v: unknown): HyperoptChoice[] | null =>
+  Array.isArray(v) ? v.filter((c): c is HyperoptChoice => c === null || ['string', 'number', 'boolean'].includes(typeof c)) : null;
+// a number a row's objective searches, with the tuner's own minimum and maximum, or a list it picks from (choices set;
+// hyperoptSpaces.json - a list of one value, or with a value a command line cannot name, is left out)
+export type HyperoptKnob = { key: string; integer: boolean; low: number; high: number; step: number | null; log: boolean; choices: HyperoptChoice[] | null };
 export type HyperoptTuner = {
   label: string; script: string; lane: 'gpu' | 'cpu'; rowWord: string; rows: Record<string, string>; games: string[]; rowGames: Record<string, string[]>;
   fields: Record<string, HyperoptField>; references: number; fixedBudget: number | null;
@@ -3077,7 +3083,7 @@ function normHyperopt(v: unknown): Hyperopt {
     pruneAfterDays: num(h.pruneAfterDays, 0), trialTimeout: num(h.trialTimeout, 0), gate: h.gate !== false, gateSeMargin: num(h.gateSeMargin, 1), fresh: bool(h.fresh),
     varietyLine: opt(h.varietyLine),
     aim: (str(h.tuner) || 'deeplearning') !== 'deeplearning' ? null : h.aim === 'variety' ? 'variety' : 'skill', lossTolerance: h.aim === 'variety' ? opt(h.lossTolerance) : null,
-    ranges: arr(h.ranges as unknown[]).filter(has).map((x) => ({ key: str(o(x).key), low: num(o(x).low, 0), high: num(o(x).high, 0), defaultLow: num(o(x).defaultLow, 0), defaultHigh: num(o(x).defaultHigh, 0) })),
+    ranges: arr(h.ranges as unknown[]).filter(has).map((x) => ({ key: str(o(x).key), low: num(o(x).low, 0), high: num(o(x).high, 0), defaultLow: num(o(x).defaultLow, 0), defaultHigh: num(o(x).defaultHigh, 0), choices: choices(o(x).choices), defaultChoices: choices(o(x).defaultChoices) })),
     studyTag: ostr(h.studyTag),
     budget: num(h.budget, 0), by: str(h.by), requestedAt: ostr(h.requestedAt), startedAt: ostr(h.startedAt), finishedAt: ostr(h.finishedAt),
     status: HO_STATUS.includes(h.status as HyperoptStatus) ? (h.status as HyperoptStatus) : 'ended', place: opt(h.place), runId: ostr(h.runId), phase: ostr(h.phase), error: ostr(h.error),
@@ -3118,8 +3124,10 @@ export const getAdminHyperopts = async (): Promise<HyperoptList> => {
 };
 export const getAdminHyperoptSpace = async (tuner: string, game: string, model: string): Promise<HyperoptKnob[]> => {
   const r = o(await getJson<unknown>(`/api/admin/hyperopts/space?tuner=${encodeURIComponent(tuner)}&game=${encodeURIComponent(game)}&model=${encodeURIComponent(model)}`));
-  return arr(r.knobs as unknown[]).filter(has).map(o).filter((k) => k.kind === 'int' || k.kind === 'float')
-    .map((k) => ({ key: str(k.key), integer: k.kind === 'int', low: num(k.low, 0), high: num(k.high, 0), step: opt(k.step), log: bool(k.log) }));
+  return arr(r.knobs as unknown[]).filter(has).map(o)
+    .map((k) => ({ key: str(k.key), integer: k.kind === 'int', low: num(k.low, 0), high: num(k.high, 0), step: opt(k.step), log: bool(k.log), choices: k.kind === 'choice' ? choices(k.choices) : null, kind: k.kind }))
+    .filter((k) => k.kind === 'int' || k.kind === 'float' || (k.choices !== null && k.choices.length > 1 && k.choices.every((c) => /^[A-Za-z0-9._-]+$/.test(choiceName(c)))))
+    .map(({ kind: _kind, ...k }) => k);
 };
 // The paper trader's rules from the market workbench (traderRules.js, src/MarketTrader.py; 1 Dec 2026). stop and take
 // are shares of the price (0.08 = 8%), null = off. A served change counts from its `from` day on.

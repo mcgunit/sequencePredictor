@@ -350,11 +350,12 @@ Every form also has the variety line (50-100%, the setting by default). The page
 
 ### Search ranges
 
-Every form but the ensemble tuner's has a folded *Search ranges* block: every number the chosen row searches on the chosen game, with the tuner's own minimum and maximum filled in. The ensemble tuner searches which rows to include, not numbers, and the keno sub-selection step has no block either. The quantum form on *all three rows* lists the three rows' numbers together; the RL form lists the RL Ticket numbers on a lottery game and the RL Position numbers on a market game.
+Every form but the ensemble tuner's has a folded *Search ranges* block: every number the chosen row searches on the chosen game, with the tuner's own minimum and maximum filled in, and every list it picks from. The ensemble tuner searches which rows to include, not numbers, and the keno sub-selection step has no block either. The quantum form on *all three rows* lists the three rows' numbers together; the RL form lists the RL Ticket numbers on a lottery game and the RL Position numbers on a market game.
 
-- A changed minimum or maximum holds for that run only (`--ranges key,minimum,maximum,...`, `src/SearchRanges.py`). The kind of number, its step, a log scale and the choices of a categorical setting stay the tuner's own.
+- A changed minimum or maximum holds for that run only (`--ranges key,minimum,maximum,...`, `src/SearchRanges.py`). The kind of number, its step and a log scale stay the tuner's own.
+- A setting the tuner picks from a list, such as `lstm_units` from 16, 32, 64, 128 and 256, shows its values with a tick each. Unticking values holds the run to the ticked ones (`--choices key,how many,values,...`); a value outside the tuner's list cannot be added. A list of one value is not shown.
 - The weekly chain keeps the tuner's own ranges.
-- The gate scores the served values and the defaults as they are, also when they lie outside the changed range.
+- The gate scores the served values and the defaults as they are, also when they lie outside the changed range or the ticked values.
 - A value outside the tuner's own range is untested: a trial may fail or run into its time limit.
 
 **Study.** Trials found in one box would steer the search in another, so changed ranges never share a study with the tuner's own:

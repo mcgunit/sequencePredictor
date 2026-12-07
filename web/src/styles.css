@@ -613,6 +613,10 @@ select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .rangeline small { display: block; color: var(--muted); font-size: var(--fs-xs); }
 .rangeline input { font: inherit; font-size: 16px; padding: 4px 8px; min-height: 34px; width: 100%; min-width: 0; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
 .rangeline.on input { border-color: var(--accent); }
+.rangeline.list { grid-template-columns: minmax(0, 1fr) minmax(0, 176px); }
+.rangepicks { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.rangepicks label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; min-height: 28px; cursor: pointer; }
+.rangeline .rangepicks input { width: auto; min-height: 0; padding: 0; }
 .tryvals { border: 1px solid var(--line); border-radius: 8px; margin: 12px 0 0; padding: 8px 10px 10px; min-width: 0; font-size: var(--fs-sm); }
 .tryvals legend { padding: 0 4px; font-weight: 500; }
 .tryvals legend .mut { font-weight: 400; }
