@@ -2,6 +2,18 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 7 December 2026
+
+### Null controls: one boosting fit per seven days
+
+**Found.** The monthly null controls spent about 26 hours on keno alone on the worker: 4.3 hours for each of its six control histories. One row caused it. Keno's XGBoost row fits 70 classifiers, and a fit for every one of the 120 days was about 96% of the run; the other seven rows together take seconds per day. The backtest already uses every processor, so running the histories side by side gains nothing.
+
+**Decided.** The boosting rows of a control history are fitted once per block of 7 consecutive days, the boosting tuner's cadence. On a history with nothing in it, a fit that is up to 6 draws older changes no expectation.
+
+**Built.** `NullControls.py --refit-every` (default 7; 1 fits every day) and `refit_every` in the record ([research](research.md)).
+
+**Series break.** Bands from this date come from the 7-day cadence in every game; a record without `refit_every` was fitted every day.
+
 ## 6 December 2026
 
 ### Lists in the search ranges

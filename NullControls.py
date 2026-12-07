@@ -39,6 +39,15 @@ history mean nothing on a synthetic one. The gap this measures is therefore a
 LOWER bound on the real one. Same reason the foundation rows are off by
 default (--foundation turns them on): they cost a precompute per seed.
 
+REFIT CADENCE (7 Dec 2026). A boosting row is fitted once per block of 7
+consecutive days (--refit-every, the tuner's cadence: BoostingBase.setRefitEvery,
+block-aligned, never leaky), not once per day as the morning run does. A day's
+ticket then comes from a fit up to 6 draws older, which on a history with
+nothing in it changes no expectation. Fitting per day made keno's XGBoost row
+(70 classifiers a fit) about 96% of the run: 4.3 hours per history on the
+worker, 26 hours for the six. Records carry "refit_every"; a record without it
+was fitted every day.
+
   python3 NullControls.py -g lotto -m both -n 3 -d 120
 """
 
@@ -55,6 +64,7 @@ import numpy as np
 from dateutil.parser import parse as parse_date
 
 from src.Backtester import Backtester
+from src.BoostingBase import BoostingPredictorBase
 from src.DataLoader import DataLoader
 from src.Helpers import Helpers
 from src.ControlHistories import build_control_dataset, CONTROL_ROOT, control_seed, repetitions_for
@@ -65,6 +75,7 @@ helpers = Helpers()
 
 RESULT_DIR = os.path.join(CONTROL_ROOT, "results")
 BASELINE_ROWS = ("random", "global_frequency", "column_frequency")
+REFIT_EVERY = 7  # days per boosting fit, the tuner's cadence (HyperoptBoost.REFIT_EVERY); 1 = a fit for every day
 
 
 def leaderboard_row(name):
@@ -77,8 +88,22 @@ def leaderboard_row(name):
     return name not in BASELINE_ROWS and not name.endswith("_special")
 
 
+def set_refit_cadence(models, refit_every):
+    """
+    Gives every boosting row the refit cadence and returns their names. The
+    other rows have no fit to share: a frequency or transition count per day.
+    """
+    refit_every = max(1, int(refit_every))
+    names = []
+    for name, model in models.items():
+        if isinstance(model, BoostingPredictorBase):
+            model.setRefitEvery(refit_every)
+            names.append(name)
+    return names
+
+
 # --- scoring it exactly like production --------------------------------------
-def evaluate(game, dataPath, days, foundation=False):
+def evaluate(game, dataPath, days, foundation=False, refit_every=REFIT_EVERY):
     cfg = GAME_CONFIG[game]
     positional = helpers.is_positional_game(game)
 
@@ -101,11 +126,18 @@ def evaluate(game, dataPath, days, foundation=False):
                                   specialColumnCount=cfg["special_column_count"],
                                   label=f"{game} control: ")
 
+    # One fit per block of refit_every days for the boosting rows (see the
+    # header, 7 Dec 2026). The days of a block share that fit, so they run on
+    # one worker: the Backtester's chunksize, cut on the same slices.
+    refit_every = max(1, int(refit_every))
+    boosting = set_refit_cadence(models, refit_every)
+
     backtester = Backtester(loader)
     for name, model in models.items():
         backtester.add_model(name, model)
 
     results = backtester.backtest(
+        chunksize=refit_every if boosting else 1,
         start_index=start_index,
         end_index=total_rows,
         skipLastColumns=cfg["skip_last_columns"],
@@ -188,7 +220,7 @@ def prune_control_folders(game, mode, seeds, root=None):
     return removed
 
 
-def run(game, mode, seeds, days, foundation, recent=None):
+def run(game, mode, seeds, days, foundation, recent=None, refit_every=REFIT_EVERY):
     removed = prune_control_folders(game, mode, seeds)
     if removed:
         print(f"  {game} {mode}: removed {len(removed)} control folder(s) of earlier seeds")
@@ -196,7 +228,7 @@ def run(game, mode, seeds, days, foundation, recent=None):
     for seed in seeds:
         started = time.time()
         directory, rows_written = build_control_dataset(game, mode, seed, recent=recent)
-        scores, scored_days = evaluate(game, directory, days, foundation)
+        scores, scored_days = evaluate(game, directory, days, foundation, refit_every)
         per_seed.append(scores)
         best = max(((v, k) for k, v in scores.items() if leaderboard_row(k)), default=(0, "-"))
         winners.append(best[1])
@@ -207,6 +239,8 @@ def run(game, mode, seeds, days, foundation, recent=None):
     report = selection_report(per_seed)
     report.update({"game": game, "mode": mode, "seeds": list(seeds), "days": days, "recent": recent or 0,
                    "foundation_rows": bool(foundation),
+                   # days per boosting fit (7 Dec 2026); a record without it was fitted every day
+                   "refit_every": max(1, int(refit_every)),
                    # what the numbers are, for the History page's band label:
                    # the same count the page's "Avg hits" column uses
                    "metric": "hits per draw",
@@ -232,6 +266,16 @@ def _self_check():
     assert set(report["per_row_mean"]) == {"A Model", "B Model", "A Model_special", "B Model_special",
                                            "random", "global_frequency", "column_frequency"}, sorted(report["per_row_mean"])
     assert leaderboard_row("A Model") and not leaderboard_row("A Model_special") and not leaderboard_row("random")
+    # the refit cadence reaches the boosting rows only, and an untouched model keeps a fit per day
+    class _Boost(BoostingPredictorBase):
+        def __init__(self):
+            self.refit_every = 1
+    class _Plain:
+        pass
+    models = {"XGBoost Model": _Boost(), "Markov Model": _Plain()}
+    assert set_refit_cadence(models, REFIT_EVERY) == ["XGBoost Model"] and models["XGBoost Model"].refit_every == 7
+    assert not hasattr(models["Markov Model"], "refit_every")
+    assert set_refit_cadence(models, 0) == ["XGBoost Model"] and models["XGBoost Model"].refit_every == 1
     print("NullControls self-check OK: the selection report ranks the main rows only, the special rows stay listed")
 
 
@@ -253,6 +297,9 @@ def main():
                         help="Build the control from the newest N draws only, where the game's rules have "
                              "not changed (0 = the whole history). Matters most for the shuffled control: "
                              "permuting thirty years and then scoring its tail mixes every rule era.")
+    parser.add_argument("--refit-every", type=int, default=REFIT_EVERY,
+                        help=f"Days that share one boosting fit (default {REFIT_EVERY}, block-aligned, never leaky); "
+                             "1 = a fit for every day, as the records before 7 Dec 2026")
     parser.add_argument("--foundation", action="store_true",
                         help="Include the Chronos row (costs a forecast pass per control history)")
     args = parser.parse_args()
@@ -269,8 +316,9 @@ def main():
     for game in games:
         seeds = list(range(first_seed, first_seed + repetitions_for(game, args.repetitions, args.market_repetitions)))
         for mode in modes:
-            print(f"\n{game} / {mode}: {len(seeds)} control histories, {args.days} days each")
-            reports.append(run(game, mode, seeds, args.days, args.foundation, args.recent))
+            print(f"\n{game} / {mode}: {len(seeds)} control histories, {args.days} days each, "
+                  f"a boosting fit per {max(1, args.refit_every)} day(s)")
+            reports.append(run(game, mode, seeds, args.days, args.foundation, args.recent, args.refit_every))
 
     print("\n" + "=" * 108)
     print(f"{'game':<14}{'control':<11}{'rows':>5}{'avg row':>10}{'best row':>10}{'selection':>11}"

@@ -207,6 +207,7 @@ python3 NullControls.py -g lotto -m both -n 3 -d 120
 
 - It builds the control histories (`-m synthetic`, `shuffled` or `both`; `-n` histories per mode, default 3; `--market-repetitions` for the market games) and scores them through the production path: the same models from `src/ModelFactory.py`, the same `src/Backtester.py`, the same random, global-frequency and column-frequency baselines, over `-d` days (default 120).
 - The models run on their untuned defaults. The Chronos row is included only with `--foundation`, because each control history needs its own forecast pass.
+- A boosting row is fitted once per block of 7 consecutive days (`--refit-every`, default 7), the cadence the boosting tuner uses: a fit never sees a draw that a fit for that day would not have seen. The morning run fits every day; `--refit-every 1` does the same here. The record stores `refit_every`.
 - `--recent N` builds the control from the newest N draws only (default: the whole current-era history).
 - Per game and mode it writes `data/controls/results/<game>-<mode>.json`: the average row, the best row, the selection gain (best minus average), the best-to-worst spread and the random baseline, with the per-seed scores. Special-number rows and baselines are not counted as leaderboard rows. A game's control folders of earlier seeds are removed.
 
