@@ -14,6 +14,12 @@ What was decided, built, fixed, measured and found in this project, by date, new
 
 **Series break.** Bands from this date come from the 7-day cadence in every game; a record without `refit_every` was fitted every day.
 
+### Remembered search ranges
+
+**Decided.** Search ranges changed on the Hyperopts page can be remembered per row and game, so that a row tuned by hand within the same limits each time does not need them set again for every run. The weekly chain never tunes the deep-learning rows and keeps the tuners' own ranges.
+
+**Built.** *Remember for this row* and *Reset to the tuner's own* in the *Search ranges* block; a new run of the row opens with the remembered ranges ([tuning](tuning.md)). The ticks of a list sit on a line of their own under the setting's name.
+
 ## 6 December 2026
 
 ### Lists in the search ranges

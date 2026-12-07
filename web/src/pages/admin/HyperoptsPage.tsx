@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { MONTH_GAMES, choiceName, getAdminHyperopt, getAdminHyperoptLog, getAdminHyperoptSpace, getAdminHyperopts, type Hyperopt, type HyperoptKnob, type HyperoptApplySide, type HyperoptList, type HyperoptStudy, type ParamValue } from '../../api';
+import { MONTH_GAMES, choiceName, getAdminHyperopt, getAdminHyperoptLog, getAdminHyperoptSpace, getAdminHyperopts, type Hyperopt, type HyperoptKnob, type HyperoptSaved, type HyperoptApplySide, type HyperoptList, type HyperoptStudy, type ParamValue } from '../../api';
 import { DASH, fixed, short, stamp } from '../../format';
 import { useLoad } from '../../hooks/useLoad';
 import { usePoll } from '../../hooks/usePoll';
@@ -377,12 +377,33 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
   // Run again on a run that started a new study carries that study on unless another is picked
   const keptTag = from.studyTag?.startsWith('n') ? from.studyTag : null;
   const [study, setStudy] = useState<'same' | 'new' | 'kept'>(keptTag ? 'kept' : 'same');
+  // The row's remembered ranges (7 Dec 2026): a new run of a row on a game opens with them; Run again keeps the
+  // ranges of the run it repeats. "Remember" keeps what this run uses for the row, or removes it when nothing is changed.
+  const [saved, setSaved] = useState<HyperoptSaved | null>(null);
+  const [remember, setRemember] = useState(false);
+  const [openRanges, setOpenRanges] = useState(Boolean(from.ranges?.length));
+  const repeats = Boolean(from.id) && tuner === from.tuner && game === from.game && model === from.model;
   useEffect(() => {
     let live = true;
     setKnobs([]);
-    if (ranged) getAdminHyperoptSpace(tuner, game, model).then((k) => { if (live) setKnobs(k); }).catch(() => undefined);
+    setSaved(null);
+    setRemember(false);
+    if (ranged) {
+      getAdminHyperoptSpace(tuner, game, model).then((sp) => {
+        if (!live) return;
+        setKnobs(sp.knobs);
+        setSaved(sp.saved);
+        setRemember(Boolean(sp.saved) && !repeats);
+        if (repeats) return;
+        const own = sp.saved?.ranges ?? [];
+        setEdits(Object.fromEntries(own.filter((r) => !r.choices).map((r) => [r.key, { low: String(r.low), high: String(r.high) }])));
+        setPicks(Object.fromEntries(own.filter((r) => r.choices).map((r) => [r.key, (r.choices ?? []).map(choiceName)])));
+        if (own.length) setOpenRanges(true);
+      }).catch(() => undefined);
+    }
     return () => { live = false; };
-  }, [ranged, tuner, game, model]);
+  }, [ranged, tuner, game, model, repeats]);
+  const resetRanges = () => { setEdits({}); setPicks({}); };
   const rangeOf = (k: HyperoptKnob) => edits[k.key] ?? { low: String(k.low), high: String(k.high) };
   const keptOf = (k: HyperoptKnob) => (k.choices ?? []).filter((c) => !picks[k.key] || picks[k.key].includes(choiceName(c)));
   const changed = knobs.filter((k) => (k.choices ? keptOf(k).length !== k.choices.length
@@ -438,6 +459,7 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
     Object.entries(v).forEach(([k, s]) => { body[k] = Number(s); });
     if (ranged) {
       if (changed.length) body.ranges = Object.fromEntries(changed.map((k) => [k.key, k.choices ? { choices: keptOf(k) } : { low: Number(rangeOf(k).low), high: Number(rangeOf(k).high) }]));
+      if (remember && (changed.length || saved)) body.rememberRanges = true;
       body.newStudy = study === 'new';
       if (study === 'kept' && keptTag) body.studyTag = keptTag;
     }
@@ -521,7 +543,7 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
         </label>
       ) : null}
       {ranged && knobs.length ? (
-        <details className="ranges" open={Boolean(from.ranges?.length)}>
+        <details className="ranges" open={openRanges} onToggle={(e) => setOpenRanges((e.currentTarget as HTMLDetailsElement).open)}>
           <summary>
             Search ranges <span className="mut">{changed.length ? `${changed.length} changed` : 'the tuner’s own'}</span>
           </summary>
@@ -569,6 +591,22 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
               </div>
             );
           })}
+          <div className="rangekeep">
+            <label>
+              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Remember for this row on {game}
+            </label>
+            <button type="button" className="btn" onClick={resetRanges} disabled={!changed.length}>
+              Reset to the tuner’s own
+            </button>
+          </div>
+          {saved ? (
+            <small className="mut">
+              Remembered{saved.by ? ` by ${saved.by}` : ''}{saved.at ? ` on ${saved.at.slice(0, 10)}` : ''}: a new run of this row opens with them.
+              {remember ? (changed.length ? ' This run replaces them with the ranges above.' : ' Starting now removes them.') : ' This run leaves them as they are.'}
+            </small>
+          ) : remember && changed.length ? (
+            <small className="mut">The next new run of this row opens with these ranges.</small>
+          ) : null}
           <small className="mut">
             A value outside the tuner’s own range is untested: a trial may fail or run long. A list is held to the ticked values. The gate still scores what is served and the defaults as they are.
           </small>

@@ -354,7 +354,8 @@ Every form but the ensemble tuner's has a folded *Search ranges* block: every nu
 
 - A changed minimum or maximum holds for that run only (`--ranges key,minimum,maximum,...`, `src/SearchRanges.py`). The kind of number, its step and a log scale stay the tuner's own.
 - A setting the tuner picks from a list, such as `lstm_units` from 16, 32, 64, 128 and 256, shows its values with a tick each. Unticking values holds the run to the ticked ones (`--choices key,how many,values,...`); a value outside the tuner's list cannot be added. A list of one value is not shown.
-- The weekly chain keeps the tuner's own ranges.
+- *Remember for this row* keeps the run's changed ranges for that tuner, row and game (`config/searchRanges.json`). A new run of that row opens with them; *Run again* opens with the ranges of the run it repeats. A run started with the tick on and nothing changed removes them, and *Reset to the tuner's own* clears the form. A run uses only the ranges on its own form.
+- The weekly chain keeps the tuner's own ranges, remembered ranges or not.
 - The gate scores the served values and the defaults as they are, also when they lie outside the changed range or the ticked values.
 - A value outside the tuner's own range is untested: a trial may fail or run into its time limit.
 
@@ -405,7 +406,7 @@ Nothing a run finds is served by itself. The page shows each study's progress, t
 | Route | Does | Audit |
 |---|---|---|
 | `GET /api/admin/hyperopts` | the list, forms and setting | |
-| `GET /api/admin/hyperopts/space` | the settings a row searches on a game (`tuner`, `game`, `model`) | |
+| `GET /api/admin/hyperopts/space` | the settings a row searches on a game (`tuner`, `game`, `model`), with the row's remembered ranges | |
 | `GET /api/admin/hyperopts/:id` | one run with its studies | |
 | `GET /api/admin/hyperopts/:id/log` | the last 64 KB of the log | |
 | `POST /api/admin/hyperopts/start` | start a run | `hyperopt.started` |

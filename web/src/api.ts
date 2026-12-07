@@ -3122,12 +3122,20 @@ export const getAdminHyperopts = async (): Promise<HyperoptList> => {
     gpu: normLane(r.gpu), cpu: normLane(r.cpu),
   };
 };
-export const getAdminHyperoptSpace = async (tuner: string, game: string, model: string): Promise<HyperoptKnob[]> => {
+// the row's remembered search ranges (7 Dec 2026): what the start form opens with, who kept them and when
+export type HyperoptSaved = { ranges: { key: string; low: number; high: number; choices: HyperoptChoice[] | null }[]; by: string | null; at: string | null };
+export type HyperoptSpace = { knobs: HyperoptKnob[]; saved: HyperoptSaved | null };
+export const getAdminHyperoptSpace = async (tuner: string, game: string, model: string): Promise<HyperoptSpace> => {
   const r = o(await getJson<unknown>(`/api/admin/hyperopts/space?tuner=${encodeURIComponent(tuner)}&game=${encodeURIComponent(game)}&model=${encodeURIComponent(model)}`));
-  return arr(r.knobs as unknown[]).filter(has).map(o)
+  const sv = has(r.saved) ? o(r.saved) : null;
+  const saved: HyperoptSaved | null = sv
+    ? { ranges: arr(sv.ranges as unknown[]).filter(has).map(o).map((x) => ({ key: str(x.key), low: num(x.low, 0), high: num(x.high, 0), choices: choices(x.choices) })), by: typeof sv.by === 'string' ? sv.by : null, at: typeof sv.at === 'string' ? sv.at : null }
+    : null;
+  const knobs = arr(r.knobs as unknown[]).filter(has).map(o)
     .map((k) => ({ key: str(k.key), integer: k.kind === 'int', low: num(k.low, 0), high: num(k.high, 0), step: opt(k.step), log: bool(k.log), choices: k.kind === 'choice' ? choices(k.choices) : null, kind: k.kind }))
     .filter((k) => k.kind === 'int' || k.kind === 'float' || (k.choices !== null && k.choices.length > 1 && k.choices.every((c) => /^[A-Za-z0-9._-]+$/.test(choiceName(c)))))
     .map(({ kind: _kind, ...k }) => k);
+  return { knobs, saved: saved && saved.ranges.length ? saved : null };
 };
 // The paper trader's rules from the market workbench (traderRules.js, src/MarketTrader.py; 1 Dec 2026). stop and take
 // are shares of the price (0.08 = 8%), null = off. A served change counts from its `from` day on.

@@ -253,6 +253,34 @@ function saveSettings(root, body, user, now = new Date()) {
   writeJson(file, { ...(readJson(file) || {}), varietyLine: Math.round(v * 10) / 1000, changedBy: String(user || 'admin').slice(0, 64), changedAt: now.toISOString() });
   return { ok: true, status: 200, message: `Variety line ${v}%: the weekly tuning uses it from its next run, and new hyperopts start with it`, detail: `${before}% -> ${v}%` };
 }
+// A row's remembered search ranges (7 Dec 2026): config/searchRanges.json {"<tuner>/<row>/<game>": {ranges, by, at}},
+// ranges as the form sends them. The start form of that row on that game opens with them; they are kept or removed
+// by a run started with "remember" ticked, and a run uses only what its own form sends. A remembered entry the tuner
+// no longer accepts (a knob gone, a value no longer in its list) is left out when read.
+const SAVED_FILE = path.join('config', 'searchRanges.json');
+const savedKey = (tuner, model, game) => `${tuner}/${model}/${game}`;
+function savedRanges(root, tuner, model, game) {
+  const e = (readJson(path.join(root, SAVED_FILE)) || {})[savedKey(tuner, model, game)];
+  if (!e || typeof e.ranges !== 'object' || !e.ranges) return null;
+  const ranges = Object.entries(e.ranges).flatMap(([key, raw]) => rangesOf(tuner, model, game, { [key]: raw }).ranges || []);
+  return ranges.length ? { ranges, by: typeof e.by === 'string' ? e.by : null, at: typeof e.at === 'string' ? e.at : null } : null;
+}
+// keeps the run's changed ranges for its row, or removes the row's entry when the run has none: 'kept', 'removed' or null
+function rememberRanges(root, p, user, now = new Date()) {
+  const file = path.join(root, SAVED_FILE);
+  const all = readJson(file) || {};
+  const key = savedKey(p.tuner, p.model, p.game);
+  if (!(p.ranges || []).length) {
+    if (!(key in all)) return null;
+    delete all[key];
+    writeJson(file, all);
+    return 'removed';
+  }
+  all[key] = { ranges: Object.fromEntries(p.ranges.map((r) => [r.key, r.choices ? { choices: r.choices } : { low: r.low, high: r.high }])),
+    by: String(user || 'admin').slice(0, 64), at: now.toISOString() };
+  writeJson(file, all);
+  return 'kept';
+}
 function allRecords(root) {
   let names = [];
   try { names = fs.readdirSync(path.join(root, DIR)).filter((n) => /^[A-Za-z0-9_-]+\.json$/.test(n)); } catch (e) { return []; }
@@ -414,6 +442,7 @@ function parse(body, root = null) {
     if (r.error) return { ok: false, status: 400, message: r.error };
     if (r.ranges.length) p.ranges = r.ranges;
     p.newStudy = b.newStudy === true || b.newStudy === 'true';
+    p.remember = b.rememberRanges === true || b.rememberRanges === 'true';
     // Run again on a run that started a new study: its tag, to carry that study on
     if (!p.newStudy && /^n\d{12}$/.test(String(b.studyTag || ''))) p.studyTag = String(b.studyTag);
   } else if ((b.ranges && Object.keys(b.ranges).length) || b.newStudy === true || b.newStudy === 'true') {
@@ -438,6 +467,8 @@ function start(root, body, user, workers, now = new Date()) {
   if (p.newStudy) p.studyTag = `n${now.toISOString().replace(/[-:.TZ]/g, '').slice(2, 14)}`;
   else if (!p.studyTag && p.ranges) p.studyTag = rangeTag(p.ranges);
   delete p.newStudy;
+  const remember = p.remember;
+  delete p.remember;
   const rec = { id, ...p, row: t.rows[p.model], budget: budgetOf(p), by: String(user || 'admin').slice(0, 64),
     requestedAt: now.toISOString(), status: 'queued', worker: t.lane };
   writeJson(fileOf(root, id), rec);
@@ -448,9 +479,11 @@ function start(root, body, user, workers, now = new Date()) {
     return queued;
   }
   const what = p.tuner === 'deeplearning' ? MODELS[p.model].replace(/ Model$/, '') : `${t.label}${p.model ? ` (${t.rows[p.model]})` : ''}`;
+  const remembered = remember ? rememberRanges(root, p, rec.by, now) : null;
+  const rememberText = remembered === 'kept' ? ' The ranges are remembered for this row.' : remembered === 'removed' ? ' The remembered ranges of this row are removed.' : '';
   return { ok: true, status: 200, id,
-    message: `${what} on ${p.game}, ${p.trials} trials of ${p.days} draws${p.aim ? `, aim ${p.aim}` : ''}${p.fresh ? ', fresh' : ''}${p.ranges ? `, ${p.ranges.length} search range${p.ranges.length === 1 ? '' : 's'} changed` : ''}${p.studyTag ? `, in ${p.studyTag[0] === 'n' ? 'a new study' : 'the study of these ranges'}` : ''}${local ? ' (on this server: no DL360 is set up)' : ''}: ${queued.message}`,
-    detail: `${p.tuner} ${p.game} ${p.model || 'all'} t${p.trials} d${p.days}${p.trainSeconds ? ` s${p.trainSeconds}` : ''} gate ${p.gate ? p.gateSeMargin : 'off'} variety ${p.varietyLine}%${p.aim ? ` aim ${p.aim}${p.aim === 'variety' ? ` tol ${p.lossTolerance}` : ''}` : ''}${p.fresh ? ' fresh' : ''}${p.ranges ? ` ranges ${p.ranges.map(rangeText).join(' ')}` : ''}${p.studyTag ? ` study ${p.studyTag}` : ''}` };
+    message: `${what} on ${p.game}, ${p.trials} trials of ${p.days} draws${p.aim ? `, aim ${p.aim}` : ''}${p.fresh ? ', fresh' : ''}${p.ranges ? `, ${p.ranges.length} search range${p.ranges.length === 1 ? '' : 's'} changed` : ''}${p.studyTag ? `, in ${p.studyTag[0] === 'n' ? 'a new study' : 'the study of these ranges'}` : ''}${local ? ' (on this server: no DL360 is set up)' : ''}: ${queued.message}${rememberText}`,
+    detail: `${p.tuner} ${p.game} ${p.model || 'all'} t${p.trials} d${p.days}${p.trainSeconds ? ` s${p.trainSeconds}` : ''} gate ${p.gate ? p.gateSeMargin : 'off'} variety ${p.varietyLine}%${p.aim ? ` aim ${p.aim}${p.aim === 'variety' ? ` tol ${p.lossTolerance}` : ''}` : ''}${p.fresh ? ' fresh' : ''}${p.ranges ? ` ranges ${p.ranges.map(rangeText).join(' ')}` : ''}${p.studyTag ? ` study ${p.studyTag}` : ''}${remembered ? ` ranges ${remembered === 'kept' ? 'remembered' : 'forgotten'}` : ''}` };
 }
 
 function cancel(root, id, user, workers) {
@@ -590,8 +623,10 @@ function install(app, { root, workers = null, guard, jsonBody, csrf, safe, json,
     reply(res, r);
   }));
   // before /:id: the knobs a row searches on a game, with the tuner's own minimum and maximum
+  // and the row's remembered ranges (7 Dec 2026), which the start form opens with
   app.get('/api/admin/hyperopts/space', guard, safe((req, res) => json(res, {
     knobs: spaceOf(String(req.query.tuner || ''), String(req.query.model || ''), String(req.query.game || '')),
+    saved: savedRanges(root, String(req.query.tuner || ''), String(req.query.model || ''), String(req.query.game || '')),
   })));
   app.get('/api/admin/hyperopts/:id', guard, safe((req, res) => {
     const rec = readRecord(root, req.params.id);
@@ -625,4 +660,4 @@ function install(app, { root, workers = null, guard, jsonBody, csrf, safe, json,
   }));
 }
 
-module.exports = { DIR, GAMES, MARKETS, MONTHS, MODELS, FIELDS, TUNERS, VARIETY, STATUSES, AIMS, TOLERANCE, budgetOf, argsOf, parse, spaces, spaceOf, rangesOf, studyKey, studiesOf, readRecord, list, viewOf, start, cancel, remove, apply, settings, saveSettings, logTail, lockHolder, install };
+module.exports = { DIR, GAMES, MARKETS, MONTHS, MODELS, FIELDS, TUNERS, VARIETY, STATUSES, AIMS, TOLERANCE, budgetOf, argsOf, parse, spaces, spaceOf, rangesOf, savedRanges, rememberRanges, studyKey, studiesOf, readRecord, list, viewOf, start, cancel, remove, apply, settings, saveSettings, logTail, lockHolder, install };

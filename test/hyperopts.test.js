@@ -374,6 +374,26 @@ writeServed(served0);
     const [r1, r2] = [l1, l2].map((x) => hyperopts.readRecord(root, x.id));
     ok(l1.ok && l2.ok && /^r[0-9a-f]{10}$/.test(r1.studyTag) && r1.studyTag !== r2.studyTag && /ranges markovBlendMode linear\/log study r/.test(l1.detail)
       && hyperopts.argsOf(r1).join(' ').endsWith(`--choices markovBlendMode,2,linear,log --study-tag ${r1.studyTag}`), `other kept values, another study: ${l1.detail}`);
+    // --- remembered ranges (7 Dec 2026): kept per tuner, row and game by a run that asks for it, the form opens with them ---
+    ok(hyperopts.savedRanges(root, 'statistics', 'Markov', 'lotto') === null, 'nothing is remembered before a run asks for it (the runs above did not)');
+    const m1 = hyperopts.start(root, { ...base, rememberRanges: true, ranges: { markovAlpha: { low: 0.2, high: 0.8 }, markovBlendMode: { choices: ['log', 'linear'] } } }, 'tester', W, new Date('2026-12-08T10:00:00Z'));
+    const svd = hyperopts.savedRanges(root, 'statistics', 'Markov', 'lotto');
+    ok(m1.ok && /remembered for this row/.test(m1.message) && / ranges remembered$/.test(m1.detail) && svd && svd.by === 'tester' && svd.at === '2026-12-08T10:00:00.000Z'
+      && svd.ranges.map((r) => r.key).join() === 'markovAlpha,markovBlendMode' && svd.ranges[0].low === 0.2 && svd.ranges[1].choices.join() === 'linear,log'
+      && !('remember' in hyperopts.readRecord(root, m1.id)), `a run with remember keeps its ranges for the row: ${JSON.stringify(svd)}`);
+    ok(hyperopts.savedRanges(root, 'statistics', 'Markov', 'keno') === null && hyperopts.savedRanges(root, 'statistics', 'MarkovBayesian', 'lotto') === null, 'for that row on that game only');
+    const m2 = hyperopts.start(root, { ...base, ranges: { markovAlpha: { low: 0.5, high: 0.6 } } }, 'tester', W, new Date('2026-12-08T10:00:01Z'));
+    ok(m2.ok && !/remembered/.test(m2.message) && hyperopts.savedRanges(root, 'statistics', 'Markov', 'lotto').ranges[0].low === 0.2, 'a run without remember leaves them as they are');
+    const savedFile = path.join(root, 'config', 'searchRanges.json');
+    const rawSaved = JSON.parse(fs.readFileSync(savedFile, 'utf-8'));
+    rawSaved['statistics/Markov/lotto'].ranges.goneKnob = { low: 1, high: 2 };
+    rawSaved['statistics/Markov/lotto'].ranges.markovBlendMode = { choices: ['cubic'] };
+    fs.writeFileSync(savedFile, JSON.stringify(rawSaved));
+    ok(hyperopts.savedRanges(root, 'statistics', 'Markov', 'lotto').ranges.map((r) => r.key).join() === 'markovAlpha', 'a remembered entry the tuner no longer accepts is left out');
+    const m3 = hyperopts.start(root, { ...base, rememberRanges: true }, 'tester', W, new Date('2026-12-08T10:00:02Z'));
+    const m4 = hyperopts.start(root, { ...base, rememberRanges: true }, 'tester', W, new Date('2026-12-08T10:00:03Z'));
+    ok(m3.ok && /remembered ranges of this row are removed/.test(m3.message) && / ranges forgotten$/.test(m3.detail) && hyperopts.savedRanges(root, 'statistics', 'Markov', 'lotto') === null
+      && m4.ok && !/remembered/.test(m4.message), 'a run with remember and the tuner\'s own ranges removes them; with nothing remembered it says nothing');
     ok(pySrcAll.every((src) => /'--choices'/.test(src) && /sranges\.parse\(args\.ranges, args\.choices\)/.test(src)), 'all five tuners take --choices');
     const sv = hyperopts.studiesOf(root, ra);
     ok(sv.length === 1 && sv[0].key === `lotto_Markov-${ra.studyTag}`, 'the page reads the run\'s own study from the result file');
