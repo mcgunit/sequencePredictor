@@ -266,6 +266,14 @@ def served_params(root, game, values):
     return tuned, params, [{"key": k, "value": v, "tuned": t} for k, v, t in applied]
 
 
+def own_manual(manual, used):
+    """
+    The manual values the row itself read (8 Dec 2026): the game's manual values of other rows are in the file the
+    backtest starts from, but they changed nothing in this backtest and are not listed with it.
+    """
+    return [line for line in manual if line["key"] in used]
+
+
 def with_tried(params, tried):
     """
     (the values with the request's tried ones laid over them, [{key, value, served}]) - try settings, 1 Dec 2026:
@@ -313,7 +321,8 @@ def run(record, budget):
     captured = {}
     watch_backtests(tuner, record, captured)
     trial = make_trial(params, defaults_for(params))
-    record.update(status="running", startedAt=now_iso(), pid=os.getpid(), manual=manual, tried=tried,
+    # manual: only the row's own (8 Dec 2026) - known once the objective has read its settings, so none while it runs
+    record.update(status="running", startedAt=now_iso(), pid=os.getpid(), manual=[], tried=tried,
                   progress={"done": 0, "total": days, "seconds": 0, "eta": None})
     started = time.time()
     import optuna
@@ -331,7 +340,7 @@ def run(record, budget):
     tuning = trial.user_attrs.get("tuning") or {}
     finite = isinstance(score, (int, float)) and score == score and score not in (float("inf"), float("-inf"))
     record.update(
-        status="done", finishedAt=now_iso(), seconds=round(time.time() - started),
+        status="done", finishedAt=now_iso(), seconds=round(time.time() - started), manual=own_manual(manual, trial.used),
         result={
             "score": float(score) if finite else None, "tuning": tuning, "days": lines, "lockboxWithheld": withheld,
             "values": trial.used, "fromDefault": sorted(set(trial.from_default)),
@@ -369,7 +378,7 @@ def run_deep_learning(record, budget, game, row, days, values):
     hdl.TRIAL_TIMEOUT_SECONDS = max(60, int(budget))
     dates = [entry[0] for entry in (hdl.helpers.getLatestPrediction(data_path, dateRange=days) or [])]
 
-    record.update(status="running", startedAt=now_iso(), pid=os.getpid(), manual=manual, tried=tried,
+    record.update(status="running", startedAt=now_iso(), pid=os.getpid(), manual=own_manual(manual, trial.used), tried=tried,
                   progress={"done": 0, "total": days, "seconds": 0, "eta": None})
     started = time.time()
     finished = threading.Event()

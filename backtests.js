@@ -83,9 +83,18 @@ const laneOf = (rec) => (['gpu', 'cpu', 'server'].includes(rec.worker) ? rec.wor
 const LOG_OF = { gpu: 'backtest-gpu.log', cpu: 'backtest-cpu.log', server: 'backtest.log' };
 const WORD_OF = { gpu: "the GPU worker's", cpu: "the DL360's", server: 'the' };
 // `js` is the state of the queue the record's lane runs in (the scheduler's, or a worker's).
+// What a deep-learning backtest's "hits" count (Helpers.calculate_profit, the tuner's): euro of profit on the games
+// with fixed prizes, matching numbers on the others. The pages label it with this word (8 Dec 2026).
+const PROFIT_GAMES = ['keno', 'pick3', 'jokerplus'];
+const hitsUnitOf = (game) => (PROFIT_GAMES.includes(game) ? 'eur' : 'hits');
+// The manual values the row itself read (8 Dec 2026): RunBacktest.py writes only those since; an older record
+// listed every manual value of the game, so a finished one is cut down to the values it ran with here.
+const ownManual = (rec) => (Array.isArray(rec.manual) && rec.result && rec.result.values && typeof rec.result.values === 'object'
+  ? rec.manual.filter((m) => m && Object.prototype.hasOwnProperty.call(rec.result.values, m.key)) : rec.manual);
 function viewOf(rec, js, { full = false } = {}) {
   const lane = laneOf(rec);
-  const out = { ...rec, worker: lane };
+  const out = { ...rec, worker: lane, manual: ownManual(rec) };
+  if (out.result) out.result = { ...out.result, hitsUnit: hitsUnitOf(rec.game) };
   if (!full && out.result) {
     const { days, values, ...summary } = out.result;
     out.result = { ...summary, dayCount: Array.isArray(days) ? days.length : 0 };

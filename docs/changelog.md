@@ -2,6 +2,20 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 8 December 2026
+
+### The Backtests page: one reading per result
+
+**Found.** Five things on the page pointed in different directions for a deep-learning backtest:
+
+- the ticket variety was on the record but not on the page: a GNN backtest on pick3 that gave one ticket for all 20 draws showed only a score just above 0;
+- a gate score on another scale (a variety gate, or another window size) stood under the backtest's score with the words "not comparable";
+- "−72 hits on 19 tickets" was the tickets' profit in euro: on keno, pick3 and Joker+ the tuner's hits figure is profit;
+- "with 12 manual" counted the manual values of every row of the game, also those the backtested row never reads;
+- the score read "above 0 = better" and the per-draw table "below 0 = better".
+
+**Fixed.** The list and the drawer show the tickets (how many different ones, the share on the most common one, *input-blind*); a gate score appears only when it is comparable; the euro figure is called profit; a backtest lists only its row's own manual values; the per-draw table shows the score with the same sign, and each draw's share of same tickets ([tuning](tuning.md)).
+
 ## 7 December 2026
 
 ### Null controls: one boosting fit per seven days

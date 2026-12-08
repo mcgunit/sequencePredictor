@@ -81,6 +81,13 @@ const done = list.backtests.find((b) => b.id === r.id);
 ok(done.result.dayCount === 1 && done.result.days === undefined && done.result.values === undefined && done.result.score === 0.84, 'the list summarises a result (no day lines)');
 const full = bt.viewOf(bt.readRecord(root, r.id), jobs.backtestState(), { full: true });
 ok(full.result.days.length === 1 && full.result.values.markovAlpha === 0.5, 'the detail keeps every day');
+// 8 Dec 2026: only the row's own manual values, and what a deep-learning backtest's hits count
+ok(full.result.hitsUnit === 'hits' && done.result.hitsUnit === 'hits', 'lotto: hits are matching numbers');
+const own = bt.viewOf({ id: 'x', game: 'pick3', row: 'GNN Model', manual: [{ key: 'gnn_gcnUnits', value: 32 }, { key: 'lstm_units', value: 16 }],
+  result: { score: 0, tuning: {}, days: [], values: { gnn_gcnUnits: 32, gnn_dropout: 0.5 } } }, null);
+ok(own.manual.length === 1 && own.manual[0].key === 'gnn_gcnUnits' && own.result.hitsUnit === 'eur', "a finished backtest lists the row's own manual values; pick3 hits are euro");
+ok(bt.viewOf({ id: 'y', game: 'keno', row: 'GNN Model', status: 'running', manual: [{ key: 'lstm_units', value: 16 }] }, null).manual.length === 1
+  && bt.viewOf({ id: 'z', game: 'jokerplus', row: 'GNN Model', result: { tuning: {}, days: [] } }, null).result.hitsUnit === 'eur', 'without a result the list stands as written; Joker+ is euro');
 bt.writeRecord(root, { ...bt.readRecord(root, r2.id), status: 'running' });
 jobs.queued = [];
 const lost = bt.list(root, jobs.backtestState()).backtests.find((b) => b.id === r2.id);

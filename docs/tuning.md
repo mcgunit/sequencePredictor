@@ -497,7 +497,14 @@ python3 RunBacktest.py --gpu-rows    # the rows that run on the GPU worker, as J
 
 ### The deep-learning rows
 
-LSTM, TCN, the two Unified rows, Transformer, GNN and Autoencoder are backtested with the deep-learning tuner's evaluation: every backtested draw is a retrain on the history before it with the 240 s training budget, in a spawned child. The score is the tuner's *skill* score: minus the mean excess loss over the counts (`DeepLearningTuning.day_score`), with its standard error over the draws and the learning check's verdict per draw. The settings come from the tuner's search space (`HyperoptDeepLearning.suggest_model_params`), answered with the served or tuned values and `Predictor.py`'s default where the file has none. Hits are on the record, not in the score. Each retrain's own validation split still contains the lockbox period, and the result says so.
+LSTM, TCN, the two Unified rows, Transformer, GNN and Autoencoder are backtested with the deep-learning tuner's evaluation: every backtested draw is a retrain on the history before it with the 240 s training budget, in a spawned child. The score is the tuner's *skill* score: minus the mean excess loss over the counts (`DeepLearningTuning.day_score`), with its standard error over the draws and the learning check's verdict per draw. The settings come from the tuner's search space (`HyperoptDeepLearning.suggest_model_params`), answered with the served or tuned values and `Predictor.py`'s default where the file has none. Hits are on the record, not in the score; on keno, pick3 and Joker+ that figure is the tickets' profit in euro, and the page says so. Each retrain's own validation split still contains the lockbox period, and the result says so.
+
+What the Backtests page shows of a result:
+
+- **Score:** above 0 is better than the counts, in the list, in the drawer and per draw.
+- **Tickets:** how many different tickets the retrains gave, the share of draws on the most common one, and *input-blind* when the gate's rule calls the row so (`DeepLearningTuning.variety`). A row can equal the counts and still give one ticket for every draw; the score alone does not show it.
+- **Gate:** the gate's scores appear only when they are on the backtest's scale: the same window size, and not a gate that scored variety.
+- **Manual values:** only the row's own. The game's manual values of other rows are in the file the backtest starts from, but they change nothing in it.
 
 ### Routes and deleting
 

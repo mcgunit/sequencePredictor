@@ -2884,7 +2884,8 @@ function normParameters(raw: unknown, game: string): ParametersView {
 
 // --- Admin › Backtests (GET /api/admin/backtests[/:id], backtests.js; RunBacktest.py writes progress and result) -------
 export type BacktestStatus = 'queued' | 'running' | 'done' | 'failed' | 'out of time' | 'stopped' | 'cancelled' | 'ended';
-export type BacktestDay = { date: string | null; hits: number | null; profit: number | null; excess: number | null; verdict: string | null };
+// sameTicket: a deep-learning draw's share of validation windows that got the most common ticket
+export type BacktestDay = { date: string | null; hits: number | null; profit: number | null; excess: number | null; verdict: string | null; sameTicket: number | null };
 export type BacktestWhere = 'gpu' | 'cpu' | 'server';
 export type BacktestLimits = { daysDefault: number; daysMax: number; gpu: boolean; where: BacktestWhere };
 const whereOf = (v: unknown): BacktestWhere => (v === 'gpu' || v === 'cpu' ? v : 'server');
@@ -2902,6 +2903,8 @@ export type Backtest = {
   tried: { key: string; value: ParamValue; served: ParamValue }[]; servedAt: string | null; servedBy: string | null;
   result: {
     score: number | null; tuning: Record<string, unknown>; lockboxWithheld: number; dayCount: number; fromDefault: string[];
+    // what a deep-learning backtest's tuning.hits counts: euro of profit (keno, pick3, Joker+) or matching numbers
+    hitsUnit: 'eur' | 'hits';
     // aim: the deep-learning gate's (variety is another score than a backtest's); null for the other gates
     gate: { date: string | null; windowDays: number | null; incumbent: number | null; default: number | null; decision: string | null; aim: string | null } | null;
     days: BacktestDay[]; values: Record<string, ParamValue>; worker: string | null; triedUnused: string[];
@@ -2932,10 +2935,10 @@ function normBacktest(v: unknown): Backtest {
     servedAt: ostr(b.servedAt), servedBy: ostr(b.servedBy),
     result: r
       ? {
-          score: opt(r.score), tuning: o(r.tuning), lockboxWithheld: num(r.lockboxWithheld, 0), fromDefault: strs(r.fromDefault),
+          score: opt(r.score), tuning: o(r.tuning), lockboxWithheld: num(r.lockboxWithheld, 0), fromDefault: strs(r.fromDefault), hitsUnit: r.hitsUnit === 'eur' ? 'eur' : 'hits',
           dayCount: Array.isArray(r.days) ? r.days.length : num(r.dayCount, 0),
           gate: g ? { date: ostr(g.date), windowDays: opt(g.windowDays), incumbent: opt(g.incumbent), default: opt(g.default), decision: ostr(g.decision), aim: ostr(g.aim) } : null,
-          days: arr(r.days as unknown[]).filter(has).map((x) => ({ date: ostr(o(x).date), hits: opt(o(x).hits), profit: opt(o(x).profit), excess: opt(o(x).excess), verdict: ostr(o(x).verdict) })),
+          days: arr(r.days as unknown[]).filter(has).map((x) => ({ date: ostr(o(x).date), hits: opt(o(x).hits), profit: opt(o(x).profit), excess: opt(o(x).excess), verdict: ostr(o(x).verdict), sameTicket: opt(o(x).sameTicket) })),
           values: o(r.values), worker: ostr(r.worker), triedUnused: strs(r.triedUnused),
         }
       : null,

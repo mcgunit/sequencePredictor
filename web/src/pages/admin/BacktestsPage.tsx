@@ -24,6 +24,27 @@ const IDLE_MS = 30000;
 
 const kindText = (kind: unknown) =>
   kind === 'skill_vs_counts' ? 'skill over the counts' : kind === 'variety_within_tolerance' ? 'variety within the loss tolerance' : kind === 'hits' ? 'hits bound' : kind === 'positional' ? 'slot-hit bound' : kind === 'log_score' ? 'log-score bound' : kind === 'capped_profit' ? 'capped profit/bet bound' : typeof kind === 'string' ? kind.replace(/_/g, ' ') : 'score';
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+// A gate score is shown only where it is on this backtest's scale (8 Dec 2026): the same window size, and not the
+// deep-learning gate's variety score.
+const comparable = (b: Backtest) => {
+  const g = b.result ? b.result.gate : null;
+  return g && g.incumbent !== null && g.windowDays === b.days && g.aim !== 'variety' ? g : null;
+};
+// A deep-learning backtest's ticket variety (8 Dec 2026), from the record's tuning: how many different tickets its
+// retrains gave, and whether the gate's rule calls the row input-blind (the same ticket whatever it is shown).
+function varietyOf(t: Record<string, unknown>) {
+  const n = (k: string) => (typeof t[k] === 'number' ? (t[k] as number) : null);
+  const distinct = n('distinct_tickets');
+  const tickets = n('tickets');
+  if (distinct === null || tickets === null || tickets < 1) return null;
+  const top = n('draws_same_ticket');
+  return {
+    text: `${distinct} different ${distinct === 1 ? 'ticket' : 'tickets'} in ${tickets} draws${top !== null && distinct > 1 ? `, the most common one on ${pct(top)}` : ''}`,
+    windows: n('same_ticket_mean'),
+    blind: t.input_blind === true,
+  };
+}
 const minutes = (s: number | null) => (s === null ? DASH : s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
 
 export default function BacktestsPage() {
@@ -167,16 +188,20 @@ function StatusCell({ b }: { b: Backtest }) {
 function ResultCell({ b }: { b: Backtest }) {
   const r = b.result;
   if (!r) return <span className="mut">{DASH}</span>;
-  const g = r.gate;
-  const same = g && g.windowDays === b.days;
+  const g = comparable(b);
+  const v = varietyOf(r.tuning);
   return (
     <span>
       <b>{r.score === null ? 'no score' : fixed(r.score, 4)}</b> <span className="mut">{kindText(r.tuning.kind)} · {r.dayCount} draws scored{r.lockboxWithheld ? `, ${r.lockboxWithheld} lockbox withheld` : ''}</span>
-      {g && g.incumbent !== null ? (
+      {v ? (
+        <span className="sub">
+          {v.text} {v.blind ? <Chip kind="down">input-blind</Chip> : null}
+        </span>
+      ) : null}
+      {g ? (
         <span className="sub">
           gate {stamp(g.date)}: served {fixed(g.incumbent, 4)}
-          {g.default !== null ? `, default ${fixed(g.default, 4)}` : ''}
-          {g.aim === 'variety' ? ' on variety: another score, not comparable' : same ? ' (same window size)' : ` on its ${g.windowDays ?? '?'}-draw window: not comparable`}
+          {g.default !== null ? `, default ${fixed(g.default, 4)}` : ''} (same window size)
         </span>
       ) : null}
     </span>
@@ -261,6 +286,9 @@ function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => voi
   const profit = days.some((x) => x.profit !== null) ? days.reduce((s, x) => s + (x.profit ?? 0), 0) : null;
   const t = r ? r.tuning : {};
   const num = (k: string) => (typeof t[k] === 'number' ? (t[k] as number) : null);
+  const gate = comparable(b);
+  const variety = varietyOf(t);
+  const euro = Boolean(r && r.hitsUnit === 'eur');
   return (
     <>
       <Section title="Run">
@@ -279,14 +307,26 @@ function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => voi
             {num('score_se') !== null ? ` · SE ${fixed(num('score_se'), 4)} over the draws (retrains on almost the same history: a floor, not a test)` : ''}
             {` · learns on ${num('learns_days') ?? 0} of ${r.dayCount} draws`}
             {num('hits') !== null && (num('hits_draws') ?? 0) > 0
-              ? ` · ${fixed(num('hits'), 0)} hits on ${num('hits_draws')} tickets (each retrain's ticket against the next draw; on the record, not in the score)`
+              ? ` · ${euro ? `profit ${fixed(num('hits'), 0)} EUR` : `${fixed(num('hits'), 0)} hits`} on ${num('hits_draws')} draws (each retrain's ticket against the next draw; on the record, not in the score)`
               : ''}
           </p>
+          {variety ? (
+            <p className="line">
+              Tickets: {variety.text}
+              {variety.windows !== null ? ` · within a retrain, ${pct(variety.windows)} of its validation windows get the same ticket` : ''}
+              {variety.blind ? (
+                <>
+                  {' '}
+                  <Chip kind="down">input-blind</Chip> <span className="mut">it gives the same ticket whatever it is shown</span>
+                </>
+              ) : null}
+            </p>
+          ) : null}
           <p className="line mut">
             {r.dayCount} draws scored{r.lockboxWithheld ? `; ${r.lockboxWithheld} lockbox draws retrained but not scored or shown` : ''}. Each retrain&apos;s own validation split
             still contains the lockbox period, as in the tuner.{r.worker ? ` Ran on ${r.worker}.` : ''}
-            {r.gate && r.gate.incumbent !== null
-              ? ` The deep-learning gate (${stamp(r.gate.date)}, ${r.gate.windowDays ?? '?'} draws) scored the served values ${fixed(r.gate.incumbent, 4)}${r.gate.default !== null ? ` and the defaults ${fixed(r.gate.default, 4)}` : ''}${r.gate.aim === 'variety' ? ': that gate scored variety, another score than this one, so the two are not comparable' : r.gate.windowDays === b.days ? '; same window size, so comparable (the window moves with each new draw)' : ': another window size, not comparable'}.`
+            {gate
+              ? ` The deep-learning gate (${stamp(gate.date)}, ${gate.windowDays ?? '?'} draws) scored the served values ${fixed(gate.incumbent, 4)}${gate.default !== null ? ` and the defaults ${fixed(gate.default, 4)}` : ''} on the same window size (the window moves with each new draw).`
               : ''}
           </p>
         </Section>
@@ -301,8 +341,8 @@ function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => voi
           </p>
           <p className="line mut">
             {r.dayCount} draws scored{r.lockboxWithheld ? `; ${r.lockboxWithheld} lockbox draws backtested but not scored or shown` : ''}.
-            {r.gate && r.gate.incumbent !== null
-              ? ` The weekend gate (${stamp(r.gate.date)}, ${r.gate.windowDays ?? '?'} draws) scored the served values ${fixed(r.gate.incumbent, 4)}${r.gate.default !== null ? ` and the defaults ${fixed(r.gate.default, 4)}` : ''}${r.gate.windowDays === b.days ? '; same window size, so comparable (the window moves with each new draw)' : ': another window size, not comparable'}.`
+            {gate
+              ? ` The weekend gate (${stamp(gate.date)}, ${gate.windowDays ?? '?'} draws) scored the served values ${fixed(gate.incumbent, 4)}${gate.default !== null ? ` and the defaults ${fixed(gate.default, 4)}` : ''} on the same window size (the window moves with each new draw).`
               : ''}
           </p>
         </Section>
@@ -313,7 +353,8 @@ function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => voi
             <thead>
               <tr>
                 <th>Draw</th>
-                <th className="num">Excess loss over the counts</th>
+                <th className="num">Score</th>
+                <th className="num">Same ticket</th>
                 <th>Learning check</th>
               </tr>
             </thead>
@@ -321,13 +362,17 @@ function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => voi
               {days.map((x, i) => (
                 <tr key={`${x.date ?? ''}-${i}`}>
                   <td>{x.date ?? DASH}</td>
-                  <td className="num">{x.excess === null ? DASH : fixed(x.excess, 4)}</td>
+                  <td className="num">{x.excess === null ? DASH : fixed(x.excess === 0 ? 0 : -x.excess, 4)}</td>
+                  <td className="num">{x.sameTicket === null ? DASH : pct(x.sameTicket)}</td>
                   <td className="mut">{x.verdict ?? DASH}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <p className="line mut">Below 0 = better than the counts on that retrain&apos;s validation windows.</p>
+          <p className="line mut">
+            Score: above 0 = better than the counts on that retrain&apos;s validation windows, as the score above. Same ticket: the share of those windows that got
+            the retrain&apos;s most common ticket.
+          </p>
         </Section>
       ) : days.length ? (
         <Section title={`Hits per draw (${days.length})`}>
