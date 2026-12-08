@@ -7,7 +7,7 @@
   "lstm_units": 64,
   "tcn_units": 64,
   "num_tcn_layers": 1,
-  "window_size": 10,
+  "window_size": 20,
   "num_heads": 2,
   "key_dim": 64,
   "weightsVersion": 2
