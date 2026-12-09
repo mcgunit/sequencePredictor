@@ -4,7 +4,7 @@
   "digitsPerDraw": 3,
   "specialColumnCount": 0,
   "specialNumClasses": 0,
-  "d_model": 64,
+  "d_model": 32,
   "num_layers": 1,
   "num_heads": 2,
   "key_dim": 64,

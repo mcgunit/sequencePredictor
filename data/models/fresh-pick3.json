@@ -1,5 +1,7 @@
 {
+ "GNN Model": "2026-12-08T16:08:52.279Z",
  "LSTM Base Model": "2026-12-03T19:00:20.538Z",
  "LSTM Smoothed Model": "2026-12-03T19:00:20.538Z",
+ "Transformer Model": "2026-12-08T11:16:15.740Z",
  "UnifiedLstmTcn Model": "2026-12-07T18:02:35.779Z"
 }
