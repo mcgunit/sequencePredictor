@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T09:22:12",
+  "generatedAt": "2026-12-10T17:16:07",
   "games": {
     "crypto": {
       "metric": "avg_hits",
@@ -138712,8 +138712,8 @@
       "models": [
         {
           "name": "LSTM Smoothed Model",
-          "draws": 28,
-          "avg_hits": 0.964,
+          "draws": 29,
+          "avg_hits": 0.931,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 4,
@@ -138724,32 +138724,32 @@
           "multi_pick": null,
           "learning_check": {
             "valLoss": 2.2942,
-            "baselineLoss": 2.3017,
-            "margin": 0.016,
-            "excessLoss": -0.010622,
+            "baselineLoss": 2.3018,
+            "margin": 0.0161,
+            "excessLoss": -0.010684,
             "verdict": "counts-only",
-            "sameTicket": 0.147,
+            "sameTicket": 0.149,
             "inputBlind": false,
-            "windows": 510,
-            "date": "2026-12-09"
+            "windows": 511,
+            "date": "2026-12-10"
           },
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 0,
-            "mean": 0.9643,
-            "null": 0.7653,
-            "nullSd": 0.1141,
-            "p": 0.0604,
+            "mean": 0.931,
+            "null": 0.7389,
+            "nullSd": 0.1104,
+            "p": 0.0613,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "LSTM Base Model",
-          "draws": 28,
-          "avg_hits": 0.786,
+          "draws": 29,
+          "avg_hits": 0.759,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 4,
@@ -138761,31 +138761,31 @@
           "learning_check": {
             "valLoss": 2.2895,
             "baselineLoss": 2.3016,
-            "margin": 0.0198,
-            "excessLoss": -0.012106,
+            "margin": 0.0199,
+            "excessLoss": -0.012069,
             "verdict": "counts-only",
-            "sameTicket": 0.298,
+            "sameTicket": 0.299,
             "inputBlind": false,
-            "windows": 510,
-            "date": "2026-12-09"
+            "windows": 511,
+            "date": "2026-12-10"
           },
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 0,
-            "mean": 0.7857,
-            "null": 0.6888,
-            "nullSd": 0.1041,
-            "p": 0.2256,
+            "mean": 0.7586,
+            "null": 0.665,
+            "nullSd": 0.0998,
+            "p": 0.2249,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "GNN Model",
-          "draws": 58,
-          "avg_hits": 0.724,
+          "draws": 59,
+          "avg_hits": 0.712,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 2,
@@ -138797,57 +138797,31 @@
           "learning_check": {
             "valLoss": 2.3012,
             "baselineLoss": 2.3018,
-            "margin": 0.0182,
-            "excessLoss": -0.000716,
+            "margin": 0.0183,
+            "excessLoss": -0.000718,
             "verdict": "counts-only",
             "sameTicket": 1.0,
             "inputBlind": true,
-            "windows": 490,
-            "date": "2026-12-09"
+            "windows": 491,
+            "date": "2026-12-10"
           },
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 30,
-            "mean": 0.6429,
-            "null": 0.6429,
+            "mean": 0.6207,
+            "null": 0.6207,
             "nullSd": 0.0,
             "p": 1.0,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
-          }
-        },
-        {
-          "name": "OrderStatistics Baseline",
-          "draws": 58,
-          "avg_hits": 0.69,
-          "profit_bound": null,
-          "avg_special_hits": null,
-          "best_hits": 2,
-          "profit_total": null,
-          "profit_per_bet": null,
-          "bets": 0,
-          "profit_by_size": null,
-          "multi_pick": null,
-          "learning_check": null,
-          "live_draws": 28,
-          "chance": {
-            "draws": 28,
-            "notLive": 30,
-            "mean": 0.6071,
-            "null": 0.6735,
-            "nullSd": 0.0343,
-            "p": 1.0,
-            "inFamily": false,
-            "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "MarkovMonteCarlo Model",
-          "draws": 58,
-          "avg_hits": 0.672,
+          "draws": 59,
+          "avg_hits": 0.678,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 3,
@@ -138857,23 +138831,49 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": null,
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 30,
-            "mean": 0.6071,
-            "null": 0.6173,
-            "nullSd": 0.0954,
-            "p": 0.6005,
+            "mean": 0.6207,
+            "null": 0.6305,
+            "nullSd": 0.0922,
+            "p": 0.6066,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
+          }
+        },
+        {
+          "name": "OrderStatistics Baseline",
+          "draws": 59,
+          "avg_hits": 0.678,
+          "profit_bound": null,
+          "avg_special_hits": null,
+          "best_hits": 2,
+          "profit_total": null,
+          "profit_per_bet": null,
+          "bets": 0,
+          "profit_by_size": null,
+          "multi_pick": null,
+          "learning_check": null,
+          "live_draws": 29,
+          "chance": {
+            "draws": 29,
+            "notLive": 30,
+            "mean": 0.5862,
+            "null": 0.6502,
+            "nullSd": 0.0334,
+            "p": 1.0,
+            "inFamily": false,
+            "pHolm": null,
+            "last": "2026-12-10"
           }
         },
         {
           "name": "Autoencoder Model",
-          "draws": 58,
-          "avg_hits": 0.672,
+          "draws": 59,
+          "avg_hits": 0.678,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 3,
@@ -138883,33 +138883,33 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": {
-            "valLoss": 2.2907,
+            "valLoss": 2.2908,
             "baselineLoss": 2.3017,
-            "margin": 0.0201,
-            "excessLoss": -0.010946,
+            "margin": 0.0203,
+            "excessLoss": -0.010921,
             "verdict": "counts-only",
-            "sameTicket": 0.345,
+            "sameTicket": 0.344,
             "inputBlind": false,
-            "windows": 490,
-            "date": "2026-12-09"
+            "windows": 491,
+            "date": "2026-12-10"
           },
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 30,
-            "mean": 0.6429,
-            "null": 0.6276,
-            "nullSd": 0.0342,
-            "p": 0.5245,
+            "mean": 0.6552,
+            "null": 0.6404,
+            "nullSd": 0.0328,
+            "p": 0.5262,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "Transformer Model",
-          "draws": 58,
-          "avg_hits": 0.638,
+          "draws": 59,
+          "avg_hits": 0.644,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 2,
@@ -138919,33 +138919,33 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": {
-            "valLoss": 2.312,
+            "valLoss": 2.3119,
             "baselineLoss": 2.3015,
-            "margin": 0.0184,
-            "excessLoss": 0.008093,
+            "margin": 0.0185,
+            "excessLoss": 0.00798,
             "verdict": "counts-only",
-            "sameTicket": 0.062,
+            "sameTicket": 0.064,
             "inputBlind": false,
-            "windows": 480,
-            "date": "2026-12-09"
+            "windows": 481,
+            "date": "2026-12-10"
           },
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 30,
-            "mean": 0.5,
-            "null": 0.4643,
-            "nullSd": 0.0893,
-            "p": 0.4274,
+            "mean": 0.5172,
+            "null": 0.4828,
+            "nullSd": 0.0858,
+            "p": 0.4229,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "QuantumVQC Model",
-          "draws": 22,
-          "avg_hits": 0.636,
+          "draws": 23,
+          "avg_hits": 0.609,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 3,
@@ -138955,23 +138955,23 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": null,
-          "live_draws": 22,
+          "live_draws": 23,
           "chance": {
-            "draws": 22,
+            "draws": 23,
             "notLive": 0,
-            "mean": 0.6364,
-            "null": 0.5065,
-            "nullSd": 0.1326,
-            "p": 0.21,
+            "mean": 0.6087,
+            "null": 0.5062,
+            "nullSd": 0.1287,
+            "p": 0.2624,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "UnifiedLstmTcn Model",
-          "draws": 28,
-          "avg_hits": 0.571,
+          "draws": 29,
+          "avg_hits": 0.586,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 2,
@@ -138983,31 +138983,31 @@
           "learning_check": {
             "valLoss": 2.2958,
             "baselineLoss": 2.3018,
-            "margin": 0.0182,
-            "excessLoss": -0.006897,
+            "margin": 0.0183,
+            "excessLoss": -0.0069,
             "verdict": "counts-only",
             "sameTicket": 0.953,
             "inputBlind": true,
-            "windows": 490,
-            "date": "2026-12-09"
+            "windows": 491,
+            "date": "2026-12-10"
           },
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 0,
-            "mean": 0.5714,
-            "null": 0.5816,
-            "nullSd": 0.0565,
-            "p": 0.6809,
+            "mean": 0.5862,
+            "null": 0.5961,
+            "nullSd": 0.0548,
+            "p": 0.6888,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "GARCH Model",
-          "draws": 58,
-          "avg_hits": 0.569,
+          "draws": 59,
+          "avg_hits": 0.576,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 3,
@@ -139017,23 +139017,23 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": null,
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 30,
-            "mean": 0.5357,
-            "null": 0.6173,
-            "nullSd": 0.0835,
-            "p": 0.8832,
+            "mean": 0.5517,
+            "null": 0.6305,
+            "nullSd": 0.0792,
+            "p": 0.8881,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "MetaLearner Model",
-          "draws": 22,
-          "avg_hits": 0.545,
+          "draws": 23,
+          "avg_hits": 0.565,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 2,
@@ -139043,23 +139043,23 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": null,
-          "live_draws": 22,
+          "live_draws": 23,
           "chance": {
-            "draws": 22,
+            "draws": 23,
             "notLive": 0,
-            "mean": 0.5455,
-            "null": 0.6104,
-            "nullSd": 0.1201,
-            "p": 0.7618,
+            "mean": 0.5652,
+            "null": 0.6273,
+            "nullSd": 0.1153,
+            "p": 0.7608,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "XGBoost Model",
-          "draws": 58,
-          "avg_hits": 0.534,
+          "draws": 59,
+          "avg_hits": 0.542,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 3,
@@ -139069,49 +139069,23 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": null,
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 30,
-            "mean": 0.6071,
-            "null": 0.5612,
-            "nullSd": 0.1215,
-            "p": 0.4015,
+            "mean": 0.6207,
+            "null": 0.5764,
+            "nullSd": 0.1179,
+            "p": 0.3939,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
-          }
-        },
-        {
-          "name": "LightGBM Model",
-          "draws": 58,
-          "avg_hits": 0.534,
-          "profit_bound": null,
-          "avg_special_hits": null,
-          "best_hits": 3,
-          "profit_total": null,
-          "profit_per_bet": null,
-          "bets": 0,
-          "profit_by_size": null,
-          "multi_pick": null,
-          "learning_check": null,
-          "live_draws": 28,
-          "chance": {
-            "draws": 28,
-            "notLive": 30,
-            "mean": 0.5357,
-            "null": 0.5,
-            "nullSd": 0.1121,
-            "p": 0.4304,
-            "inFamily": false,
-            "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "CatBoost Model",
-          "draws": 58,
-          "avg_hits": 0.534,
+          "draws": 59,
+          "avg_hits": 0.542,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 2,
@@ -139121,23 +139095,49 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": null,
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 30,
-            "mean": 0.6071,
-            "null": 0.5357,
-            "nullSd": 0.1337,
-            "p": 0.3372,
+            "mean": 0.6207,
+            "null": 0.5517,
+            "nullSd": 0.1292,
+            "p": 0.3323,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
+          }
+        },
+        {
+          "name": "LightGBM Model",
+          "draws": 59,
+          "avg_hits": 0.525,
+          "profit_bound": null,
+          "avg_special_hits": null,
+          "best_hits": 3,
+          "profit_total": null,
+          "profit_per_bet": null,
+          "bets": 0,
+          "profit_by_size": null,
+          "multi_pick": null,
+          "learning_check": null,
+          "live_draws": 29,
+          "chance": {
+            "draws": 29,
+            "notLive": 30,
+            "mean": 0.5172,
+            "null": 0.4828,
+            "nullSd": 0.1086,
+            "p": 0.4213,
+            "inFamily": false,
+            "pHolm": null,
+            "last": "2026-12-10"
           }
         },
         {
           "name": "SubsetEnsemble Model",
-          "draws": 22,
-          "avg_hits": 0.5,
+          "draws": 23,
+          "avg_hits": 0.522,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 2,
@@ -139147,23 +139147,23 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": null,
-          "live_draws": 22,
+          "live_draws": 23,
           "chance": {
-            "draws": 22,
+            "draws": 23,
             "notLive": 0,
-            "mean": 0.5,
-            "null": 0.3117,
-            "nullSd": 0.0856,
-            "p": 0.02895,
+            "mean": 0.5217,
+            "null": 0.3199,
+            "nullSd": 0.085,
+            "p": 0.017,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "Markov Model",
-          "draws": 58,
-          "avg_hits": 0.466,
+          "draws": 59,
+          "avg_hits": 0.458,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 2,
@@ -139173,101 +139173,23 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": null,
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 30,
-            "mean": 0.3929,
-            "null": 0.6122,
-            "nullSd": 0.1256,
-            "p": 0.9751,
+            "mean": 0.3793,
+            "null": 0.5911,
+            "nullSd": 0.1225,
+            "p": 0.9748,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
-          }
-        },
-        {
-          "name": "ClassicalSVM Model",
-          "draws": 22,
-          "avg_hits": 0.455,
-          "profit_bound": null,
-          "avg_special_hits": null,
-          "best_hits": 2,
-          "profit_total": null,
-          "profit_per_bet": null,
-          "bets": 0,
-          "profit_by_size": null,
-          "multi_pick": null,
-          "learning_check": null,
-          "live_draws": 22,
-          "chance": {
-            "draws": 22,
-            "notLive": 0,
-            "mean": 0.4545,
-            "null": 0.5195,
-            "nullSd": 0.1139,
-            "p": 0.7769,
-            "inFamily": false,
-            "pHolm": null,
-            "last": "2026-12-09"
-          }
-        },
-        {
-          "name": "WeightedEnsemble Model",
-          "draws": 58,
-          "avg_hits": 0.431,
-          "profit_bound": null,
-          "avg_special_hits": null,
-          "best_hits": 2,
-          "profit_total": null,
-          "profit_per_bet": null,
-          "bets": 0,
-          "profit_by_size": null,
-          "multi_pick": null,
-          "learning_check": null,
-          "live_draws": 28,
-          "chance": {
-            "draws": 28,
-            "notLive": 30,
-            "mean": 0.3929,
-            "null": 0.5306,
-            "nullSd": 0.1048,
-            "p": 0.936,
-            "inFamily": false,
-            "pHolm": null,
-            "last": "2026-12-09"
-          }
-        },
-        {
-          "name": "RL Position Model",
-          "draws": 58,
-          "avg_hits": 0.431,
-          "profit_bound": null,
-          "avg_special_hits": null,
-          "best_hits": 2,
-          "profit_total": null,
-          "profit_per_bet": null,
-          "bets": 0,
-          "profit_by_size": null,
-          "multi_pick": null,
-          "learning_check": null,
-          "live_draws": 28,
-          "chance": {
-            "draws": 28,
-            "notLive": 30,
-            "mean": 0.3929,
-            "null": 0.5306,
-            "nullSd": 0.1049,
-            "p": 0.9375,
-            "inFamily": false,
-            "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "TCN Base Model",
-          "draws": 28,
-          "avg_hits": 0.429,
+          "draws": 29,
+          "avg_hits": 0.448,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 2,
@@ -139279,31 +139201,135 @@
           "learning_check": {
             "valLoss": 2.2984,
             "baselineLoss": 2.3018,
-            "margin": 0.0182,
-            "excessLoss": -0.004374,
+            "margin": 0.0183,
+            "excessLoss": -0.004402,
             "verdict": "counts-only",
-            "sameTicket": 0.492,
+            "sameTicket": 0.491,
             "inputBlind": false,
-            "windows": 490,
-            "date": "2026-12-09"
+            "windows": 491,
+            "date": "2026-12-10"
           },
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 0,
-            "mean": 0.4286,
-            "null": 0.5051,
-            "nullSd": 0.0782,
-            "p": 0.8908,
+            "mean": 0.4483,
+            "null": 0.5222,
+            "nullSd": 0.0754,
+            "p": 0.8852,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
+          }
+        },
+        {
+          "name": "WeightedEnsemble Model",
+          "draws": 59,
+          "avg_hits": 0.441,
+          "profit_bound": null,
+          "avg_special_hits": null,
+          "best_hits": 2,
+          "profit_total": null,
+          "profit_per_bet": null,
+          "bets": 0,
+          "profit_by_size": null,
+          "multi_pick": null,
+          "learning_check": null,
+          "live_draws": 29,
+          "chance": {
+            "draws": 29,
+            "notLive": 30,
+            "mean": 0.4138,
+            "null": 0.5468,
+            "nullSd": 0.1019,
+            "p": 0.9293,
+            "inFamily": false,
+            "pHolm": null,
+            "last": "2026-12-10"
+          }
+        },
+        {
+          "name": "RL Position Model",
+          "draws": 59,
+          "avg_hits": 0.441,
+          "profit_bound": null,
+          "avg_special_hits": null,
+          "best_hits": 2,
+          "profit_total": null,
+          "profit_per_bet": null,
+          "bets": 0,
+          "profit_by_size": null,
+          "multi_pick": null,
+          "learning_check": null,
+          "live_draws": 29,
+          "chance": {
+            "draws": 29,
+            "notLive": 30,
+            "mean": 0.4138,
+            "null": 0.5468,
+            "nullSd": 0.1027,
+            "p": 0.9329,
+            "inFamily": false,
+            "pHolm": null,
+            "last": "2026-12-10"
+          }
+        },
+        {
+          "name": "QuantumMetaLearner Model",
+          "draws": 23,
+          "avg_hits": 0.435,
+          "profit_bound": null,
+          "avg_special_hits": null,
+          "best_hits": 1,
+          "profit_total": null,
+          "profit_per_bet": null,
+          "bets": 0,
+          "profit_by_size": null,
+          "multi_pick": null,
+          "learning_check": null,
+          "live_draws": 23,
+          "chance": {
+            "draws": 23,
+            "notLive": 0,
+            "mean": 0.4348,
+            "null": 0.4845,
+            "nullSd": 0.117,
+            "p": 0.7264,
+            "inFamily": false,
+            "pHolm": null,
+            "last": "2026-12-10"
+          }
+        },
+        {
+          "name": "ClassicalSVM Model",
+          "draws": 23,
+          "avg_hits": 0.435,
+          "profit_bound": null,
+          "avg_special_hits": null,
+          "best_hits": 2,
+          "profit_total": null,
+          "profit_per_bet": null,
+          "bets": 0,
+          "profit_by_size": null,
+          "multi_pick": null,
+          "learning_check": null,
+          "live_draws": 23,
+          "chance": {
+            "draws": 23,
+            "notLive": 0,
+            "mean": 0.4348,
+            "null": 0.4969,
+            "nullSd": 0.1092,
+            "p": 0.7733,
+            "inFamily": false,
+            "pHolm": null,
+            "last": "2026-12-10"
           }
         },
         {
           "name": "LaplaceMonteCarlo Model",
-          "draws": 58,
-          "avg_hits": 0.414,
+          "draws": 59,
+          "avg_hits": 0.407,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 3,
@@ -139313,17 +139339,17 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": null,
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 30,
-            "mean": 0.3929,
-            "null": 0.2755,
-            "nullSd": 0.0822,
-            "p": 0.1169,
+            "mean": 0.3793,
+            "null": 0.266,
+            "nullSd": 0.0793,
+            "p": 0.1136,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09",
+            "last": "2026-12-10",
             "fresh": {
               "since": "2026-11-22",
               "flagDraws": 15,
@@ -139331,21 +139357,21 @@
               "flagMean": 0.4667,
               "flagNull": 0.2286,
               "verdictLength": 15,
-              "draws": 13,
-              "last": "2026-12-09",
+              "draws": 14,
+              "last": "2026-12-10",
               "state": "running",
               "verdictAt": null,
               "decidedOn": null,
               "p": null,
-              "mean": 0.3077,
-              "null": 0.2894
+              "mean": 0.2857,
+              "null": 0.2857
             }
           }
         },
         {
           "name": "Regime HMM Single Model",
-          "draws": 58,
-          "avg_hits": 0.414,
+          "draws": 59,
+          "avg_hits": 0.407,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 2,
@@ -139355,49 +139381,23 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": null,
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 30,
-            "mean": 0.5,
-            "null": 0.4235,
-            "nullSd": 0.0442,
-            "p": 0.09455,
+            "mean": 0.4828,
+            "null": 0.4089,
+            "nullSd": 0.0433,
+            "p": 0.0992,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
-          }
-        },
-        {
-          "name": "QuantumMetaLearner Model",
-          "draws": 22,
-          "avg_hits": 0.409,
-          "profit_bound": null,
-          "avg_special_hits": null,
-          "best_hits": 1,
-          "profit_total": null,
-          "profit_per_bet": null,
-          "bets": 0,
-          "profit_by_size": null,
-          "multi_pick": null,
-          "learning_check": null,
-          "live_draws": 22,
-          "chance": {
-            "draws": 22,
-            "notLive": 0,
-            "mean": 0.4091,
-            "null": 0.461,
-            "nullSd": 0.1237,
-            "p": 0.715,
-            "inFamily": false,
-            "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "Chronos Model",
-          "draws": 27,
-          "avg_hits": 0.407,
+          "draws": 28,
+          "avg_hits": 0.393,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 1,
@@ -139407,49 +139407,23 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": null,
-          "live_draws": 27,
+          "live_draws": 28,
           "chance": {
-            "draws": 27,
+            "draws": 28,
             "notLive": 0,
-            "mean": 0.4074,
-            "null": 0.5996,
-            "nullSd": 0.0857,
-            "p": 0.9946,
+            "mean": 0.3929,
+            "null": 0.5816,
+            "nullSd": 0.0862,
+            "p": 0.9943,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "TimesFM Model",
-          "draws": 27,
-          "avg_hits": 0.407,
-          "profit_bound": null,
-          "avg_special_hits": null,
-          "best_hits": 2,
-          "profit_total": null,
-          "profit_per_bet": null,
-          "bets": 0,
-          "profit_by_size": null,
-          "multi_pick": null,
-          "learning_check": null,
-          "live_draws": 27,
-          "chance": {
-            "draws": 27,
-            "notLive": 0,
-            "mean": 0.4074,
-            "null": 0.5952,
-            "nullSd": 0.1055,
-            "p": 0.9833,
-            "inFamily": false,
-            "pHolm": null,
-            "last": "2026-12-09"
-          }
-        },
-        {
-          "name": "PoissonMonteCarlo Model",
-          "draws": 58,
-          "avg_hits": 0.362,
+          "draws": 28,
+          "avg_hits": 0.393,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 2,
@@ -139462,20 +139436,46 @@
           "live_draws": 28,
           "chance": {
             "draws": 28,
-            "notLive": 30,
-            "mean": 0.3571,
-            "null": 0.5255,
-            "nullSd": 0.093,
-            "p": 0.9837,
+            "notLive": 0,
+            "mean": 0.3929,
+            "null": 0.5663,
+            "nullSd": 0.1019,
+            "p": 0.9802,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
+          }
+        },
+        {
+          "name": "PoissonMonteCarlo Model",
+          "draws": 59,
+          "avg_hits": 0.356,
+          "profit_bound": null,
+          "avg_special_hits": null,
+          "best_hits": 2,
+          "profit_total": null,
+          "profit_per_bet": null,
+          "bets": 0,
+          "profit_by_size": null,
+          "multi_pick": null,
+          "learning_check": null,
+          "live_draws": 29,
+          "chance": {
+            "draws": 29,
+            "notLive": 30,
+            "mean": 0.3448,
+            "null": 0.5074,
+            "nullSd": 0.0894,
+            "p": 0.9806,
+            "inFamily": false,
+            "pHolm": null,
+            "last": "2026-12-10"
           }
         },
         {
           "name": "UnifiedLstmGruTcn Model",
-          "draws": 28,
-          "avg_hits": 0.357,
+          "draws": 29,
+          "avg_hits": 0.345,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 2,
@@ -139485,33 +139485,33 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": {
-            "valLoss": 2.2978,
+            "valLoss": 2.2979,
             "baselineLoss": 2.3018,
-            "margin": 0.0182,
-            "excessLoss": -0.004534,
+            "margin": 0.0183,
+            "excessLoss": -0.004436,
             "verdict": "counts-only",
-            "sameTicket": 0.559,
+            "sameTicket": 0.558,
             "inputBlind": false,
-            "windows": 490,
-            "date": "2026-12-09"
+            "windows": 491,
+            "date": "2026-12-10"
           },
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 0,
-            "mean": 0.3571,
-            "null": 0.4235,
-            "nullSd": 0.0502,
-            "p": 0.9674,
+            "mean": 0.3448,
+            "null": 0.4089,
+            "nullSd": 0.0485,
+            "p": 0.9677,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "Regime HMM Model",
-          "draws": 58,
-          "avg_hits": 0.328,
+          "draws": 59,
+          "avg_hits": 0.322,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 2,
@@ -139521,23 +139521,23 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": null,
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 30,
-            "mean": 0.3214,
-            "null": 0.3418,
-            "nullSd": 0.0615,
-            "p": 0.7258,
+            "mean": 0.3103,
+            "null": 0.33,
+            "nullSd": 0.0594,
+            "p": 0.7206,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "Regime HMM ZeroMean Model",
-          "draws": 58,
-          "avg_hits": 0.31,
+          "draws": 59,
+          "avg_hits": 0.305,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 2,
@@ -139547,23 +139547,23 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": null,
-          "live_draws": 28,
+          "live_draws": 29,
           "chance": {
-            "draws": 28,
+            "draws": 29,
             "notLive": 30,
-            "mean": 0.3214,
-            "null": 0.3214,
+            "mean": 0.3103,
+            "null": 0.3103,
             "nullSd": 0.0,
             "p": 1.0,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         },
         {
           "name": "MetaLearnerV2 Model",
-          "draws": 22,
-          "avg_hits": 0.182,
+          "draws": 23,
+          "avg_hits": 0.217,
           "profit_bound": null,
           "avg_special_hits": null,
           "best_hits": 2,
@@ -139573,17 +139573,17 @@
           "profit_by_size": null,
           "multi_pick": null,
           "learning_check": null,
-          "live_draws": 22,
+          "live_draws": 23,
           "chance": {
-            "draws": 22,
+            "draws": 23,
             "notLive": 0,
-            "mean": 0.1818,
-            "null": 0.3636,
-            "nullSd": 0.1133,
-            "p": 0.9685,
+            "mean": 0.2174,
+            "null": 0.3696,
+            "nullSd": 0.108,
+            "p": 0.9493,
             "inFamily": false,
             "pHolm": null,
-            "last": "2026-12-09"
+            "last": "2026-12-10"
           }
         }
       ],
@@ -139596,8 +139596,8 @@
         "models": [
           {
             "name": "LSTM Smoothed Model",
-            "draws": 28,
-            "avg_hits": 0.964,
+            "draws": 29,
+            "avg_hits": 0.931,
             "best_hits": 4,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139606,8 +139606,8 @@
           },
           {
             "name": "LSTM Base Model",
-            "draws": 28,
-            "avg_hits": 0.786,
+            "draws": 29,
+            "avg_hits": 0.759,
             "best_hits": 4,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139615,19 +139615,9 @@
             "bets": 0
           },
           {
-            "name": "GNN Model",
-            "draws": 28,
-            "avg_hits": 0.643,
-            "best_hits": 2,
-            "profit_total": null,
-            "profit_per_bet": null,
-            "profit_bound": null,
-            "bets": 0
-          },
-          {
             "name": "Autoencoder Model",
-            "draws": 28,
-            "avg_hits": 0.643,
+            "draws": 29,
+            "avg_hits": 0.655,
             "best_hits": 2,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139635,10 +139625,10 @@
             "bets": 0
           },
           {
-            "name": "QuantumVQC Model",
-            "draws": 22,
-            "avg_hits": 0.636,
-            "best_hits": 3,
+            "name": "GNN Model",
+            "draws": 29,
+            "avg_hits": 0.621,
+            "best_hits": 2,
             "profit_total": null,
             "profit_per_bet": null,
             "profit_bound": null,
@@ -139646,8 +139636,8 @@
           },
           {
             "name": "MarkovMonteCarlo Model",
-            "draws": 28,
-            "avg_hits": 0.607,
+            "draws": 29,
+            "avg_hits": 0.621,
             "best_hits": 3,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139655,19 +139645,9 @@
             "bets": 0
           },
           {
-            "name": "OrderStatistics Baseline",
-            "draws": 28,
-            "avg_hits": 0.607,
-            "best_hits": 2,
-            "profit_total": null,
-            "profit_per_bet": null,
-            "profit_bound": null,
-            "bets": 0
-          },
-          {
             "name": "XGBoost Model",
-            "draws": 28,
-            "avg_hits": 0.607,
+            "draws": 29,
+            "avg_hits": 0.621,
             "best_hits": 3,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139676,8 +139656,8 @@
           },
           {
             "name": "CatBoost Model",
-            "draws": 28,
-            "avg_hits": 0.607,
+            "draws": 29,
+            "avg_hits": 0.621,
             "best_hits": 2,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139685,9 +139665,29 @@
             "bets": 0
           },
           {
+            "name": "QuantumVQC Model",
+            "draws": 23,
+            "avg_hits": 0.609,
+            "best_hits": 3,
+            "profit_total": null,
+            "profit_per_bet": null,
+            "profit_bound": null,
+            "bets": 0
+          },
+          {
             "name": "UnifiedLstmTcn Model",
-            "draws": 28,
-            "avg_hits": 0.571,
+            "draws": 29,
+            "avg_hits": 0.586,
+            "best_hits": 2,
+            "profit_total": null,
+            "profit_per_bet": null,
+            "profit_bound": null,
+            "bets": 0
+          },
+          {
+            "name": "OrderStatistics Baseline",
+            "draws": 29,
+            "avg_hits": 0.586,
             "best_hits": 2,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139696,8 +139696,8 @@
           },
           {
             "name": "MetaLearner Model",
-            "draws": 22,
-            "avg_hits": 0.545,
+            "draws": 23,
+            "avg_hits": 0.565,
             "best_hits": 2,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139706,39 +139706,9 @@
           },
           {
             "name": "GARCH Model",
-            "draws": 28,
-            "avg_hits": 0.536,
+            "draws": 29,
+            "avg_hits": 0.552,
             "best_hits": 3,
-            "profit_total": null,
-            "profit_per_bet": null,
-            "profit_bound": null,
-            "bets": 0
-          },
-          {
-            "name": "LightGBM Model",
-            "draws": 28,
-            "avg_hits": 0.536,
-            "best_hits": 3,
-            "profit_total": null,
-            "profit_per_bet": null,
-            "profit_bound": null,
-            "bets": 0
-          },
-          {
-            "name": "Transformer Model",
-            "draws": 28,
-            "avg_hits": 0.5,
-            "best_hits": 2,
-            "profit_total": null,
-            "profit_per_bet": null,
-            "profit_bound": null,
-            "bets": 0
-          },
-          {
-            "name": "Regime HMM Single Model",
-            "draws": 28,
-            "avg_hits": 0.5,
-            "best_hits": 2,
             "profit_total": null,
             "profit_per_bet": null,
             "profit_bound": null,
@@ -139746,8 +139716,8 @@
           },
           {
             "name": "SubsetEnsemble Model",
-            "draws": 22,
-            "avg_hits": 0.5,
+            "draws": 23,
+            "avg_hits": 0.522,
             "best_hits": 2,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139755,9 +139725,29 @@
             "bets": 0
           },
           {
-            "name": "ClassicalSVM Model",
-            "draws": 22,
-            "avg_hits": 0.455,
+            "name": "Transformer Model",
+            "draws": 29,
+            "avg_hits": 0.517,
+            "best_hits": 2,
+            "profit_total": null,
+            "profit_per_bet": null,
+            "profit_bound": null,
+            "bets": 0
+          },
+          {
+            "name": "LightGBM Model",
+            "draws": 29,
+            "avg_hits": 0.517,
+            "best_hits": 3,
+            "profit_total": null,
+            "profit_per_bet": null,
+            "profit_bound": null,
+            "bets": 0
+          },
+          {
+            "name": "Regime HMM Single Model",
+            "draws": 29,
+            "avg_hits": 0.483,
             "best_hits": 2,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139766,8 +139756,8 @@
           },
           {
             "name": "TCN Base Model",
-            "draws": 28,
-            "avg_hits": 0.429,
+            "draws": 29,
+            "avg_hits": 0.448,
             "best_hits": 2,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139776,8 +139766,8 @@
           },
           {
             "name": "QuantumMetaLearner Model",
-            "draws": 22,
-            "avg_hits": 0.409,
+            "draws": 23,
+            "avg_hits": 0.435,
             "best_hits": 1,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139785,40 +139775,10 @@
             "bets": 0
           },
           {
-            "name": "Chronos Model",
-            "draws": 27,
-            "avg_hits": 0.407,
-            "best_hits": 1,
-            "profit_total": null,
-            "profit_per_bet": null,
-            "profit_bound": null,
-            "bets": 0
-          },
-          {
-            "name": "TimesFM Model",
-            "draws": 27,
-            "avg_hits": 0.407,
+            "name": "ClassicalSVM Model",
+            "draws": 23,
+            "avg_hits": 0.435,
             "best_hits": 2,
-            "profit_total": null,
-            "profit_per_bet": null,
-            "profit_bound": null,
-            "bets": 0
-          },
-          {
-            "name": "Markov Model",
-            "draws": 28,
-            "avg_hits": 0.393,
-            "best_hits": 2,
-            "profit_total": null,
-            "profit_per_bet": null,
-            "profit_bound": null,
-            "bets": 0
-          },
-          {
-            "name": "LaplaceMonteCarlo Model",
-            "draws": 28,
-            "avg_hits": 0.393,
-            "best_hits": 3,
             "profit_total": null,
             "profit_per_bet": null,
             "profit_bound": null,
@@ -139826,8 +139786,8 @@
           },
           {
             "name": "WeightedEnsemble Model",
-            "draws": 28,
-            "avg_hits": 0.393,
+            "draws": 29,
+            "avg_hits": 0.414,
             "best_hits": 2,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139836,6 +139796,26 @@
           },
           {
             "name": "RL Position Model",
+            "draws": 29,
+            "avg_hits": 0.414,
+            "best_hits": 2,
+            "profit_total": null,
+            "profit_per_bet": null,
+            "profit_bound": null,
+            "bets": 0
+          },
+          {
+            "name": "Chronos Model",
+            "draws": 28,
+            "avg_hits": 0.393,
+            "best_hits": 1,
+            "profit_total": null,
+            "profit_per_bet": null,
+            "profit_bound": null,
+            "bets": 0
+          },
+          {
+            "name": "TimesFM Model",
             "draws": 28,
             "avg_hits": 0.393,
             "best_hits": 2,
@@ -139845,9 +139825,29 @@
             "bets": 0
           },
           {
+            "name": "Markov Model",
+            "draws": 29,
+            "avg_hits": 0.379,
+            "best_hits": 2,
+            "profit_total": null,
+            "profit_per_bet": null,
+            "profit_bound": null,
+            "bets": 0
+          },
+          {
+            "name": "LaplaceMonteCarlo Model",
+            "draws": 29,
+            "avg_hits": 0.379,
+            "best_hits": 3,
+            "profit_total": null,
+            "profit_per_bet": null,
+            "profit_bound": null,
+            "bets": 0
+          },
+          {
             "name": "UnifiedLstmGruTcn Model",
-            "draws": 28,
-            "avg_hits": 0.357,
+            "draws": 29,
+            "avg_hits": 0.345,
             "best_hits": 2,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139856,8 +139856,8 @@
           },
           {
             "name": "PoissonMonteCarlo Model",
-            "draws": 28,
-            "avg_hits": 0.357,
+            "draws": 29,
+            "avg_hits": 0.345,
             "best_hits": 2,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139866,8 +139866,8 @@
           },
           {
             "name": "Regime HMM Model",
-            "draws": 28,
-            "avg_hits": 0.321,
+            "draws": 29,
+            "avg_hits": 0.31,
             "best_hits": 2,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139876,8 +139876,8 @@
           },
           {
             "name": "Regime HMM ZeroMean Model",
-            "draws": 28,
-            "avg_hits": 0.321,
+            "draws": 29,
+            "avg_hits": 0.31,
             "best_hits": 2,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139886,8 +139886,8 @@
           },
           {
             "name": "MetaLearnerV2 Model",
-            "draws": 22,
-            "avg_hits": 0.182,
+            "draws": 23,
+            "avg_hits": 0.217,
             "best_hits": 2,
             "profit_total": null,
             "profit_per_bet": null,
@@ -139904,7 +139904,7 @@
         "permutations": 20000,
         "block": 7,
         "family": 0,
-        "liveMax": 28,
+        "liveMax": 29,
         "under": 0,
         "expected": 0,
         "holds": 0,
@@ -139955,61 +139955,23 @@
         "best": {
           "members": [
             "LSTM Smoothed Model",
-            "Regime HMM Single Model"
+            "MarkovMonteCarlo Model"
           ],
           "size": 2,
           "how": "pair",
-          "draws": 28,
+          "draws": 29,
           "profit_total": null,
-          "bets": 56,
+          "bets": 58,
           "profit_per_bet": null,
           "profit_per_draw": null,
           "win_day_rate": null,
           "daily_std": null,
-          "avg_hits": 0.732,
-          "avg_best_hits": 1.286,
+          "avg_hits": 0.776,
+          "avg_best_hits": 1.241,
           "best_hits": 4,
-          "value": 1.286
+          "value": 1.241
         },
         "ranking": [
-          {
-            "members": [
-              "LSTM Smoothed Model",
-              "Regime HMM Single Model"
-            ],
-            "size": 2,
-            "how": "pair",
-            "draws": 28,
-            "profit_total": null,
-            "bets": 56,
-            "profit_per_bet": null,
-            "profit_per_draw": null,
-            "win_day_rate": null,
-            "daily_std": null,
-            "avg_hits": 0.732,
-            "avg_best_hits": 1.286,
-            "best_hits": 4,
-            "value": 1.286
-          },
-          {
-            "members": [
-              "LSTM Smoothed Model",
-              "QuantumVQC Model"
-            ],
-            "size": 2,
-            "how": "pair",
-            "draws": 22,
-            "profit_total": null,
-            "bets": 44,
-            "profit_per_bet": null,
-            "profit_per_draw": null,
-            "win_day_rate": null,
-            "daily_std": null,
-            "avg_hits": 0.795,
-            "avg_best_hits": 1.273,
-            "best_hits": 4,
-            "value": 1.273
-          },
           {
             "members": [
               "LSTM Smoothed Model",
@@ -140017,17 +139979,36 @@
             ],
             "size": 2,
             "how": "pair",
-            "draws": 28,
+            "draws": 29,
             "profit_total": null,
-            "bets": 56,
+            "bets": 58,
             "profit_per_bet": null,
             "profit_per_draw": null,
             "win_day_rate": null,
             "daily_std": null,
-            "avg_hits": 0.786,
-            "avg_best_hits": 1.25,
+            "avg_hits": 0.776,
+            "avg_best_hits": 1.241,
             "best_hits": 4,
-            "value": 1.25
+            "value": 1.241
+          },
+          {
+            "members": [
+              "LSTM Smoothed Model",
+              "Regime HMM Single Model"
+            ],
+            "size": 2,
+            "how": "pair",
+            "draws": 29,
+            "profit_total": null,
+            "bets": 58,
+            "profit_per_bet": null,
+            "profit_per_draw": null,
+            "win_day_rate": null,
+            "daily_std": null,
+            "avg_hits": 0.707,
+            "avg_best_hits": 1.241,
+            "best_hits": 4,
+            "value": 1.241
           },
           {
             "members": [
@@ -140036,36 +140017,55 @@
             ],
             "size": 2,
             "how": "pair",
-            "draws": 28,
+            "draws": 29,
             "profit_total": null,
-            "bets": 56,
+            "bets": 58,
             "profit_per_bet": null,
             "profit_per_draw": null,
             "win_day_rate": null,
             "daily_std": null,
-            "avg_hits": 0.732,
-            "avg_best_hits": 1.25,
+            "avg_hits": 0.724,
+            "avg_best_hits": 1.241,
             "best_hits": 4,
-            "value": 1.25
+            "value": 1.241
           },
           {
             "members": [
-              "LSTM Base Model",
+              "LSTM Smoothed Model",
+              "MetaLearner Model"
+            ],
+            "size": 2,
+            "how": "pair",
+            "draws": 23,
+            "profit_total": null,
+            "bets": 46,
+            "profit_per_bet": null,
+            "profit_per_draw": null,
+            "win_day_rate": null,
+            "daily_std": null,
+            "avg_hits": 0.739,
+            "avg_best_hits": 1.217,
+            "best_hits": 4,
+            "value": 1.217
+          },
+          {
+            "members": [
+              "LSTM Smoothed Model",
               "QuantumVQC Model"
             ],
             "size": 2,
             "how": "pair",
-            "draws": 22,
+            "draws": 23,
             "profit_total": null,
-            "bets": 44,
+            "bets": 46,
             "profit_per_bet": null,
             "profit_per_draw": null,
             "win_day_rate": null,
             "daily_std": null,
-            "avg_hits": 0.773,
-            "avg_best_hits": 1.227,
+            "avg_hits": 0.761,
+            "avg_best_hits": 1.217,
             "best_hits": 4,
-            "value": 1.227
+            "value": 1.217
           },
           {
             "members": [
@@ -140075,17 +140075,17 @@
             ],
             "size": 3,
             "how": "triple",
-            "draws": 22,
+            "draws": 23,
             "profit_total": null,
-            "bets": 66,
+            "bets": 69,
             "profit_per_bet": null,
             "profit_per_draw": null,
             "win_day_rate": null,
             "daily_std": null,
-            "avg_hits": 0.758,
-            "avg_best_hits": 1.545,
+            "avg_hits": 0.739,
+            "avg_best_hits": 1.522,
             "best_hits": 4,
-            "value": 1.545
+            "value": 1.522
           },
           {
             "members": [
@@ -140095,17 +140095,17 @@
             ],
             "size": 3,
             "how": "triple",
-            "draws": 22,
+            "draws": 23,
             "profit_total": null,
-            "bets": 66,
+            "bets": 69,
             "profit_per_bet": null,
             "profit_per_draw": null,
             "win_day_rate": null,
             "daily_std": null,
-            "avg_hits": 0.773,
-            "avg_best_hits": 1.545,
+            "avg_hits": 0.754,
+            "avg_best_hits": 1.522,
             "best_hits": 4,
-            "value": 1.545
+            "value": 1.522
           },
           {
             "members": [
@@ -140115,17 +140115,17 @@
             ],
             "size": 3,
             "how": "triple",
-            "draws": 22,
+            "draws": 23,
             "profit_total": null,
-            "bets": 66,
+            "bets": 69,
             "profit_per_bet": null,
             "profit_per_draw": null,
             "win_day_rate": null,
             "daily_std": null,
-            "avg_hits": 0.742,
-            "avg_best_hits": 1.545,
+            "avg_hits": 0.725,
+            "avg_best_hits": 1.522,
             "best_hits": 4,
-            "value": 1.545
+            "value": 1.522
           },
           {
             "members": [
@@ -140135,62 +140135,62 @@
             ],
             "size": 3,
             "how": "triple",
-            "draws": 28,
+            "draws": 29,
             "profit_total": null,
-            "bets": 84,
+            "bets": 87,
             "profit_per_bet": null,
             "profit_per_draw": null,
             "win_day_rate": null,
             "daily_std": null,
             "avg_hits": 0.69,
-            "avg_best_hits": 1.536,
+            "avg_best_hits": 1.517,
             "best_hits": 4,
-            "value": 1.536
+            "value": 1.517
           },
           {
             "members": [
               "LSTM Smoothed Model",
               "MarkovMonteCarlo Model",
-              "MetaLearner Model"
+              "Regime HMM Single Model"
             ],
             "size": 3,
             "how": "triple",
-            "draws": 22,
+            "draws": 29,
             "profit_total": null,
-            "bets": 66,
+            "bets": 87,
             "profit_per_bet": null,
             "profit_per_draw": null,
             "win_day_rate": null,
             "daily_std": null,
-            "avg_hits": 0.712,
-            "avg_best_hits": 1.5,
+            "avg_hits": 0.678,
+            "avg_best_hits": 1.483,
             "best_hits": 4,
-            "value": 1.5
+            "value": 1.483
           }
         ],
         "bestSingle": {
           "name": "LSTM Smoothed Model",
-          "value": 0.964,
-          "draws": 28
+          "value": 0.931,
+          "draws": 29
         },
         "beatsBestSingle": null,
         "control": {
           "shuffles": 100,
-          "observed": 1.286,
-          "best_mean": 1.362,
-          "best_p95": 1.502,
-          "p_value": 0.723
+          "observed": 1.241,
+          "best_mean": 1.331,
+          "best_p95": 1.478,
+          "p_value": 0.871
         }
       },
       "lagAnalysis": {
         "Markov Model": {
           "peak": {
             "run": "2026-12-10",
-            "lag": 16,
-            "avg_hits": 0.814,
-            "n": 43,
-            "z": 2.12,
-            "profile_mean": 0.57,
+            "lag": 27,
+            "avg_hits": 0.818,
+            "n": 33,
+            "z": 2.13,
+            "profile_mean": 0.571,
             "metric": "main_hits"
           },
           "history": [
@@ -140445,26 +140445,35 @@
               "z": 2.12,
               "profile_mean": 0.57,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 27,
+              "avg_hits": 0.818,
+              "n": 33,
+              "z": 2.13,
+              "profile_mean": 0.571,
+              "metric": "main_hits"
             }
           ],
-          "runs": 28,
+          "runs": 29,
           "lag_counts": {
             "16": 23,
-            "27": 2,
+            "27": 3,
             "29": 3
           },
           "consensus_lag": 16,
           "consensus_runs": 23,
-          "best_lag": 16
+          "best_lag": 27
         },
         "MarkovMonteCarlo Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 27,
-            "avg_hits": 0.875,
-            "n": 32,
-            "z": 2.08,
-            "profile_mean": 0.686,
+            "avg_hits": 0.848,
+            "n": 33,
+            "z": 2.02,
+            "profile_mean": 0.674,
             "metric": "main_hits"
           },
           "history": [
@@ -140710,27 +140719,36 @@
               "z": 2.08,
               "profile_mean": 0.686,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 27,
+              "avg_hits": 0.848,
+              "n": 33,
+              "z": 2.02,
+              "profile_mean": 0.674,
+              "metric": "main_hits"
             }
           ],
-          "runs": 27,
+          "runs": 28,
           "lag_counts": {
             "18": 6,
             "22": 2,
             "10": 7,
-            "27": 12
+            "27": 13
           },
           "consensus_lag": 27,
-          "consensus_runs": 12,
+          "consensus_runs": 13,
           "best_lag": 27
         },
         "PoissonMonteCarlo Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 5,
-            "avg_hits": 0.537,
-            "n": 54,
-            "z": 2.38,
-            "profile_mean": 0.398,
+            "avg_hits": 0.527,
+            "n": 55,
+            "z": 1.88,
+            "profile_mean": 0.408,
             "metric": "main_hits"
           },
           "history": [
@@ -140985,11 +141003,20 @@
               "z": 2.38,
               "profile_mean": 0.398,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 5,
+              "avg_hits": 0.527,
+              "n": 55,
+              "z": 1.88,
+              "profile_mean": 0.408,
+              "metric": "main_hits"
             }
           ],
-          "runs": 28,
+          "runs": 29,
           "lag_counts": {
-            "5": 9,
+            "5": 10,
             "21": 14,
             "23": 5
           },
@@ -141001,10 +141028,10 @@
           "peak": {
             "run": "2026-12-10",
             "lag": 26,
-            "avg_hits": 0.606,
-            "n": 33,
-            "z": 3.04,
-            "profile_mean": 0.351,
+            "avg_hits": 0.588,
+            "n": 34,
+            "z": 2.98,
+            "profile_mean": 0.344,
             "metric": "main_hits"
           },
           "history": [
@@ -141259,12 +141286,21 @@
               "z": 3.04,
               "profile_mean": 0.351,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 26,
+              "avg_hits": 0.588,
+              "n": 34,
+              "z": 2.98,
+              "profile_mean": 0.344,
+              "metric": "main_hits"
             }
           ],
-          "runs": 28,
+          "runs": 29,
           "lag_counts": {
             "11": 26,
-            "26": 2
+            "26": 3
           },
           "consensus_lag": 11,
           "consensus_runs": 26,
@@ -141274,10 +141310,10 @@
           "peak": {
             "run": "2026-12-10",
             "lag": 16,
-            "avg_hits": 0.837,
-            "n": 43,
-            "z": 2.7,
-            "profile_mean": 0.705,
+            "avg_hits": 0.818,
+            "n": 44,
+            "z": 2.66,
+            "profile_mean": 0.688,
             "metric": "main_hits"
           },
           "history": [
@@ -141532,24 +141568,33 @@
               "z": 2.7,
               "profile_mean": 0.705,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 16,
+              "avg_hits": 0.818,
+              "n": 44,
+              "z": 2.66,
+              "profile_mean": 0.688,
+              "metric": "main_hits"
             }
           ],
-          "runs": 28,
+          "runs": 29,
           "lag_counts": {
-            "16": 28
+            "16": 29
           },
           "consensus_lag": 16,
-          "consensus_runs": 28,
+          "consensus_runs": 29,
           "best_lag": 16
         },
         "GARCH Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 20,
-            "avg_hits": 0.769,
-            "n": 39,
-            "z": 1.69,
-            "profile_mean": 0.61,
+            "avg_hits": 0.75,
+            "n": 40,
+            "z": 1.62,
+            "profile_mean": 0.601,
             "metric": "main_hits"
           },
           "history": [
@@ -141804,11 +141849,20 @@
               "z": 1.69,
               "profile_mean": 0.61,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 20,
+              "avg_hits": 0.75,
+              "n": 40,
+              "z": 1.62,
+              "profile_mean": 0.601,
+              "metric": "main_hits"
             }
           ],
-          "runs": 28,
+          "runs": 29,
           "lag_counts": {
-            "20": 9,
+            "20": 10,
             "17": 2,
             "25": 4,
             "27": 6,
@@ -141816,17 +141870,17 @@
             "13": 2
           },
           "consensus_lag": 20,
-          "consensus_runs": 9,
+          "consensus_runs": 10,
           "best_lag": 20
         },
         "Regime HMM Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 27,
-            "avg_hits": 0.469,
-            "n": 32,
-            "z": 2.28,
-            "profile_mean": 0.335,
+            "avg_hits": 0.455,
+            "n": 33,
+            "z": 2.14,
+            "profile_mean": 0.328,
             "metric": "main_hits"
           },
           "history": [
@@ -142081,14 +142135,23 @@
               "z": 2.28,
               "profile_mean": 0.335,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 27,
+              "avg_hits": 0.455,
+              "n": 33,
+              "z": 2.14,
+              "profile_mean": 0.328,
+              "metric": "main_hits"
             }
           ],
-          "runs": 28,
+          "runs": 29,
           "lag_counts": {
             "17": 20,
             "13": 2,
             "8": 3,
-            "27": 3
+            "27": 4
           },
           "consensus_lag": 17,
           "consensus_runs": 20,
@@ -142098,10 +142161,10 @@
           "peak": {
             "run": "2026-12-10",
             "lag": 6,
-            "avg_hits": 0.34,
-            "n": 53,
-            "z": 1.62,
-            "profile_mean": 0.301,
+            "avg_hits": 0.333,
+            "n": 54,
+            "z": 1.6,
+            "profile_mean": 0.294,
             "metric": "main_hits"
           },
           "history": [
@@ -142356,24 +142419,33 @@
               "z": 1.62,
               "profile_mean": 0.301,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 6,
+              "avg_hits": 0.333,
+              "n": 54,
+              "z": 1.6,
+              "profile_mean": 0.294,
+              "metric": "main_hits"
             }
           ],
-          "runs": 28,
+          "runs": 29,
           "lag_counts": {
-            "6": 28
+            "6": 29
           },
           "consensus_lag": 6,
-          "consensus_runs": 28,
+          "consensus_runs": 29,
           "best_lag": 6
         },
         "Regime HMM Single Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 27,
-            "avg_hits": 0.5,
-            "n": 32,
-            "z": 2.35,
-            "profile_mean": 0.416,
+            "avg_hits": 0.485,
+            "n": 33,
+            "z": 2.25,
+            "profile_mean": 0.406,
             "metric": "main_hits"
           },
           "history": [
@@ -142628,13 +142700,22 @@
               "z": 2.35,
               "profile_mean": 0.416,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 27,
+              "avg_hits": 0.485,
+              "n": 33,
+              "z": 2.25,
+              "profile_mean": 0.406,
+              "metric": "main_hits"
             }
           ],
-          "runs": 28,
+          "runs": 29,
           "lag_counts": {
             "17": 10,
             "12": 5,
-            "27": 6,
+            "27": 7,
             "2": 7
           },
           "consensus_lag": 17,
@@ -142645,10 +142726,10 @@
           "peak": {
             "run": "2026-12-10",
             "lag": 25,
-            "avg_hits": 0.676,
-            "n": 34,
-            "z": 1.9,
-            "profile_mean": 0.544,
+            "avg_hits": 0.686,
+            "n": 35,
+            "z": 1.93,
+            "profile_mean": 0.556,
             "metric": "main_hits"
           },
           "history": [
@@ -142903,28 +142984,37 @@
               "z": 1.9,
               "profile_mean": 0.544,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 25,
+              "avg_hits": 0.686,
+              "n": 35,
+              "z": 1.93,
+              "profile_mean": 0.556,
+              "metric": "main_hits"
             }
           ],
-          "runs": 28,
+          "runs": 29,
           "lag_counts": {
             "10": 2,
             "3": 1,
             "1": 9,
-            "25": 12,
+            "25": 13,
             "27": 4
           },
           "consensus_lag": 25,
-          "consensus_runs": 12,
+          "consensus_runs": 13,
           "best_lag": 25
         },
         "GNN Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 1,
-            "avg_hits": 0.724,
-            "n": 58,
-            "z": 1.78,
-            "profile_mean": 0.644,
+            "avg_hits": 0.712,
+            "n": 59,
+            "z": 1.77,
+            "profile_mean": 0.629,
             "metric": "main_hits"
           },
           "history": [
@@ -143179,26 +143269,35 @@
               "z": 1.78,
               "profile_mean": 0.644,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 1,
+              "avg_hits": 0.712,
+              "n": 59,
+              "z": 1.77,
+              "profile_mean": 0.629,
+              "metric": "main_hits"
             }
           ],
-          "runs": 28,
+          "runs": 29,
           "lag_counts": {
             "20": 1,
             "23": 4,
-            "1": 23
+            "1": 24
           },
           "consensus_lag": 1,
-          "consensus_runs": 23,
+          "consensus_runs": 24,
           "best_lag": 1
         },
         "Autoencoder Model": {
           "peak": {
             "run": "2026-12-10",
-            "lag": 8,
-            "avg_hits": 0.706,
-            "n": 51,
-            "z": 1.62,
-            "profile_mean": 0.624,
+            "lag": 2,
+            "avg_hits": 0.707,
+            "n": 58,
+            "z": 1.71,
+            "profile_mean": 0.617,
             "metric": "main_hits"
           },
           "history": [
@@ -143435,9 +143534,18 @@
               "z": 1.62,
               "profile_mean": 0.624,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 2,
+              "avg_hits": 0.707,
+              "n": 58,
+              "z": 1.71,
+              "profile_mean": 0.617,
+              "metric": "main_hits"
             }
           ],
-          "runs": 26,
+          "runs": 27,
           "lag_counts": {
             "20": 2,
             "23": 1,
@@ -143445,20 +143553,21 @@
             "26": 7,
             "25": 2,
             "8": 11,
-            "27": 2
+            "27": 2,
+            "2": 1
           },
           "consensus_lag": 8,
           "consensus_runs": 11,
-          "best_lag": 8
+          "best_lag": 2
         },
         "XGBoost Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 28,
-            "avg_hits": 0.839,
-            "n": 31,
-            "z": 2.44,
-            "profile_mean": 0.55,
+            "avg_hits": 0.812,
+            "n": 32,
+            "z": 2.41,
+            "profile_mean": 0.546,
             "metric": "main_hits"
           },
           "history": [
@@ -143713,26 +143822,35 @@
               "z": 2.44,
               "profile_mean": 0.55,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 28,
+              "avg_hits": 0.812,
+              "n": 32,
+              "z": 2.41,
+              "profile_mean": 0.546,
+              "metric": "main_hits"
             }
           ],
-          "runs": 28,
+          "runs": 29,
           "lag_counts": {
             "14": 5,
             "21": 1,
-            "28": 22
+            "28": 23
           },
           "consensus_lag": 28,
-          "consensus_runs": 22,
+          "consensus_runs": 23,
           "best_lag": 28
         },
         "LightGBM Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 15,
-            "avg_hits": 0.818,
-            "n": 44,
-            "z": 2.59,
-            "profile_mean": 0.53,
+            "avg_hits": 0.8,
+            "n": 45,
+            "z": 2.64,
+            "profile_mean": 0.525,
             "metric": "main_hits"
           },
           "history": [
@@ -143987,25 +144105,34 @@
               "z": 2.59,
               "profile_mean": 0.53,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 15,
+              "avg_hits": 0.8,
+              "n": 45,
+              "z": 2.64,
+              "profile_mean": 0.525,
+              "metric": "main_hits"
             }
           ],
-          "runs": 28,
+          "runs": 29,
           "lag_counts": {
-            "15": 18,
+            "15": 19,
             "28": 10
           },
           "consensus_lag": 15,
-          "consensus_runs": 18,
+          "consensus_runs": 19,
           "best_lag": 15
         },
         "CatBoost Model": {
           "peak": {
             "run": "2026-12-10",
-            "lag": 9,
-            "avg_hits": 0.68,
-            "n": 50,
-            "z": 1.41,
-            "profile_mean": 0.559,
+            "lag": 2,
+            "avg_hits": 0.672,
+            "n": 58,
+            "z": 1.37,
+            "profile_mean": 0.555,
             "metric": "main_hits"
           },
           "history": [
@@ -144260,27 +144387,37 @@
               "z": 1.41,
               "profile_mean": 0.559,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 2,
+              "avg_hits": 0.672,
+              "n": 58,
+              "z": 1.37,
+              "profile_mean": 0.555,
+              "metric": "main_hits"
             }
           ],
-          "runs": 28,
+          "runs": 29,
           "lag_counts": {
             "17": 7,
             "6": 14,
             "14": 3,
-            "9": 4
+            "9": 4,
+            "2": 1
           },
           "consensus_lag": 6,
           "consensus_runs": 14,
-          "best_lag": 9
+          "best_lag": 2
         },
         "WeightedEnsemble Model": {
           "peak": {
             "run": "2026-12-10",
-            "lag": 16,
-            "avg_hits": 0.744,
-            "n": 43,
-            "z": 2.03,
-            "profile_mean": 0.552,
+            "lag": 10,
+            "avg_hits": 0.74,
+            "n": 50,
+            "z": 1.98,
+            "profile_mean": 0.549,
             "metric": "main_hits"
           },
           "history": [
@@ -144526,27 +144663,36 @@
               "z": 2.03,
               "profile_mean": 0.552,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 10,
+              "avg_hits": 0.74,
+              "n": 50,
+              "z": 1.98,
+              "profile_mean": 0.549,
+              "metric": "main_hits"
             }
           ],
-          "runs": 27,
+          "runs": 28,
           "lag_counts": {
             "15": 5,
             "16": 15,
-            "10": 2,
+            "10": 3,
             "27": 5
           },
           "consensus_lag": 16,
           "consensus_runs": 15,
-          "best_lag": 16
+          "best_lag": 10
         },
         "RL Position Model": {
           "peak": {
             "run": "2026-12-10",
-            "lag": 16,
-            "avg_hits": 0.744,
-            "n": 43,
-            "z": 2.03,
-            "profile_mean": 0.552,
+            "lag": 10,
+            "avg_hits": 0.74,
+            "n": 50,
+            "z": 1.98,
+            "profile_mean": 0.549,
             "metric": "main_hits"
           },
           "history": [
@@ -144792,27 +144938,36 @@
               "z": 2.03,
               "profile_mean": 0.552,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 10,
+              "avg_hits": 0.74,
+              "n": 50,
+              "z": 1.98,
+              "profile_mean": 0.549,
+              "metric": "main_hits"
             }
           ],
-          "runs": 27,
+          "runs": 28,
           "lag_counts": {
             "15": 5,
             "16": 15,
-            "10": 2,
+            "10": 3,
             "27": 5
           },
           "consensus_lag": 16,
           "consensus_runs": 15,
-          "best_lag": 16
+          "best_lag": 10
         },
         "LSTM Base Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 12,
-            "avg_hits": 0.941,
-            "n": 17,
-            "z": 1.6,
-            "profile_mean": 0.714,
+            "avg_hits": 0.889,
+            "n": 18,
+            "z": 1.43,
+            "profile_mean": 0.652,
             "metric": "main_hits"
           },
           "history": [
@@ -144968,31 +145123,40 @@
               "z": 1.6,
               "profile_mean": 0.714,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 12,
+              "avg_hits": 0.889,
+              "n": 18,
+              "z": 1.43,
+              "profile_mean": 0.652,
+              "metric": "main_hits"
             }
           ],
-          "runs": 17,
+          "runs": 18,
           "lag_counts": {
             "1": 1,
             "3": 1,
             "5": 4,
             "7": 1,
             "9": 2,
-            "12": 6,
+            "12": 7,
             "14": 1,
             "17": 1
           },
           "consensus_lag": 12,
-          "consensus_runs": 6,
+          "consensus_runs": 7,
           "best_lag": 12
         },
         "LSTM Smoothed Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 1,
-            "avg_hits": 0.964,
-            "n": 28,
-            "z": 1.92,
-            "profile_mean": 0.722,
+            "avg_hits": 0.931,
+            "n": 29,
+            "z": 2.11,
+            "profile_mean": 0.679,
             "metric": "main_hits"
           },
           "history": [
@@ -145166,27 +145330,36 @@
               "z": 1.92,
               "profile_mean": 0.722,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 1,
+              "avg_hits": 0.931,
+              "n": 29,
+              "z": 2.11,
+              "profile_mean": 0.679,
+              "metric": "main_hits"
             }
           ],
-          "runs": 19,
+          "runs": 20,
           "lag_counts": {
-            "1": 12,
+            "1": 13,
             "3": 1,
             "12": 3,
             "15": 3
           },
           "consensus_lag": 1,
-          "consensus_runs": 12,
+          "consensus_runs": 13,
           "best_lag": 1
         },
         "TCN Base Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 4,
-            "avg_hits": 0.64,
-            "n": 25,
-            "z": 1.6,
-            "profile_mean": 0.443,
+            "avg_hits": 0.654,
+            "n": 26,
+            "z": 1.7,
+            "profile_mean": 0.457,
             "metric": "main_hits"
           },
           "history": [
@@ -145333,27 +145506,36 @@
               "z": 1.6,
               "profile_mean": 0.443,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 4,
+              "avg_hits": 0.654,
+              "n": 26,
+              "z": 1.7,
+              "profile_mean": 0.457,
+              "metric": "main_hits"
             }
           ],
-          "runs": 16,
+          "runs": 17,
           "lag_counts": {
             "1": 1,
-            "4": 11,
+            "4": 12,
             "11": 3,
             "17": 1
           },
           "consensus_lag": 4,
-          "consensus_runs": 11,
+          "consensus_runs": 12,
           "best_lag": 4
         },
         "UnifiedLstmTcn Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 17,
-            "avg_hits": 1.417,
-            "n": 12,
-            "z": 2.55,
-            "profile_mean": 0.797,
+            "avg_hits": 1.385,
+            "n": 13,
+            "z": 2.56,
+            "profile_mean": 0.809,
             "metric": "main_hits"
           },
           "history": [
@@ -145491,9 +145673,18 @@
               "z": 2.55,
               "profile_mean": 0.797,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 17,
+              "avg_hits": 1.385,
+              "n": 13,
+              "z": 2.56,
+              "profile_mean": 0.809,
+              "metric": "main_hits"
             }
           ],
-          "runs": 15,
+          "runs": 16,
           "lag_counts": {
             "1": 2,
             "3": 1,
@@ -145501,7 +145692,7 @@
             "7": 6,
             "12": 2,
             "15": 1,
-            "17": 2
+            "17": 3
           },
           "consensus_lag": 7,
           "consensus_runs": 6,
@@ -145511,10 +145702,10 @@
           "peak": {
             "run": "2026-12-10",
             "lag": 18,
-            "avg_hits": 0.818,
-            "n": 11,
-            "z": 2.58,
-            "profile_mean": 0.515,
+            "avg_hits": 0.917,
+            "n": 12,
+            "z": 2.81,
+            "profile_mean": 0.532,
             "metric": "main_hits"
           },
           "history": [
@@ -145679,15 +145870,24 @@
               "z": 2.58,
               "profile_mean": 0.515,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 18,
+              "avg_hits": 0.917,
+              "n": 12,
+              "z": 2.81,
+              "profile_mean": 0.532,
+              "metric": "main_hits"
             }
           ],
-          "runs": 18,
+          "runs": 19,
           "lag_counts": {
             "1": 2,
             "3": 1,
             "4": 11,
             "12": 2,
-            "18": 2
+            "18": 3
           },
           "consensus_lag": 4,
           "consensus_runs": 11,
@@ -145696,11 +145896,11 @@
         "Chronos Model": {
           "peak": {
             "run": "2026-12-10",
-            "lag": 18,
-            "avg_hits": 0.8,
-            "n": 10,
-            "z": 1.75,
-            "profile_mean": 0.509,
+            "lag": 2,
+            "avg_hits": 0.741,
+            "n": 27,
+            "z": 1.52,
+            "profile_mean": 0.503,
             "metric": "main_hits"
           },
           "history": [
@@ -145856,27 +146056,36 @@
               "z": 1.75,
               "profile_mean": 0.509,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 2,
+              "avg_hits": 0.741,
+              "n": 27,
+              "z": 1.52,
+              "profile_mean": 0.503,
+              "metric": "main_hits"
             }
           ],
-          "runs": 17,
+          "runs": 18,
           "lag_counts": {
             "1": 1,
-            "2": 13,
+            "2": 14,
             "10": 2,
             "18": 1
           },
           "consensus_lag": 2,
-          "consensus_runs": 13,
-          "best_lag": 18
+          "consensus_runs": 14,
+          "best_lag": 2
         },
         "TimesFM Model": {
           "peak": {
             "run": "2026-12-10",
-            "lag": 18,
-            "avg_hits": 0.8,
-            "n": 10,
-            "z": 2.04,
-            "profile_mean": 0.516,
+            "lag": 14,
+            "avg_hits": 0.733,
+            "n": 15,
+            "z": 1.97,
+            "profile_mean": 0.49,
             "metric": "main_hits"
           },
           "history": [
@@ -146032,29 +146241,38 @@
               "z": 2.04,
               "profile_mean": 0.516,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 14,
+              "avg_hits": 0.733,
+              "n": 15,
+              "z": 1.97,
+              "profile_mean": 0.49,
+              "metric": "main_hits"
             }
           ],
-          "runs": 17,
+          "runs": 18,
           "lag_counts": {
             "1": 1,
             "2": 3,
             "4": 7,
             "6": 1,
-            "14": 4,
+            "14": 5,
             "18": 1
           },
           "consensus_lag": 4,
           "consensus_runs": 7,
-          "best_lag": 18
+          "best_lag": 14
         },
         "MetaLearner Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 12,
-            "avg_hits": 0.909,
-            "n": 11,
-            "z": 1.62,
-            "profile_mean": 0.618,
+            "avg_hits": 0.917,
+            "n": 12,
+            "z": 2.02,
+            "profile_mean": 0.59,
             "metric": "main_hits"
           },
           "history": [
@@ -146174,14 +146392,23 @@
               "z": 1.62,
               "profile_mean": 0.618,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 12,
+              "avg_hits": 0.917,
+              "n": 12,
+              "z": 2.02,
+              "profile_mean": 0.59,
+              "metric": "main_hits"
             }
           ],
-          "runs": 13,
+          "runs": 14,
           "lag_counts": {
             "1": 6,
             "7": 3,
             "10": 2,
-            "12": 2
+            "12": 3
           },
           "consensus_lag": 1,
           "consensus_runs": 6,
@@ -146190,10 +146417,10 @@
         "MetaLearnerV2 Model": {
           "peak": {
             "run": "2026-12-10",
-            "lag": 11,
-            "avg_hits": 0.75,
-            "n": 12,
-            "z": 1.22,
+            "lag": 14,
+            "avg_hits": 0.8,
+            "n": 10,
+            "z": 1.56,
             "profile_mean": 0.56,
             "metric": "main_hits"
           },
@@ -146287,27 +146514,37 @@
               "z": 1.22,
               "profile_mean": 0.56,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 14,
+              "avg_hits": 0.8,
+              "n": 10,
+              "z": 1.56,
+              "profile_mean": 0.56,
+              "metric": "main_hits"
             }
           ],
-          "runs": 10,
+          "runs": 11,
           "lag_counts": {
             "1": 1,
             "4": 6,
             "6": 1,
-            "11": 2
+            "11": 2,
+            "14": 1
           },
           "consensus_lag": 4,
           "consensus_runs": 6,
-          "best_lag": 11
+          "best_lag": 14
         },
         "QuantumMetaLearner Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 5,
-            "avg_hits": 0.778,
-            "n": 18,
-            "z": 1.82,
-            "profile_mean": 0.522,
+            "avg_hits": 0.789,
+            "n": 19,
+            "z": 1.84,
+            "profile_mean": 0.533,
             "metric": "main_hits"
           },
           "history": [
@@ -146418,26 +146655,35 @@
               "z": 1.82,
               "profile_mean": 0.522,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 5,
+              "avg_hits": 0.789,
+              "n": 19,
+              "z": 1.84,
+              "profile_mean": 0.533,
+              "metric": "main_hits"
             }
           ],
-          "runs": 12,
+          "runs": 13,
           "lag_counts": {
             "1": 3,
             "4": 1,
-            "5": 8
+            "5": 9
           },
           "consensus_lag": 5,
-          "consensus_runs": 8,
+          "consensus_runs": 9,
           "best_lag": 5
         },
         "QuantumVQC Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 5,
-            "avg_hits": 0.722,
-            "n": 18,
-            "z": 1.44,
-            "profile_mean": 0.491,
+            "avg_hits": 0.737,
+            "n": 19,
+            "z": 1.71,
+            "profile_mean": 0.494,
             "metric": "main_hits"
           },
           "history": [
@@ -146548,26 +146794,35 @@
               "z": 1.44,
               "profile_mean": 0.491,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 5,
+              "avg_hits": 0.737,
+              "n": 19,
+              "z": 1.71,
+              "profile_mean": 0.494,
+              "metric": "main_hits"
             }
           ],
-          "runs": 12,
+          "runs": 13,
           "lag_counts": {
             "1": 5,
             "2": 2,
-            "5": 5
+            "5": 6
           },
           "consensus_lag": 5,
-          "consensus_runs": 5,
+          "consensus_runs": 6,
           "best_lag": 5
         },
         "ClassicalSVM Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 10,
-            "avg_hits": 0.769,
-            "n": 13,
-            "z": 2.61,
-            "profile_mean": 0.427,
+            "avg_hits": 0.857,
+            "n": 14,
+            "z": 2.62,
+            "profile_mean": 0.463,
             "metric": "main_hits"
           },
           "history": [
@@ -146678,28 +146933,37 @@
               "z": 2.61,
               "profile_mean": 0.427,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 10,
+              "avg_hits": 0.857,
+              "n": 14,
+              "z": 2.62,
+              "profile_mean": 0.463,
+              "metric": "main_hits"
             }
           ],
-          "runs": 12,
+          "runs": 13,
           "lag_counts": {
             "1": 1,
             "2": 4,
             "5": 2,
             "7": 1,
-            "10": 4
+            "10": 5
           },
           "consensus_lag": 10,
-          "consensus_runs": 4,
+          "consensus_runs": 5,
           "best_lag": 10
         },
         "SubsetEnsemble Model": {
           "peak": {
             "run": "2026-12-10",
             "lag": 12,
-            "avg_hits": 0.727,
-            "n": 11,
-            "z": 2.2,
-            "profile_mean": 0.402,
+            "avg_hits": 0.667,
+            "n": 12,
+            "z": 2.11,
+            "profile_mean": 0.386,
             "metric": "main_hits"
           },
           "history": [
@@ -146783,16 +147047,25 @@
               "z": 2.2,
               "profile_mean": 0.402,
               "metric": "main_hits"
+            },
+            {
+              "run": "2026-12-10",
+              "lag": 12,
+              "avg_hits": 0.667,
+              "n": 12,
+              "z": 2.11,
+              "profile_mean": 0.386,
+              "metric": "main_hits"
             }
           ],
-          "runs": 9,
+          "runs": 10,
           "lag_counts": {
             "1": 4,
             "3": 1,
             "4": 1,
             "7": 1,
             "10": 1,
-            "12": 1
+            "12": 2
           },
           "consensus_lag": 1,
           "consensus_runs": 4,
@@ -146800,10 +147073,49 @@
         }
       },
       "anomalyWatch": {
-        "date": "2026-12-09",
-        "latest_z": 1.119859003675433,
+        "date": "2026-12-10",
+        "latest_z": 0.2827583669419171,
         "min_z_recent": -3.406,
         "alert": true
+      },
+      "randomnessWatch": {
+        "window": 60,
+        "draws_total": 60,
+        "kl_vs_history": 0.0,
+        "kl_vs_uniform": 0.0642,
+        "entropy_norm": 0.9719,
+        "trend": [
+          {
+            "end_date": "2026-12-10",
+            "kl_vs_history": 0.0,
+            "kl_vs_uniform": 0.0642,
+            "entropy_norm": 0.9719
+          }
+        ],
+        "model_kl_vs_real": {
+          "Markov Model": 0.2027,
+          "MarkovMonteCarlo Model": 0.8141,
+          "PoissonMonteCarlo Model": 0.8019,
+          "LaplaceMonteCarlo Model": 1.1306,
+          "OrderStatistics Baseline": 1.65,
+          "GARCH Model": 0.9913,
+          "Regime HMM Model": 1.5857,
+          "Regime HMM ZeroMean Model": 1.7315,
+          "Regime HMM Single Model": 1.4804,
+          "Transformer Model": 0.9166,
+          "GNN Model": 1.4932,
+          "Autoencoder Model": 0.8203,
+          "XGBoost Model": 0.1135,
+          "LightGBM Model": 0.0953,
+          "CatBoost Model": 0.1427,
+          "WeightedEnsemble Model": 0.356,
+          "RL Position Model": 0.356,
+          "LSTM Base Model": 0.7535,
+          "LSTM Smoothed Model": 0.6729,
+          "TCN Base Model": 0.724,
+          "UnifiedLstmTcn Model": 1.0444,
+          "UnifiedLstmGruTcn Model": 0.6583
+        }
       }
     },
     "sharesmonth": {
