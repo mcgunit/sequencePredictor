@@ -5,10 +5,10 @@
   "specialColumnCount": 0,
   "specialNumClasses": 0,
   "lstm_units": 32,
-  "tcn_units": 64,
-  "num_tcn_layers": 1,
-  "window_size": 20,
+  "tcn_units": 32,
+  "num_tcn_layers": 2,
+  "window_size": 60,
   "num_heads": 2,
-  "key_dim": 64,
+  "key_dim": 16,
   "weightsVersion": 2
 }
