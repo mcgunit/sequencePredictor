@@ -92,7 +92,7 @@
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rows": {
-        "LaplaceMonteCarlo Model": {"decidedOn": null, "flagDraws": 15, "flagMean": 0.4667, "flagNull": 0.2286, "flagP": 0.0465, "mean": null, "null": null, "p": null, "since": "2026-11-22", "state": "running", "verdictAt": null, "verdictLength": 15}
+        "LaplaceMonteCarlo Model": {"decidedOn": "2026-12-11", "flagDraws": 15, "flagMean": 0.4667, "flagNull": 0.2286, "flagP": 0.0465, "mean": 0.3333, "null": 0.3333, "p": 0.6141, "since": "2026-11-22", "state": "not confirmed", "verdictAt": "2026-12-11", "verdictLength": 15}
       }
     },
     "sharesmonth": {
