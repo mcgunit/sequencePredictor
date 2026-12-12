@@ -362,7 +362,7 @@
             "features": "returns"
         },
         "RL Position Model": {
-            "date": "2026-12-05T22:14:02+00:00",
+            "date": "2026-12-12T20:03:37+00:00",
             "tuner": "HyperoptRLTicket",
             "window_days": 40,
             "margin_se": 1.0,
@@ -372,12 +372,12 @@
             "revert_margin": 0.0,
             "decision": "kept",
             "run_trials": 20,
-            "study_trials": 180,
+            "study_trials": 200,
             "reason": "no standard error - kept: challenger +0.0000 has score_se 0.0, so its margin of 1 standard error cannot be measured",
-            "trial": 162,
+            "trial": 180,
             "challenger": 0.0,
             "incumbent": 0.0,
-            "default": -0.032406709993809055,
+            "default": -0.10327879989703143,
             "challenger_tuning": {
                 "score": 0.0,
                 "kind": "capped_profit",
@@ -409,32 +409,32 @@
                 "mean_nonzero_size": null
             },
             "default_tuning": {
-                "score": -0.032406709993809055,
+                "score": -0.10327879989703143,
                 "kind": "capped_profit",
                 "days": 40,
                 "bets": 200,
-                "profit_per_bet": -0.014247801710764597,
-                "capped_profit_bound": -0.032406709993809055,
+                "profit_per_bet": -0.05543078604135296,
+                "capped_profit_bound": -0.10327879989703143,
                 "fair_capped_per_bet": null,
                 "hits_mean": null,
                 "hits_bound": null,
                 "lucky_strikes": 0,
-                "score_se": 0.018158908283044454,
-                "mean_size": 0.045,
-                "mean_nonzero_size": 0.6428571428571429
+                "score_se": 0.04784801385567845,
+                "mean_size": 0.0725,
+                "mean_nonzero_size": 0.8529411764705882
             },
             "plain_rule": {
-                "score": -1.2048749743408464,
+                "score": -1.0900303114719514,
                 "kind": "capped_profit",
                 "days": 40,
                 "bets": 200,
-                "profit_per_bet": -0.8814572986204131,
-                "capped_profit_bound": -1.2048749743408464,
+                "profit_per_bet": -0.7575813565594199,
+                "capped_profit_bound": -1.0900303114719514,
                 "fair_capped_per_bet": null,
                 "hits_mean": null,
                 "hits_bound": null,
                 "lucky_strikes": 0,
-                "score_se": 0.3234176757204332
+                "score_se": 0.33244895491253157
             },
             "sit_out": true,
             "sit_out_reason": "served sizing +0.0000 has no standard error (0.0), so its lead over the 0 of never betting cannot be measured - mean size 0.000 - the row sits out",
