@@ -354,18 +354,21 @@ function runPower(args, c, timeoutMs, { execFn = execFile } = {}) {
   });
 }
 // The DL360's state for the page, read at most every 30 s (an IPMI call and an ssh call): null when no cpu lane.
-async function powerStatus(deps = {}) {
+// fresh (8 Dec 2026): wait for a new reading instead of answering with the last one - the look at whether it switched
+// itself off judged a reading the page had asked for five hours earlier, and reported a machine that was off as on.
+async function powerStatus(deps = {}, { fresh = false } = {}) {
   const c = configOf('cpu');
   if (!c) return null;
   if (!c.iloEnv) return { configured: true, host: c.host.replace(/^.*@/, ''), power: 'unknown', reachable: null, note: 'no iLO settings (iloEnv): it is never switched on or off by this server' };
-  if (Date.now() - power.at > POWER_FRESH_MS && !power.pending) {
+  if ((fresh || Date.now() - power.at > POWER_FRESH_MS) && !power.pending) {
     power.pending = runPower(['status'], c, 45 * 1000, deps).then((r) => {
       let value = null;
       try { value = JSON.parse(r.stdout.trim().split('\n').pop()); } catch (e) { value = null; }
       power = { at: Date.now(), value, error: value ? null : (r.stderr || (r.error && r.error.message) || 'no answer').slice(0, 200), pending: null };
     });
   }
-  if (!power.value && power.pending) await Promise.race([power.pending, new Promise((r) => setTimeout(r, deps.waitMs ?? 8000))]);
+  if (fresh && power.pending) await power.pending;   // the script answers or is ended after 45 s
+  else if (!power.value && power.pending) await Promise.race([power.pending, new Promise((r) => setTimeout(r, deps.waitMs ?? 8000))]);
   const v = power.value || {};
   const cpu = LANES.cpu.backtestState();
   return {
@@ -434,8 +437,9 @@ async function checkOff(now = Date.now(), deps = {}) {
   const s = LANES.cpu.backtestState();
   if ((s.current && !s.current.local) || s.queued.length || controlsBusy(deps) || powerAction) { watchOff(now); return 'busy'; }
   offCheckAt = null;
-  power.at = 0;   // a fresh reading, not the page's last one
-  const v = await powerStatus(deps);
+  const v = await powerStatus(deps, { fresh: true });   // a new reading, not the page's last one
+  // no answer from the iLO is not "on": look again later rather than report it
+  if (v && v.power === 'unknown') { watchOff(now); return 'unknown'; }
   if (!v || v.power !== 'on') return 'off';
   if (!v.woken) return 'not ours';
   const idleMs = v.lastBusy ? now - v.lastBusy : null;

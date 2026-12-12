@@ -16,6 +16,12 @@ What was decided, built, fixed, measured and found in this project, by date, new
 
 **Fixed.** The list and the drawer show the tickets (how many different ones, the share on the most common one, *input-blind*); a gate score appears only when it is comparable; the euro figure is called profit; a backtest lists only its row's own manual values; the per-draw table shows the score with the same sign, and each draw's share of same tickets ([tuning](tuning.md)).
 
+### The DL360 "still on" note was a false alarm
+
+**Found.** On 8 December at 02:46 UTC the server noted that the DL360 was still on and idle for 324 minutes. The machine's own journal shows it switched itself off at 02:24 UTC, eight minutes after the last Sunday job ended. The look at its power had answered with the reading the Jobs & services page asked for five hours earlier.
+
+**Fixed.** The look waits for a new reading. When the iLO gives no answer, it looks again later instead of reporting ([operations](operations.md)).
+
 ## 7 December 2026
 
 ### Null controls: one boosting fit per seven days

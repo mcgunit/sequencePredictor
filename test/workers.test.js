@@ -30,6 +30,7 @@ const fakePower = path.join(tmp, 'fake-power.sh');
 fs.writeFileSync(fakePower, [
   '#!/usr/bin/env bash',
   `echo "$1 $WORKER_HOST $WORKER_ILO_ENV $WORKER_IDLE_MINUTES" >> ${tmp}/power`,
+  `[ "$1" = status ] && [ -f ${tmp}/is-off ] && { echo '{"power":"off","reachable":false,"woken":false,"wokenAt":null,"lastBusy":null,"idleMinutes":10}'; exit 0; }`,
   'case "$1" in status) echo \'{"power":"on","reachable":true,"woken":true,"wokenAt":1794330000,"lastBusy":1794330600,"idleMinutes":10}\' ;; wake) sleep 0.3 ;; esac',
 ].join('\n'));
 workers._internals.useDirs(cfgDir, logDir, fake, fakePower);
@@ -165,6 +166,11 @@ async function until(cond, ms = 8000) {
   ok(workers._internals.offCheckAt() === null, 'one look, not a loop');
   workers.watchOff(t0);
   ok(await workers._internals.checkOff(t0 + 36 * 60000, { waitMs: 3000, controlsBusy: () => ({ running: 'a control' }) }) === 'busy' && notes.length === 1, 'postponed while a control runs there');
+  // 8 Dec 2026: the look reads the power anew - the last reading (on, above) is hours old and the machine is off since
+  fs.writeFileSync(path.join(tmp, 'is-off'), '');
+  workers.watchOff(t0);
+  ok(await workers._internals.checkOff(t0 + 36 * 60000) === 'off' && notes.length === 1, 'off since the last reading: a new reading, no note');
+  fs.unlinkSync(path.join(tmp, 'is-off'));
   workers._internals.setNotifier(null);
   workers._internals.resetPower();
   ok(workers.watchOff() > Date.now(), 'planned again after work');
