@@ -1,6 +1,6 @@
 {
   "game": "shares",
-  "trained_at": "2026-12-06T04:55:09.253037+00:00",
+  "trained_at": "2026-12-13T03:30:11.667729+00:00",
   "days": 300,
   "table_days": 238,
   "lockbox": {
@@ -24,14 +24,14 @@
       "metrics": {
         "per_position_top1": [
           0.1042,
-          0.125,
           0.0833,
+          0.0625,
           0.0833,
           0.2292
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.125,
-        "argmax_profit_per_day": 0.0667,
+        "mean_top1": 0.1125,
+        "argmax_profit_per_day": -0.2104,
         "train_days": 190,
         "test_days": 48
       }
@@ -41,15 +41,15 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.1458,
-          0.1458,
-          0.0833,
+          0.0417,
+          0.125,
           0.1042,
-          0.1458
+          0.0625,
+          0.0417
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.125,
-        "argmax_profit_per_day": 0.0854,
+        "mean_top1": 0.075,
+        "argmax_profit_per_day": -0.2146,
         "train_days": 190,
         "test_days": 48
       }
@@ -59,15 +59,15 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.0833,
-          0.1458,
-          0.0417,
-          0.2292,
-          0.1458
+          0.1042,
+          0.0625,
+          0.0625,
+          0.1042,
+          0.0833
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1292,
-        "argmax_profit_per_day": -0.1208,
+        "mean_top1": 0.0833,
+        "argmax_profit_per_day": -0.4292,
         "train_days": 190,
         "test_days": 48
       }
@@ -77,15 +77,15 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.1667,
+          0.0208,
           0.0833,
-          0.0625,
-          0.0625,
-          0.0625
+          0.0417,
+          0.0417,
+          0.0833
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.0875,
-        "argmax_profit_per_day": -0.2271,
+        "mean_top1": 0.0542,
+        "argmax_profit_per_day": -0.6208,
         "train_days": 190,
         "test_days": 48
       }
@@ -96,14 +96,14 @@
       "metrics": {
         "per_position_top1": [
           0.1042,
-          0.0625,
-          0.1042,
-          0.2083,
+          0.0417,
+          0.0417,
+          0.25,
           0.0833
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1125,
-        "argmax_profit_per_day": -0.1458,
+        "mean_top1": 0.1042,
+        "argmax_profit_per_day": -0.2667,
         "train_days": 190,
         "test_days": 48
       }
