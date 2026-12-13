@@ -87,6 +87,7 @@ export default function BacktestStart({
           ? [
               'The deep-learning tuner’s own score: each draw is a retrain on the history before it (240 s of training, as the daily run), scored by how much better than the counts it predicts (0 = no better). The lockbox draws are left out of the score.',
               'It runs on the GPU worker, one at a time, beside the schedule: it does not wait for the scheduled jobs. A few minutes a draw (2 for the LSTM on lotto; the training stops at 240 s).',
+              ...(values === 'try' ? ['A try is read against the served values on the same draws. When no such backtest exists for today’s draws, one is queued in front of it.'] : []),
             ]
           : lim.where === 'cpu'
             ? [
@@ -135,7 +136,7 @@ export default function BacktestStart({
         <input value={days} onChange={(e) => setDays(e.target.value)} inputMode="numeric" autoComplete="off" />
         <small>
           {lim.gpu
-            ? `The newest draws to retrain, at most ${lim.daysMax} (${lim.daysDefault} is the deep-learning gate’s window, so the score compares with the gate’s).`
+            ? `The newest draws to retrain: about 4 minutes a draw${Number.isInteger(n) && n > 0 ? `, so about ${n * 4 < 90 ? `${n * 4} minutes` : `${(n * 4 / 60).toFixed(1)} hours`}` : ''}${values === 'try' ? ', and as long again for its reference when there is none yet' : ''}.`
             : `The newest draws to walk through (${lim.daysDefault} is the weekend tuners’ window, so the score compares with the gate’s).`}
         </small>
       </label>

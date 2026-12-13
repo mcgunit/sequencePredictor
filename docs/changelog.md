@@ -2,6 +2,20 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 12 December 2026
+
+### Deep-learning backtests: any number of draws, and a reference for a try
+
+**Found.** A deep-learning backtest was limited to 30 draws, and a try could only be set beside the gate's score, which is on another window and often on another aim. Thirty draws separate little: five tries of one row on pick3 all ended within 0.0015 of the counts.
+
+**Decided.**
+
+- No draw limit of its own for the deep-learning rows: the limit of every row, 1000. About four minutes a draw.
+- A try is read against a backtest of the served values over the same draws, its reference. When none stands for today's data and served values, one is queued in front of the try.
+- The reference is a whole run of the same length. A draw's retrain starts from the weights of the draw before it in the same run, so parts of another run are not the same draws.
+
+**Built.** The reference on the try's record, the difference per draw with its standard error in the list and the drawer, the served values' score per draw beside the try's ([tuning](tuning.md)).
+
 ## 8 December 2026
 
 ### The Backtests page: one reading per result

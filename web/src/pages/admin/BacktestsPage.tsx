@@ -24,6 +24,7 @@ const IDLE_MS = 30000;
 
 const kindText = (kind: unknown) =>
   kind === 'skill_vs_counts' ? 'skill over the counts' : kind === 'variety_within_tolerance' ? 'variety within the loss tolerance' : kind === 'hits' ? 'hits bound' : kind === 'positional' ? 'slot-hit bound' : kind === 'log_score' ? 'log-score bound' : kind === 'capped_profit' ? 'capped profit/bet bound' : typeof kind === 'string' ? kind.replace(/_/g, ' ') : 'score';
+const scoreOf = (excess: number | null) => (excess === null ? DASH : fixed(excess === 0 ? 0 : -excess, 4));
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 // A gate score is shown only where it is on this backtest's scale (8 Dec 2026): the same window size, and not the
 // deep-learning gate's variety score.
@@ -44,6 +45,16 @@ function varietyOf(t: Record<string, unknown>) {
     windows: n('same_ticket_mean'),
     blind: t.input_blind === true,
   };
+}
+const signed = (v: number, digits = 4) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fixed(Math.abs(v), digits)}`;
+// A try against the served values on the same draws (12 Dec 2026), in a few words for the list.
+function referenceText(b: Backtest) {
+  const f = b.reference;
+  if (!f) return null;
+  if (f.comparable && f.diff) return `against served, same draws: ${signed(f.diff.mean)}${f.diff.se !== null ? ` ± ${fixed(f.diff.se, 4)}` : ''} a draw`;
+  if (f.status === 'queued' || f.status === 'running') return `its reference (served values, same draws) is ${f.status}`;
+  if (b.status === 'queued' || b.status === 'running') return 'its reference (served values, same draws) is done';
+  return f.why ? `no comparison with served: ${f.why}` : null;
 }
 const minutes = (s: number | null) => (s === null ? DASH : s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
 
@@ -187,8 +198,10 @@ function StatusCell({ b }: { b: Backtest }) {
 
 function ResultCell({ b }: { b: Backtest }) {
   const r = b.result;
-  if (!r) return <span className="mut">{DASH}</span>;
+  const ref = referenceText(b);
+  if (!r) return ref ? <span className="mut">{ref}</span> : <span className="mut">{DASH}</span>;
   const g = comparable(b);
+  const fv = b.reference && b.reference.comparable ? varietyOf(b.reference.tuning) : null;
   const v = varietyOf(r.tuning);
   return (
     <span>
@@ -196,6 +209,12 @@ function ResultCell({ b }: { b: Backtest }) {
       {v ? (
         <span className="sub">
           {v.text} {v.blind ? <Chip kind="down">input-blind</Chip> : null}
+        </span>
+      ) : null}
+      {ref ? <span className="sub">{ref}</span> : null}
+      {fv ? (
+        <span className="sub">
+          served: {fv.text} {fv.blind ? <Chip kind="down">input-blind</Chip> : null}
         </span>
       ) : null}
       {g ? (
@@ -231,6 +250,7 @@ function BacktestTable({ d, onOpen, onStop, onDelete }: { d: BacktestList; onOpe
                   {short(b.row)}
                 </button>
                 {b.values === 'tuned' ? <span className="sub">tuned values only</span> : b.manual.length ? <span className="sub">with {b.manual.length} manual</span> : null}
+                {b.referenceFor ? <span className="sub">reference: the served values for a try</span> : null}
                 {b.tried.length ? <span className="sub">trying {b.tried.length} other {b.tried.length === 1 ? 'value' : 'values'}{b.servedAt ? ' · served since' : ''}</span> : null}
                 {b.worker === 'gpu' ? <span className="sub">GPU worker</span> : b.worker === 'cpu' ? <span className="sub">DL360</span> : null}
               </td>
@@ -289,6 +309,9 @@ function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => voi
   const gate = comparable(b);
   const variety = varietyOf(t);
   const euro = Boolean(r && r.hitsUnit === 'eur');
+  const f = b.reference;
+  const fVariety = f && f.score !== null ? varietyOf(f.tuning) : null;
+  const refDay = f && f.comparable ? new Map(f.days.map((x) => [x.date, x])) : null;
   return (
     <>
       <Section title="Run">
@@ -347,6 +370,29 @@ function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => voi
           </p>
         </Section>
       ) : null}
+      {f ? (
+        <Section title="Against the served values, same draws">
+          {f.comparable && f.diff ? (
+            <p className="line">
+              <b>{signed(f.diff.mean)}</b> a draw{f.diff.se !== null ? ` ± ${fixed(f.diff.se, 4)}` : ''} (this try minus the served values, over {f.diff.n} draws; above 0 = the try is
+              better)
+            </p>
+          ) : (
+            <p className="line mut">{f.why ?? `The reference is ${f.status}.`}</p>
+          )}
+          {f.score !== null ? (
+            <p className="line">
+              Served values: score <b>{fixed(f.score, 4)}</b>
+              {fVariety ? ` · ${fVariety.text}` : ''}{' '}
+              {fVariety && fVariety.blind ? <Chip kind="down">input-blind</Chip> : null}
+            </p>
+          ) : null}
+          <p className="line mut">
+            The reference is a backtest of the served values over the same draws, run before this one when there was none. One run each: a small difference is
+            not proof.
+          </p>
+        </Section>
+      ) : null}
       {days.length && t.kind === 'skill_vs_counts' ? (
         <Section title={`Per draw (${days.length})`}>
           <table className="tbl">
@@ -354,6 +400,7 @@ function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => voi
               <tr>
                 <th>Draw</th>
                 <th className="num">Score</th>
+                {refDay ? <th className="num">Served</th> : null}
                 <th className="num">Same ticket</th>
                 <th>Learning check</th>
               </tr>
@@ -362,7 +409,8 @@ function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => voi
               {days.map((x, i) => (
                 <tr key={`${x.date ?? ''}-${i}`}>
                   <td>{x.date ?? DASH}</td>
-                  <td className="num">{x.excess === null ? DASH : fixed(x.excess === 0 ? 0 : -x.excess, 4)}</td>
+                  <td className="num">{scoreOf(x.excess)}</td>
+                  {refDay ? <td className="num mut">{scoreOf(refDay.get(x.date)?.excess ?? null)}</td> : null}
                   <td className="num">{x.sameTicket === null ? DASH : pct(x.sameTicket)}</td>
                   <td className="mut">{x.verdict ?? DASH}</td>
                 </tr>

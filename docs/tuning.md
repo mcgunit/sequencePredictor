@@ -499,11 +499,22 @@ python3 RunBacktest.py --gpu-rows    # the rows that run on the GPU worker, as J
 
 LSTM, TCN, the two Unified rows, Transformer, GNN and Autoencoder are backtested with the deep-learning tuner's evaluation: every backtested draw is a retrain on the history before it with the 240 s training budget, in a spawned child. The score is the tuner's *skill* score: minus the mean excess loss over the counts (`DeepLearningTuning.day_score`), with its standard error over the draws and the learning check's verdict per draw. The settings come from the tuner's search space (`HyperoptDeepLearning.suggest_model_params`), answered with the served or tuned values and `Predictor.py`'s default where the file has none. Hits are on the record, not in the score; on keno, pick3 and Joker+ that figure is the tickets' profit in euro, and the page says so. Each retrain's own validation split still contains the lockbox period, and the result says so.
 
+A deep-learning backtest has no draw limit of its own (the limit of every row, 1000). A draw takes about four minutes, and the GPU worker runs one backtest at a time.
+
+**The reference of a try.** A try on a deep-learning row is read against a backtest of the served values over the same draws:
+
+- Starting a try looks for such a run: the same row, game and number of draws, waiting, running, or finished on today's data with the values that are served now. When there is none, one is queued in front of the try, so the first try of a day takes about twice the time and the next ones share its reference.
+- A finished reference no longer counts once a draw came in (the newest file of `data/trainingData/<game>`) or a served value of the row changed.
+- Nothing is reused in part. Within a run each draw's retrain starts from the weights of the draw before it, so a run of another length, or one ending on another draw, is not the same draws.
+- The page compares the two only when both scored the same draws and differ in the tried values alone; otherwise it says why not.
+- Each side is one run. The difference per draw cancels what the draws have in common, not the chance in a retrain: a small difference is not proof.
+
 What the Backtests page shows of a result:
 
 - **Score:** above 0 is better than the counts, in the list, in the drawer and per draw.
 - **Tickets:** how many different tickets the retrains gave, the share of draws on the most common one, and *input-blind* when the gate's rule calls the row so (`DeepLearningTuning.variety`). A row can equal the counts and still give one ticket for every draw; the score alone does not show it.
 - **Gate:** the gate's scores appear only when they are on the backtest's scale: the same window size, and not a gate that scored variety.
+- **Against the served values:** a try's score minus the reference's per draw, above 0 when the try is better, with the reference's score and tickets.
 - **Manual values:** only the row's own. The game's manual values of other rows are in the file the backtest starts from, but they change nothing in it.
 
 ### Routes and deleting

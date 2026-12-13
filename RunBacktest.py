@@ -22,7 +22,7 @@ The deep-learning rows (GPU_ROWS) are the deep-learning tuner's own evaluation (
 backtested draw is a retrain on the history before it, with production's 240 s training budget, and the score is the
 tuner's - minus the mean excess loss over the counts (src/DeepLearningTuning.day_score; 0 = as good as serving the
 counts). They run on the GPU worker (workers.js copies this checkout there, runs this script and copies the record
-back), 3 draws by default (the deep-learning gate's window) and 30 at most (10 Nov 2026). The lockbox draws
+back), 3 draws by default (the deep-learning gate's window) (10 Nov 2026; 30 at most until 12 Dec 2026). The lockbox draws
 are left out of the score and the day lines; each retrain's own validation split still contains the lockbox period,
 as in the tuner (LOCKBOX_NOTE), and the result says so.
 
@@ -65,7 +65,7 @@ GPU_ROWS = {
     "GNN Model": "gnn_model", "Autoencoder Model": "autoencoder_model",
 }
 GPU_DAYS_DEFAULT = 3    # the deep-learning gate's window (src/DeepLearningTuning.DAYS)
-GPU_DAYS_MAX = 30
+GPU_DAYS_MAX = MAX_DAYS   # no limit of its own since 12 Dec 2026 (30 until then): each draw is a retrain of about four minutes
 # the columns the deep-learning tuner drops (its datasets): lotto's bonus number
 GPU_SKIP_LAST_COLUMNS = {"lotto": 1}
 LOTTERY_GAMES = ["lotto", "euromillions", "eurodreams", "vikinglotto", "jokerplus", "pick3", "keno"]

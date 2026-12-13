@@ -31,8 +31,8 @@ ok(bt.canBacktest('lotto', 'Markov Model') && bt.canBacktest('crypto', 'GARCH Mo
 ok(bt.canBacktest('keno', 'CatBoost Model') && !bt.canBacktest('pick3', 'XGBoostMultiLabel Model') && !bt.canBacktest('crypto', 'XGBoost Model'), 'boosting: not multi-label on pick3, none on the markets');
 ok(!bt.canBacktest('lotto', 'GARCH Model') && !bt.canBacktest('lotto', 'QuantumVQC Model'), 'no market row on lotto, no quantum row yet');
 ok(bt.canBacktest('lotto', 'LSTM Base Model') && bt.canBacktest('pick3', 'GNN Model') && !bt.canBacktest('crypto', 'LSTM Base Model'), 'the DL rows on the lottery games only');
-ok(bt.limitsFor('Transformer Model').gpu && bt.limitsFor('Transformer Model').daysDefault === 3 && bt.limitsFor('Transformer Model').daysMax === 30
-  && !bt.limitsFor('Markov Model').gpu && bt.limitsFor('Markov Model').daysMax === 1000, 'the DL rows: GPU, 3 draws by default, 30 at most');
+ok(bt.limitsFor('Transformer Model').gpu && bt.limitsFor('Transformer Model').daysDefault === 3 && bt.limitsFor('Transformer Model').daysMax === 1000
+  && !bt.limitsFor('Markov Model').gpu && bt.limitsFor('Markov Model').daysMax === 1000, 'the DL rows: GPU, 3 draws by default, no limit of their own');
 
 // --- a stand-in scheduler -----------------------------------------------------------------------------------------
 function scheduler() {
@@ -134,14 +134,14 @@ const t9 = new Date('2026-11-10T09:00:00Z');
 const g1 = bt.start(root, { game: 'keno', row: 'GNN Model' }, 'dora', jobs, t9, W);
 ok(g1.ok && gw.queued[0] === g1.id && gw.days[g1.id] === 3 && !jobs.queued.includes(g1.id) && /GPU worker/.test(g1.message), `a DL row goes to the GPU worker with 3 draws: ${g1.message}`);
 ok(bt.readRecord(root, g1.id).days === 3, 'its record: 3 draws');
-refused(bt.start(root, { game: 'keno', row: 'GNN Model', days: 31 }, 'dora', jobs, new Date('2026-11-10T09:00:01Z'), W), /1 to 30/, 'a DL row: 30 draws at most');
+refused(bt.start(root, { game: 'keno', row: 'GNN Model', days: 1001 }, 'dora', jobs, new Date('2026-11-10T09:00:01Z'), W), /1 to 1000/, 'a DL row: the limit of every row (12 Dec 2026: no 30 of its own)');
 refused(bt.start(root, { game: 'crypto', row: 'LSTM Base Model' }, 'dora', jobs, new Date('2026-11-10T09:00:02Z'), W), /lottery games/, 'a DL row on a market');
-const g2 = bt.start(root, { game: 'lotto', row: 'LSTM Base Model', days: 30, values: 'tuned' }, 'dora', jobs, new Date('2026-11-10T09:00:03Z'), W);
-ok(g2.ok && gw.days[g2.id] === 30, '30 draws allowed');
+const g2 = bt.start(root, { game: 'lotto', row: 'LSTM Base Model', days: 60, values: 'tuned' }, 'dora', jobs, new Date('2026-11-10T09:00:03Z'), W);
+ok(g2.ok && gw.days[g2.id] === 60 && !bt.readRecord(root, g2.id).reference, '60 draws allowed; no reference without a tried value');
 list = bt.list(root, jobs.backtestState(), gw.backtestState());
 const lg1 = list.backtests.find((b) => b.id === g1.id);
 ok(lg1.worker === 'gpu' && lg1.place === 1 && list.backtests.find((b) => b.id === g2.id).place === 2, 'the GPU queue places, worker gpu');
-ok(list.gpu.configured && list.gpu.host === '10.0.0.9' && list.gpu.queued === 2 && list.limits['GNN Model'].daysMax === 30, 'the list carries the GPU worker and the limits');
+ok(list.gpu.configured && list.gpu.host === '10.0.0.9' && list.gpu.queued === 2 && list.limits['GNN Model'].daysMax === 1000, 'the list carries the GPU worker and the limits');
 ok(bt.list(root, jobs.backtestState(), null).backtests.find((b) => b.id === g1.id).status === 'queued' && !bt.list(root, null, null).gpu.configured, 'no GPU worker state: shown as recorded, not configured');
 gw.current = { id: g1.id, runId: 'gpu-backtest-1' };
 gw.queued = gw.queued.filter((x) => x !== g1.id);
@@ -215,6 +215,60 @@ fs.rmSync(root, { recursive: true, force: true });
     ok(JSON.stringify(out[0][0]) === JSON.stringify({ a: 1, b: 3, c: 4 }) && JSON.stringify(out[0][1]) === JSON.stringify([{ key: 'b', value: 3, served: 2 }, { key: 'c', value: 4, served: null }])
       && JSON.stringify(out[1]) === JSON.stringify([{ a: 1 }, []]), 'RunBacktest.with_tried: the tried values over the served ones, each with what was served');
   }
+}
+
+// --- the reference of a deep-learning try (12 Dec 2026): the served values on the same draws ------------------------
+{
+  const rroot = fs.mkdtempSync(path.join(os.tmpdir(), 'backtests-ref-'));
+  fs.writeFileSync(path.join(rroot, 'bestParams_pick3.json'), JSON.stringify({ lstm_units: 64, dropout: 0.4 }));
+  fs.mkdirSync(path.join(rroot, 'data', 'trainingData', 'pick3'), { recursive: true });
+  const csv = path.join(rroot, 'data', 'trainingData', 'pick3', 'pick3-gamedata-NL-2026.csv');
+  fs.writeFileSync(csv, 'x');
+  fs.utimesSync(csv, new Date('2026-12-12T06:00:00Z'), new Date('2026-12-12T06:00:00Z'));
+  const rg = gpuWorker();
+  const RW = { lane: (k) => (k === 'gpu' ? rg : noCpu) };
+  const tryAt = (iso, tried, days = 60) => bt.start(rroot, { game: 'pick3', row: 'LSTM Base Model', days, tried }, 'dana', jobs, new Date(iso), RW);
+  const a1 = tryAt('2026-12-12T10:00:00Z', { lstm_units: 16 });
+  const ref1 = `${a1.id}-ref`;
+  ok(a1.ok && a1.reference === ref1 && JSON.stringify(rg.queued) === JSON.stringify([ref1, a1.id]) && rg.days[ref1] === 60 && /backtested first/.test(a1.message),
+    `a try queues its reference in front of it: ${a1.message}`);
+  const refRec = bt.readRecord(rroot, ref1);
+  ok(refRec.values === 'served' && refRec.tried === undefined && refRec.referenceFor === a1.id && bt.readRecord(rroot, a1.id).reference === ref1, 'the reference: the served values, the same draws');
+  const a2 = tryAt('2026-12-12T10:00:01Z', { lstm_units: 32 });
+  ok(a2.ok && a2.reference === ref1 && rg.queued.length === 3 && /read against/.test(a2.message), 'a second try of the same draws shares the waiting reference');
+  ok(tryAt('2026-12-12T10:00:02Z', { lstm_units: 32 }, 30).reference !== ref1 && rg.queued.length === 5, 'another number of draws: a reference of its own');
+  const lines = (ex) => ex.map((e, i) => ({ date: `2026-12-${String(i + 1).padStart(2, '0')}`, hits: null, excess: e, verdict: 'counts-only', sameTicket: 0.5 }));
+  const tuning = { kind: 'skill_vs_counts', distinct_tickets: 6, tickets: 3, draws_same_ticket: 0.33, same_ticket_mean: 0.5, input_blind: false, val_loss_mean: 2.3 };
+  const finish = (id, ex, values, extra = {}) => bt.writeRecord(rroot, { ...bt.readRecord(rroot, id), status: 'done', startedAt: '2026-12-12T10:05:00+00:00',
+    result: { score: 0, tuning, days: lines(ex), values, fromDefault: ['windowSize'], lockboxWithheld: 0 }, ...extra });
+  const pending = bt.viewOf(bt.readRecord(rroot, a1.id), rg.backtestState(), { root: rroot }).reference;
+  ok(pending.id === ref1 && pending.status === 'queued' && !pending.comparable && pending.why === null, 'while the reference waits: named, not compared');
+  finish(ref1, [0.002, 0.001, 0.003], { lstm_units: 64, dropout: 0.4, windowSize: 16 });
+  finish(a1.id, [0.001, 0.001, 0.001], { lstm_units: 16, dropout: 0.4, windowSize: 16 }, { tried: [{ key: 'lstm_units', value: 16, served: 64 }] });
+  rg.queued = [];
+  const cmp = bt.viewOf(bt.readRecord(rroot, a1.id), rg.backtestState(), { full: true, root: rroot }).reference;
+  ok(cmp.comparable && cmp.diff.n === 3 && Math.abs(cmp.diff.mean - 0.001) < 1e-12 && cmp.diff.se > 0 && cmp.tuning.distinct_tickets === 6 && cmp.tuning.val_loss_mean === undefined
+    && cmp.days.length === 3, 'compared draw by draw: the try minus the served values, above 0 = better');
+  ok(bt.list(rroot, null, rg.backtestState()).backtests.find((b) => b.id === a1.id).reference.days === undefined, 'the list carries the comparison without the day lines');
+  const a3 = tryAt('2026-12-12T12:00:00Z', { lstm_units: 8 });
+  ok(a3.reference === ref1 && rg.queued.length === 1, 'a finished reference on the same data and served values is used again');
+  // a new draw, or other served values: the finished run no longer stands for them
+  fs.utimesSync(csv, new Date('2026-12-13T06:00:00Z'), new Date('2026-12-13T06:00:00Z'));
+  ok(!bt.findReference(rroot, 'pick3', 'LSTM Base Model', 60), 'a draw came in since: no reference');
+  fs.utimesSync(csv, new Date('2026-12-12T06:00:00Z'), new Date('2026-12-12T06:00:00Z'));
+  ok(bt.findReference(rroot, 'pick3', 'LSTM Base Model', 60).id === ref1, 'the same data: found');
+  fs.writeFileSync(path.join(rroot, 'bestParams_pick3.json'), JSON.stringify({ lstm_units: 64, dropout: 0.2 }));
+  ok(!bt.findReference(rroot, 'pick3', 'LSTM Base Model', 60), 'the served values changed: no reference');
+  fs.writeFileSync(path.join(rroot, 'bestParams_pick3.json'), JSON.stringify({ lstm_units: 64, dropout: 0.4, windowSize: 16 }));
+  ok(!bt.findReference(rroot, 'pick3', 'LSTM Base Model', 60), 'a value it took from the code default is in the file now: no reference');
+  // not the same draws, other served values, a reference that is gone
+  finish(a1.id, [0.001, 0.001], { lstm_units: 16, dropout: 0.4, windowSize: 16 }, { tried: [{ key: 'lstm_units', value: 16, served: 64 }] });
+  const view = () => bt.viewOf(bt.readRecord(rroot, a1.id), rg.backtestState(), { root: rroot }).reference;
+  ok(!view().comparable && /not the same draws/.test(view().why), 'another number of scored draws: not compared');
+  finish(a1.id, [0.001, 0.001, 0.001], { lstm_units: 16, dropout: 0.2, windowSize: 16 }, { tried: [{ key: 'lstm_units', value: 16, served: 64 }] });
+  ok(!view().comparable && /served values changed/.test(view().why), 'another value than the tried one differs: not compared');
+  fs.unlinkSync(path.join(rroot, 'config', 'backtests', `${ref1}.json`));
+  ok(view().status === 'missing' && !view().comparable, 'a deleted reference: said so');
 }
 
 console.log(`backtests.test.js: ${checks} checks passed${py ? '' : ' (python3 not available: the row table was not compared)'}`);

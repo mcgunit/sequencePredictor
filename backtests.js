@@ -8,7 +8,7 @@
 // them freely (researchers are admins).
 //
 // The deep-learning rows (GPU_ROWS, since 10 Nov 2026) run on the GPU worker instead (workers.js: its own queue, no
-// process.lock, not tied to the schedule), 3 draws by default and 30 at most: each draw is a retrain. With a
+// process.lock, not tied to the schedule), 3 draws by default (30 at most until 12 Dec 2026): each draw is a retrain. With a
 // CPU worker set up (the DL360, since 10 Nov 2026) the other rows run there, in its own queue; without one, in the
 // scheduler's queue as before. A record keeps the lane it was queued in ("worker": gpu, cpu or server).
 const fs = require('fs');
@@ -40,7 +40,7 @@ const STATISTICS = ['Markov Model', 'MarkovMonteCarlo Model', 'MarkovBayesian Mo
 // the deep-learning rows (RunBacktest.GPU_ROWS), lottery games only, on the GPU worker
 const GPU_ROWS = ['LSTM Base Model', 'TCN Base Model', 'UnifiedLstmTcn Model', 'UnifiedLstmGruTcn Model', 'Transformer Model', 'GNN Model', 'Autoencoder Model'];
 const GPU_DAYS_DEFAULT = 3;      // the deep-learning gate's window (src/DeepLearningTuning.DAYS)
-const GPU_DAYS_MAX = 30;
+const GPU_DAYS_MAX = DAYS_MAX;   // no limit of its own since 12 Dec 2026 (30 until then); about four minutes a draw
 const BOOSTING = ['XGBoost Model', 'XGBoostMultiLabel Model', 'LightGBM Model', 'LightGBMMultiLabel Model', 'CatBoost Model', 'CatBoostMultiLabel Model'];
 const gamesFor = (row) => (GPU_ROWS.includes(row) ? [...LOTTERY] : MARKET_ONLY.includes(row) ? [...MARKETS]
   : [...LOTTERY.filter((g) => !(POSITIONAL.includes(g) && NOT_POSITIONAL.includes(row))), ...(MARKET_ROWS.includes(row) ? MARKETS : [])]);
@@ -91,9 +91,80 @@ const hitsUnitOf = (game) => (PROFIT_GAMES.includes(game) ? 'eur' : 'hits');
 // listed every manual value of the game, so a finished one is cut down to the values it ran with here.
 const ownManual = (rec) => (Array.isArray(rec.manual) && rec.result && rec.result.values && typeof rec.result.values === 'object'
   ? rec.manual.filter((m) => m && Object.prototype.hasOwnProperty.call(rec.result.values, m.key)) : rec.manual);
-function viewOf(rec, js, { full = false } = {}) {
+
+// --- the reference of a try (12 Dec 2026) ------------------------------------------------------------------------------
+// A deep-learning try (served values with other values laid over them) is read against a backtest of the served
+// values on the same draws: the reference. start() names one on the try's record (`reference`) - a run of the same
+// row, game and number of draws that is waiting, running, or done on the data and the served values of now - or
+// queues one in front of the try (`referenceFor`). A draw's retrain starts from the weights of the draw before it
+// in the same run, so a run of another length or another newest draw is not the same draws: nothing is reused in part.
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+// when the game's history last changed (a new draw): the newest file of data/trainingData/<game>, ms (0: none)
+function dataChangedAt(root, game) {
+  const dir = path.join(root, 'data', 'trainingData', game);
+  try { return Math.max(0, ...fs.readdirSync(dir).map((n) => { try { return fs.statSync(path.join(dir, n)).mtimeMs; } catch (e) { return 0; } })); } catch (e) { return 0; }
+}
+// a finished served run still stands for what is served now: the values it ran with are the served ones, and no draw
+// came in since it started
+function referenceCurrent(root, rec) {
+  const r = rec.result;
+  if (!r || !r.values || typeof r.values !== 'object') return false;
+  if (!(Date.parse(rec.startedAt || '') >= dataChangedAt(root, rec.game))) return false;
+  const params = require('./params');
+  const now = params.served(params.readParams(root, rec.game).params, params.gameOverrides(root, rec.game).overrides);
+  const fromDefault = Array.isArray(r.fromDefault) ? r.fromDefault : [];
+  return Object.keys(r.values).every((k) => (fromDefault.includes(k) ? !own(now, k) : sameJson(now[k], r.values[k])));
+}
+function findReference(root, game, row, days) {
+  return allRecords(root).find((r) => r.game === game && r.row === row && r.days === days && (r.values || 'served') === 'served'
+    && !Object.keys(triedTable(r.tried)).length && laneOf(r) === 'gpu'
+    && (r.status === 'queued' || r.status === 'running' || (r.status === 'done' && referenceCurrent(root, r)))) || null;
+}
+const VARIETY_KEYS = ['distinct_tickets', 'tickets', 'draws_same_ticket', 'same_ticket_mean', 'input_blind'];
+// The try against its reference, for the pages: {id, status, comparable, why, score, tuning, diff: {mean, se, n}} and,
+// in full, the reference's day lines. diff is the try's score minus the reference's per draw (above 0: the try is
+// better), over the draws both scored; se is a floor, as the score's (retrains on almost the same history).
+function referenceOf(root, rec, js, full) {
+  if (!rec.reference) return null;
+  const ref = readRecord(root, rec.reference);
+  if (!ref) return { id: rec.reference, status: 'missing', comparable: false, why: 'the reference was deleted' };
+  const status = viewOf(ref, js).status;
+  const out = { id: ref.id, status, comparable: false, why: null };
+  if (status !== 'done' || !ref.result) {
+    out.why = status === 'queued' || status === 'running' ? null : `the reference is ${status}: it gave no result`;
+    return out;
+  }
+  const t = ref.result.tuning || {};
+  out.score = ref.result.score ?? null;
+  out.tuning = Object.fromEntries(VARIETY_KEYS.filter((k) => own(t, k)).map((k) => [k, t[k]]));
+  if (full) out.days = ref.result.days || [];
+  if (rec.status !== 'done' || !rec.result) return out;
+  const mine = rec.result.days || [];
+  const theirs = ref.result.days || [];
+  const tried = triedTable(rec.tried);
+  const a = rec.result.values || {};
+  const b = ref.result.values || {};
+  if (mine.length !== theirs.length || mine.some((d, i) => d.date !== theirs[i].date)) out.why = 'not the same draws: a draw came in between the two runs';
+  else if ([...new Set([...Object.keys(a), ...Object.keys(b)])].some((k) => !own(tried, k) && !sameJson(a[k], b[k]))) out.why = 'the served values changed between the two runs';
+  else {
+    const diffs = mine.map((d, i) => (Number.isFinite(d.excess) && Number.isFinite(theirs[i].excess) ? theirs[i].excess - d.excess : null)).filter((v) => v !== null);
+    if (!diffs.length) out.why = 'no draw was scored in both runs';
+    else {
+      const mean = diffs.reduce((x, y) => x + y, 0) / diffs.length;
+      const sd = diffs.length > 1 ? Math.sqrt(diffs.reduce((x, y) => x + (y - mean) ** 2, 0) / (diffs.length - 1)) : null;
+      out.comparable = true;
+      out.diff = { mean, se: sd === null ? null : sd / Math.sqrt(diffs.length), n: diffs.length };
+    }
+  }
+  return out;
+}
+
+function viewOf(rec, js, { full = false, root = null } = {}) {
   const lane = laneOf(rec);
   const out = { ...rec, worker: lane, manual: ownManual(rec) };
+  if (root && rec.reference) out.reference = referenceOf(root, rec, js, full);
+  else if (rec.reference) out.reference = { id: rec.reference, status: 'unknown', comparable: false, why: null };
   if (out.result) out.result = { ...out.result, hitsUnit: hitsUnitOf(rec.game) };
   if (!full && out.result) {
     const { days, values, ...summary } = out.result;
@@ -120,7 +191,7 @@ function viewOf(rec, js, { full = false } = {}) {
 // ws: the GPU worker's state, cs: the CPU worker's (workers.lane(kind).backtestState), null without one
 function list(root, js, ws = null, cs = null) {
   const states = { gpu: ws, cpu: cs, server: js };
-  const recs = allRecords(root).slice(0, KEPT).map((r) => withGateAim(root, viewOf(r, states[laneOf(r)])));
+  const recs = allRecords(root).slice(0, KEPT).map((r) => withGateAim(root, viewOf(r, states[laneOf(r)], { root })));
   return {
     backtests: recs, rows: ROWS, limits: limitsAll(Boolean(cs && cs.configured)), daysDefault: DAYS_DEFAULT, daysMax: DAYS_MAX,
     // when a backtest queued now could start: budget 0 = after the next scheduled run
@@ -176,14 +247,35 @@ function start(root, body, user, jobs, now = new Date(), workers = null) {
   if (where === 'server' && (!jobs || typeof jobs.queueBacktest !== 'function')) return { ok: false, status: 503, message: 'the schedule is not available here' };
   const id = `${game}-${slug(row)}-${now.toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}`;
   if (readRecord(root, id)) return { ok: false, status: 409, message: 'a backtest of this row was started this very second - try again' };
-  const rec = { id, game, row, days, values, by: String(user || 'admin').slice(0, 64), requestedAt: now.toISOString(), status: 'queued', worker: where, ...(tr.tried ? { tried: tr.tried } : {}) };
+  const by = String(user || 'admin').slice(0, 64);
+  // a deep-learning try is read against the served values on the same draws (12 Dec 2026): a run that stands for
+  // them now, or one queued here in front of the try
+  let reference = null;
+  let referenceNote = '';
+  if (where === 'gpu' && values === 'served' && triedCount) {
+    const found = findReference(root, game, row, days);
+    if (found) {
+      reference = found.id;
+      referenceNote = ` It is read against the served values' backtest of the same draws (${found.status === 'done' ? 'done' : found.status}).`;
+    } else {
+      reference = `${id}-ref`;
+      writeRecord(root, { id: reference, game, row, days, values: 'served', by, requestedAt: now.toISOString(), status: 'queued', worker: where, referenceFor: id });
+      const first = lane.queue(reference, by, days);
+      if (!first.ok) {
+        try { fs.unlinkSync(fileOf(root, reference)); } catch (e) { /* gone */ }
+        return first;
+      }
+      referenceNote = ` The served values are backtested first on the same ${days} draws, as its reference: about twice the time.`;
+    }
+  }
+  const rec = { id, game, row, days, values, by, requestedAt: now.toISOString(), status: 'queued', worker: where, ...(tr.tried ? { tried: tr.tried } : {}), ...(reference ? { reference } : {}) };
   writeRecord(root, rec);
   const queued = where === 'server' ? lane.queueBacktest(id, rec.by) : lane.queue(id, rec.by, days);
   if (!queued.ok) {
     try { fs.unlinkSync(fileOf(root, id)); } catch (e) { /* gone */ }
     return queued;
   }
-  return { ok: true, status: 200, id, message: `${row.replace(/ Model$/, '')} on ${game}, ${days} draws (${values} values${triedCount ? `, trying ${triedCount} other ${triedCount === 1 ? 'value' : 'values'}` : ''}): ${queued.message}`,
+  return { ok: true, status: 200, id, ...(reference ? { reference } : {}), message: `${row.replace(/ Model$/, '')} on ${game}, ${days} draws (${values} values${triedCount ? `, trying ${triedCount} other ${triedCount === 1 ? 'value' : 'values'}` : ''}): ${queued.message}${referenceNote}`,
     detail: `${game} ${row} ${days} ${values}${where === 'server' ? '' : ` ${where}`}${triedCount ? ` tried ${Object.entries(tr.tried).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(' ')}` : ''}` };
 }
 
@@ -277,7 +369,7 @@ function install(app, { root, jobs, workers = null, guard, jsonBody, csrf, safe,
     const rec = readRecord(root, req.params.id);
     if (!rec) return json(res, { error: 'no such backtest' }, 404);
     const lane = laneOf(rec);
-    return json(res, withGateAim(root, viewOf(rec, lane === 'server' ? state() : laneState(lane), { full: true })));
+    return json(res, withGateAim(root, viewOf(rec, lane === 'server' ? state() : laneState(lane), { full: true, root })));
   }));
   app.post('/api/admin/backtests/start', guard, jsonBody, csrf, safe((req, res) => {
     const r = start(root, req.body, req.user.name, jobs, new Date(), workers);
@@ -301,4 +393,4 @@ function install(app, { root, jobs, workers = null, guard, jsonBody, csrf, safe,
   }));
 }
 
-module.exports = { DIR, ROWS, GPU_ROWS, LIMITS, DAYS_DEFAULT, DAYS_MAX, GPU_DAYS_DEFAULT, GPU_DAYS_MAX, canBacktest, onGpu, limitsFor, readRecord, writeRecord, list, start, cancel, remove, serve, triedTable, withGateAim, triedOf, viewOf, install };
+module.exports = { DIR, ROWS, GPU_ROWS, LIMITS, DAYS_DEFAULT, DAYS_MAX, GPU_DAYS_DEFAULT, GPU_DAYS_MAX, canBacktest, onGpu, limitsFor, readRecord, writeRecord, list, start, cancel, remove, serve, triedTable, withGateAim, triedOf, viewOf, findReference, referenceOf, install };

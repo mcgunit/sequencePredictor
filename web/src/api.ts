@@ -2894,6 +2894,10 @@ function limitsOf(v: unknown): Record<string, BacktestLimits> {
     Object.entries(o(v)).map(([k, x]) => [k, { daysDefault: num(o(x).daysDefault, 90), daysMax: num(o(x).daysMax, 1000), gpu: bool(o(x).gpu), where: whereOf(o(x).where) }]),
   );
 }
+export type BacktestReference = {
+  id: string; status: string; comparable: boolean; why: string | null; score: number | null; tuning: Record<string, unknown>;
+  diff: { mean: number; se: number | null; n: number } | null; days: BacktestDay[];
+};
 export type Backtest = {
   id: string; game: string; row: string; days: number; values: 'served' | 'tuned'; by: string; requestedAt: string | null; worker: BacktestWhere; phase: string | null;
   status: BacktestStatus; place: number | null; runId: string | null; startedAt: string | null; finishedAt: string | null; seconds: number | null;
@@ -2901,6 +2905,9 @@ export type Backtest = {
   manual: { key: string; value: ParamValue; tuned: ParamValue }[];
   // try settings (1 Dec 2026): the values this backtest tried over the served ones; served afterwards on request
   tried: { key: string; value: ParamValue; served: ParamValue }[]; servedAt: string | null; servedBy: string | null;
+  // the reference of a deep-learning try (12 Dec 2026): the served values' backtest of the same draws. diff: the try's
+  // score minus the reference's per draw (above 0 = the try is better); referenceFor: this run is a try's reference
+  reference: BacktestReference | null; referenceFor: string | null;
   result: {
     score: number | null; tuning: Record<string, unknown>; lockboxWithheld: number; dayCount: number; fromDefault: string[];
     // what a deep-learning backtest's tuning.hits counts: euro of profit (keno, pick3, Joker+) or matching numbers
@@ -2922,6 +2929,8 @@ function normBacktest(v: unknown): Backtest {
   const p = has(b.progress) ? o(b.progress) : null;
   const r = has(b.result) ? o(b.result) : null;
   const g = r && has(r.gate) ? o(r.gate) : null;
+  const f = has(b.reference) ? o(b.reference) : null;
+  const dayOf = (x: unknown): BacktestDay => ({ date: ostr(o(x).date), hits: opt(o(x).hits), profit: opt(o(x).profit), excess: opt(o(x).excess), verdict: ostr(o(x).verdict), sameTicket: opt(o(x).sameTicket) });
   return {
     id: str(b.id), game: str(b.game), row: str(b.row), days: num(b.days, 0), values: b.values === 'tuned' ? 'tuned' : 'served', by: str(b.by), worker: whereOf(b.worker), phase: ostr(b.phase),
     requestedAt: ostr(b.requestedAt), status: BT_STATUS.includes(b.status as BacktestStatus) ? (b.status as BacktestStatus) : 'ended',
@@ -2932,13 +2941,20 @@ function normBacktest(v: unknown): Backtest {
     tried: Array.isArray(b.tried)
       ? arr(b.tried as unknown[]).filter(has).map((x) => ({ key: str(o(x).key), value: o(x).value, served: o(x).served }))
       : Object.entries(o(b.tried)).map(([key, value]) => ({ key, value, served: undefined })),
-    servedAt: ostr(b.servedAt), servedBy: ostr(b.servedBy),
+    servedAt: ostr(b.servedAt), servedBy: ostr(b.servedBy), referenceFor: ostr(b.referenceFor),
+    reference: f
+      ? {
+          id: str(f.id), status: str(f.status), comparable: bool(f.comparable), why: ostr(f.why), score: opt(f.score), tuning: o(f.tuning),
+          diff: has(f.diff) && opt(o(f.diff).mean) !== null ? { mean: num(o(f.diff).mean, 0), se: opt(o(f.diff).se), n: num(o(f.diff).n, 0) } : null,
+          days: arr(f.days as unknown[]).filter(has).map(dayOf),
+        }
+      : null,
     result: r
       ? {
           score: opt(r.score), tuning: o(r.tuning), lockboxWithheld: num(r.lockboxWithheld, 0), fromDefault: strs(r.fromDefault), hitsUnit: r.hitsUnit === 'eur' ? 'eur' : 'hits',
           dayCount: Array.isArray(r.days) ? r.days.length : num(r.dayCount, 0),
           gate: g ? { date: ostr(g.date), windowDays: opt(g.windowDays), incumbent: opt(g.incumbent), default: opt(g.default), decision: ostr(g.decision), aim: ostr(g.aim) } : null,
-          days: arr(r.days as unknown[]).filter(has).map((x) => ({ date: ostr(o(x).date), hits: opt(o(x).hits), profit: opt(o(x).profit), excess: opt(o(x).excess), verdict: ostr(o(x).verdict), sameTicket: opt(o(x).sameTicket) })),
+          days: arr(r.days as unknown[]).filter(has).map(dayOf),
           values: o(r.values), worker: ostr(r.worker), triedUnused: strs(r.triedUnused),
         }
       : null,
