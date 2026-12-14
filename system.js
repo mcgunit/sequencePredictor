@@ -583,6 +583,8 @@ function install(app, options = {}) {
   // --- The wiki: README.md and docs/*.md as text, for administrators (docs.js) ---
   docs.install(app, { root: options.docsRoot || dirs.root, guard: admin.guard, safe, json });
   // --- The worker machines' state and the DL360's power (workers.js) ---
+  // the language models (LLM manager, 14 Dec 2026): only with the worker machines, which hold them
+  if (options.workers) require('./llmManager').install(app, { guard: admin.guard, jsonBody, csrf, safe, json, reply, audit });
   if (options.workers && typeof options.workers.install === 'function') options.workers.install(app, { guard: admin.guard, jsonBody, csrf, safe, json, reply, audit });
 
   // --- Notifications for the administrator: what went wrong while nobody was looking (notifications.js) ---

@@ -51,6 +51,7 @@ const LOG_MAX_BYTES = 10 * 1024 * 1024;
 const POWER_FRESH_MS = 30 * 1000;
 const DEFAULT_DIR = '/opt/sequencePredictor-worker';
 const DEFAULT_LOCAL_DIR = '/opt/sequencePredictor-worker-local';
+const DEFAULT_MODEL_DIR = '/mnt/SharedData/llm_models';
 // worker/remote-hyperopt.sh's exit code when the DL360 did not come up (or could not be copied to) before the tuner
 // ran there: the hyperopt then runs on this server (the fallback, 12 Nov 2026)
 const NOT_STARTED = 75;
@@ -62,7 +63,9 @@ const KINDS = {
     // a quarter of an hour to start (copy, TensorFlow, CUDA) and a quarter of an hour a draw (one retrain capped at
     // 240 s, its learning check, the fresh child) - 3 draws 1 h, 30 draws 7 h 45 min
     budget: (days) => 15 * 60 + Math.max(1, Number(days) || 1) * 15 * 60,
-    settings: (g) => ({ gpuMemoryMb: Number.isInteger(g.gpuMemoryMb) && g.gpuMemoryMb >= 512 && g.gpuMemoryMb <= 65536 ? g.gpuMemoryMb : 6144 }),
+    // modelDir (14 Dec 2026): where the language models' files are kept, the share as this machine mounts it (llmManager.js)
+    settings: (g) => ({ gpuMemoryMb: Number.isInteger(g.gpuMemoryMb) && g.gpuMemoryMb >= 512 && g.gpuMemoryMb <= 65536 ? g.gpuMemoryMb : 6144,
+      modelDir: safePath(g.modelDir) ? g.modelDir : DEFAULT_MODEL_DIR }),
     remoteEnv: (c) => `CUDA_VISIBLE_DEVICES=0 TF_FORCE_GPU_ALLOW_GROWTH=false SP_GPU_MEMORY_MB=${c.gpuMemoryMb}`,
   },
   cpu: {
@@ -74,6 +77,9 @@ const KINDS = {
       iloEnv: safePath(g.iloEnv) ? g.iloEnv : null,
       idleMinutes: Number.isInteger(g.idleMinutes) && g.idleMinutes >= 5 && g.idleMinutes <= 240 ? g.idleMinutes : 10,
       localDir: safePath(g.localDir) ? g.localDir : DEFAULT_LOCAL_DIR,
+      // llmUrl (14 Dec 2026): the llama.cpp router that answers for a language model (llmManager.js); without it,
+      // port 8096 on this machine
+      llmUrl: typeof g.llmUrl === 'string' && /^https?:\/\/[A-Za-z0-9.-]{1,100}(:\d{2,5})?$/.test(g.llmUrl) ? g.llmUrl : null,
     }),
     remoteEnv: () => 'CUDA_VISIBLE_DEVICES=-1',
   },
@@ -401,6 +407,26 @@ function powerOn(by, deps = {}) {
   return { ok: true, status: 200, message: `Switching the DL360 on: it takes 5 to 10 minutes, and it switches itself off after ${c.idleMinutes} idle minutes` };
 }
 
+// Switch it on for work this server does over the network (a language model's answer, backtestGuide.js, 14 Dec 2026)
+// and wait until it answers: {ok, message}. The same marked wake, so it switches itself off when idle again.
+async function wake(by, deps = {}) {
+  const c = configOf('cpu');
+  if (!c) return { ok: false, message: 'no CPU worker is set up (config/workers.json)' };
+  if (!c.iloEnv) return { ok: true, message: 'no iLO settings: taken as on' };
+  log(`the CPU worker woken for ${by}`);
+  const r = await runPower(['wake'], c, 20 * 60 * 1000, deps);
+  power.at = 0;
+  if (r.error) return { ok: false, message: (r.stderr.trim().split('\n').pop() || r.error.message).slice(0, 300) };
+  watchOff();
+  return { ok: true, message: 'up' };
+}
+// Work is going on there that the machine's idle-off cannot see: postpone it (worker/power.sh busy).
+function keepBusy(deps = {}) {
+  const c = configOf('cpu');
+  if (!c || !c.iloEnv) return Promise.resolve(null);
+  return runPower(['busy'], c, 30 * 1000, deps).then(() => { watchOff(); return true; });
+}
+
 // Switch off by hand: refused while a backtest runs or waits for it (the council goes down with it).
 function powerOff(by, deps = {}) {
   const c = configOf('cpu');
@@ -496,7 +522,7 @@ function install(app, { guard, jsonBody, csrf, safe, json, reply, audit }) {
 }
 
 module.exports = {
-  start, stop, lane, configOf, localConfig, install, powerStatus, powerOn, powerOff, watchOff, KINDS, scriptEnv, NOT_STARTED,
+  start, stop, lane, configOf, localConfig, install, powerStatus, powerOn, powerOff, wake, keepBusy, watchOff, KINDS, scriptEnv, NOT_STARTED,
   _internals: { useDirs, tick, lanes: () => LANES, checkOff, setNotifier: (fn) => { notifier = fn; }, offCheckAt: () => offCheckAt,
     resetPower: () => { power = { at: 0, value: null, error: null, pending: null }; powerAction = null; offCheckAt = null; } },
 };

@@ -6,6 +6,8 @@
 #   power.sh status    one line of JSON: {"power":"on|off|unknown","reachable":..,"woken":..,"lastBusy":..,"idleMinutes":..}
 #   power.sh wake      on through the iLO when it does not answer, wait for ssh (15 min at most), mark the boot
 #   power.sh off       shut it down cleanly (systemctl poweroff over ssh)
+#   power.sh busy      say that work is going on (14 Dec 2026): a long answer of a language model writes nothing the
+#                      idle-off looks at, so the server marks the machine busy while it waits (only a marked boot)
 #
 # Environment: WORKER_HOST (ssh target), WORKER_ILO_ENV (a root-only file with ILO_HOST, ILO_USER, ILO_PASSWORD; the
 # password goes to ipmitool through IPMI_PASSWORD and -E, never on a command line), WORKER_IDLE_MINUTES (10).
@@ -68,5 +70,9 @@ case "${1:-}" in
     $SSH "$WORKER_HOST" "systemctl poweroff" 2>/dev/null
     exit 0
     ;;
-  *) echo "usage: power.sh status|wake|off" >&2; exit 2 ;;
+  busy)
+    $SSH "$WORKER_HOST" "[ -f $MARK/woken ] && date +%s > $MARK/last-busy" 2>/dev/null
+    exit 0
+    ;;
+  *) echo "usage: power.sh status|wake|off|busy" >&2; exit 2 ;;
 esac

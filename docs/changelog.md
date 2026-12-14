@@ -2,6 +2,39 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 14 December 2026
+
+### A local model answers, and the LLM manager
+
+**Decided.**
+
+- A local model on the DL360 can answer the prompt for the deep-learning tries, next to a model of the administrator's choice. Slow is accepted: the question runs in the background.
+- The model files live on the share, not on the DL360's own disk, which is full.
+- Downloads from Hugging Face run on the GPU worker, which is always on, one at a time at 950 kB/s.
+- The first local models are the ones the Council rows already use. The Council's services and their list on the DL360 are left as they are.
+
+**Built.**
+
+- *Who answers* in *Ask a language model*: a local model is asked in the background, the wait is shown, the proposals arrive checked ([tuning](tuning.md)).
+- *LLM manager* in the sidebar: the models that answer, the files on the share, search and download from Hugging Face.
+- `worker/power.sh busy`: the server tells the DL360 that work goes on while a model answers.
+
+**Open.** A downloaded file is not offered under *Who answers* yet: adding it to a llama.cpp server on the DL360 is still done by hand.
+
+## 13 December 2026
+
+### Proposals from a language model for the deep-learning tries
+
+**Found.** Tuning a deep-learning row with Optuna costs hours of retrains a trial, and the search needs many trials before it steers. The pick3 tries of this week were chosen by hand with the advice of a language model, a few runs at a time; every figure had to be retyped into the model and every value back into the form.
+
+**Decided.**
+
+- A language model proposes the next tries of a deep-learning row; the tries themselves and their reading against the served values stay as they are.
+- Step 1 calls no model from the server: the page builds the prompt and reads the pasted answer. A local model as proposer, and a page to manage local models, come after it.
+- The answer is data: only its proposals are read, each checked as a try is, and nothing is queued before the administrator ticks it.
+
+**Built.** *Ask a language model* on the Backtests page: the prompt, the check of the answer, the queue of the ticked proposals with one shared reference, the proposal's reason on the try's record ([tuning](tuning.md)).
+
 ## 12 December 2026
 
 ### Deep-learning backtests: any number of draws, and a reference for a try

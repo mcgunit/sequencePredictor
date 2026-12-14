@@ -63,6 +63,7 @@ const ADMIN_GROUPS: Group[] = [
     label: 'System',
     items: [
       { label: 'Jobs & services', to: '/admin/jobs' },
+      { label: 'LLM manager', to: '/admin/llm' },
       { label: 'People', to: '/admin/people' },
       { label: 'Wiki', to: '/admin/wiki', prefix: true },
       { label: "What's new", to: '/whats-new', news: true },

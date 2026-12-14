@@ -629,6 +629,23 @@ select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .tryval input, .tryval select { font: inherit; font-size: 16px; padding: 4px 8px; min-height: 34px; width: 100%; min-width: 0; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
 .tryval.on input, .tryval.on select { border-color: var(--accent); }
 .tryvals > small { display: block; margin-top: 6px; font-size: var(--fs-xs); }
+/* proposals from a language model (BacktestGuide, 13 Dec 2026): one ticked line a proposal */
+.guideset { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; padding: 6px 0; border-top: 1px solid var(--line); }
+.tryvals legend + .guideset { border-top: 0; }
+.guideset input { margin-top: 3px; }
+.guideset > span { min-width: 0; overflow-wrap: anywhere; }
+.guideset.off b { font-weight: 400; color: var(--muted); }
+.guideset .sub { display: block; font-size: var(--fs-xs); color: var(--muted); font-weight: 400; margin-top: 1px; }
+.guideset .guidebad { color: var(--down); }
+.guidecopy { margin: 6px 0 0; font-size: var(--fs-sm); }
+.guideask { display: grid; gap: 4px; justify-items: start; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: var(--fs-sm); }
+.guideask .sub { font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+.guideask .guidebad { color: var(--down); }
+.llm-bar { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 3px; max-width: 320px; }
+.llm-bar > i { display: block; height: 100%; background: var(--accent, var(--fg)); }
+.llm-find { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; margin-bottom: 8px; }
+.llm-find .field { flex: 1 1 220px; margin: 0; }
+.field textarea[readonly] { color: var(--muted); font-size: var(--fs-xs); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .tr-rules { padding: 0 var(--pad) var(--pad); }
 .tr-rules .scroll { margin: 12px 0 0; }
 .tr-rules .note { margin-top: 8px; }

@@ -13,6 +13,7 @@ import Drawer, { Section } from '../../components/admin/Drawer';
 import Toast from '../../components/admin/Toast';
 import { Failed, Loading, PageHead } from '../../components/admin/States';
 import BacktestStart from './BacktestStart';
+import BacktestGuide from './BacktestGuide';
 
 // /admin/backtests (roadmap step 4, 8 Nov 2026): the backtests administrators started - queued, running with
 // their progress, and finished with the weekend tuner's own score next to the gate's - read again every 5 s while
@@ -64,6 +65,7 @@ export default function BacktestsPage() {
   const drawer = useParamDrawer('bt');
   const sender = useSend(poll.refresh);
   const [starting, setStarting] = useState(false);
+  const [guiding, setGuiding] = useState(false);   // proposals from a language model (13 Dec 2026)
   const [stop, setStop] = useState<Backtest | null>(null);
   const [del, setDel] = useState<Backtest | null>(null);
   const [serve, setServe] = useState<Backtest | null>(null);
@@ -82,9 +84,14 @@ export default function BacktestsPage() {
       sub={d ? `${d.backtests.filter((b) => b.status === 'running').length} running · ${d.backtests.filter((b) => b.status === 'queued').length} queued · ${d.backtests.length} kept` : undefined}
       meta={['Brussels time']}
       aside={
-        <button type="button" className="btn" onClick={() => { sender.reset(); setStarting(true); }} disabled={!d}>
-          New backtest
-        </button>
+        <>
+          <button type="button" className="btn" onClick={() => { sender.reset(); setGuiding(true); }} disabled={!d || !d.gpu.configured} title={d && !d.gpu.configured ? 'No GPU worker is set up on this server' : undefined}>
+            Ask a language model
+          </button>{' '}
+          <button type="button" className="btn" onClick={() => { sender.reset(); setStarting(true); }} disabled={!d}>
+            New backtest
+          </button>
+        </>
       }
     />
   );
@@ -130,6 +137,7 @@ export default function BacktestsPage() {
           onCancel={() => setStarting(false)}
         />
       ) : null}
+      {guiding ? <BacktestGuide sender={sender} table={d.rows} limits={d.limits} onStarted={() => setGuiding(false)} onCancel={() => setGuiding(false)} /> : null}
       {stop ? (
         <Confirm
           title={stop.status === 'running' ? `Stop the backtest of ${short(stop.row)} on ${stop.game}` : `Cancel the backtest of ${short(stop.row)} on ${stop.game}`}
@@ -252,6 +260,7 @@ function BacktestTable({ d, onOpen, onStop, onDelete }: { d: BacktestList; onOpe
                 {b.values === 'tuned' ? <span className="sub">tuned values only</span> : b.manual.length ? <span className="sub">with {b.manual.length} manual</span> : null}
                 {b.referenceFor ? <span className="sub">reference: the served values for a try</span> : null}
                 {b.tried.length ? <span className="sub">trying {b.tried.length} other {b.tried.length === 1 ? 'value' : 'values'}{b.servedAt ? ' · served since' : ''}</span> : null}
+                {b.guided ? <span className="sub">proposed by a language model</span> : null}
                 {b.worker === 'gpu' ? <span className="sub">GPU worker</span> : b.worker === 'cpu' ? <span className="sub">DL360</span> : null}
               </td>
               <td data-l="Game">{b.game}</td>
@@ -445,6 +454,12 @@ function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => voi
               {r && r.triedUnused.includes(t.key) ? <span className="mut"> · not read by this model: it changed nothing</span> : null}
             </p>
           ))}
+          {b.note ? (
+            <p className="line mut">
+              {b.guided ? 'Proposed by a language model: ' : 'Note: '}
+              {b.note}
+            </p>
+          ) : null}
           {b.servedAt ? (
             <p className="line mut">
               Served as manual values since {stamp(b.servedAt)}

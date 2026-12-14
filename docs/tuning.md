@@ -466,7 +466,7 @@ The backtest is the tuner's own evaluation: `RunBacktest.py` drives the row's tu
 | Statistical | lottery; the four that run there also on the markets and the month games | 90 / 1000 | DL360 when configured, else this server |
 | GARCH, Regime HMM | the four market games and the two month games | 90 / 1000 | DL360 when configured, else this server |
 | Six boosting rows | lottery | 90 / 1000 | DL360 when configured, else this server |
-| Seven deep-learning rows | lottery | 3 / 30 | GPU worker |
+| Seven deep-learning rows | lottery | 3 / 1000 | GPU worker |
 
 Not covered: the quantum rows, the ensembles, the meta-learners, the RL rows and the deep-learning rows on the markets. The rows excluded on the positional games are the tuners' own.
 
@@ -509,6 +509,28 @@ A deep-learning backtest has no draw limit of its own (the limit of every row, 1
 - The page compares the two only when both scored the same draws and differ in the tried values alone; otherwise it says why not.
 - Each side is one run. The difference per draw cancels what the draws have in common, not the chance in a retrain: a small difference is not proof.
 
+### Proposals from a language model
+
+*Ask a language model* on the Backtests page (`backtestGuide.js`) helps to choose the next tries of a deep-learning row. A search by Optuna needs many trials before it steers, and each trial is hours of retrains; a language model starts from what is known about small networks on little data and reads every figure of the runs so far. Two ways to get the answer, chosen under *Who answers*:
+
+- **A model of the administrator's choice.** No model is called from the server: the administrator copies the prompt to a model and pastes its answer back.
+- **A local model.** One of the models the llama.cpp server on the DL360 serves answers the same prompt. Nothing leaves the network.
+
+1. **The prompt.** Built for one row on one game: how a test runs and is scored, the row's settings as served with the tuner's own range for each, and the finished backtests of the row (the newest 30). Each run is described by the settings it ran with that differ from what is served now, with its score, its tickets, whether it was input-blind, and its difference against the served values on the same draws. The prompt states that the draws test as fair and that the aim is variety within the loss tolerance, not skill.
+2. **The answer.** Pasted back and checked before anything is queued. Only `{"proposals": [{"reason", "values"}]}` is read from it, at most 8 proposals; the rest of the text is ignored.
+3. **The proposals.** Each is checked as a try is. A value that is already served is left out. A proposal cannot be queued when a value is the wrong kind, is not a setting of the row, changes nothing, or repeats an earlier proposal of the same answer. A value outside the tuner's range and a repeat of a finished backtest are said, not refused.
+
+**A local model** is asked in the background, one question at a time. The DL360 is switched on first (5 to 10 minutes), then the model is loaded, reads the prompt and thinks: a quarter of an hour or more on that machine. The dialog shows the wait and can be closed; the answer is kept and shown when the dialog is opened again. Its proposals arrive checked as a pasted answer's are, and nothing is queued before the administrator ticks them.
+
+- While the model answers, the server tells the DL360 every 4 minutes that work goes on (`worker/power.sh busy`): a long answer writes nothing the machine's idle-off looks at.
+- A question is refused while the Council rows run or wait: they use the same llama.cpp server.
+- The wait ends after an hour without an answer, or with *Stop waiting*.
+- A restart of the server during a question ends it: ask again.
+
+The ticked proposals are queued as tries on the same number of draws, so they share one reference. Each keeps the proposal's reason on its record and is marked as proposed by a language model. Nothing is served: a result is served from its own line, as any try.
+
+The limits are those of every try: each is one run on draws that were also used to pick it, and more tries on the same draws means more selection on chance. Repeat a result before serving it.
+
 What the Backtests page shows of a result:
 
 - **Score:** above 0 is better than the counts, in the list, in the drawer and per draw.
@@ -517,12 +539,46 @@ What the Backtests page shows of a result:
 - **Against the served values:** a try's score minus the reference's per draw, above 0 when the try is better, with the reference's score and tickets.
 - **Manual values:** only the row's own. The game's manual values of other rows are in the file the backtest starts from, but they change nothing in it.
 
+### LLM manager
+
+*LLM manager* in the sidebar (`llmManager.js`, `/admin/llm`) is about the language models, not the prediction models.
+
+- **Models that answer.** The models the llama.cpp server on the DL360 serves, read from it when it is on. The DL360 is off unless there is work, so the last list read is kept (`config/llm-models.json`) and shown with its time. These are the models *Who answers* offers.
+- **Files on the share.** Every GGUF file in the models folder of the share, with the room left, read on the GPU worker, which is always on.
+- **Download from Hugging Face.** Search the public list of GGUF models for llama.cpp, or type a repository by its full name (`unsloth/Qwen4-35B-A3B-GGUF`), tick files and download. The parts of a split file are one line.
+
+A download:
+
+- runs on the GPU worker as the systemd unit `sp-llm-download`, straight to the share, in a folder named after the repository;
+- is limited to 950 kB/s, and only one runs at a time: the line to the outside carries 1 MB/s in total. A download started by hand on the GPU worker counts too;
+- is refused when it would leave less than 10 GB free on the share;
+- resumes a partial file when the same download is started again. A whole file gets a `.done` marker beside it and is skipped;
+- can be stopped from the page. What it fetched stays.
+
+Nothing is deleted from the share by this page. A downloaded file does not answer yet: it has to be added to the llama.cpp server's list on the DL360 first.
+
+| Route | Does | Audit |
+|---|---|---|
+| `GET /api/admin/llm` | the models that answer, the files on the share, the download | |
+| `GET /api/admin/llm/search` | Hugging Face's list (`q`) | |
+| `GET /api/admin/llm/repo` | the GGUF files of one repository (`repo`) | |
+| `POST /api/admin/llm/download` | start a download (`repo`, `paths`) | `llm.download` |
+| `POST /api/admin/llm/download/stop` | stop it | `llm.download.stopped` |
+
+The addresses come from `config/workers.json` ([operations](operations.md)): `llmUrl` of the `cpu` entry and `modelDir` of the `gpu` entry.
+
 ### Routes and deleting
 
 | Route | Does | Audit |
 |---|---|---|
 | `GET /api/admin/backtests` | the list, the rows table, the lanes | |
 | `GET /api/admin/backtests/:id` | one backtest | |
+| `GET /api/admin/backtests/guide` | the prompt for a language model (`game`, `row`, `count`) | |
+| `POST /api/admin/backtests/guide/check` | read the proposals in a pasted answer; queues nothing | |
+| `POST /api/admin/backtests/guide/start` | queue the picked proposals as tries (`game`, `row`, `days`, `sets`) | `backtest.guided` |
+| `GET /api/admin/backtests/guide/ask` | the last question to a local model with its state and checked proposals, and the local models | |
+| `POST /api/admin/backtests/guide/ask` | ask a local model (`game`, `row`, `count`, `model`) | `backtest.guide.asked` |
+| `POST /api/admin/backtests/guide/ask/stop` | stop waiting for the answer | |
 | `POST /api/admin/backtests/start` | start (`game`, `row`, `days`, `values`: `served` or `tuned`, optional `tried`: the values to try) | `backtest.started` |
 | `POST /api/admin/backtests/:id/cancel` | cancel a queued backtest or stop the running one | `backtest.cancelled` |
 | `POST /api/admin/backtests/:id/serve` | serve a finished backtest's tried values as manual values | `backtest.served` |
@@ -530,7 +586,7 @@ What the Backtests page shows of a result:
 
 *Delete* removes the backtest's record; it is refused while the backtest is queued or running. The lane's log keeps its lines.
 
-Tests: `node test/backtests.test.js` (the row table against `RunBacktest.py --rows`), the budget and queue rules in `node test/jobs.test.js`.
+Tests: `node test/backtests.test.js` (the row table against `RunBacktest.py --rows`), `node test/backtestGuide.test.js` (the prompt, the check of an answer, the queue, a question to a local model), `node test/llmManager.test.js` (the models that answer, the files on the share, a download), the budget and queue rules in `node test/jobs.test.js`.
 
 ## The backtest record (`BacktestRecord.py`)
 

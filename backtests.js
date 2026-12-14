@@ -23,6 +23,7 @@ const VALUES = ['served', 'tuned'];
 // this backtest only - nothing that is served changes. A finished one can be served afterwards (serve below: each
 // tried value becomes a manual value on Parameters). Only the row's own settings, checked as a manual value is.
 const TRIED_MAX = 40;
+const NOTE_MAX = 300;             // a try's note: the reason of a language model's proposal
 const TEMPERATURE = 'sampleTemperatures/';   // a sampled row's temperature is not a setting the backtest reads
 
 // What RunBacktest.py can backtest: {row: [games]} - the same table as its covered(), checked by test/backtests.test.js.
@@ -248,6 +249,8 @@ function start(root, body, user, jobs, now = new Date(), workers = null) {
   const id = `${game}-${slug(row)}-${now.toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}`;
   if (readRecord(root, id)) return { ok: false, status: 409, message: 'a backtest of this row was started this very second - try again' };
   const by = String(user || 'admin').slice(0, 64);
+  // a try proposed by a language model (backtestGuide.js, 13 Dec 2026) keeps the proposal's reason
+  const note = typeof b.note === 'string' ? b.note.replace(/\s+/g, ' ').trim().slice(0, NOTE_MAX) : '';
   // a deep-learning try is read against the served values on the same draws (12 Dec 2026): a run that stands for
   // them now, or one queued here in front of the try
   let reference = null;
@@ -268,7 +271,8 @@ function start(root, body, user, jobs, now = new Date(), workers = null) {
       referenceNote = ` The served values are backtested first on the same ${days} draws, as its reference: about twice the time.`;
     }
   }
-  const rec = { id, game, row, days, values, by, requestedAt: now.toISOString(), status: 'queued', worker: where, ...(tr.tried ? { tried: tr.tried } : {}), ...(reference ? { reference } : {}) };
+  const rec = { id, game, row, days, values, by, requestedAt: now.toISOString(), status: 'queued', worker: where, ...(tr.tried ? { tried: tr.tried } : {}), ...(reference ? { reference } : {}),
+    ...(tr.tried && note ? { note } : {}), ...(tr.tried && b.guided === true ? { guided: true } : {}) };
   writeRecord(root, rec);
   const queued = where === 'server' ? lane.queueBacktest(id, rec.by) : lane.queue(id, rec.by, days);
   if (!queued.ok) {
@@ -365,6 +369,35 @@ function install(app, { root, jobs, workers = null, guard, jsonBody, csrf, safe,
   const state = () => (jobs && typeof jobs.backtestState === 'function' ? jobs.backtestState() : null);
   const laneState = (kind) => (workers && typeof workers.lane === 'function' ? workers.lane(kind).backtestState() : null);
   app.get('/api/admin/backtests', guard, safe((req, res) => json(res, list(root, state(), laneState('gpu'), laneState('cpu')))));
+  // proposals from a language model for a deep-learning row (backtestGuide.js): before /:id, which would take "guide"
+  const guide = require('./backtestGuide');
+  app.get('/api/admin/backtests/guide', guard, safe((req, res) => {
+    const r = guide.build(root, String(req.query.game || ''), String(req.query.row || ''), req.query.count);
+    return r.ok ? json(res, r) : json(res, { error: r.message }, r.status);
+  }));
+  app.post('/api/admin/backtests/guide/check', guard, jsonBody, csrf, safe((req, res) => {
+    const r = guide.check(root, req.body);
+    return reply(res, r, r.ok ? { sets: r.sets } : {});
+  }));
+  app.post('/api/admin/backtests/guide/start', guard, jsonBody, csrf, safe((req, res) => {
+    const r = guide.start(root, req.body, req.user.name, jobs, new Date(), workers);
+    if (r.ids && r.ids.length) audit.record('backtest.guided', req, req.user.name, r.detail || r.ids.join(' '));
+    return reply(res, r, r.ok ? { ids: r.ids } : {});
+  }));
+  // a local model as the one that answers (14 Dec 2026): asked in the background, read with GET
+  const councilBusy = () => {
+    try {
+      const s = jobs.status();
+      return Boolean((s.current && s.current.key === 'councilRows') || (s.queue || []).some((q) => q.key === 'councilRows'));
+    } catch (e) { return false; }
+  };
+  app.get('/api/admin/backtests/guide/ask', guard, safe((req, res) => json(res, { ask: guide.askView(root), models: require('./llmManager').knownModels() })));
+  app.post('/api/admin/backtests/guide/ask', guard, jsonBody, csrf, safe((req, res) => {
+    const r = guide.askStart(root, req.body, req.user.name, { councilBusy });
+    if (r.ok) audit.record('backtest.guide.asked', req, req.user.name, r.detail);
+    return reply(res, r);
+  }));
+  app.post('/api/admin/backtests/guide/ask/stop', guard, jsonBody, csrf, safe((req, res) => reply(res, guide.askStop(req.user.name))));
   app.get('/api/admin/backtests/:id', guard, safe((req, res) => {
     const rec = readRecord(root, req.params.id);
     if (!rec) return json(res, { error: 'no such backtest' }, 404);
@@ -393,4 +426,4 @@ function install(app, { root, jobs, workers = null, guard, jsonBody, csrf, safe,
   }));
 }
 
-module.exports = { DIR, ROWS, GPU_ROWS, LIMITS, DAYS_DEFAULT, DAYS_MAX, GPU_DAYS_DEFAULT, GPU_DAYS_MAX, canBacktest, onGpu, limitsFor, readRecord, writeRecord, list, start, cancel, remove, serve, triedTable, withGateAim, triedOf, viewOf, findReference, referenceOf, install };
+module.exports = { DIR, ROWS, GPU_ROWS, LIMITS, DAYS_DEFAULT, DAYS_MAX, GPU_DAYS_DEFAULT, GPU_DAYS_MAX, canBacktest, onGpu, limitsFor, readRecord, writeRecord, allRecords, list, start, cancel, remove, serve, triedTable, withGateAim, triedOf, viewOf, findReference, referenceOf, install };

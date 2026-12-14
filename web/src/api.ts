@@ -1566,6 +1566,7 @@ const nums = (v: unknown): number[] => arr(v as number[]).filter((x): x is numbe
 const strs = (v: unknown): string[] => arr(v as string[]).filter((x): x is string => typeof x === 'string');
 const ostr = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 const bool = (v: unknown): boolean => v === true;
+const onum = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const unitOf = (v: unknown, game: string): string => str(v, MARKET_GAMES.includes(game) ? 'days' : 'draws');
 const groupName = (v: unknown, game: string): GroupName => (v === 'Lottery' || v === 'Markets' ? v : groupOf(game));
 const rangeOf = (v: unknown): Range | null => {
@@ -2908,6 +2909,8 @@ export type Backtest = {
   // the reference of a deep-learning try (12 Dec 2026): the served values' backtest of the same draws. diff: the try's
   // score minus the reference's per draw (above 0 = the try is better); referenceFor: this run is a try's reference
   reference: BacktestReference | null; referenceFor: string | null;
+  // a try proposed by a language model (13 Dec 2026): the proposal's reason
+  note: string | null; guided: boolean;
   result: {
     score: number | null; tuning: Record<string, unknown>; lockboxWithheld: number; dayCount: number; fromDefault: string[];
     // what a deep-learning backtest's tuning.hits counts: euro of profit (keno, pick3, Joker+) or matching numbers
@@ -2941,7 +2944,7 @@ function normBacktest(v: unknown): Backtest {
     tried: Array.isArray(b.tried)
       ? arr(b.tried as unknown[]).filter(has).map((x) => ({ key: str(o(x).key), value: o(x).value, served: o(x).served }))
       : Object.entries(o(b.tried)).map(([key, value]) => ({ key, value, served: undefined })),
-    servedAt: ostr(b.servedAt), servedBy: ostr(b.servedBy), referenceFor: ostr(b.referenceFor),
+    servedAt: ostr(b.servedAt), servedBy: ostr(b.servedBy), referenceFor: ostr(b.referenceFor), note: ostr(b.note), guided: bool(b.guided),
     reference: f
       ? {
           id: str(f.id), status: str(f.status), comparable: bool(f.comparable), why: ostr(f.why), score: opt(f.score), tuning: o(f.tuning),
@@ -2972,6 +2975,79 @@ export const getAdminBacktests = async (): Promise<BacktestList> => {
     cpu: { configured: bool(o(r.cpu).configured), host: ostr(o(r.cpu).host), running: ostr(o(r.cpu).running), queued: num(o(r.cpu).queued, 0) },
   };
 };
+// Proposals from a language model for a deep-learning row (backtestGuide.js, 13 Dec 2026): the prompt to paste into
+// one, and its answer's proposals as the server checked them (tried: null = cannot be queued, problem says why).
+export type BacktestGuide = { game: string; row: string; count: number; days: number; runs: number; settings: number; prompt: string };
+export type GuideSet = { reason: string; values: Record<string, ParamValue>; tried: Record<string, ParamValue> | null; problem: string | null; notes: string[] };
+export const getAdminBacktestGuide = async (game: string, row: string, count: number): Promise<BacktestGuide> => {
+  const r = o(await getJson<unknown>(`/api/admin/backtests/guide?game=${encodeURIComponent(game)}&row=${encodeURIComponent(row)}&count=${count}`));
+  return { game: str(r.game), row: str(r.row), count: num(r.count, 4), days: num(r.days, 30), runs: num(r.runs, 0), settings: num(r.settings, 0), prompt: str(r.prompt) };
+};
+export const normGuideSets = (v: unknown): GuideSet[] =>
+  arr(v as unknown[]).filter(has).map((x) => ({
+    reason: str(o(x).reason), values: o(o(x).values) as Record<string, ParamValue>, tried: has(o(x).tried) ? (o(o(x).tried) as Record<string, ParamValue>) : null,
+    problem: ostr(o(x).problem), notes: strs(o(x).notes),
+  }));
+// A local model as the one that answers (GET/POST /api/admin/backtests/guide/ask, 14 Dec 2026): one question at a
+// time, in the background - the DL360 is switched on, the model thinks, the answer's proposals come back checked.
+export type GuideAsk = {
+  id: string; game: string; row: string; count: number; model: string; by: string; status: 'waking' | 'asking' | 'done' | 'failed' | 'stopped';
+  startedAt: number | null; askedAt: number | null; finishedAt: number | null; thinking: number; answerChars: number; error: string | null;
+  sets: GuideSet[] | null; message: string | null;
+};
+export const getAdminGuideAsk = async (): Promise<{ ask: GuideAsk | null; models: string[] }> => {
+  const r = o(await getJson<unknown>('/api/admin/backtests/guide/ask'));
+  const a = has(r.ask) ? o(r.ask) : null;
+  const status = a ? str(a.status) : '';
+  return {
+    models: strs(r.models),
+    ask: a
+      ? {
+          id: str(a.id), game: str(a.game), row: str(a.row), count: num(a.count, 4), model: str(a.model), by: str(a.by),
+          status: status === 'waking' || status === 'asking' || status === 'done' || status === 'stopped' ? status : 'failed',
+          startedAt: onum(a.startedAt), askedAt: onum(a.askedAt), finishedAt: onum(a.finishedAt), thinking: num(a.thinking, 0), answerChars: num(a.answerChars, 0),
+          error: ostr(a.error), sets: has(a.sets) ? normGuideSets(a.sets) : null, message: ostr(a.message),
+        }
+      : null,
+  };
+};
+// --- the language models (GET /api/admin/llm, llmManager.js, 14 Dec 2026) ---------------------------------------------
+// Not the prediction models: the local models that can be asked for proposals, the model files on the share, and a
+// download from Hugging Face (one at a time, on the GPU worker).
+export type LlmView = {
+  models: { configured: boolean; models: { id: string; loaded: boolean }[]; live: boolean; at: number | null; error: string | null };
+  store: { configured: boolean; host: string | null; dir: string | null; size: number | null; free: number | null; files: { path: string; size: number; at: number | null }[]; error: string | null };
+  download: { repo: string; folder: string; by: string; at: number | null; running: boolean; files: { name: string; size: number; have: number; done: boolean }[] } | null;
+  otherDownload: string[];
+};
+export const getAdminLlm = async (): Promise<LlmView> => {
+  const r = o(await getJson<unknown>('/api/admin/llm'));
+  const m = o(r.models);
+  const s = o(r.store);
+  const d = has(r.download) ? o(r.download) : null;
+  return {
+    models: { configured: bool(m.configured), models: arr(m.models as unknown[]).filter(has).map((x) => ({ id: str(o(x).id), loaded: bool(o(x).loaded) })), live: bool(m.live), at: onum(m.at), error: ostr(m.error) },
+    store: {
+      configured: bool(s.configured), host: ostr(s.host), dir: ostr(s.dir), size: onum(s.size), free: onum(s.free), error: ostr(s.error),
+      files: arr(s.files as unknown[]).filter(has).map((x) => ({ path: str(o(x).path), size: num(o(x).size, 0), at: onum(o(x).at) })),
+    },
+    download: d
+      ? {
+          repo: str(d.repo), folder: str(d.folder), by: str(d.by), at: onum(d.at), running: bool(d.running),
+          files: arr(d.files as unknown[]).filter(has).map((x) => ({ name: str(o(x).name), size: num(o(x).size, 0), have: num(o(x).have, 0), done: bool(o(x).done) })),
+        }
+      : null,
+    otherDownload: strs(r.otherDownload),
+  };
+};
+export type LlmRepo = { repo: string; likes: number; downloads: number; created: string | null };
+export const searchAdminLlm = async (q: string): Promise<LlmRepo[]> =>
+  arr(o(await getJson<unknown>(`/api/admin/llm/search?q=${encodeURIComponent(q)}`)).models as unknown[]).filter(has)
+    .map((x) => ({ repo: str(o(x).repo), likes: num(o(x).likes, 0), downloads: num(o(x).downloads, 0), created: ostr(o(x).created) }));
+export type LlmFileSet = { name: string; paths: string[]; size: number };
+export const getAdminLlmRepo = async (repo: string): Promise<LlmFileSet[]> =>
+  arr(o(await getJson<unknown>(`/api/admin/llm/repo?repo=${encodeURIComponent(repo)}`)).sets as unknown[]).filter(has)
+    .map((x) => ({ name: str(o(x).name), paths: strs(o(x).paths), size: num(o(x).size, 0) }));
 // --- the worker machines (GET /api/admin/workers, workers.js) -------------------------------------------------------
 export type WorkersView = {
   gpu: { configured: boolean; host: string | null; running: string | null; runningType: 'backtest' | 'hyperopt' | null; queued: number };
