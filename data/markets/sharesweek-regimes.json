@@ -1362,9 +1362,46 @@
     1,
     4
    ]
+  },
+  {
+   "date": "2026-12-11",
+   "row": "Regime HMM Model",
+   "regimes": 2,
+   "features": [
+    "returns",
+    "mom"
+   ],
+   "dominant": 0,
+   "volatility_rank": 1,
+   "label": "calm",
+   "probability": 0.9989080171645417,
+   "weights": [
+    0.9989080171645417,
+    0.0010919828354582443
+   ],
+   "expected_return": [
+    0.00284149515894096,
+    0.003907976538902326,
+    -0.001586946419623129,
+    0.0032353078807370217,
+    0.0013903960712730234
+   ],
+   "volatility": [
+    0.02920009662538296,
+    0.03483855066070544,
+    0.03206588783643028,
+    0.03140388260995988,
+    0.033951321460945455
+   ],
+   "template": 1,
+   "template_distance": 0.23125122448225968,
+   "templates": [
+    1,
+    4
+   ]
   }
  ],
- "updated": "2026-12-04",
+ "updated": "2026-12-11",
  "Regime HMM ZeroMean Model": [
   {
    "date": "2026-03-27",
@@ -2728,6 +2765,43 @@
     2,
     1
    ]
+  },
+  {
+   "date": "2026-12-11",
+   "row": "Regime HMM ZeroMean Model",
+   "regimes": 2,
+   "features": [
+    "returns",
+    "mom"
+   ],
+   "dominant": 0,
+   "volatility_rank": 1,
+   "label": "calm",
+   "probability": 0.9988797760640107,
+   "weights": [
+    0.9988797760640107,
+    0.001120223935989321
+   ],
+   "expected_return": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "volatility": [
+    0.029369792523018197,
+    0.035112148067618185,
+    0.03203915702021438,
+    0.031617720467750764,
+    0.03409378024030639
+   ],
+   "template": 1,
+   "template_distance": 0.2331262890362238,
+   "templates": [
+    1,
+    3
+   ]
   }
  ],
  "Regime HMM Single Model": [
@@ -4018,6 +4092,41 @@
    ],
    "template": 1,
    "template_distance": 0.22189871097493602,
+   "templates": [
+    1
+   ]
+  },
+  {
+   "date": "2026-12-11",
+   "row": "Regime HMM Single Model",
+   "regimes": 1,
+   "features": [
+    "returns",
+    "mom"
+   ],
+   "dominant": 0,
+   "volatility_rank": 1,
+   "label": "normal",
+   "probability": 1.0,
+   "weights": [
+    1.0
+   ],
+   "expected_return": [
+    0.002243621403582334,
+    0.003129873995403279,
+    -0.0008361489737449921,
+    0.002525002860790985,
+    0.0013482630057430904
+   ],
+   "volatility": [
+    0.03922223993659981,
+    0.04703456537992736,
+    0.03922249372828908,
+    0.04117575872116337,
+    0.042499991869688565
+   ],
+   "template": 1,
+   "template_distance": 0.19823998103166343,
    "templates": [
     1
    ]
