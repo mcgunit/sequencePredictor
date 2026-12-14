@@ -80,6 +80,9 @@ const KINDS = {
       // llmUrl (14 Dec 2026): the llama.cpp router that answers for a language model (llmManager.js); without it,
       // port 8096 on this machine
       llmUrl: typeof g.llmUrl === 'string' && /^https?:\/\/[A-Za-z0-9.-]{1,100}(:\d{2,5})?$/.test(g.llmUrl) ? g.llmUrl : null,
+      // guideUrl (14 Dec 2026): a second llama.cpp router on the same machine, of a newer build, for the models the
+      // row council's build cannot load; without it, port 8097 on this host
+      guideUrl: typeof g.guideUrl === 'string' && /^https?:\/\/[A-Za-z0-9.-]{1,100}(:\d{2,5})?$/.test(g.guideUrl) ? g.guideUrl : null,
     }),
     remoteEnv: () => 'CUDA_VISIBLE_DEVICES=-1',
   },

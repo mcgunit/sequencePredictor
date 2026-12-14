@@ -18,8 +18,17 @@ What was decided, built, fixed, measured and found in this project, by date, new
 - *Who answers* in *Ask a language model*: a local model is asked in the background, the wait is shown, the proposals arrive checked ([tuning](tuning.md)).
 - *LLM manager* in the sidebar: the models that answer, the files on the share, search and download from Hugging Face.
 - `worker/power.sh busy`: the server tells the DL360 that work goes on while a model answers.
+- *Delete* on a file in *Files on the share*: behind a confirmation, a split file's parts together, refused while a download runs or a program has the file open.
+- A second llama.cpp server on the DL360 for the guide's models (`llama@guide`, port 8097), from a newer build in a folder of its own. The LLM manager reads both servers and asks a model on the one that lists it.
 
-**Open.** A downloaded file is not offered under *Who answers* yet: adding it to a llama.cpp server on the DL360 is still done by hand.
+**Found.**
+
+- The first download from Hugging Face (a 35B model, three files, 62 GB) took 18 hours at the limit and is whole on the share.
+- The row council's llama.cpp build, from September, does not load the 35B model downloaded today (its tokenizer is unknown to it). A current build does. The council's build is left as it is.
+- From a cold start the new model answers the pick3 prompt in 12 minutes on the DL360: 6 to load 60 GB from the share, 4 to read the prompt, 2 to write three proposals. All three pass the check.
+- The model's separate draft file loads, but does not make the answer faster on a CPU. It is not used.
+
+**Open.** A downloaded file is not offered under *Who answers* by itself: adding it to the guide server's list on the DL360 is still done by hand.
 
 ## 13 December 2026
 

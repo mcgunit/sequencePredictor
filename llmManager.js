@@ -2,8 +2,10 @@
 // The language models (LLM manager, 14 Dec 2026; docs/tuning.md, Proposals from a language model). Not the
 // prediction models: these are the local models that can be asked for proposals (backtestGuide.js).
 //
-//   answering  the models the llama.cpp router on the DL360 serves (GET <llmUrl>/v1/models). The DL360 is off unless
-//              there is work, so the last list read is kept (config/llm-models.json) and shown with its date.
+//   answering  the models the llama.cpp routers on the DL360 serve (GET <url>/v1/models): the row council's router
+//              (llmUrl) and the guide's own (guideUrl, 14 Dec 2026: a newer llama.cpp build beside the council's, for
+//              models the council's build cannot load). The DL360 is off unless there is work, so the last list read
+//              is kept (config/llm-models.json, with the router each model is on) and shown with its date.
 //   files      the model files on the share, read over ssh on the GPU worker (always on), which mounts the share.
 //   download   files of one Hugging Face repository to the share, on the GPU worker as a systemd unit, one download
 //              at a time at 950 kB/s: the line to the outside carries 1 MB/s in total for everything, so a second
@@ -11,8 +13,13 @@
 //   search     Hugging Face's public model list (GGUF files for llama.cpp); nothing of this server is sent but the
 //              words typed.
 //
-// The addresses come from config/workers.json (workers.js): cpu.llmUrl (default port 8096 on the DL360) and
-// gpu.modelDir (default /mnt/SharedData/llm_models). Nothing is ever deleted from the share here.
+// The addresses come from config/workers.json (workers.js): cpu.llmUrl and cpu.guideUrl (default ports 8096 and 8097
+// on the DL360) and
+// gpu.modelDir (default /mnt/SharedData/llm_models).
+//
+//   delete     model files of the share, asked for by name (14 Dec 2026): only files the listing shows, a split file's
+//              parts together, never while a download runs or a process on the GPU worker has the file open. The share
+//              keeps no copy: a deleted file is gone.
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
@@ -25,6 +32,7 @@ const UNIT = 'sp-llm-download';
 const OTHER_UNITS = ['llm-qwen4-download', 'llm-rows-download'];
 const RATE = '950k';
 const ROUTER_PORT = 8096;
+const GUIDE_PORT = 8097;
 const FILES_FRESH_MS = 20 * 1000;
 const PATHS_MAX = 6;
 const SPARE_BYTES = 10 * 1024 ** 3;   // what a download leaves free on the share
@@ -51,8 +59,11 @@ function placesOf(workers) {
   const w = workers || require('./workers');
   const cpu = w.configOf('cpu');
   const gpu = w.configOf('gpu');
+  const llmUrl = cpu ? cpu.llmUrl || `http://${cpu.host.replace(/^.*@/, '')}:${ROUTER_PORT}` : null;
+  const guideUrl = cpu ? cpu.guideUrl || `http://${cpu.host.replace(/^.*@/, '')}:${GUIDE_PORT}` : null;
   return {
-    llmUrl: cpu ? cpu.llmUrl || `http://${cpu.host.replace(/^.*@/, '')}:${ROUTER_PORT}` : null,
+    llmUrl,
+    llmUrls: cpu ? [...new Set([llmUrl, guideUrl])] : [],
     store: gpu ? { host: gpu.host, dir: gpu.modelDir, scriptDir: gpu.dir } : null,
   };
 }
@@ -99,28 +110,43 @@ function ssh(host, command, { input = null, timeoutMs = 30 * 1000 } = {}, deps =
 }
 
 // --- the models that answer ---------------------------------------------------------------------------------------------
-// {configured, models: [{id, loaded}], live, at, error}: read from the router, or the last list read when it is off
-async function served(deps = {}) {
-  const { llmUrl } = placesOf(deps.workers);
-  if (!llmUrl) return { configured: false, models: [], live: false, at: null, error: 'no CPU worker is set up (config/workers.json)' };
-  const r = await getJson(`${llmUrl}/v1/models`, deps.timeoutMs || 4000, deps);
-  const list = r.ok && r.value && Array.isArray(r.value.data) ? r.value.data : null;
-  if (list) {
-    const models = list.filter((m) => m && typeof m.id === 'string' && MODEL_ID.test(m.id))
-      .map((m) => ({ id: m.id, loaded: Boolean(m.status && m.status.value === 'loaded') })).sort((a, b) => a.id.localeCompare(b.id));
-    const at = (deps.now || Date.now)();
-    try { writeJson(modelsFile(), { at, models: models.map((m) => m.id) }); } catch (e) { /* the list is still shown */ }
-    return { configured: true, models, live: true, at, error: null };
-  }
+// {configured, models: [{id, loaded}], live, at, error}: read from the routers, or the last list read when they are off.
+// A router that does not answer while another does (its service is down) keeps its last list too.
+const keptModels = () => {
   const kept = readJson(modelsFile());
   const ids = kept && Array.isArray(kept.models) ? kept.models.filter((id) => typeof id === 'string' && MODEL_ID.test(id)) : [];
-  return { configured: true, models: ids.map((id) => ({ id, loaded: false })), live: false, at: kept && Number(kept.at) ? Number(kept.at) : null,
-    error: ids.length ? null : 'the DL360 does not answer and no list was read before: switch it on once (Jobs & services)' };
+  const urls = kept && kept.urls && typeof kept.urls === 'object' ? kept.urls : {};
+  return { ids, urls, at: kept && Number(kept.at) ? Number(kept.at) : null };
+};
+async function served(deps = {}) {
+  const { llmUrl, llmUrls } = placesOf(deps.workers);
+  if (!llmUrl) return { configured: false, models: [], live: false, at: null, error: 'no CPU worker is set up (config/workers.json)' };
+  const answers = await Promise.all(llmUrls.map((url) => getJson(`${url}/v1/models`, deps.timeoutMs || 4000, deps)));
+  const lists = answers.map((r) => (r.ok && r.value && Array.isArray(r.value.data) ? r.value.data : null));
+  const kept = keptModels();
+  if (lists.some(Boolean)) {
+    const found = new Map();
+    lists.forEach((list, i) => {
+      if (list) list.filter((m) => m && typeof m.id === 'string' && MODEL_ID.test(m.id)).forEach((m) => { if (!found.has(m.id)) found.set(m.id, { id: m.id, loaded: Boolean(m.status && m.status.value === 'loaded'), url: llmUrls[i] }); });
+      else kept.ids.filter((id) => (kept.urls[id] || llmUrl) === llmUrls[i]).forEach((id) => { if (!found.has(id)) found.set(id, { id, loaded: false, url: llmUrls[i] }); });
+    });
+    const all = [...found.values()].sort((a, b) => a.id.localeCompare(b.id));
+    const at = (deps.now || Date.now)();
+    try { writeJson(modelsFile(), { at, models: all.map((m) => m.id), urls: Object.fromEntries(all.map((m) => [m.id, m.url])) }); } catch (e) { /* the list is still shown */ }
+    return { configured: true, models: all.map((m) => ({ id: m.id, loaded: m.loaded })), live: true, at, error: null };
+  }
+  return { configured: true, models: kept.ids.map((id) => ({ id, loaded: false })), live: false, at: kept.at,
+    error: kept.ids.length ? null : 'the DL360 does not answer and no list was read before: switch it on once (Jobs & services)' };
 }
 // The ids that can be asked, without waiting for a machine that is off: the kept list
 function knownModels() {
-  const kept = readJson(modelsFile());
-  return kept && Array.isArray(kept.models) ? kept.models.filter((id) => typeof id === 'string' && MODEL_ID.test(id)) : [];
+  return keptModels().ids;
+}
+// The router a model is on (the kept list says; a list kept before 14 Dec 2026 names none: the row council's)
+function urlOf(model, deps = {}) {
+  const { llmUrl, llmUrls } = placesOf(deps.workers);
+  const url = keptModels().urls[model];
+  return llmUrls.includes(url) ? url : llmUrl;
 }
 
 // --- the files on the share ---------------------------------------------------------------------------------------------
@@ -265,6 +291,39 @@ async function stopDownload(deps = {}) {
   return /stopped/.test(r.stdout) ? { ok: true, status: 200, message: 'Download stopped. What it fetched stays on the share; the same download resumes it.' }
     : { ok: false, status: 409, message: 'no download started from this page is running' };
 }
+// --- deleting files -----------------------------------------------------------------------------------------------------
+// Delete model files of the share: {ok, message, detail}. body {paths: [...]}, each as the listing gives it (relative to
+// the models folder). With each file goes its ".done" marker, and its folder when that is left empty.
+async function remove(body, user, deps = {}) {
+  const paths = Array.isArray((body || {}).paths) ? [...new Set(body.paths.map(String))] : [];
+  if (!paths.length) return { ok: false, status: 400, message: 'name at least one file' };
+  if (paths.length > PATHS_MAX) return { ok: false, status: 400, message: `at most ${PATHS_MAX} files at a time` };
+  if (paths.some((p) => !GGUF_PATH.test(p) || p.split('/').some((part) => part === '.' || part === '..'))) return { ok: false, status: 400, message: 'only .gguf files of the models folder can be deleted' };
+  const { store } = placesOf(deps.workers);
+  if (!store) return { ok: false, status: 503, message: 'no GPU worker is set up (config/workers.json)' };
+  const there = await files(deps, { fresh: true });
+  if (there.error) return { ok: false, status: 503, message: there.error };
+  if (there.units.length) return { ok: false, status: 409, message: `a download is running on the GPU worker (${there.units.join(', ')}): delete when it is done or stopped` };
+  const have = Object.fromEntries(there.files.map((f) => [f.path, f]));
+  const missing = paths.find((p) => !have[p]);
+  if (missing) return { ok: false, status: 404, message: `${missing} is not on the share` };
+  // a split file is one model: its parts go together or not at all
+  const alone = paths.find((p) => wholeOf(p) !== p && there.files.some((f) => wholeOf(f.path) === wholeOf(p) && !paths.includes(f.path)));
+  if (alone) return { ok: false, status: 400, message: `${alone} is one part of a split file: delete its parts together` };
+  const bytes = paths.reduce((sum, p) => sum + have[p].size, 0);
+  const q = paths.map(shellQuote).join(' ');
+  const command = `cd ${shellQuote(store.dir)} || exit 5; for f in ${q}; do [ -f "$f" ] && [ ! -L "$f" ] || { echo "MISSING $f"; exit 3; }; `
+    + `grep -lsF -- "$PWD/$f" /proc/[0-9]*/maps 2>/dev/null | grep -q . && { echo "INUSE $f"; exit 4; }; done; `
+    + `for f in ${q}; do rm -f -- "$f" "$f.done" || exit 6; case "$f" in */*) rmdir --ignore-fail-on-non-empty -- "\${f%/*}" 2>/dev/null;; esac; done; echo DELETED`;
+  const r = await ssh(store.host, command, {}, deps);
+  filesCache.at = 0;
+  const said = (r.stdout.trim().split('\n').pop() || '');
+  if (r.code === 3) return { ok: false, status: 404, message: `${said.replace(/^MISSING /, '')} is not on the share any more: nothing deleted` };
+  if (r.code === 4) return { ok: false, status: 409, message: `${said.replace(/^INUSE /, '')} is open in a program on the GPU worker: nothing deleted` };
+  if (r.code !== 0 || said !== 'DELETED') return { ok: false, status: 502, message: `not deleted on the GPU worker (${(r.stderr.trim().split('\n').pop() || `ssh ended with ${r.code}`).slice(0, 200)})` };
+  return { ok: true, status: 200, message: `Deleted ${paths.length} ${paths.length === 1 ? 'file' : 'files'} from the share (${(bytes / 1e9).toFixed(1)} GB).`, detail: paths.join(' ') };
+}
+
 // The last download started here against the files that are there: {repo, folder, by, at, running, files: [{name, size, have, done}]}
 function downloadView(there) {
   const d = readJson(downloadFile());
@@ -290,7 +349,7 @@ async function view(deps = {}) {
 // first byte (a model is loaded and the prompt read first, minutes on the DL360): `signal` ends it.
 function ask(model, prompt, { maxTokens = 8000, temperature = 0.2, signal = null, onProgress = null } = {}, deps = {}) {
   if (deps.ask) return deps.ask(model, prompt, { signal, onProgress });
-  const { llmUrl } = placesOf(deps.workers);
+  const llmUrl = urlOf(model, deps);
   if (!llmUrl) return Promise.resolve({ ok: false, error: 'no CPU worker is set up (config/workers.json)' });
   return new Promise((resolve) => {
     let done = false;
@@ -357,9 +416,14 @@ function install(app, { guard, jsonBody, csrf, safe, json, reply, audit }) {
     if (r.ok && audit) audit.record('llm.download.stopped', req, req.user.name, '');
     return reply(res, r);
   }));
+  app.post('/api/admin/llm/delete', guard, jsonBody, csrf, safe(async (req, res) => {
+    const r = await remove(req.body, req.user.name);
+    if (r.ok && audit) audit.record('llm.file.deleted', req, req.user.name, r.detail);
+    return reply(res, r);
+  }));
 }
 
 module.exports = {
-  UNIT, RATE, served, knownModels, files, search, repoFiles, download, stopDownload, view, ask, install, placesOf, folderOf,
+  UNIT, RATE, served, knownModels, files, search, repoFiles, download, stopDownload, remove, view, ask, install, placesOf, folderOf, urlOf,
   _internals: { useDir: (d) => { DIR = d; filesCache = { at: 0, value: null, pending: null }; }, wholeOf, SCRIPT },
 };

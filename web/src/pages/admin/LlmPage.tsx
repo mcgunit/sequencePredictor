@@ -12,9 +12,12 @@ import { Failed, Loading, PageHead } from '../../components/admin/States';
 // /admin/llm - LLM manager (llmManager.js, 14 Dec 2026). The language models, not the prediction models: the local
 // models that can be asked for proposals (Backtests › Ask a language model), the model files on the share, and a
 // download from Hugging Face. A download runs on the GPU worker, one at a time at 950 kB/s (the line to the outside
-// carries 1 MB/s in total); nothing is ever deleted from here. Read every 15 s.
+// carries 1 MB/s in total). A file is deleted from the share behind a confirmation, a split file's parts together,
+// never while a download runs (14 Dec 2026). Read every 15 s.
 const POLL_MS = 15000;
 const gb = (bytes: number | null) => (bytes === null ? '?' : bytes >= 1e12 ? `${(bytes / 1e12).toFixed(2)} TB` : bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
+// a split file's parts belong together: "X-00001-of-00002.gguf" -> "X.gguf" (wholeOf in llmManager.js)
+const wholeOf = (p: string) => p.replace(/-\d{5}-of-\d{5}(?=\.gguf$)/, '');
 const duration = (bytes: number) => {
   const h = bytes / 950e3 / 3600;
   return h < 1.5 ? `${Math.max(1, Math.round(h * 60))} minutes` : `${h.toFixed(1)} hours`;
@@ -24,6 +27,7 @@ export default function LlmPage() {
   const poll = usePoll(getAdminLlm, POLL_MS);
   const sender = useSend(() => poll.refresh(), { errorToast: 'Not done: ' });
   const [stopping, setStopping] = useState(false);
+  const [deleting, setDeleting] = useState<LlmView['store']['files'] | null>(null);
   useEffect(() => {
     document.title = 'LLM manager · Predictor';
   }, []);
@@ -43,7 +47,23 @@ export default function LlmPage() {
       <Answering m={d.models} />
       <Download d={d} sender={sender} onStop={() => { sender.reset(); setStopping(true); }} />
       <Find free={d.store.free} busy={busy} sender={sender} />
-      <Files s={d.store} />
+      <Files s={d.store} busy={busy} sending={sender.busy} onDelete={(list) => { sender.reset(); setDeleting(list); }} />
+      {deleting ? (
+        <Confirm
+          title={deleting.length === 1 ? 'Delete this file from the share?' : `Delete these ${deleting.length} files from the share?`}
+          lines={[
+            ...deleting.map((f) => `${f.path} · ${gb(f.size)}`),
+            ...(deleting.length > 1 ? ['They are the parts of one split file: they go together.'] : []),
+            'The share keeps no copy: this cannot be undone.',
+          ]}
+          action={`Delete ${gb(deleting.reduce((sum, f) => sum + f.size, 0))}`}
+          danger
+          busy={sender.busy}
+          error={sender.error}
+          onConfirm={() => void sender.send('/api/admin/llm/delete', { paths: deleting.map((f) => f.path) }).then((done) => done && setDeleting(null))}
+          onCancel={() => setDeleting(null)}
+        />
+      ) : null}
       {stopping ? (
         <Confirm
           title="Stop the download?"
@@ -63,7 +83,7 @@ export default function LlmPage() {
 
 function Answering({ m }: { m: LlmView['models'] }) {
   return (
-    <Card id="answering" title="Models that answer" help="The models the llama.cpp server on the DL360 serves. One of them can be chosen on Backtests › Ask a language model. The DL360 is off unless there is work, so the list is the last one read.">
+    <Card id="answering" title="Models that answer" help="The models the llama.cpp servers on the DL360 serve: the row council's and the guide's own. One of them can be chosen on Backtests › Ask a language model. The DL360 is off unless there is work, so the list is the last one read.">
       {m.error ? <p className="note">{m.error}</p> : null}
       {m.models.length ? (
         <table className="tbl">
@@ -288,10 +308,10 @@ function Find({ free, busy, sender }: { free: number | null; busy: boolean; send
   );
 }
 
-function Files({ s }: { s: LlmView['store'] }) {
+function Files({ s, busy, sending, onDelete }: { s: LlmView['store']; busy: boolean; sending: boolean; onDelete: (list: LlmView['store']['files']) => void }) {
   const [open, setOpen] = useState(false);
   return (
-    <Card id="files" title="Files on the share" help="Every GGUF file in the models folder of the share, as the GPU worker sees it. A file being downloaded grows here." meta={[s.free !== null ? `${gb(s.free)} free of ${gb(s.size)}` : null]}>
+    <Card id="files" title="Files on the share" help="Every GGUF file in the models folder of the share, as the GPU worker sees it. A file being downloaded grows here. Delete removes a file from the share for good; the parts of a split file go together." meta={[s.free !== null ? `${gb(s.free)} free of ${gb(s.size)}` : null]}>
       {s.error ? <p className="note">{s.error}</p> : null}
       {s.files.length ? (
         <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
@@ -304,6 +324,7 @@ function Files({ s }: { s: LlmView['store'] }) {
                 <tr>
                   <th>File</th>
                   <th className="num">Size</th>
+                  <th />
                 </tr>
               </thead>
               <tbody>
@@ -311,11 +332,17 @@ function Files({ s }: { s: LlmView['store'] }) {
                   <tr key={f.path}>
                     <td style={{ overflowWrap: 'anywhere' }}>{f.path}</td>
                     <td className="num">{gb(f.size)}</td>
+                    <td>
+                      <button type="button" className="btn danger" disabled={busy || sending} onClick={() => onDelete(s.files.filter((x) => wholeOf(x.path) === wholeOf(f.path)))}>
+                        Delete
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           ) : null}
+          {open && busy ? <p className="fnote">A download is running: files can be deleted when it is done or stopped.</p> : null}
         </details>
       ) : null}
     </Card>

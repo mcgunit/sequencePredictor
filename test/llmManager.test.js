@@ -1,7 +1,7 @@
 'use strict';
 // The language models (llmManager.js): the models the router serves (kept when the DL360 is off), the files on the
-// share read over ssh, Hugging Face's list with a split file's parts joined, and a download that is refused while
-// another runs or the share is too full - with stand-ins for ssh and the network.
+// share read over ssh, Hugging Face's list with a split file's parts joined, a download that is refused while
+// another runs or the share is too full, and the delete of files - with stand-ins for ssh and the network.
 //   node test/llmManager.test.js
 const assert = require('assert');
 const fs = require('fs');
@@ -24,6 +24,7 @@ const deps = {
   now: () => world.now,
   getJson: async (url) => {
     if (url.startsWith('http://10.0.0.8:8096/v1/models')) return world.router ? { ok: true, status: 200, value: { data: [{ id: 'qwen-b', status: { value: 'loaded' } }, { id: 'gemma-a' }, { id: 'bad id!' }] } } : { ok: false, status: 0, error: 'no answer in time' };
+    if (url.startsWith('http://10.0.0.8:8097/v1/models')) return world.guide ? { ok: true, status: 200, value: { data: [{ id: 'new-c' }] } } : { ok: false, status: 0, error: 'connection refused' };
     if (url.includes('/api/models?')) return { ok: true, status: 200, value: [{ id: 'unsloth/Big-GGUF', likes: 5, downloads: 9, createdAt: '2026-12-03T04:11:31.000Z' }, { id: 'not a repo' }] };
     if (url.includes('/api/models/unsloth/Big-GGUF/tree/')) return { ok: true, status: 200, value: [
       { type: 'file', path: 'Q8_0/Big-Q8_0-00001-of-00002.gguf', size: 38 * GB }, { type: 'file', path: 'Q8_0/Big-Q8_0-00002-of-00002.gguf', size: 22 * GB },
@@ -32,6 +33,7 @@ const deps = {
   },
   ssh: async (host, command, input) => {
     world.sshCalls.push({ host, command, input });
+    if (command.includes('rm -f')) return world.rmAnswer || { code: 0, stdout: 'DELETED\n', stderr: '' };
     if (command.includes('systemd-run') || command.includes('systemctl stop')) return world.sshAnswer || { code: 0, stdout: 'stopped\n', stderr: '' };
     const listing = world.dirThere ? ['DIR', `${1800 * GB} ${world.free}`, ...world.disk.flatMap(([size, p, done]) => [`${size}\t1797000000.5\t${p}`, ...(done ? [`0\t1797000001\t${p}.done`] : [])])].join('\n') : 'NODIR';
     return { code: 0, stdout: `${listing}\n---\nsp-llm-download ${world.units.includes('own') ? 'active' : 'inactive'}\nllm-qwen4-download ${world.units.includes('hand') ? 'active' : 'inactive'}\nllm-rows-download inactive\n`, stderr: '' };
@@ -47,6 +49,17 @@ world.now = 1000000;
   world.router = false;
   m = await llm.served(deps);
   ok(!m.live && m.models.length === 2 && m.at === 1000000 && !m.error && llm.knownModels().join() === 'gemma-a,qwen-b', 'off: the list read before, with its time');
+
+  // the guide's own router (a newer build, port 8097): its models join the list and are asked there
+  world.router = true; world.guide = true; world.now = 1000500;
+  m = await llm.served(deps);
+  ok(m.live && m.models.map((x) => x.id).join() === 'gemma-a,new-c,qwen-b' && llm.urlOf('new-c', deps) === 'http://10.0.0.8:8097' && llm.urlOf('qwen-b', deps) === 'http://10.0.0.8:8096', 'two routers: one list, each model with its router');
+  world.guide = false;
+  m = await llm.served(deps);
+  ok(m.live && m.models.length === 3 && !m.models[1].loaded && llm.urlOf('new-c', deps) === 'http://10.0.0.8:8097', 'one router down: its models stay in the list');
+  world.router = false; world.now = 1000000;
+  m = await llm.served(deps);
+  ok(!m.live && llm.knownModels().join() === 'gemma-a,new-c,qwen-b' && llm.urlOf('unknown', deps) === 'http://10.0.0.8:8096', 'both off: the kept list; an unknown model goes to the first router');
 
   // --- the files ------------------------------------------------------------------------------------------------------
   let f = await llm.files(deps);
@@ -104,6 +117,29 @@ world.now = 1000000;
   refused(await llm.stopDownload(deps), /no download started from this page/, 'nothing to stop');
   world.sshAnswer = { code: 0, stdout: 'stopped\n', stderr: '' };
   ok((await llm.stopDownload(deps)).ok, 'stopped');
+
+  // --- deleting files -------------------------------------------------------------------------------------------------
+  const parts = ['Big/Big-Q8_0-00001-of-00002.gguf', 'Big/Big-Q8_0-00002-of-00002.gguf'];
+  refused(await llm.remove({ paths: [] }, 'ann', deps), /at least one/, 'no file named');
+  refused(await llm.remove({ paths: ['../x.gguf'] }, 'ann', deps), /only \.gguf files of the models folder/, 'a path out of the folder');
+  refused(await llm.remove({ paths: ['Old/notes.txt'] }, 'ann', deps), /only \.gguf/, 'not a model file');
+  refused(await llm.remove({ paths: ['Old/none.gguf'] }, 'ann', deps), /is not on the share/, 'a file the listing does not show');
+  refused(await llm.remove({ paths: [parts[0]] }, 'ann', deps), /one part of a split file/, 'one part of two');
+  world.units = 'own';
+  refused(await llm.remove({ paths: parts }, 'ann', deps), /a download is running/, 'never while a download runs');
+  world.units = '';
+  world.sshCalls.length = 0;
+  world.rmAnswer = { code: 4, stdout: 'INUSE Old/old-Q8_0.gguf\n', stderr: '' };
+  refused(await llm.remove({ paths: ['Old/old-Q8_0.gguf'] }, 'ann', deps), /is open in a program.*nothing deleted/, 'a file a program has open');
+  world.rmAnswer = { code: 255, stdout: '', stderr: 'ssh: no route\n' };
+  refused(await llm.remove({ paths: parts }, 'ann', deps), /not deleted on the GPU worker \(ssh: no route\)/, 'the machine does not answer');
+  world.rmAnswer = null;
+  world.sshCalls.length = 0;
+  const gone = await llm.remove({ paths: parts }, 'ann', deps);
+  const rm = world.sshCalls.find((c) => c.command.includes('rm -f'));
+  ok(gone.ok && /Deleted 2 files .*60\.0 GB/.test(gone.message) && gone.detail === parts.join(' '), `both parts deleted (${gone.message})`);
+  ok(rm.host === 'root@10.0.0.9' && rm.command.startsWith("cd '/mnt/share/llm_models' ||") && rm.command.includes("'Big/Big-Q8_0-00001-of-00002.gguf' 'Big/Big-Q8_0-00002-of-00002.gguf'")
+    && rm.command.includes('"$f.done"') && rm.command.includes('/proc/[0-9]*/maps') && !/rm -r/.test(rm.command), 'in the models folder, names quoted, the marker too, open files checked, never a folder tree');
 
   fs.rmSync(dir, { recursive: true, force: true });
   console.log(`llmManager: ${checks} checks passed`);
