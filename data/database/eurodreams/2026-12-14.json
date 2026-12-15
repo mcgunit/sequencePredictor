@@ -6079,6 +6079,126 @@
         "39": 29.372273,
         "40": 10.827928
       }
+    },
+    {
+      "name": "Council (record): Gemma-4-26B",
+      "predictions": [
+        [
+          32,
+          21,
+          6,
+          37,
+          1,
+          15,
+          1
+        ]
+      ],
+      "council": {
+        "kind": "record",
+        "member": "Gemma-4-26B",
+        "lab": "Google",
+        "model": "gemma-4-26b-a4b",
+        "temperature": 0.7,
+        "seed": 412725156,
+        "tries": 1,
+        "prompt": "401f77ce332e0e61"
+      }
+    },
+    {
+      "name": "Council (draws): Granite-4.2-8B",
+      "predictions": [
+        [
+          6,
+          13,
+          22,
+          27,
+          33,
+          38,
+          3
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Granite-4.2-8B",
+        "lab": "IBM",
+        "model": "granite-4.2-8b",
+        "temperature": 0.7,
+        "seed": 706306792,
+        "tries": 1,
+        "prompt": "2d8308278fb30f21"
+      }
+    },
+    {
+      "name": "Council (draws): Llama-3.1-8B",
+      "predictions": [
+        [
+          3,
+          6,
+          8,
+          20,
+          38,
+          40,
+          4
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Llama-3.1-8B",
+        "lab": "Meta",
+        "model": "llama-3.1-8b",
+        "temperature": 0.7,
+        "seed": 551466816,
+        "tries": 1,
+        "prompt": "2d8308278fb30f21"
+      }
+    },
+    {
+      "name": "Council (draws): Gemma-4-26B",
+      "predictions": [
+        [
+          6,
+          18,
+          20,
+          27,
+          38,
+          40,
+          4
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Gemma-4-26B",
+        "lab": "Google",
+        "model": "gemma-4-26b-a4b",
+        "temperature": 0.7,
+        "seed": 1913328888,
+        "tries": 1,
+        "prompt": "2d8308278fb30f21"
+      }
+    },
+    {
+      "name": "Council (draws): gpt-oss-20b",
+      "predictions": [
+        [
+          18,
+          22,
+          40,
+          6,
+          3,
+          32,
+          4
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "gpt-oss-20b",
+        "lab": "OpenAI",
+        "model": "gpt-oss-20b",
+        "temperature": 0.7,
+        "seed": 1264903856,
+        "tries": 1,
+        "prompt": "2d8308278fb30f21"
+      }
     }
   ],
   "newPredictionRaw": [
