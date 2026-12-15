@@ -52,6 +52,7 @@ const POWER_FRESH_MS = 30 * 1000;
 const DEFAULT_DIR = '/opt/sequencePredictor-worker';
 const DEFAULT_LOCAL_DIR = '/opt/sequencePredictor-worker-local';
 const DEFAULT_MODEL_DIR = '/mnt/SharedData/llm_models';
+const DEFAULT_CPU_MODEL_DIR = '/mnt/shared/llm_models';
 // worker/remote-hyperopt.sh's exit code when the DL360 did not come up (or could not be copied to) before the tuner
 // ran there: the hyperopt then runs on this server (the fallback, 12 Nov 2026)
 const NOT_STARTED = 75;
@@ -83,6 +84,9 @@ const KINDS = {
       // guideUrl (14 Dec 2026): a second llama.cpp router on the same machine, of a newer build, for the models the
       // row council's build cannot load; without it, port 8097 on this host
       guideUrl: typeof g.guideUrl === 'string' && /^https?:\/\/[A-Za-z0-9.-]{1,100}(:\d{2,5})?$/.test(g.guideUrl) ? g.guideUrl : null,
+      // modelDir (15 Dec 2026): the language models' folder on the share as this machine mounts it; the guide router's
+      // list (llama-guide.ini in that folder) names its files by this path
+      modelDir: safePath(g.modelDir) ? g.modelDir : DEFAULT_CPU_MODEL_DIR,
     }),
     remoteEnv: () => 'CUDA_VISIBLE_DEVICES=-1',
   },

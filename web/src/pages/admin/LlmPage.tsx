@@ -13,11 +13,15 @@ import { Failed, Loading, PageHead } from '../../components/admin/States';
 // models that can be asked for proposals (Backtests › Ask a language model), the model files on the share, and a
 // download from Hugging Face. A download runs on the GPU worker, one at a time at 950 kB/s (the line to the outside
 // carries 1 MB/s in total). A file is deleted from the share behind a confirmation, a split file's parts together,
-// never while a download runs (14 Dec 2026). Read every 15 s.
+// never while a download runs (14 Dec 2026). Serve puts a file on the list of the guide's llama.cpp server, which makes
+// it a model that can be asked; Stop serving takes it off, the file stays (15 Dec 2026). Read every 15 s.
 const POLL_MS = 15000;
 const gb = (bytes: number | null) => (bytes === null ? '?' : bytes >= 1e12 ? `${(bytes / 1e12).toFixed(2)} TB` : bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
 // a split file's parts belong together: "X-00001-of-00002.gguf" -> "X.gguf" (wholeOf in llmManager.js)
 const wholeOf = (p: string) => p.replace(/-\d{5}-of-\d{5}(?=\.gguf$)/, '');
+// the name a served file gets unless another is typed (nameOf in llmManager.js)
+const nameOf = (p: string) => (wholeOf(p).split('/').pop() ?? '').replace(/\.gguf$/i, '').toLowerCase().replace(/[^a-z0-9_.-]/g, '-').slice(0, 60);
+const firstPart = (p: string) => wholeOf(p) === p || /-00001-of-\d{5}\.gguf$/.test(p);
 const duration = (bytes: number) => {
   const h = bytes / 950e3 / 3600;
   return h < 1.5 ? `${Math.max(1, Math.round(h * 60))} minutes` : `${h.toFixed(1)} hours`;
@@ -28,6 +32,8 @@ export default function LlmPage() {
   const sender = useSend(() => poll.refresh(), { errorToast: 'Not done: ' });
   const [stopping, setStopping] = useState(false);
   const [deleting, setDeleting] = useState<LlmView['store']['files'] | null>(null);
+  const [serving, setServing] = useState<{ path: string; name: string } | null>(null);
+  const [unserving, setUnserving] = useState<string | null>(null);
   useEffect(() => {
     document.title = 'LLM manager · Predictor';
   }, []);
@@ -44,10 +50,40 @@ export default function LlmPage() {
   return (
     <div className="admin">
       <PageHead title="LLM manager" sub="the language models that can be asked for proposals, not the prediction models" />
-      <Answering m={d.models} />
+      <Answering m={d.models} sending={sender.busy} onStop={(id) => { sender.reset(); setUnserving(id); }} />
       <Download d={d} sender={sender} onStop={() => { sender.reset(); setStopping(true); }} />
       <Find free={d.store.free} busy={busy} sender={sender} />
-      <Files s={d.store} busy={busy} sending={sender.busy} onDelete={(list) => { sender.reset(); setDeleting(list); }} />
+      <Files s={d.store} busy={busy} sending={sender.busy} onDelete={(list) => { sender.reset(); setDeleting(list); }} onServe={(path) => { sender.reset(); setServing({ path, name: nameOf(path) }); }} />
+      {serving ? (
+        <Confirm
+          title="Serve this file as a model?"
+          lines={[serving.path, 'It can then be chosen under Who answers (Backtests › Ask a language model). It is loaded on the DL360 only when it is asked.']}
+          action="Serve"
+          busy={sender.busy}
+          error={sender.error}
+          disabled={!serving.name.trim()}
+          onConfirm={() => void sender.send('/api/admin/llm/serve', { path: serving.path, name: serving.name.trim() }).then((done) => done && setServing(null))}
+          onCancel={() => setServing(null)}
+        >
+          <label className="field">
+            <span>Name of the model</span>
+            <input value={serving.name} onChange={(e) => setServing({ path: serving.path, name: e.target.value })} autoComplete="off" spellCheck={false} maxLength={60} />
+            <small>small letters, digits and . - _</small>
+          </label>
+        </Confirm>
+      ) : null}
+      {unserving ? (
+        <Confirm
+          title={`Stop serving ${unserving}?`}
+          lines={['It can no longer be chosen under Who answers. Its file stays on the share and can be served again.']}
+          action="Stop serving"
+          danger
+          busy={sender.busy}
+          error={sender.error}
+          onConfirm={() => void sender.send('/api/admin/llm/unserve', { name: unserving }).then((done) => done && setUnserving(null))}
+          onCancel={() => setUnserving(null)}
+        />
+      ) : null}
       {deleting ? (
         <Confirm
           title={deleting.length === 1 ? 'Delete this file from the share?' : `Delete these ${deleting.length} files from the share?`}
@@ -81,30 +117,40 @@ export default function LlmPage() {
   );
 }
 
-function Answering({ m }: { m: LlmView['models'] }) {
+function Answering({ m, sending, onStop }: { m: LlmView['models']; sending: boolean; onStop: (id: string) => void }) {
   return (
-    <Card id="answering" title="Models that answer" help="The models the llama.cpp servers on the DL360 serve: the row council's and the guide's own. One of them can be chosen on Backtests › Ask a language model. The DL360 is off unless there is work, so the list is the last one read.">
+    <Card id="answering" title="Models that answer" help="The served models: the row council's, and the files served from this page (Serve, under Files on the share). One of them can be chosen on Backtests › Ask a language model. The DL360 is off unless there is work, so the list is the last one read.">
       {m.error ? <p className="note">{m.error}</p> : null}
       {m.models.length ? (
         <table className="tbl">
           <thead>
             <tr>
               <th>Model</th>
+              <th>File</th>
               <th>State</th>
+              <th />
             </tr>
           </thead>
           <tbody>
             {m.models.map((x) => (
               <tr key={x.id}>
                 <td>{x.id}</td>
+                <td style={{ overflowWrap: 'anywhere' }}>{x.file ?? (x.own ? '' : <span className="mut">row council</span>)}</td>
                 <td>{!m.live ? <Chip kind="dim">DL360 off</Chip> : x.loaded ? <Chip kind="flat">in memory</Chip> : <Chip kind="dim">loaded when asked</Chip>}</td>
+                <td>
+                  {x.own && x.file ? (
+                    <button type="button" className="btn" disabled={sending} onClick={() => onStop(x.id)}>
+                      Stop serving
+                    </button>
+                  ) : null}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       ) : null}
       <p className="fnote">
-        {m.live ? 'Read from the DL360 just now.' : m.at ? `The DL360 does not answer: the list as read ${stamp(m.at)}.` : ''} A downloaded file answers only after it is added to the server&apos;s list on the DL360.
+        {m.live ? 'Read from the DL360 just now.' : m.at ? `The DL360 does not answer: the list as read ${stamp(m.at)}.` : ''} A file on the share becomes a model with Serve, under Files on the share.
       </p>
     </Card>
   );
@@ -308,10 +354,11 @@ function Find({ free, busy, sender }: { free: number | null; busy: boolean; send
   );
 }
 
-function Files({ s, busy, sending, onDelete }: { s: LlmView['store']; busy: boolean; sending: boolean; onDelete: (list: LlmView['store']['files']) => void }) {
+function Files({ s, busy, sending, onDelete, onServe }: { s: LlmView['store']; busy: boolean; sending: boolean; onDelete: (list: LlmView['store']['files']) => void; onServe: (path: string) => void }) {
+  const servedSet = new Set(s.files.filter((f) => f.served).map((f) => wholeOf(f.path)));
   const [open, setOpen] = useState(false);
   return (
-    <Card id="files" title="Files on the share" help="Every GGUF file in the models folder of the share, as the GPU worker sees it. A file being downloaded grows here. Delete removes a file from the share for good; the parts of a split file go together." meta={[s.free !== null ? `${gb(s.free)} free of ${gb(s.size)}` : null]}>
+    <Card id="files" title="Files on the share" help="Every GGUF file in the models folder of the share, as the GPU worker sees it. A file being downloaded grows here. Serve makes a file a model that can be asked. Delete removes a file from the share for good; the parts of a split file go together." meta={[s.free !== null ? `${gb(s.free)} free of ${gb(s.size)}` : null]}>
       {s.error ? <p className="note">{s.error}</p> : null}
       {s.files.length ? (
         <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
@@ -330,10 +377,17 @@ function Files({ s, busy, sending, onDelete }: { s: LlmView['store']; busy: bool
               <tbody>
                 {s.files.map((f) => (
                   <tr key={f.path}>
-                    <td style={{ overflowWrap: 'anywhere' }}>{f.path}</td>
+                    <td style={{ overflowWrap: 'anywhere' }}>
+                      {f.path} {f.served ? <Chip kind="flat">served as {f.served}</Chip> : null}
+                    </td>
                     <td className="num">{gb(f.size)}</td>
                     <td>
-                      <button type="button" className="btn danger" disabled={busy || sending} onClick={() => onDelete(s.files.filter((x) => wholeOf(x.path) === wholeOf(f.path)))}>
+                      {!servedSet.has(wholeOf(f.path)) && firstPart(f.path) ? (
+                        <button type="button" className="btn" disabled={sending} onClick={() => onServe(f.path)}>
+                          Serve
+                        </button>
+                      ) : null}{' '}
+                      <button type="button" className="btn danger" disabled={busy || sending || servedSet.has(wholeOf(f.path))} onClick={() => onDelete(s.files.filter((x) => wholeOf(x.path) === wholeOf(f.path)))}>
                         Delete
                       </button>
                     </td>

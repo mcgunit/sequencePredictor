@@ -370,7 +370,7 @@ The server starts the daily predictors, the weekly tuning chain and the weekly c
 - The two machines answer side by side. On one machine the members are asked one after the other, each for every game, and the head combines when all have answered. A machine that holds one model at a time, as the GPU worker's card does, loads each model once a morning that way, and the CPU worker is never left without a question long enough to switch itself off.
 - A member on the GPU worker is left out for the day while a hyperopt or a backtest runs on that machine (`guards` in `src/llmCouncil/rows.json`: the job looks at their pid files over SSH). A check that cannot be made counts as taken. The log names the member and the reason.
 - The row models are served by one router service per machine: `llama-rows` on the GPU worker and `llama@rows` on the CPU worker, each with a preset `/etc/llama/rows.ini`. They are not part of this repository.
-- The CPU worker has a second router, `llama@guide` (port 8097, preset `/etc/llama/guide.ini`), from a newer llama.cpp build in a folder of its own (`/root/llama.cpp-guide`). It serves the models that are asked for proposals and that the council's build cannot load, from the files on the share. The council's build and services are left as they are.
+- The CPU worker has a second router, `llama@guide` (port 8097), from a newer llama.cpp build in a folder of its own (`/root/llama.cpp-guide`). It serves the models that are asked for proposals, from the files on the share. Its preset is `llama-guide.ini` in the models folder of the share, written by the LLM manager ([tuning](tuning.md)): a change made in it by hand is lost at the next change from the page. The council's build and services are left as they are.
 - The job ends with status 75 when no Council model answers; a `job-failed` notification of level warning says so once. No row is made that day and nothing else is affected. It stops asking 90 minutes after its first question.
 - A lottery game's run that takes far longer than usual is stopped by the schedule, and the next game starts; see [Notifications](#notifications).
 - `Predictor.py` ends with status 1 when the prediction of a game it was asked for raised an error, after finishing the other games, the report and the push. The schedule records that run as failed.
@@ -550,6 +550,7 @@ Without a `gpu` entry the deep-learning rows cannot be backtested. Without a `cp
 | `localDir` (cpu) | `/opt/sequencePredictor-worker-local` | where a hyperopt runs on this server as fallback |
 | `llmUrl` (cpu) | `http://<host>:8096` | the row council's llama.cpp server, whose models can answer for a language model ([tuning](tuning.md), LLM manager) |
 | `guideUrl` (cpu) | `http://<host>:8097` | the guide's own llama.cpp server on the same machine, of a newer build |
+| `modelDir` (cpu) | `/mnt/shared/llm_models` | the language models' folder on the share, as the CPU worker mounts it |
 | `modelDir` (gpu) | `/mnt/SharedData/llm_models` | the language models' folder on the share, as the GPU worker mounts it |
 
 On each worker, `<dir>/venv` holds the pipeline's Python packages (without TensorFlow on the CPU worker), `<dir>/app` the copy the backtests use, `<dir>/hyperopt` the copy and the Optuna studies of the hyperopts, and `<dir>/controls` the copy of the controls.

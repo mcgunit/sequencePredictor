@@ -543,8 +543,8 @@ What the Backtests page shows of a result:
 
 *LLM manager* in the sidebar (`llmManager.js`, `/admin/llm`) is about the language models, not the prediction models.
 
-- **Models that answer.** The models the two llama.cpp servers on the DL360 serve, read from them when it is on: the row council's (`llmUrl`) and the guide's own (`guideUrl`), a newer build for the models the council's build cannot load. A model is asked on the server that lists it. The DL360 is off unless there is work, so the last list read is kept (`config/llm-models.json`) and shown with its time. These are the models *Who answers* offers.
-- **Files on the share.** Every GGUF file in the models folder of the share, with the room left, read on the GPU worker, which is always on.
+- **Models that answer.** The served models, each with its file: the row council's (`llmUrl`) and the ones served from this page on the guide's own llama.cpp server (`guideUrl`), a newer build for the models the council's build cannot load. A model is asked on the server that lists it. *Stop serving* takes a model of this page off the list; its file stays. The DL360 is off unless there is work, so the last list read is kept (`config/llm-models.json`) and shown with its time. These are the models *Who answers* offers.
+- **Files on the share.** Every GGUF file in the models folder of the share, with the room left, read on the GPU worker, which is always on. *Serve* makes a file a model that can be asked; *Delete* removes it.
 - **Download from Hugging Face.** Search the public list of GGUF models for llama.cpp, or type a repository by its full name (`unsloth/Qwen4-35B-A3B-GGUF`), tick files and download. The parts of a split file are one line.
 
 A download:
@@ -562,7 +562,14 @@ A file is deleted with *Delete* on its line in *Files on the share*, behind a co
 - is refused while a download runs, and when a program on the GPU worker has the file open;
 - cannot be undone: the share keeps no copy.
 
-A downloaded file does not answer yet: it has to be added to the guide server's list on the DL360 first (`/etc/llama/guide.ini`, [operations](operations.md)), followed by a restart of `llama@guide`.
+A download only puts a file on the share. *Serve* makes it a model that *Who answers* offers:
+
+- the list of served models is a file on the share (`llama-guide.ini` in the models folder), written by this server through the GPU worker, so a model is served or stopped while the DL360 is off;
+- the guide's server on the DL360 reads the list when it starts. When the DL360 is on, the server is restarted at once;
+- a model gets a name (proposed from the file's), is served once, and a split file by its first part;
+- a model is loaded on the DL360 only when it is asked, one at a time, with thinking off;
+- nothing changes while a question waits for an answer, since the restart would lose it;
+- a served file is not deleted: stop serving it first.
 
 | Route | Does | Audit |
 |---|---|---|
@@ -571,9 +578,11 @@ A downloaded file does not answer yet: it has to be added to the guide server's 
 | `GET /api/admin/llm/repo` | the GGUF files of one repository (`repo`) | |
 | `POST /api/admin/llm/download` | start a download (`repo`, `paths`) | `llm.download` |
 | `POST /api/admin/llm/download/stop` | stop it | `llm.download.stopped` |
+| `POST /api/admin/llm/serve` | serve a file as a model (`path`, `name`) | `llm.served` |
+| `POST /api/admin/llm/unserve` | stop serving a model (`name`) | `llm.unserved` |
 | `POST /api/admin/llm/delete` | delete files from the share (`paths`) | `llm.file.deleted` |
 
-The addresses come from `config/workers.json` ([operations](operations.md)): `llmUrl` and `guideUrl` of the `cpu` entry and `modelDir` of the `gpu` entry.
+The addresses come from `config/workers.json` ([operations](operations.md)): `llmUrl`, `guideUrl` and `modelDir` of the `cpu` entry and `modelDir` of the `gpu` entry.
 
 ### Routes and deleting
 
@@ -594,7 +603,7 @@ The addresses come from `config/workers.json` ([operations](operations.md)): `ll
 
 *Delete* removes the backtest's record; it is refused while the backtest is queued or running. The lane's log keeps its lines.
 
-Tests: `node test/backtests.test.js` (the row table against `RunBacktest.py --rows`), `node test/backtestGuide.test.js` (the prompt, the check of an answer, the queue, a question to a local model), `node test/llmManager.test.js` (the models that answer, the files on the share, a download, a delete), the budget and queue rules in `node test/jobs.test.js`.
+Tests: `node test/backtests.test.js` (the row table against `RunBacktest.py --rows`), `node test/backtestGuide.test.js` (the prompt, the check of an answer, the queue, a question to a local model), `node test/llmManager.test.js` (the models that answer, the files on the share, a download, serving, a delete), the budget and queue rules in `node test/jobs.test.js`.
 
 ## The backtest record (`BacktestRecord.py`)
 

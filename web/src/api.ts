@@ -3015,8 +3015,8 @@ export const getAdminGuideAsk = async (): Promise<{ ask: GuideAsk | null; models
 // Not the prediction models: the local models that can be asked for proposals, the model files on the share, and a
 // download from Hugging Face (one at a time, on the GPU worker).
 export type LlmView = {
-  models: { configured: boolean; models: { id: string; loaded: boolean }[]; live: boolean; at: number | null; error: string | null };
-  store: { configured: boolean; host: string | null; dir: string | null; size: number | null; free: number | null; files: { path: string; size: number; at: number | null }[]; error: string | null };
+  models: { configured: boolean; models: { id: string; loaded: boolean; own: boolean; file: string | null }[]; live: boolean; at: number | null; error: string | null };
+  store: { configured: boolean; host: string | null; dir: string | null; size: number | null; free: number | null; files: { path: string; size: number; at: number | null; served: string | null }[]; error: string | null };
   download: { repo: string; folder: string; by: string; at: number | null; running: boolean; files: { name: string; size: number; have: number; done: boolean }[] } | null;
   otherDownload: string[];
 };
@@ -3026,10 +3026,10 @@ export const getAdminLlm = async (): Promise<LlmView> => {
   const s = o(r.store);
   const d = has(r.download) ? o(r.download) : null;
   return {
-    models: { configured: bool(m.configured), models: arr(m.models as unknown[]).filter(has).map((x) => ({ id: str(o(x).id), loaded: bool(o(x).loaded) })), live: bool(m.live), at: onum(m.at), error: ostr(m.error) },
+    models: { configured: bool(m.configured), models: arr(m.models as unknown[]).filter(has).map((x) => ({ id: str(o(x).id), loaded: bool(o(x).loaded), own: bool(o(x).own), file: ostr(o(x).file) })), live: bool(m.live), at: onum(m.at), error: ostr(m.error) },
     store: {
       configured: bool(s.configured), host: ostr(s.host), dir: ostr(s.dir), size: onum(s.size), free: onum(s.free), error: ostr(s.error),
-      files: arr(s.files as unknown[]).filter(has).map((x) => ({ path: str(o(x).path), size: num(o(x).size, 0), at: onum(o(x).at) })),
+      files: arr(s.files as unknown[]).filter(has).map((x) => ({ path: str(o(x).path), size: num(o(x).size, 0), at: onum(o(x).at), served: ostr(o(x).served) })),
     },
     download: d
       ? {

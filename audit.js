@@ -45,6 +45,8 @@ const LABELS = {
   'llm.download': 'started a download of a language model',
   'llm.download.stopped': 'stopped a download of a language model',
   'llm.file.deleted': 'deleted language model files from the share',
+  'llm.served': 'served a language model file',
+  'llm.unserved': 'stopped serving a language model',
   'hyperopt.deleted': 'deleted a hyperopt',
   'worker.on': 'switched the DL360 on',
   'worker.off': 'switched the DL360 off',

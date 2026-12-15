@@ -17,6 +17,10 @@
 // on the DL360) and
 // gpu.modelDir (default /mnt/SharedData/llm_models).
 //
+//   serving    which files the guide's router serves (15 Dec 2026): its list is a file on the share
+//              (llama-guide.ini in the models folder), written here through the GPU worker and read by llama@guide on
+//              the DL360 when it starts - so a model is served or stopped while the DL360 is off. When it is on, its
+//              router is restarted at once. A served model is one that can be asked (Backtests, Who answers).
 //   delete     model files of the share, asked for by name (14 Dec 2026): only files the listing shows, a split file's
 //              parts together, never while a download runs or a process on the GPU worker has the file open. The share
 //              keeps no copy: a deleted file is gone.
@@ -64,6 +68,8 @@ function placesOf(workers) {
   return {
     llmUrl,
     llmUrls: cpu ? [...new Set([llmUrl, guideUrl])] : [],
+    guideUrl,
+    cpu: cpu ? { host: cpu.host, modelDir: cpu.modelDir || '/mnt/shared/llm_models' } : null,
     store: gpu ? { host: gpu.host, dir: gpu.modelDir, scriptDir: gpu.dir } : null,
   };
 }
@@ -118,12 +124,22 @@ const keptModels = () => {
   const urls = kept && kept.urls && typeof kept.urls === 'object' ? kept.urls : {};
   return { ids, urls, at: kept && Number(kept.at) ? Number(kept.at) : null };
 };
-async function served(deps = {}) {
-  const { llmUrl, llmUrls } = placesOf(deps.workers);
+// `guide` (the list on the share, [{id, file}], or null when it could not be read) decides which models the guide's
+// router has: the router itself only knows the list of its last start.
+async function served(deps = {}, guide = null) {
+  const { llmUrl, llmUrls, guideUrl } = placesOf(deps.workers);
   if (!llmUrl) return { configured: false, models: [], live: false, at: null, error: 'no CPU worker is set up (config/workers.json)' };
   const answers = await Promise.all(llmUrls.map((url) => getJson(`${url}/v1/models`, deps.timeoutMs || 4000, deps)));
   const lists = answers.map((r) => (r.ok && r.value && Array.isArray(r.value.data) ? r.value.data : null));
   const kept = keptModels();
+  const fileOf = guide ? Object.fromEntries(guide.map((g) => [g.id, g.file])) : {};
+  const shape = (m) => ({ id: m.id, loaded: m.loaded, own: m.url === guideUrl && guideUrl !== llmUrl, file: fileOf[m.id] || null });
+  if (guide) {
+    // the share's list is the truth for the guide's router: models it does not name are gone, new ones are there
+    const gi = llmUrls.indexOf(guideUrl);
+    const live = lists[gi] ? new Map(lists[gi].filter((m) => m && typeof m.id === 'string').map((m) => [m.id, m])) : null;
+    lists[gi] = guide.map((g) => ({ id: g.id, status: live && live.get(g.id) ? live.get(g.id).status : null }));
+  }
   if (lists.some(Boolean)) {
     const found = new Map();
     lists.forEach((list, i) => {
@@ -131,11 +147,12 @@ async function served(deps = {}) {
       else kept.ids.filter((id) => (kept.urls[id] || llmUrl) === llmUrls[i]).forEach((id) => { if (!found.has(id)) found.set(id, { id, loaded: false, url: llmUrls[i] }); });
     });
     const all = [...found.values()].sort((a, b) => a.id.localeCompare(b.id));
-    const at = (deps.now || Date.now)();
+    // the time is that of the last answer of a router: the share's list alone does not renew it
+    const at = answers.some((r) => r.ok) ? (deps.now || Date.now)() : kept.at;
     try { writeJson(modelsFile(), { at, models: all.map((m) => m.id), urls: Object.fromEntries(all.map((m) => [m.id, m.url])) }); } catch (e) { /* the list is still shown */ }
-    return { configured: true, models: all.map((m) => ({ id: m.id, loaded: m.loaded })), live: true, at, error: null };
+    return { configured: true, models: all.map(shape), live: answers.some((r) => r.ok), at, error: null };
   }
-  return { configured: true, models: kept.ids.map((id) => ({ id, loaded: false })), live: false, at: kept.at,
+  return { configured: true, models: kept.ids.map((id) => shape({ id, loaded: false, url: kept.urls[id] || llmUrl })), live: false, at: kept.at,
     error: kept.ids.length ? null : 'the DL360 does not answer and no list was read before: switch it on once (Jobs & services)' };
 }
 // The ids that can be asked, without waiting for a machine that is off: the kept list
@@ -149,6 +166,91 @@ function urlOf(model, deps = {}) {
   return llmUrls.includes(url) ? url : llmUrl;
 }
 
+// --- the guide router's list ----------------------------------------------------------------------------------------------
+// llama-guide.ini in the models folder of the share: a llama.cpp router preset, one section a model. Written whole by
+// this server; the DL360 reads it under its own mount of the share.
+const GUIDE_INI = 'llama-guide.ini';
+const GUIDE_UNIT = 'llama@guide';
+const GUIDE_MAX = 12;
+// [{id, file}] of a list's text: file relative to the models folder
+function guideOf(text, cpu) {
+  const out = [];
+  let id = null;
+  String(text || '').split('\n').forEach((raw) => {
+    const line = raw.trim();
+    const sec = /^\[([^\]]+)\]$/.exec(line);
+    if (sec) { id = MODEL_ID.test(sec[1]) ? sec[1] : null; return; }
+    const kv = /^model\s*=\s*(.+)$/.exec(line);
+    if (id && kv && cpu && kv[1].startsWith(`${cpu.modelDir}/`) && !out.some((g) => g.id === id)) out.push({ id, file: kv[1].slice(cpu.modelDir.length + 1) });
+  });
+  return out;
+}
+function guideText(list, cpu) {
+  return ['version = 1', '',
+    '; The models the guide\'s llama.cpp router serves (llama@guide on the DL360). Written by the server\'s LLM manager',
+    '; (llmManager.js): a change made here by hand is lost at the next Serve or Stop serving on that page.',
+    '[*]', 'c = 16384', 'parallel = 1', 'threads = 24', 'numa = distribute', 'load-mode = none', 'reasoning = off', '',
+    ...list.flatMap((g) => [`[${g.id}]`, `model = ${cpu.modelDir}/${g.file}`, '']),
+  ].join('\n');
+}
+const nameOf = (file) => wholeOf(file).split('/').pop().replace(/\.gguf$/i, '').toLowerCase().replace(/[^a-z0-9_.-]/g, '-').slice(0, 60);
+
+// Write a new list to the share and tell the router: {ok, message}. The DL360 off = it reads the list when it starts.
+async function writeGuide(list, deps) {
+  const { store, cpu, guideUrl } = placesOf(deps.workers);
+  const file = `${store.dir}/${GUIDE_INI}`;
+  const w = await ssh(store.host, `cat > ${shellQuote(`${file}.tmp`)} && mv ${shellQuote(`${file}.tmp`)} ${shellQuote(file)}`, { input: guideText(list, cpu) }, deps);
+  filesCache.at = 0;
+  if (w.code !== 0) return { ok: false, status: 502, message: `the list was not written on the share (${(w.stderr.trim().split('\n').pop() || `ssh ended with ${w.code}`).slice(0, 200)})` };
+  // the kept list follows at once, so that Who answers offers the model without a visit to this page
+  const kept = keptModels();
+  const urls = Object.fromEntries(kept.ids.filter((id) => (kept.urls[id] || null) !== guideUrl).map((id) => [id, kept.urls[id] || placesOf(deps.workers).llmUrl]));
+  list.forEach((g) => { urls[g.id] = guideUrl; });
+  try { writeJson(modelsFile(), { at: kept.at || (deps.now || Date.now)(), models: Object.keys(urls).sort(), urls }); } catch (e) { /* the page's next read does it */ }
+  // two seconds first: the DL360 sees the share through its own mount, whose view of a replaced file can lag a moment
+  const r = await ssh(cpu.host, `sleep 2; systemctl restart ${GUIDE_UNIT}`, { timeoutMs: 25 * 1000 }, deps);
+  return { ok: true, status: 200, restarted: r.code === 0 };
+}
+const TOLD = (w) => (w.restarted ? 'The DL360 is on: its server was restarted with the new list.' : 'The DL360 is off or did not answer: its server reads the list when it starts.');
+
+// Serve a file of the share under a name: body {path, name}
+async function serve(body, user, deps = {}) {
+  const b = body || {};
+  const file = String(b.path || '');
+  if (!GGUF_PATH.test(file) || file.split('/').some((part) => part === '.' || part === '..')) return { ok: false, status: 400, message: 'only a .gguf file of the models folder can be served' };
+  const { store, cpu } = placesOf(deps.workers);
+  if (!store || !cpu) return { ok: false, status: 503, message: 'the GPU worker and the CPU worker are both needed (config/workers.json)' };
+  if (deps.asking && deps.asking()) return { ok: false, status: 409, message: 'a question is waiting for a model\'s answer: the list changes when it is done' };
+  const there = await files(deps, { fresh: true });
+  if (there.error) return { ok: false, status: 503, message: there.error };
+  const f = there.files.find((x) => x.path === file);
+  if (!f) return { ok: false, status: 404, message: `${file} is not on the share` };
+  if (wholeOf(file) !== file && !/-00001-of-\d{5}\.gguf$/.test(file)) return { ok: false, status: 400, message: 'a split file is served by its first part' };
+  if (there.units.length && !f.marked) return { ok: false, status: 409, message: 'a download is running and this file is not marked whole: serve it when the download is done' };
+  if (f.served) return { ok: false, status: 409, message: `that file is served already, as ${f.served}` };
+  const name = String(b.name || nameOf(file)).trim();
+  if (!MODEL_ID.test(name) || name.length > 60 || name !== name.toLowerCase()) return { ok: false, status: 400, message: 'a name is at most 60 small letters, digits and . - _' };
+  const others = (await served(deps, there.guide)).models.map((m) => m.id);
+  if (others.includes(name)) return { ok: false, status: 409, message: `a model named ${name} is served already: choose another name` };
+  if (there.guide.length >= GUIDE_MAX) return { ok: false, status: 409, message: `at most ${GUIDE_MAX} models are served: stop serving one first` };
+  const w = await writeGuide([...there.guide, { id: name, file }], deps);
+  if (!w.ok) return w;
+  return { ok: true, status: 200, message: `${name} is served and can be chosen under Who answers. ${TOLD(w)}`, detail: `${name} ${file}` };
+}
+// Stop serving a model of the guide's router: body {name}. Its file stays on the share.
+async function unserve(body, user, deps = {}) {
+  const name = String((body || {}).name || '');
+  const { store, cpu } = placesOf(deps.workers);
+  if (!store || !cpu) return { ok: false, status: 503, message: 'the GPU worker and the CPU worker are both needed (config/workers.json)' };
+  if (deps.asking && deps.asking()) return { ok: false, status: 409, message: 'a question is waiting for a model\'s answer: the list changes when it is done' };
+  const there = await files(deps, { fresh: true });
+  if (there.error) return { ok: false, status: 503, message: there.error };
+  if (!there.guide.some((g) => g.id === name)) return { ok: false, status: 404, message: 'that model is not one this page serves (the row council\'s models are set on the DL360)' };
+  const w = await writeGuide(there.guide.filter((g) => g.id !== name), deps);
+  if (!w.ok) return w;
+  return { ok: true, status: 200, message: `${name} is no longer served; its file stays on the share. ${TOLD(w)}`, detail: name };
+}
+
 // --- the files on the share ---------------------------------------------------------------------------------------------
 let filesCache = { at: 0, value: null, pending: null };
 // {configured, host, dir, size, free, files: [{path, size, at, done}], units: [active unit names], error}
@@ -160,11 +262,12 @@ function files(deps = {}, { fresh = false } = {}) {
   if (filesCache.pending) return filesCache.pending;
   const d = shellQuote(store.dir);
   const units = [UNIT, ...OTHER_UNITS];
+  const ini = shellQuote(`${store.dir}/${GUIDE_INI}`);
   const command = `if [ -d ${d} ]; then echo DIR; df -B1 --output=size,avail ${d} | tail -1; find ${d} -maxdepth 4 -type f \\( -name '*.gguf' -o -name '*.gguf.done' \\) -printf '%s\\t%T@\\t%P\\n'; else echo NODIR; fi; echo ---; `
-    + units.map((u) => `echo "${u} $(systemctl is-active ${u} 2>/dev/null)"`).join('; ');
+    + units.map((u) => `echo "${u} $(systemctl is-active ${u} 2>/dev/null)"`).join('; ') + `; echo ---; cat ${ini} 2>/dev/null; true`;
   filesCache.pending = ssh(store.host, command, {}, deps).then((r) => {
-    const base = { configured: true, host: store.host.replace(/^.*@/, ''), dir: store.dir, size: null, free: null, files: [], units: [], error: null };
-    const [head, tail = ''] = r.stdout.split('\n---\n');
+    const base = { configured: true, host: store.host.replace(/^.*@/, ''), dir: store.dir, size: null, free: null, files: [], units: [], guide: null, error: null };
+    const [head, tail = '', list = ''] = r.stdout.split('\n---\n');
     const lines = head.split('\n').filter(Boolean);
     if (r.code !== 0 || !lines.length) base.error = `the GPU worker did not answer (${(r.stderr.trim().split('\n').pop() || `ssh ended with ${r.code}`).slice(0, 200)})`;
     else if (lines[0] !== 'DIR') base.error = `${store.dir} is not there on the GPU worker: is the share mounted?`;
@@ -180,7 +283,9 @@ function files(deps = {}, { fresh = false } = {}) {
         if (p.endsWith('.gguf.done')) done.add(p.slice(0, -5));
         else if (p) found.push({ path: p, size: Number(bytes) || 0, at: Math.round(Number(at) * 1000) || null });
       });
-      base.files = found.map((f) => ({ ...f, marked: done.has(f.path) })).sort((a, b) => a.path.localeCompare(b.path));
+      base.guide = guideOf(list, placesOf(deps.workers).cpu);
+      const as = Object.fromEntries(base.guide.map((g) => [g.file, g.id]));
+      base.files = found.map((f) => ({ ...f, marked: done.has(f.path), served: as[f.path] || null })).sort((a, b) => a.path.localeCompare(b.path));
     }
     base.units = tail.split('\n').map((l) => l.trim().split(/\s+/)).filter((p) => p[1] === 'active' || p[1] === 'activating').map((p) => p[0]);
     filesCache = { at: (deps.now || Date.now)(), value: base, pending: null };
@@ -307,6 +412,8 @@ async function remove(body, user, deps = {}) {
   const have = Object.fromEntries(there.files.map((f) => [f.path, f]));
   const missing = paths.find((p) => !have[p]);
   if (missing) return { ok: false, status: 404, message: `${missing} is not on the share` };
+  const inUse = paths.map((p) => have[p]).find((f) => f.served);
+  if (inUse) return { ok: false, status: 409, message: `${inUse.path} is served as ${inUse.served}: stop serving it first` };
   // a split file is one model: its parts go together or not at all
   const alone = paths.find((p) => wholeOf(p) !== p && there.files.some((f) => wholeOf(f.path) === wholeOf(p) && !paths.includes(f.path)));
   if (alone) return { ok: false, status: 400, message: `${alone} is one part of a split file: delete its parts together` };
@@ -338,7 +445,8 @@ function downloadView(there) {
 
 // The page: the models that answer, the files, the download
 async function view(deps = {}) {
-  const [models, there] = await Promise.all([served(deps), files(deps)]);
+  const there = await files(deps);
+  const models = await served(deps, there.guide || null);
   return { models, store: there, download: there.configured ? downloadView(there) : null,
     otherDownload: (there.units || []).filter((u) => u !== UNIT), rate: RATE };
 }
@@ -416,6 +524,18 @@ function install(app, { guard, jsonBody, csrf, safe, json, reply, audit }) {
     if (r.ok && audit) audit.record('llm.download.stopped', req, req.user.name, '');
     return reply(res, r);
   }));
+  // not while a question waits for its answer: a restart of the router would lose it
+  const asking = () => { const a = require('./backtestGuide').lastAsk(); return Boolean(a && (a.status === 'waking' || a.status === 'asking')); };
+  app.post('/api/admin/llm/serve', guard, jsonBody, csrf, safe(async (req, res) => {
+    const r = await serve(req.body, req.user.name, { asking });
+    if (r.ok && audit) audit.record('llm.served', req, req.user.name, r.detail);
+    return reply(res, r);
+  }));
+  app.post('/api/admin/llm/unserve', guard, jsonBody, csrf, safe(async (req, res) => {
+    const r = await unserve(req.body, req.user.name, { asking });
+    if (r.ok && audit) audit.record('llm.unserved', req, req.user.name, r.detail);
+    return reply(res, r);
+  }));
   app.post('/api/admin/llm/delete', guard, jsonBody, csrf, safe(async (req, res) => {
     const r = await remove(req.body, req.user.name);
     if (r.ok && audit) audit.record('llm.file.deleted', req, req.user.name, r.detail);
@@ -424,6 +544,7 @@ function install(app, { guard, jsonBody, csrf, safe, json, reply, audit }) {
 }
 
 module.exports = {
-  UNIT, RATE, served, knownModels, files, search, repoFiles, download, stopDownload, remove, view, ask, install, placesOf, folderOf, urlOf,
-  _internals: { useDir: (d) => { DIR = d; filesCache = { at: 0, value: null, pending: null }; }, wholeOf, SCRIPT },
+  UNIT, RATE, served, knownModels, files, search, repoFiles, download, stopDownload, remove, serve, unserve, view, ask, install, placesOf, folderOf, urlOf,
+  GUIDE_INI, nameOf,
+  _internals: { guideOf, guideText, useDir: (d) => { DIR = d; filesCache = { at: 0, value: null, pending: null }; }, wholeOf, SCRIPT },
 };

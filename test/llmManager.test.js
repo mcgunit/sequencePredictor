@@ -15,7 +15,7 @@ const refused = (r, re, msg) => ok(!r.ok && re.test(r.message), `${msg}: ${r.mes
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'llm-manager-'));
 llm._internals.useDir(dir);
-const workers = { configOf: (k) => (k === 'cpu' ? { host: 'root@10.0.0.8', llmUrl: null } : { host: 'root@10.0.0.9', modelDir: '/mnt/share/llm_models', dir: '/opt/worker' }) };
+const workers = { configOf: (k) => (k === 'cpu' ? { host: 'root@10.0.0.8', llmUrl: null, modelDir: '/mnt/cpu/llm_models' } : { host: 'root@10.0.0.9', modelDir: '/mnt/share/llm_models', dir: '/opt/worker' }) };
 const GB = 1e9;
 const world = { router: true, units: '', free: 500 * GB, dirThere: true, sshCalls: [],
   disk: [[38 * GB, 'Old/old-Q8_0.gguf', false]] };
@@ -33,10 +33,12 @@ const deps = {
   },
   ssh: async (host, command, input) => {
     world.sshCalls.push({ host, command, input });
+    if (command.includes('llama-guide.ini.tmp')) { if (world.writeFails) return { code: 1, stdout: '', stderr: 'read-only\n' }; world.ini = input; return { code: 0, stdout: '', stderr: '' }; }
+    if (command.includes('systemctl restart llama@guide')) return { code: world.cpuOn ? 0 : 255, stdout: '', stderr: '' };
     if (command.includes('rm -f')) return world.rmAnswer || { code: 0, stdout: 'DELETED\n', stderr: '' };
     if (command.includes('systemd-run') || command.includes('systemctl stop')) return world.sshAnswer || { code: 0, stdout: 'stopped\n', stderr: '' };
     const listing = world.dirThere ? ['DIR', `${1800 * GB} ${world.free}`, ...world.disk.flatMap(([size, p, done]) => [`${size}\t1797000000.5\t${p}`, ...(done ? [`0\t1797000001\t${p}.done`] : [])])].join('\n') : 'NODIR';
-    return { code: 0, stdout: `${listing}\n---\nsp-llm-download ${world.units.includes('own') ? 'active' : 'inactive'}\nllm-qwen4-download ${world.units.includes('hand') ? 'active' : 'inactive'}\nllm-rows-download inactive\n`, stderr: '' };
+    return { code: 0, stdout: `${listing}\n---\nsp-llm-download ${world.units.includes('own') ? 'active' : 'inactive'}\nllm-qwen4-download ${world.units.includes('hand') ? 'active' : 'inactive'}\nllm-rows-download inactive\n---\n${world.ini || ''}`, stderr: '' };
   },
 };
 world.now = 1000000;
@@ -117,6 +119,39 @@ world.now = 1000000;
   refused(await llm.stopDownload(deps), /no download started from this page/, 'nothing to stop');
   world.sshAnswer = { code: 0, stdout: 'stopped\n', stderr: '' };
   ok((await llm.stopDownload(deps)).ok, 'stopped');
+
+  // --- serving a file ---------------------------------------------------------------------------------------------------
+  world.router = false; world.guide = false;
+  refused(await llm.serve({ path: '../x.gguf' }, 'ann', deps), /only a \.gguf file/, 'a path out of the folder');
+  refused(await llm.serve({ path: 'Old/none.gguf' }, 'ann', deps), /is not on the share/, 'a file that is not there');
+  refused(await llm.serve({ path: 'Big/Big-Q8_0-00002-of-00002.gguf' }, 'ann', deps), /by its first part/, 'the second part of a split file');
+  refused(await llm.serve({ path: 'Old/old-Q8_0.gguf', name: 'Has Space' }, 'ann', deps), /a name is/, 'a name with other signs');
+  refused(await llm.serve({ path: 'Old/old-Q8_0.gguf', name: 'qwen-b' }, 'ann', deps), /named qwen-b is served already/, 'the name of a council model');
+  refused(await llm.serve({ path: 'Old/old-Q8_0.gguf' }, 'ann', { ...deps, asking: () => true }), /a question is waiting/, 'not while a question waits');
+  world.units = 'own';
+  refused(await llm.serve({ path: 'Old/old-Q8_0.gguf' }, 'ann', deps), /not marked whole/, 'an unmarked file while a download runs');
+  world.units = '';
+  world.writeFails = true;
+  refused(await llm.serve({ path: 'Old/old-Q8_0.gguf' }, 'ann', deps), /not written on the share \(read-only\)/, 'the share refuses the list');
+  world.writeFails = false;
+  ok(llm.nameOf('Big/Big-Q8_0-00001-of-00002.gguf') === 'big-q8_0', 'the proposed name: the file\'s, small letters, without the part');
+  let sv = await llm.serve({ path: 'Big/Big-Q8_0-00001-of-00002.gguf' }, 'ann', deps);
+  ok(sv.ok && /big-q8_0 is served.*DL360 is off/.test(sv.message) && /\[big-q8_0\]\nmodel = \/mnt\/cpu\/llm_models\/Big\/Big-Q8_0-00001-of-00002\.gguf/.test(world.ini) && /\[\*\]\nc = 16384/.test(world.ini),
+    `served while the DL360 is off: the list on the share names the file as the DL360 mounts it (${sv.message})`);
+  ok(llm.knownModels().includes('big-q8_0') && llm.urlOf('big-q8_0', deps) === 'http://10.0.0.8:8097', 'it can be asked at once, on the guide\'s router');
+  world.cpuOn = true;
+  sv = await llm.serve({ path: 'Old/old-Q8_0.gguf', name: 'old' }, 'ann', deps);
+  ok(sv.ok && /was restarted/.test(sv.message) && /\[big-q8_0\][^]*\[old\]/.test(world.ini), 'a second model, the DL360 on: its router restarted, both in the list');
+  refused(await llm.serve({ path: 'Old/old-Q8_0.gguf', name: 'again' }, 'ann', deps), /served already, as old/, 'a file is served once');
+  let pv = await llm.view(deps);
+  ok(pv.models.models.find((x) => x.id === 'big-q8_0').file === 'Big/Big-Q8_0-00001-of-00002.gguf' && pv.models.models.find((x) => x.id === 'big-q8_0').own && !pv.models.models.find((x) => x.id === 'qwen-b').own
+    && !pv.models.models.some((x) => x.id === 'new-c') && pv.store.files.find((f) => f.path === 'Old/old-Q8_0.gguf').served === 'old' && pv.models.at === 1000500,
+    'the page: each served model with its file, the council\'s without; a model the share\'s list does not name is gone; the time is the routers\' last answer');
+  refused(await llm.remove({ paths: ['Old/old-Q8_0.gguf'] }, 'ann', deps), /is served as old: stop serving it first/, 'a served file is not deleted');
+  refused(await llm.unserve({ name: 'qwen-b' }, 'ann', deps), /not one this page serves/, 'a council model is not stopped here');
+  const un = await llm.unserve({ name: 'old' }, 'ann', deps);
+  ok(un.ok && /file stays on the share/.test(un.message) && !/\[old\]/.test(world.ini) && /\[big-q8_0\]/.test(world.ini) && !llm.knownModels().includes('old'), 'stopped: out of the list, the other stays');
+  ok((await llm.unserve({ name: 'big-q8_0' }, 'ann', deps)).ok && llm._internals.guideOf(world.ini, { modelDir: '/mnt/cpu/llm_models' }).length === 0, 'the last one stopped: an empty list');
 
   // --- deleting files -------------------------------------------------------------------------------------------------
   const parts = ['Big/Big-Q8_0-00001-of-00002.gguf', 'Big/Big-Q8_0-00002-of-00002.gguf'];

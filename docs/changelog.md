@@ -28,7 +28,9 @@ What was decided, built, fixed, measured and found in this project, by date, new
 - From a cold start the new model answers the pick3 prompt in 12 minutes on the DL360: 6 to load 60 GB from the share, 4 to read the prompt, 2 to write three proposals. All three pass the check.
 - The model's separate draft file loads, but does not make the answer faster on a CPU. It is not used.
 
-**Open.** A downloaded file is not offered under *Who answers* by itself: adding it to the guide server's list on the DL360 is still done by hand.
+**Decided.** A download only stores a file. Serving is a step of its own on the LLM manager page, and the page shows which file each served model runs.
+
+**Built.** *Serve* on a file and *Stop serving* on a model. The list of served models is a file on the share, so it can change while the DL360 is off; the DL360's server reads it when it starts and is restarted at once when it is on.
 
 ## 13 December 2026
 
