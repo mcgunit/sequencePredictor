@@ -541,6 +541,9 @@ def configureLstmModel(model, name, displayName, labelSmoothed, bestParams_json_
     for key, setter in lstmSetters:
         if key in bestParams_json_object:
             setter(bestParams_json_object[key])
+    # the share of the newest draws held back from training (src/ValidationSplit.py, 15 Dec 2026): 0.2 when not
+    # set, 0 = train on every draw; not a tuned key, so not among the untuned ones above
+    model.setValidationShare(bestParams_json_object.get("validationShare", 0.2))
     model.setPredictionWindowSize(model.window_size)
     model.setTrainSeconds(trainSeconds)
 
@@ -1843,6 +1846,8 @@ def configureUnifiedModel(model, prefix, modelDefaults, bestParams_json_object, 
     model.setL2Regularization(bestParams_json_object.get(f"{prefix}_l2Regularization", 0.0005))
     model.setLearningRate(bestParams_json_object.get(f"{prefix}_learningRate", 0.001))
     model.setEarlyStopPatience(bestParams_json_object.get(f"{prefix}_earlyStopPatience", 20))
+    # the share of the newest draws held back from training (src/ValidationSplit.py, 15 Dec 2026)
+    model.setValidationShare(bestParams_json_object.get(f"{prefix}_validationShare", 0.2))
     model.setReduceLearningRatePatience(bestParams_json_object.get(f"{prefix}_reduceLearningRatePatience", 5))
     model.setReducedLearningRateFactor(bestParams_json_object.get(f"{prefix}_reduceLearningRateFactor", 0.5))
     model.setWindowSize(bestParams_json_object.get(f"{prefix}_windowSize", modelDefaults.get("windowSize", 20)))

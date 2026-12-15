@@ -25,6 +25,15 @@ const LSTM_KEYS = ['batchSize', 'epochs', 'num_lstm_layers', 'lstm_units', 'num_
   'optimizer_type', 'learningRate', 'dropout', 'l2Regularization', 'useFinalLSTMLayer', 'earlyStopPatience',
   'reduceLearningRatePatience', 'reduceLearningRateFactor', 'windowSize', 'labelSmoothing'];
 
+// The validation share of a deep-learning row (src/ValidationSplit.py, 15 Dec 2026): the share of its newest draws
+// held back from training, 0.2 in the code when the file does not name it, 0 = it trains on every draw. No tuner
+// writes it, so unlike every other row setting it can be set while the file does not hold it.
+const VALIDATION = 'validationShare';
+const VALIDATION_DEFAULT = 0.2;
+const VALIDATION_MAX = 0.5;
+const VALIDATION_NOTE = `share of the newest draws held back from training, 0 to ${VALIDATION_MAX}; 0 = train on every draw (not set: ${VALIDATION_DEFAULT})`;
+const isValidation = (key) => key === VALIDATION || key.endsWith(`_${VALIDATION}`);
+
 // Settings read by more than one model, or by the run itself.
 const SHARED = [
   { key: 'yearsOfHistory', note: 'years of draws the LSTM rows train on, and every other deep-learning row without its own <prefix>_yearsOfHistory' },
@@ -76,10 +85,11 @@ const FAMILIES = [
   ...boosting('lightGbm', 'LightGBM', 'useLightGbm', 'useLightGbmMultiLabel'),
   ...boosting('catBoost', 'CatBoost', 'useCatBoost', 'useCatBoostMultiLabel'),
   // deep learning (tuned by HyperoptDeepLearning.py); the two LSTM rows share their bare keys
-  { group: 'Deep learning', rows: ['LSTM Base Model', 'LSTM Smoothed Model'], keys: LSTM_KEYS, switches: ['useLstm', 'useLstmSmoothed'], memorise: 'dl',
-    notes: { labelSmoothing: 'read by LSTM Smoothed Model only' } },
+  { group: 'Deep learning', rows: ['LSTM Base Model', 'LSTM Smoothed Model'], keys: [...LSTM_KEYS, VALIDATION], switches: ['useLstm', 'useLstmSmoothed'], memorise: 'dl',
+    defaulted: [VALIDATION], notes: { labelSmoothing: 'read by LSTM Smoothed Model only', [VALIDATION]: VALIDATION_NOTE } },
   ...DL_PREFIXES.map(([prefix, row, sw]) => ({ group: 'Deep learning', rows: [row], prefixes: [`${prefix}_`], switches: [sw], memorise: 'dl',
-    notes: { [`${prefix}_yearsOfHistory`]: 'years of draws this row trains on (not set: the shared yearsOfHistory)' } })),
+    defaulted: [`${prefix}_${VALIDATION}`],
+    notes: { [`${prefix}_yearsOfHistory`]: 'years of draws this row trains on (not set: the shared yearsOfHistory)', [`${prefix}_${VALIDATION}`]: VALIDATION_NOTE } })),
   // quantum (tuned by HyperoptQuantum.py; the kernel's settings are read by TrainMetaLearner.py's quantum meta-learner)
   { group: 'Quantum', rows: ['QuantumVQC Model'], prefixes: ['quantumVqc'] },
   { group: 'Quantum', rows: ['QuantumMetaLearner Model'], prefixes: ['quantumMetaLearner', 'quantumKernel_'],
@@ -239,6 +249,10 @@ function targetOf(game, params, key) {
   const f = familyOf(key);
   if (!f || !appliesTo(f, game)) return { error: `${key} is not a setting of a model ${game} runs` };
   const isSwitch = (f.switches || []).includes(key);
+  // a setting with a default in the code (the validation share) can be set though the file does not hold it
+  if ((f.defaulted || []).includes(key) && isValidation(key)) {
+    return { rows: f.rows, type: 'float', min: 0, max: VALIDATION_MAX, tuned: has(p, key) ? p[key] : null, dl: f.rows.filter((r) => DL_ROWS.includes(r)) };
+  }
   if (!isSwitch && !has(p, key)) return { error: `${key} is not in bestParams_${game}.json` };
   const type = isSwitch ? 'bool' : typeOf(p[key]);
   if (!type) return { error: `${key} holds a list or an object, which cannot be edited here` };
@@ -343,6 +357,9 @@ function parametersView(game, params, stat = null, now = new Date(), manual = {}
     const switches = (f.switches || []).map((key) => ({ key, value: has(p, key) ? p[key] : null, set: has(p, key), override: ov(key), editable: editable(key) }));
     const switchKeys = new Set(switches.map((s) => s.key));
     const list = keys.filter((k) => !switchKeys.has(k)).map((key) => ({ key, value: p[key], read: true, note: noteOf(f, key), override: ov(key), editable: editable(key), type: typeOf(p[key]) }));
+    // the settings the code has a default for and the file does not hold: shown as not set, and settable
+    (params && typeof params === 'object' ? f.defaulted || [] : []).filter((key) => !has(p, key)).forEach((key) => list.push({ key, value: VALIDATION_DEFAULT, unset: true, read: true, note: noteOf(f, key), override: ov(key), editable: true, type: 'float' }));
+    const storedCount = list.filter((l) => !l.unset).length;
     const gate = f.rows.map((r) => ({ row: r, ...gateOf(gates[r]) })).filter((g) => g.date || g.decision);
     const score = f.rows.map((r) => ({ row: r, score: typeof scores[r] === 'number' ? scores[r] : null })).filter((s) => s.score !== null);
     const variants = variantsOf(f, game, live);
@@ -353,7 +370,7 @@ function parametersView(game, params, stat = null, now = new Date(), manual = {}
     return {
       id: f.rows[0].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
       title: f.title || f.rows.join(' and '), group: f.group, rows: f.rows, switches, params: list,
-      stored: list.length + switches.filter((x) => x.set).length, gates: gate, scores: score, variants, retrain, manual: manualCount,
+      stored: storedCount + switches.filter((x) => x.set).length, gates: gate, scores: score, variants, retrain, manual: manualCount,
       deepLearning: f.rows.some((r) => DL_ROWS.includes(r)),
       // the card's rows a backtest can be started for (backtests.js / RunBacktest.py)
       backtest: f.rows.filter((r) => require('./backtests').canBacktest(game, r)),
@@ -362,10 +379,10 @@ function parametersView(game, params, stat = null, now = new Date(), manual = {}
         .map((r) => [r, require('./backtests').limitsFor(r, Boolean(require('./workers').configOf('cpu')))])),
     };
   });
-  const groups = GROUP_ORDER.map((label) => ({ label, cards: cards.filter((c) => c.group === label && (c.stored || c.gates.length || c.manual)) }))
+  const groups = GROUP_ORDER.map((label) => ({ label, cards: cards.filter((c) => c.group === label && (c.stored || c.gates.length || c.manual || c.params.length)) }))
     .filter((g) => g.cards.length);
   // the models this game can run that have nothing in the file: they run entirely on their code defaults
-  const empty = cards.filter((c) => !c.stored && !c.gates.length && !c.manual).map((c) => c.title);
+  const empty = cards.filter((c) => !c.stored && !c.gates.length && !c.manual && !c.params.length).map((c) => c.title);
   const shared = SHARED.map((s) => ({ key: s.key, value: has(p, s.key) ? p[s.key] : null, set: has(p, s.key), note: s.note, override: ov(s.key),
     editable: !!SHARED_TARGETS[s.key], type: SHARED_TARGETS[s.key] ? SHARED_TARGETS[s.key].type : null, retrains: SHARED_TARGETS[s.key] ? targetOf(game, p, s.key).dl : [] }));
   // every override of the game in one list, including one whose setting is no longer shown (so it can be released)

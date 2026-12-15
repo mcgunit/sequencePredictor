@@ -2372,6 +2372,13 @@ class Helpers():
         initialisation is no state worth keeping. One log line says which way
         it went.
         """
+        # No validation draws (the row's validation share is 0, src/ValidationSplit.py, 15 Dec 2026): there is
+        # nothing to score the loaded weights on, and the training loss would always prefer the newer weights - so
+        # the row trains unguarded and has no validation loss.
+        if val_data is None or len(val_data) == 0:
+            print(f"Warm-start guard ({label}): no validation draws - training unguarded on every draw")
+            return fit(), float("inf")
+
         loaded_loss, loaded_weights = None, None
         if getattr(model, "_loaded_weights_from", None):
             try:

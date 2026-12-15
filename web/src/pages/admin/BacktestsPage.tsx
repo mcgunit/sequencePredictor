@@ -337,11 +337,18 @@ function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => voi
             <b>{r.score === null ? 'no score' : fixed(r.score, 4)}</b> (the deep-learning tuner&apos;s score: minus the mean excess loss over the counts; 0 = as good as
             serving the counts, above 0 = better)
             {num('score_se') !== null ? ` · SE ${fixed(num('score_se'), 4)} over the draws (retrains on almost the same history: a floor, not a test)` : ''}
-            {` · learns on ${num('learns_days') ?? 0} of ${r.dayCount} draws`}
+            {num('validation_share') === 0 ? '' : ` · learns on ${num('learns_days') ?? 0} of ${r.dayCount} draws`}
             {num('hits') !== null && (num('hits_draws') ?? 0) > 0
               ? ` · ${euro ? `profit ${fixed(num('hits'), 0)} EUR` : `${fixed(num('hits'), 0)} hits`} on ${num('hits_draws')} draws (each retrain's ticket against the next draw; on the record, not in the score)`
               : ''}
           </p>
+          {num('validation_share') === 0 ? (
+            <p className="note">
+              <Chip kind="chg">no validation</Chip> The row trained on every draw (validation share 0), so there is no held-back loss to score. Read the {euro ? 'profit' : 'hits'} on the next draws and the tickets.
+            </p>
+          ) : num('validation_share') !== null && num('validation_share') !== 0.2 ? (
+            <p className="fnote">Validation share {fixed(num('validation_share'), 2)}: the loss is read on other draws than at 0.2, so it does not compare with a run at another share.</p>
+          ) : null}
           {variety ? (
             <p className="line">
               Tickets: {variety.text}

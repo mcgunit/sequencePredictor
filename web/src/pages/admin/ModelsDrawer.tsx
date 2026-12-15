@@ -245,6 +245,14 @@ function RankLine({ d, r, liveSince, sizesOpen, onSizes }: { d: ModelsGameView; 
 // to clear, whether it ignores its input and the date its data runs to. A row that learns gets no tag, nor does a row
 // without a check (every other row). The Models page tags its best row and top five with it too.
 export function LearningTag({ l }: { l: LearningCheck | null | undefined }) {
+  // a row that trains on every draw (validation share 0, 15 Dec 2026) cannot be checked: said, not left blank
+  if (l && l.verdict === 'unchecked') {
+    return (
+      <span className="tag" title={`This row holds no draw back from training (validation share 0), so there is no validation loss to check it on${l.date ? `. Data up to ${l.date}` : ''}.`}>
+        not checked: trains on every draw
+      </span>
+    );
+  }
   if (!l || l.verdict !== 'counts-only') return null;
   return (
     <span className="tag" title={learningTitle(l)}>

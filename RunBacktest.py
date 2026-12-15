@@ -370,6 +370,16 @@ def run_deep_learning(record, budget, game, row, days, values):
     # Predictor.py's values for a key the file lacks, as the deep-learning gate's defaults
     trial = make_trial(params, make_defaults(dlt.predictor_defaults(hdl.MODEL_PARAM_PREFIX.get(model_type), params), params))
     model_params = hdl.suggest_model_params(trial, model_type)
+    # The row's validation share (src/ValidationSplit.py, 15 Dec 2026): not a setting the tuner searches, so it is
+    # read here - a backtest trains as the row is served (or tried). With 0 no draw is held back, so no day has a
+    # learning check and the backtest has no score: its hits and its tickets are what there is to read.
+    from src import ValidationSplit as validationSplit
+    prefix = hdl.MODEL_PARAM_PREFIX.get(model_type)
+    share_key = f"{prefix}_validationShare" if prefix else "validationShare"
+    share = validationSplit.clamp_share(params.get(share_key, validationSplit.DEFAULT_SHARE))
+    if share_key in params:
+        trial.used[share_key] = share
+    model_params["validationShare"] = share
     data_path = os.path.join(root, "data", "trainingData", game)
     model_path = os.path.join(root, "data", "hyperOptCache", "models", model_type)
     os.makedirs(model_path, exist_ok=True)
@@ -436,6 +446,7 @@ def run_deep_learning(record, budget, game, row, days, values):
     tuning["hits_draws"] = 0 if withheld else max(0, len(day_excess) - 1)
     tuning["lockbox"] = dlt.LOCKBOX_NOTE
     tuning["train_seconds"] = dlt.TRAIN_SECONDS
+    tuning["validation_share"] = share
     lines = [{"date": str(dates[i])[:10] if dates[i] is not None else None, "hits": None,
               "excess": day_excess[i], "verdict": verdicts[i], "sameTicket": day_variety["sameTickets"][i]} for i in keep]
     score = tuning.get("score")

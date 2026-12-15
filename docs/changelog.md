@@ -2,6 +2,25 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 15 December 2026
+
+### The validation share of a deep-learning row is a setting
+
+**Decided.**
+
+- The share of the newest draws a deep-learning row holds back from training is a setting per row and game, from 0 to 0.5. 0 trains on every draw. The higher chance of overfitting is accepted for the flexibility.
+- Without validation draws, training follows the loss on the training draws under the same patience rules.
+- The deep-learning tuner keeps 0.2: its score needs the validation windows.
+
+**Found.** Only the seven deep-learning rows hold draws back for good. The boosting and statistical rows train on all their history, and the meta-learner and quantum rows are refitted on the full window after their holdout is scored.
+
+**Built.**
+
+- `src/ValidationSplit.py`: the split, used by the seven row classes; 0.2 splits to the draw as before.
+- The setting on Parameters (shown as not set until a manual value is given) and in a try-settings backtest ([models](models.md), [tuning](tuning.md)).
+- A row without validation draws reads *not checked: trains on every draw* on the Models page instead of keeping its older verdict.
+- A backtest of such a row has no score and says why.
+
 ## 14 December 2026
 
 ### A local model answers, and the LLM manager

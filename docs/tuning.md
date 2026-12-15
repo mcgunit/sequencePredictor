@@ -499,6 +499,8 @@ python3 RunBacktest.py --gpu-rows    # the rows that run on the GPU worker, as J
 
 LSTM, TCN, the two Unified rows, Transformer, GNN and Autoencoder are backtested with the deep-learning tuner's evaluation: every backtested draw is a retrain on the history before it with the 240 s training budget, in a spawned child. The score is the tuner's *skill* score: minus the mean excess loss over the counts (`DeepLearningTuning.day_score`), with its standard error over the draws and the learning check's verdict per draw. The settings come from the tuner's search space (`HyperoptDeepLearning.suggest_model_params`), answered with the served or tuned values and `Predictor.py`'s default where the file has none. Hits are on the record, not in the score; on keno, pick3 and Joker+ that figure is the tickets' profit in euro, and the page says so. Each retrain's own validation split still contains the lockbox period, and the result says so.
 
+A backtest trains with the row's own validation share ([models](models.md), Validation share), served or tried. At 0 no draw is held back, so no draw has an excess loss and the backtest has no score: it reports the hits or the profit on the next draws and the tickets. A run at another share than 0.2 reads its loss on other draws, so it does not compare with a run at another share.
+
 A deep-learning backtest has no draw limit of its own (the limit of every row, 1000). A draw takes about four minutes, and the GPU worker runs one backtest at a time.
 
 **The reference of a try.** A try on a deep-learning row is read against a backtest of the served values over the same draws:

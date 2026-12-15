@@ -1014,7 +1014,7 @@ export interface ModelsGameSummary {
 // A deep-learning row's newest learning check (src/LearningCheck.py, 25 Oct 2026): 'counts-only' is the "no better
 // than the frequencies" label; the losses are cross-entropy summed over the heads, without the L2 term. A label only.
 export interface LearningCheck {
-  verdict: 'learns' | 'counts-only';
+  verdict: 'learns' | 'counts-only' | 'unchecked'; // unchecked: the row trains on every draw (validation share 0)
   valLoss: number | null;
   baselineLoss: number | null; // the training split's class frequencies per position, smoothed as the row's loss
   margin: number | null; // what an output that ignores its input gets below the baseline on these windows
@@ -1927,10 +1927,10 @@ function sinceSummaryOf(v: unknown): SinceSummary | null {
     best: has(s.best) ? { row: str(best.row), value: opt(best.value), draws: opt(best.draws), tooFew: bool(best.tooFew) } : null,
   };
 }
-// a verdict other than the two LearningCheck.py writes reads as no check at all
+// a verdict other than the three LearningCheck.py writes reads as no check at all
 function learningCheckOf(v: unknown): LearningCheck | null {
   const l = o(v);
-  if (l.verdict !== 'learns' && l.verdict !== 'counts-only') return null;
+  if (l.verdict !== 'learns' && l.verdict !== 'counts-only' && l.verdict !== 'unchecked') return null;
   return {
     verdict: l.verdict, valLoss: opt(l.valLoss), baselineLoss: opt(l.baselineLoss), margin: opt(l.margin), sameTicket: opt(l.sameTicket),
     inputBlind: bool(l.inputBlind), windows: opt(l.windows), date: ostr(l.date),
@@ -2814,7 +2814,8 @@ export const ACTIONS = {
 export type ParamValue = unknown;
 export type ParamOverride = { value: ParamValue; by: string | null; at: string | null; note: string | null };
 export type ParamKind = 'bool' | 'int' | 'float' | 'string' | null;
-export type ParamLine = { key: string; value: ParamValue; read: boolean; note: string | null; override: ParamOverride | null; editable: boolean; type: ParamKind };
+// unset: a setting the code has a default for and the file does not hold (the validation share); value is that default
+export type ParamLine = { key: string; value: ParamValue; read: boolean; note: string | null; override: ParamOverride | null; editable: boolean; type: ParamKind; unset?: boolean };
 export type ParamSwitch = { key: string; value: ParamValue; set: boolean; override: ParamOverride | null; editable: boolean };
 export type ParamGate = { row: string; date: string | null; tuner: string | null; decision: string | null; reason: string | null;
   windowDays: number | null; runTrials: number | null; studyTrials: number | null; trial: number | null };
@@ -2862,7 +2863,7 @@ function normParameters(raw: unknown, game: string): ParametersView {
         return {
           id: str(c.id), title: str(c.title), group: str(c.group), rows: strs(c.rows), stored: num(c.stored, 0),
           switches: objs(c.switches).map((s) => ({ key: str(s.key), value: s.value, set: bool(s.set), override: ov(s.override), editable: bool(s.editable) })),
-          params: objs(c.params).map((p) => ({ key: str(p.key), value: p.value, read: p.read !== false, note: ostr(p.note), override: ov(p.override), editable: bool(p.editable), type: kind(p.type) })),
+          params: objs(c.params).map((p) => ({ key: str(p.key), value: p.value, read: p.read !== false, note: ostr(p.note), override: ov(p.override), editable: bool(p.editable), type: kind(p.type), ...(p.unset === true ? { unset: true } : {}) })),
           gates: objs(c.gates).map((x) => ({ row: str(x.row), date: ostr(x.date), tuner: ostr(x.tuner), decision: ostr(x.decision), reason: ostr(x.reason),
             windowDays: opt(x.windowDays), runTrials: opt(x.runTrials), studyTrials: opt(x.studyTrials), trial: opt(x.trial) })),
           scores: objs(c.scores).filter((x) => opt(x.score) !== null).map((x) => ({ row: str(x.row), score: num(x.score, 0) })),

@@ -193,7 +193,7 @@ function BestGroup({ name, games, onOpen }: { name: string; games: ModelsGameSum
             <td className="hide-1col">
               <span className="chips">
                 {g.top.map((n) =>
-                  g.learning[n]?.verdict === 'counts-only' ? (
+                  g.learning[n]?.verdict === 'counts-only' || g.learning[n]?.verdict === 'unchecked' ? (
                     // the chip and its tag wrap as one, so a tag never starts a line under another row's chip
                     <span key={n} style={KEEP_TOGETHER}>
                       <Chip kind="model">{short(n)}</Chip>

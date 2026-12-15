@@ -666,6 +666,10 @@ def process_single_history_entry(args):
     modelToUse.setModelPath(modelPath)
     modelToUse.setLoadModelWeights(True)
     MODEL_REGISTRY[model_type]["configure"](modelToUse, modelParams)
+    # The validation share (src/ValidationSplit.py, 15 Dec 2026): a tuner trial names none and holds 20% back, as it
+    # always did - its score is read on the validation windows. A backtest passes the row's own (RunBacktest.py).
+    if hasattr(modelToUse, "setValidationShare"):
+        modelToUse.setValidationShare(modelParams.get("validationShare", 0.2))
     # Production's budget per training run (6 Nov 2026, src/DeepLearningTuning.py E): the daily predictor trains
     # every DL row for --dl-model-seconds; None/0 trains unlimited, as before
     if hasattr(modelToUse, "setTrainSeconds"):

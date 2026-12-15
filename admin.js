@@ -655,6 +655,11 @@ function chanceForModels(game, info) {
 // 25 Oct 2026).
 function learningOf(m) {
   const c = m && m.learning_check;
+  // 'unchecked' (15 Dec 2026, src/ValidationSplit.py): the row holds no draw back (validation share 0), so it has no
+  // validation loss to check - said as such, so that the row's older verdict does not stay on the page
+  if (c && typeof c === 'object' && c.verdict === 'unchecked') {
+    return { verdict: 'unchecked', valLoss: null, baselineLoss: null, margin: null, sameTicket: null, inputBlind: false, windows: 0, date: typeof c.date === 'string' ? c.date : null };
+  }
   if (!c || typeof c !== 'object' || (c.verdict !== 'learns' && c.verdict !== 'counts-only')) return null;
   return { verdict: c.verdict, valLoss: r4(c.valLoss), baselineLoss: r4(c.baselineLoss), margin: r4(c.margin), sameTicket: r3(c.sameTicket),
     inputBlind: c.inputBlind === true, windows: num(c.windows), date: typeof c.date === 'string' ? c.date : null };

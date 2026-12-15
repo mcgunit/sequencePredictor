@@ -26,6 +26,7 @@ from Helpers import Helpers
 from SelectiveProgbarLogger import SelectiveProgbarLogger
 from TimeBudget import TimeBudgetCallback
 from LearningCheck import learning_check
+import ValidationSplit as validationSplit
 
 helpers = Helpers()
 
@@ -133,6 +134,9 @@ class LSTMModel:
     def _timeBudgetCallbacks(self, model_name=""):
         budget = getattr(self, "trainSeconds", None)
         return [TimeBudgetCallback(budget, label=model_name)] if budget else []
+
+    def setValidationShare(self, value):
+        self.validationShare = validationSplit.clamp_share(value)
 
     def setEarlyStopPatience(self, value):
         self.earlyStopPatience = value
@@ -350,11 +354,13 @@ class LSTMModel:
         return model
     
     def train_model(self, model, train_data, train_labels, val_data, val_labels, model_name):
-        early_stopping = EarlyStopping(monitor='val_loss', patience=self.earlyStopPatience, restore_best_weights=True)
-        reduce_lr = ReduceLROnPlateau(monitor='val_loss', factor=self.reduceLearningRateFactor, patience=self.reduceLearningRatePatience)
-        checkpoint = ModelCheckpoint(os.path.join(self.modelPath, f"model_{model_name}_checkpoint.keras"), save_best_only=True)
+        # the validation loss, or the training loss when no draw is held back (src/ValidationSplit.py, 15 Dec 2026)
+        monitor = validationSplit.monitor(val_data)
+        early_stopping = EarlyStopping(monitor=monitor, patience=self.earlyStopPatience, restore_best_weights=True)
+        reduce_lr = ReduceLROnPlateau(monitor=monitor, factor=self.reduceLearningRateFactor, patience=self.reduceLearningRatePatience)
+        checkpoint = ModelCheckpoint(os.path.join(self.modelPath, f"model_{model_name}_checkpoint.keras"), monitor=monitor, save_best_only=True)
 
-        history = model.fit(train_data, train_labels, validation_data=(val_data, val_labels),
+        history = model.fit(train_data, train_labels, validation_data=validationSplit.validation_pair(val_data, val_labels),
                             epochs=self.epochs, batch_size=self.batchSize, verbose=False, callbacks=[*helpers.val_loss_callbacks(self, early_stopping, reduce_lr), checkpoint, TerminateOnNaN(), *self._timeBudgetCallbacks(model_name), SelectiveProgbarLogger(verbose=1, epoch_interval=int(50))])
         return history
 
@@ -406,22 +412,13 @@ class LSTMModel:
 
         # -------- TIME-BASED SPLIT --------
         n = len(numbers)
-        split_idx = int(n * 0.8)  # 80/20 split by time
+        split_idx = validationSplit.split_index(n, getattr(self, "validationShare", validationSplit.DEFAULT_SHARE),
+                                               self.window_size, strict_val)
 
         # Strict validation (no training history inside val windows)
-        if strict_val:
-            train_numbers = numbers[:split_idx]
-            val_numbers   = numbers[split_idx:]            # validation windows come only from val period
-            X, y = helpers.create_sequences(train_numbers, window_size=self.window_size)
-            X_val, y_val = helpers.create_sequences(val_numbers, window_size=self.window_size)
-        else:
-            # Forecast-style validation (first val input uses training history)
-            X, y = helpers.create_sequences(numbers[:split_idx], window_size=self.window_size)
-            start = max(0, split_idx - self.window_size)
-            X_val, y_val = helpers.create_sequences(numbers[start:], window_size=self.window_size)
-
-            keep = np.where(np.arange(start + self.window_size, start + self.window_size + len(y_val)) >= split_idx)[0]
-            X_val, y_val = X_val[keep], y_val[keep]
+        # training windows before the split, validation windows after it - none when the row's validation share
+        # is 0 (src/ValidationSplit.py, 15 Dec 2026)
+        X, y, X_val, y_val = validationSplit.split_sequences(helpers.create_sequences, numbers, split_idx, self.window_size, strict_val)
 
         # One-hot labels to shape (batch, digitsPerDraw, num_classes) - main
         # and special positions are one-hot encoded separately (different

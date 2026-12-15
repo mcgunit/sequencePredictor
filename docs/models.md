@@ -142,6 +142,23 @@ Row-specific defaults: the Transformer's `windowSize` is 30; the Autoencoder's `
 
 All `use…` flags of the deep-learning rows default to on. The seven network types are tuned by `HyperoptDeepLearning.py`, which dispatches through `MODEL_REGISTRY` (`lstm_model`, `tcn_model`, `unified_lstm_tcn_model`, `unified_lstm_gru_tcn_model`, `transformer_model`, `gnn_model`, `autoencoder_model`); see [tuning](tuning.md).
 
+### Validation share (`src/ValidationSplit.py`)
+
+Each deep-learning row holds the newest part of its draws back from training: the validation draws. On them training is stopped, the learning rate is stepped down, the best epoch is chosen, the loaded weights are guarded and the row is checked against the plain frequencies.
+
+The share is a setting of the row: `<prefix>_validationShare` (`validationShare` for the two LSTM rows), from 0 to 0.5, and 0.2 when it is not set. No tuner writes it; it is set as a manual value on Parameters, or tried in a backtest.
+
+With a share of 0 the row trains on every draw up to the newest one. Nothing is held back, so:
+
+- training follows the loss on the training draws. That loss keeps falling while the row fits those draws more closely, so training usually ends at the time budget or the epochs rather than at the patience rules;
+- the warm-start guard is off, since there is nothing to score the loaded weights on;
+- the learning check cannot be made. The row carries `unchecked` in its place, and the Models page says *not checked: trains on every draw*;
+- the row fits the past more closely than a row with validation draws (overfitting). Its tickets on later draws are the only measure of it.
+
+A share too small to give one validation window counts as 0. The memorise rows follow the share of their row. The deep-learning tuner always holds 0.2 back, because its score is read on the validation windows.
+
+The other trained rows have no such setting: the boosting and statistical rows train on all their history, and the meta-learner and quantum rows are refitted on the full window after their holdout is scored.
+
 ### Warm-start guard
 
 Each row trains on from its loaded weights. `Helpers.fit_with_warm_start_guard`, which every deep-learning row class trains through, scores the loaded weights on the validation split before `fit` and puts them back when no epoch's `val_loss` beats that score, so a daily run cannot drift away from the held-out draws.
@@ -169,6 +186,8 @@ After training, the row is read on its validation windows:
 - `margin`: how far below the baseline the validation windows' own frequencies get, the lowest loss any input-blind output can reach there.
 - `verdict`: `learns` when `valLoss < baselineLoss - margin`, otherwise `counts-only` (a row worse than the frequencies included).
 - `sameTicket` / `inputBlind`: the share of validation windows that give the most common argmax ticket; `inputBlind` is true at 95% or more.
+
+A row with a validation share of 0 has no validation windows: its check reads `unchecked`, with no losses.
 
 The check is stored on the row as `learningCheck` and carried into `modelPerformance.json` as `learning_check`, dated by the day file it was checked on. Past days cannot be labelled, because the day files do not keep the probabilities.
 

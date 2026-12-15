@@ -24,6 +24,7 @@ from Helpers import Helpers
 from SelectiveProgbarLogger import SelectiveProgbarLogger
 from TimeBudget import TimeBudgetCallback
 from LearningCheck import learning_check
+import ValidationSplit as validationSplit
 
 helpers = Helpers()
 
@@ -199,6 +200,7 @@ class GNNModel:
         return [TimeBudgetCallback(budget, label=model_name)] if budget else []
 
     def setEarlyStopPatience(self, value): self.earlyStopPatience = value
+    def setValidationShare(self, value): self.validationShare = validationSplit.clamp_share(value)
     def setReduceLearningRatePatience(self, value): self.reduceLearningRatePatience = value
     def setReducedLearningRateFactor(self, value): self.reduceLearningRateFactor = value
     def setLearningRate(self, value): self.learning_rate = value
@@ -409,12 +411,14 @@ class GNNModel:
     # Training
     # ---------------------------
     def train_model(self, model, train_data, train_labels, val_data, val_labels, model_name):
-        early_stopping = EarlyStopping(monitor="val_loss", patience=self.earlyStopPatience, restore_best_weights=True)
-        reduce_lr = ReduceLROnPlateau(monitor="val_loss", factor=self.reduceLearningRateFactor, patience=self.reduceLearningRatePatience)
-        checkpoint = ModelCheckpoint(os.path.join(self.modelPath, f"model_{model_name}_checkpoint.keras"), save_best_only=True)
+        # the validation loss, or the training loss when no draw is held back (src/ValidationSplit.py, 15 Dec 2026)
+        monitor = validationSplit.monitor(val_data)
+        early_stopping = EarlyStopping(monitor=monitor, patience=self.earlyStopPatience, restore_best_weights=True)
+        reduce_lr = ReduceLROnPlateau(monitor=monitor, factor=self.reduceLearningRateFactor, patience=self.reduceLearningRatePatience)
+        checkpoint = ModelCheckpoint(os.path.join(self.modelPath, f"model_{model_name}_checkpoint.keras"), monitor=monitor, save_best_only=True)
 
         history = model.fit(train_data, train_labels,
-                            validation_data=(val_data, val_labels),
+                            validation_data=validationSplit.validation_pair(val_data, val_labels),
                             epochs=self.epochs,
                             batch_size=self.batchSize,
                             verbose=False,
@@ -456,24 +460,17 @@ class GNNModel:
         checkpoint_path = os.path.join(self.modelPath, f"model_{name}_checkpoint.keras")
 
         n = len(numbers)
-        split_idx = int(n * 0.8)
+        split_idx = validationSplit.split_index(n, getattr(self, "validationShare", validationSplit.DEFAULT_SHARE),
+                                               self.window_size, strict_val)
 
         # Graph built from the training portion only (both strict_val
         # branches train on numbers[:split_idx]) so validation draws never
         # leak into the adjacency the model conditions on.
         a_norm, node_features = self.build_graph_inputs(numbers[:split_idx, :mainDigits], num_classes)
 
-        if strict_val:
-            train_numbers = numbers[:split_idx]
-            val_numbers = numbers[split_idx:]
-            X, y = helpers.create_sequences(train_numbers, window_size=self.window_size)
-            X_val, y_val = helpers.create_sequences(val_numbers, window_size=self.window_size)
-        else:
-            X, y = helpers.create_sequences(numbers[:split_idx], window_size=self.window_size)
-            start = max(0, split_idx - self.window_size)
-            X_val, y_val = helpers.create_sequences(numbers[start:], window_size=self.window_size)
-            keep = np.where(np.arange(start + self.window_size, start + self.window_size + len(y_val)) >= split_idx)[0]
-            X_val, y_val = X_val[keep], y_val[keep]
+        # training windows before the split, validation windows after it - none when the row's validation share
+        # is 0 (src/ValidationSplit.py, 15 Dec 2026)
+        X, y, X_val, y_val = validationSplit.split_sequences(helpers.create_sequences, numbers, split_idx, self.window_size, strict_val)
 
         y_main = np.array([to_categorical(draw, num_classes=num_classes) for draw in y[:, :mainDigits]])
         y_val_main = np.array([to_categorical(draw, num_classes=num_classes) for draw in y_val[:, :mainDigits]])

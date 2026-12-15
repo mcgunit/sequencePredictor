@@ -68,6 +68,11 @@ into modelPerformance.json for the admin pages.
 
 import numpy as np
 
+try:
+    from ValidationSplit import UNCHECKED
+except ImportError:  # run as python3 -m src.LearningCheck
+    from src.ValidationSplit import UNCHECKED
+
 # Keras' backend epsilon: categorical_crossentropy clips the probabilities to
 # [EPS, 1 - EPS] before the log, so a class the training frequencies never
 # saw costs the baseline what it would cost the row's own loss.
@@ -181,7 +186,10 @@ def learning_check(model, X_val, train_targets, val_targets, main_digits, label=
         train_targets = np.asarray(train_targets, dtype=int)
         val_targets = np.asarray(val_targets, dtype=int)
         if len(val_targets) == 0:
-            raise ValueError("no validation windows")
+            # the row holds no draw back (its validation share is 0, src/ValidationSplit.py, 15 Dec 2026): not a
+            # failure but a row that cannot be checked - said on the row, so that no older verdict stays in place
+            print(f"Learning check ({label}): no validation windows - the row trains on every draw and is not checked")
+            return dict(UNCHECKED)
         outputs = model.predict(X_val, verbose=0)
         if not isinstance(outputs, (list, tuple)):
             outputs = [outputs]
@@ -299,8 +307,8 @@ if __name__ == "__main__":
                               None, np.concatenate([train, zodiac_train], axis=1), np.concatenate([val, zodiac_val], axis=1),
                               positions, "synthetic two-head")
     check(two_head == both, f"learning_check splits the heads at main_digits: {two_head} vs {both}")
-    check(learning_check(Model(Loss(s), np.zeros((0, positions, K))), None, train, val[:0], positions, "empty") is None,
-          "no validation windows -> None")
+    check(learning_check(Model(Loss(s), np.zeros((0, positions, K))), None, train, val[:0], positions, "empty") == UNCHECKED,
+          "no validation windows -> the unchecked label, not a verdict")
     check(learning_check(Model(Loss(s), np.zeros((5, positions, K))), None, train, val, positions, "mismatch") is None,
           "a shape mismatch -> None")
     # a NaN output (finite weights that overflow) is no label: a NaN loss would make the day file invalid JSON

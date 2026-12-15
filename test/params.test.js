@@ -57,7 +57,13 @@ ok(v.unassigned.some((u) => u.key === 'somethingNew' && u.note === null), 'an un
 ok(v.unassigned.some((u) => u.key === 'garchDist' && /does not run/.test(u.note)), 'a market key in a lottery file: shown with why');
 ok(v.shared.find((s) => s.key === 'yearsOfHistory').value === 10 && v.shared.find((s) => s.key === 'memoriseWindowDraws').set === false, 'shared card');
 ok(!v.groups.some((g) => g.label === 'Market rows'), 'no market cards on a lottery game');
-ok(v.empty.includes('TCN Base Model'), 'a model with nothing stored is named');
+// the validation share (15 Dec 2026): a deep-learning row's setting with a default in the code, shown and settable though the file does not hold it
+const tcn = card('tcn-base-model');
+const share = tcn && tcn.params.find((p) => p.key === 'tcn_validationShare');
+ok(share && share.unset === true && share.value === 0.2 && share.editable && share.type === 'float' && /0 = train on every draw/.test(share.note) && tcn.stored === 0,
+  'a deep-learning card with nothing stored still shows its validation share, as not set');
+ok(!v.empty.includes('TCN Base Model') && card('lstm-base-model').params.some((p) => p.key === 'validationShare' && p.unset), 'so it is not among the models with nothing to show; the two LSTM rows share the bare key');
+ok(!card('markov-model').params.some((p) => /validationShare/.test(p.key)), 'no validation share on a row that is not deep learning');
 
 const m = params.parametersView('crypto', { garchDist: 't', markovAlpha: 0.3 });
 ok(m.groups.some((g) => g.label === 'Market rows') && !m.variants.sampled && !m.variants.memorise, 'market: market rows, no variants');
@@ -90,7 +96,7 @@ params.GAMES.forEach((game) => {
   const { params: p } = params.readParams(root, game);
   if (!p) return;
   const view = params.parametersView(game, p);
-  const counted = view.groups.flatMap((g) => g.cards).reduce((n, c) => n + c.params.length + c.switches.filter((s) => s.set).length, 0)
+  const counted = view.groups.flatMap((g) => g.cards).reduce((n, c) => n + c.params.filter((l) => !l.unset).length + c.switches.filter((s) => s.set).length, 0)
     + view.shared.filter((s) => s.set).length + view.unread.length + view.unassigned.length + params.RECORDS.filter((k) => k in p).length;
   ok(counted === Object.keys(p).length, `${game}: ${counted} of ${Object.keys(p).length} keys accounted for`);
   ok(view.unassigned.length === 0, `${game}: nothing unassigned (${view.unassigned.map((u) => u.key).join(', ')})`);
@@ -170,6 +176,14 @@ params.GAMES.forEach((game) => {
   ok(r.ok && !/new weights/.test(r.message) && !file().games.lotto.overrides.markovAlpha, 'release a statistical override');
   ok(params.releaseOverride(root, 'lotto', 'markovAlpha', 'carol', later).status === 409, 'release twice: 409');
   ok(/code default/.test(params.releaseOverride(root, 'lotto', 'useMarkovMonteCarlo', 'c', later).message), 'release of a key not in the file: the code default');
+  // the validation share: settable while the file does not hold it, 0 to 0.5, and the row trains from new weights
+  r = params.setOverride(root, 'lotto', 'transformer_validationShare', 0, 'all draws', 'alice', later);
+  ok(r.ok && /transformer_validationShare is set to 0 for lotto/.test(r.message) && /Transformer trains from new weights/.test(r.message), `the validation share set to 0 (${r.message})`);
+  ok(params.served({ a: 1 }, params.gameOverrides(root, 'lotto').overrides).transformer_validationShare === 0, 'and served to the predictor');
+  ok(/at most 0.5/.test(params.setOverride(root, 'lotto', 'transformer_validationShare', 0.6, null, 'alice', later).message), 'above 0.5 refused');
+  ok(/at least 0/.test(params.setOverride(root, 'lotto', 'validationShare', -0.1, null, 'alice', later).message), 'below 0 refused');
+  ok(params.setOverride(root, 'lotto', 'validationShare', 0.1, null, 'alice', later).ok, 'the LSTM rows\' bare key');
+  ok(/not a setting/.test(params.setOverride(root, 'lotto', 'markov_validationShare', 0, null, 'alice', later).message) || /not in bestParams/.test(params.setOverride(root, 'lotto', 'markov_validationShare', 0, null, 'alice', later).message), 'no validation share on a statistical row');
   fs.rmSync(root, { recursive: true, force: true });
 }
 
