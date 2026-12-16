@@ -1,6 +1,6 @@
 {
  "market": "sharesweek",
- "generated_at": "2026-12-15T17:17:45+00:00",
+ "generated_at": "2026-12-16T17:17:03+00:00",
  "k": 10,
  "fee": 0.001,
  "chance": {
@@ -17,13 +17,9 @@
    "quote": "EUR",
    "active": true,
    "quote_symbol": "SHELL.AS",
-   "last_close": 42.09,
-   "last_date": "2026-12-15",
+   "last_close": 41.865,
+   "last_date": "2026-12-16",
    "closes": [
-    [
-     "2025-07-15",
-     30.395
-    ],
     [
      "2025-07-16",
      30.19
@@ -1479,10 +1475,13 @@
     [
      "2026-12-15",
      42.09
+    ],
+    [
+     "2026-12-16",
+     41.865
     ]
    ],
    "edges": [
-    null,
     null,
     null,
     [
@@ -2586,10 +2585,10 @@
      0.039506
     ],
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     null,
     null,
     -0.01696062,
@@ -2953,6 +2952,7 @@
     null,
     -0.04433079,
     null,
+    null,
     null
    ],
    "course": {
@@ -3144,7 +3144,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -3320,6 +3319,7 @@
      null,
      null,
      0,
+     null,
      null,
      null
     ],
@@ -3511,7 +3511,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -3687,6 +3686,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -3878,7 +3878,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -4054,6 +4053,7 @@
      null,
      null,
      5,
+     null,
      null,
      null
     ],
@@ -4245,7 +4245,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -4421,6 +4420,7 @@
      null,
      null,
      3,
+     null,
      null,
      null
     ],
@@ -4612,7 +4612,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -4788,6 +4787,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -4979,7 +4979,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -5155,6 +5154,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -5346,7 +5346,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -5522,6 +5521,7 @@
      null,
      null,
      5,
+     null,
      null,
      null
     ],
@@ -5713,7 +5713,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -5889,6 +5888,7 @@
      null,
      null,
      4,
+     null,
      null,
      null
     ],
@@ -6080,7 +6080,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -6256,6 +6255,7 @@
      null,
      null,
      5,
+     null,
      null,
      null
     ],
@@ -6447,7 +6447,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -6623,6 +6622,7 @@
      null,
      null,
      0,
+     null,
      null,
      null
     ],
@@ -6814,7 +6814,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -6990,6 +6989,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -7181,7 +7181,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -7357,6 +7356,7 @@
      null,
      null,
      3,
+     null,
      null,
      null
     ],
@@ -7548,7 +7548,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -7724,6 +7723,7 @@
      null,
      null,
      2,
+     null,
      null,
      null
     ],
@@ -7915,7 +7915,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -8091,6 +8090,7 @@
      null,
      null,
      2,
+     null,
      null,
      null
     ],
@@ -8282,7 +8282,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -8458,6 +8457,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -8649,7 +8649,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -8825,6 +8824,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -9016,7 +9016,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -9192,6 +9191,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -9532,7 +9532,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -9560,10 +9559,10 @@
      null,
      0,
      null,
+     null,
      null
     ],
     "LSTM Smoothed Model": [
-     null,
      null,
      null,
      null,
@@ -9927,6 +9926,7 @@
      null,
      9,
      null,
+     null,
      null
     ],
     "TCN Base Model": [
@@ -10266,7 +10266,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -10293,6 +10292,7 @@
      null,
      null,
      3,
+     null,
      null,
      null
     ],
@@ -10633,7 +10633,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -10660,6 +10659,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -11000,7 +11000,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -11027,6 +11026,7 @@
      null,
      null,
      3,
+     null,
      null,
      null
     ],
@@ -11372,7 +11372,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -11394,6 +11393,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -11739,7 +11739,6 @@
      null,
      null,
      null,
-     null,
      0,
      null,
      null,
@@ -11762,10 +11761,10 @@
      null,
      8,
      null,
+     null,
      null
     ],
     "MetaLearner Model": [
-     null,
      null,
      null,
      null,
@@ -12129,10 +12128,10 @@
      null,
      9,
      null,
+     null,
      null
     ],
     "MetaLearnerV2 Model": [
-     null,
      null,
      null,
      null,
@@ -12496,10 +12495,10 @@
      null,
      6,
      null,
+     null,
      null
     ],
     "QuantumMetaLearner Model": [
-     null,
      null,
      null,
      null,
@@ -12863,10 +12862,10 @@
      null,
      3,
      null,
+     null,
      null
     ],
     "QuantumVQC Model": [
-     null,
      null,
      null,
      null,
@@ -13230,10 +13229,10 @@
      null,
      2,
      null,
+     null,
      null
     ],
     "ClassicalSVM Model": [
-     null,
      null,
      null,
      null,
@@ -13596,6 +13595,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -13941,7 +13941,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -13963,6 +13962,7 @@
      null,
      null,
      5,
+     null,
      null,
      null
     ]
@@ -13975,13 +13975,9 @@
    "quote": "EUR",
    "active": true,
    "quote_symbol": "INGA.AS",
-   "last_close": 26.0,
-   "last_date": "2026-12-15",
+   "last_close": 25.53,
+   "last_date": "2026-12-16",
    "closes": [
-    [
-     "2025-07-15",
-     19.261289
-    ],
     [
      "2025-07-16",
      19.142123
@@ -15437,10 +15433,13 @@
     [
      "2026-12-15",
      26.0
+    ],
+    [
+     "2026-12-16",
+     25.53
     ]
    ],
    "edges": [
-    null,
     null,
     null,
     [
@@ -16544,10 +16543,10 @@
      0.051123
     ],
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     null,
     null,
     0.00776945,
@@ -16911,6 +16910,7 @@
     null,
     -0.02671739,
     null,
+    null,
     null
    ],
    "course": {
@@ -17102,7 +17102,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -17278,6 +17277,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -17469,7 +17469,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -17645,6 +17644,7 @@
      null,
      null,
      7,
+     null,
      null,
      null
     ],
@@ -17836,7 +17836,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -18012,6 +18011,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -18203,7 +18203,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -18379,6 +18378,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -18570,7 +18570,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -18746,6 +18745,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -18937,7 +18937,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -19113,6 +19112,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -19304,7 +19304,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -19480,6 +19479,7 @@
      null,
      null,
      5,
+     null,
      null,
      null
     ],
@@ -19671,7 +19671,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -19847,6 +19846,7 @@
      null,
      null,
      4,
+     null,
      null,
      null
     ],
@@ -20038,7 +20038,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -20214,6 +20213,7 @@
      null,
      null,
      5,
+     null,
      null,
      null
     ],
@@ -20405,7 +20405,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -20581,6 +20580,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -20772,7 +20772,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -20948,6 +20947,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -21139,7 +21139,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -21315,6 +21314,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -21506,7 +21506,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -21682,6 +21681,7 @@
      null,
      null,
      1,
+     null,
      null,
      null
     ],
@@ -21873,7 +21873,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -22049,6 +22048,7 @@
      null,
      null,
      1,
+     null,
      null,
      null
     ],
@@ -22240,7 +22240,6 @@
      null,
      null,
      null,
-     null,
      0,
      null,
      null,
@@ -22416,6 +22415,7 @@
      null,
      null,
      2,
+     null,
      null,
      null
     ],
@@ -22607,7 +22607,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -22783,6 +22782,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -22974,7 +22974,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -23150,6 +23149,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -23490,7 +23490,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -23517,11 +23516,11 @@
      null,
      null,
      7,
+     null,
      null,
      null
     ],
     "LSTM Smoothed Model": [
-     null,
      null,
      null,
      null,
@@ -23885,6 +23884,7 @@
      null,
      6,
      null,
+     null,
      null
     ],
     "TCN Base Model": [
@@ -24224,7 +24224,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -24251,6 +24250,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -24591,7 +24591,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -24618,6 +24617,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -24958,7 +24958,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -24985,6 +24984,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -25330,7 +25330,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -25352,11 +25351,11 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
     "TimesFM Model": [
-     null,
      null,
      null,
      null,
@@ -25720,10 +25719,10 @@
      null,
      4,
      null,
+     null,
      null
     ],
     "MetaLearner Model": [
-     null,
      null,
      null,
      null,
@@ -26087,10 +26086,10 @@
      null,
      4,
      null,
+     null,
      null
     ],
     "MetaLearnerV2 Model": [
-     null,
      null,
      null,
      null,
@@ -26454,10 +26453,10 @@
      null,
      5,
      null,
+     null,
      null
     ],
     "QuantumMetaLearner Model": [
-     null,
      null,
      null,
      null,
@@ -26821,10 +26820,10 @@
      null,
      9,
      null,
+     null,
      null
     ],
     "QuantumVQC Model": [
-     null,
      null,
      null,
      null,
@@ -27188,10 +27187,10 @@
      null,
      0,
      null,
+     null,
      null
     ],
     "ClassicalSVM Model": [
-     null,
      null,
      null,
      null,
@@ -27554,6 +27553,7 @@
      null,
      null,
      2,
+     null,
      null,
      null
     ],
@@ -27899,7 +27899,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -27921,6 +27920,7 @@
      null,
      null,
      5,
+     null,
      null,
      null
     ]
@@ -27933,13 +27933,9 @@
    "quote": "EUR",
    "active": true,
    "quote_symbol": "ABI.BR",
-   "last_close": 71.54,
-   "last_date": "2026-12-15",
+   "last_close": 70.62,
+   "last_date": "2026-12-16",
    "closes": [
-    [
-     "2025-07-15",
-     57.7
-    ],
     [
      "2025-07-16",
      57.6
@@ -29395,10 +29391,13 @@
     [
      "2026-12-15",
      71.54
+    ],
+    [
+     "2026-12-16",
+     70.62
     ]
    ],
    "edges": [
-    null,
     null,
     null,
     [
@@ -30502,10 +30501,10 @@
      0.042651
     ],
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     null,
     null,
     0.01136963,
@@ -30869,6 +30868,7 @@
     null,
     -0.00859803,
     null,
+    null,
     null
    ],
    "course": {
@@ -31060,7 +31060,6 @@
      null,
      null,
      null,
-     null,
      0,
      null,
      null,
@@ -31236,6 +31235,7 @@
      null,
      null,
      0,
+     null,
      null,
      null
     ],
@@ -31427,7 +31427,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -31603,6 +31602,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -31794,7 +31794,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -31970,6 +31969,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -32161,7 +32161,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -32337,6 +32336,7 @@
      null,
      null,
      5,
+     null,
      null,
      null
     ],
@@ -32528,7 +32528,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -32704,6 +32703,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -32895,7 +32895,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -33071,6 +33070,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -33262,7 +33262,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -33438,6 +33437,7 @@
      null,
      null,
      4,
+     null,
      null,
      null
     ],
@@ -33629,7 +33629,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -33805,6 +33804,7 @@
      null,
      null,
      5,
+     null,
      null,
      null
     ],
@@ -33996,7 +33996,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -34172,6 +34171,7 @@
      null,
      null,
      4,
+     null,
      null,
      null
     ],
@@ -34363,7 +34363,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -34539,6 +34538,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -34730,7 +34730,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -34906,6 +34905,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -35097,7 +35097,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -35273,6 +35272,7 @@
      null,
      null,
      3,
+     null,
      null,
      null
     ],
@@ -35464,7 +35464,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -35640,6 +35639,7 @@
      null,
      null,
      1,
+     null,
      null,
      null
     ],
@@ -35831,7 +35831,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -36007,6 +36006,7 @@
      null,
      null,
      1,
+     null,
      null,
      null
     ],
@@ -36198,7 +36198,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -36374,6 +36373,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -36565,7 +36565,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -36741,6 +36740,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -36932,7 +36932,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -37108,6 +37107,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -37448,7 +37448,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -37475,11 +37474,11 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
     "LSTM Smoothed Model": [
-     null,
      null,
      null,
      null,
@@ -37843,10 +37842,10 @@
      null,
      0,
      null,
+     null,
      null
     ],
     "TCN Base Model": [
-     null,
      null,
      null,
      null,
@@ -38209,6 +38208,7 @@
      null,
      null,
      7,
+     null,
      null,
      null
     ],
@@ -38549,7 +38549,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -38576,6 +38575,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -38916,7 +38916,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -38943,6 +38942,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -39288,7 +39288,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -39310,6 +39309,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -39655,7 +39655,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -39677,11 +39676,11 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
     "MetaLearner Model": [
-     null,
      null,
      null,
      null,
@@ -40045,10 +40044,10 @@
      null,
      2,
      null,
+     null,
      null
     ],
     "MetaLearnerV2 Model": [
-     null,
      null,
      null,
      null,
@@ -40412,10 +40411,10 @@
      null,
      2,
      null,
+     null,
      null
     ],
     "QuantumMetaLearner Model": [
-     null,
      null,
      null,
      null,
@@ -40779,10 +40778,10 @@
      null,
      8,
      null,
+     null,
      null
     ],
     "QuantumVQC Model": [
-     null,
      null,
      null,
      null,
@@ -41146,10 +41145,10 @@
      null,
      3,
      null,
+     null,
      null
     ],
     "ClassicalSVM Model": [
-     null,
      null,
      null,
      null,
@@ -41513,6 +41512,7 @@
      null,
      8,
      null,
+     null,
      null
     ],
     "SubsetEnsemble Model": [
@@ -41857,7 +41857,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -41879,6 +41878,7 @@
      null,
      null,
      4,
+     null,
      null,
      null
     ]
@@ -41891,13 +41891,9 @@
    "quote": "EUR",
    "active": true,
    "quote_symbol": "KBC.BR",
-   "last_close": 101.2,
-   "last_date": "2026-12-15",
+   "last_close": 100.35,
+   "last_date": "2026-12-16",
    "closes": [
-    [
-     "2025-07-15",
-     88.34
-    ],
     [
      "2025-07-16",
      86.8
@@ -43353,10 +43349,13 @@
     [
      "2026-12-15",
      101.2
+    ],
+    [
+     "2026-12-16",
+     100.35
     ]
    ],
    "edges": [
-    null,
     null,
     null,
     [
@@ -44460,10 +44459,10 @@
      0.043399
     ],
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     null,
     null,
     -0.01849635,
@@ -44827,6 +44826,7 @@
     null,
     -0.02358491,
     null,
+    null,
     null
    ],
    "course": {
@@ -45018,7 +45018,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -45194,6 +45193,7 @@
      null,
      null,
      7,
+     null,
      null,
      null
     ],
@@ -45385,7 +45385,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -45561,6 +45560,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -45752,7 +45752,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -45928,6 +45927,7 @@
      null,
      null,
      3,
+     null,
      null,
      null
     ],
@@ -46119,7 +46119,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -46295,6 +46294,7 @@
      null,
      null,
      3,
+     null,
      null,
      null
     ],
@@ -46486,7 +46486,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -46662,6 +46661,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -46853,7 +46853,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -47029,6 +47028,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -47220,7 +47220,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -47396,6 +47395,7 @@
      null,
      null,
      5,
+     null,
      null,
      null
     ],
@@ -47587,7 +47587,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -47763,6 +47762,7 @@
      null,
      null,
      4,
+     null,
      null,
      null
     ],
@@ -47954,7 +47954,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -48130,6 +48129,7 @@
      null,
      null,
      4,
+     null,
      null,
      null
     ],
@@ -48321,7 +48321,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -48497,6 +48496,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -48688,7 +48688,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -48864,6 +48863,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -49055,7 +49055,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -49231,6 +49230,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -49422,7 +49422,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -49598,6 +49597,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -49789,7 +49789,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -49965,6 +49964,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -50156,7 +50156,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -50332,6 +50331,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -50523,7 +50523,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -50699,6 +50698,7 @@
      null,
      null,
      3,
+     null,
      null,
      null
     ],
@@ -50890,7 +50890,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -51066,6 +51065,7 @@
      null,
      null,
      3,
+     null,
      null,
      null
     ],
@@ -51406,7 +51406,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -51433,11 +51432,11 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
     "LSTM Smoothed Model": [
-     null,
      null,
      null,
      null,
@@ -51801,6 +51800,7 @@
      null,
      6,
      null,
+     null,
      null
     ],
     "TCN Base Model": [
@@ -52140,7 +52140,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -52167,6 +52166,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -52507,7 +52507,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -52534,6 +52533,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -52874,7 +52874,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -52901,6 +52900,7 @@
      null,
      null,
      6,
+     null,
      null,
      null
     ],
@@ -53246,7 +53246,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -53268,11 +53267,11 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
     "TimesFM Model": [
-     null,
      null,
      null,
      null,
@@ -53636,10 +53635,10 @@
      null,
      7,
      null,
+     null,
      null
     ],
     "MetaLearner Model": [
-     null,
      null,
      null,
      null,
@@ -54003,10 +54002,10 @@
      null,
      5,
      null,
+     null,
      null
     ],
     "MetaLearnerV2 Model": [
-     null,
      null,
      null,
      null,
@@ -54370,10 +54369,10 @@
      null,
      5,
      null,
+     null,
      null
     ],
     "QuantumMetaLearner Model": [
-     null,
      null,
      null,
      null,
@@ -54737,10 +54736,10 @@
      null,
      5,
      null,
+     null,
      null
     ],
     "QuantumVQC Model": [
-     null,
      null,
      null,
      null,
@@ -55104,10 +55103,10 @@
      null,
      9,
      null,
+     null,
      null
     ],
     "ClassicalSVM Model": [
-     null,
      null,
      null,
      null,
@@ -55470,6 +55469,7 @@
      null,
      null,
      1,
+     null,
      null,
      null
     ],
@@ -55815,7 +55815,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -55837,6 +55836,7 @@
      null,
      null,
      3,
+     null,
      null,
      null
     ]
@@ -55849,13 +55849,9 @@
    "quote": "EUR",
    "active": true,
    "quote_symbol": "UCB.BR",
-   "last_close": 292.3,
-   "last_date": "2026-12-15",
+   "last_close": 291.9,
+   "last_date": "2026-12-16",
    "closes": [
-    [
-     "2025-07-15",
-     170.7
-    ],
     [
      "2025-07-16",
      169.65
@@ -57311,10 +57307,13 @@
     [
      "2026-12-15",
      292.3
+    ],
+    [
+     "2026-12-16",
+     291.9
     ]
    ],
    "edges": [
-    null,
     null,
     null,
     [
@@ -58418,10 +58417,10 @@
      0.041352
     ],
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     null,
     null,
     0.02255735,
@@ -58785,6 +58784,7 @@
     null,
     -0.0317487,
     null,
+    null,
     null
    ],
    "course": {
@@ -58976,7 +58976,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -59152,6 +59151,7 @@
      null,
      null,
      0,
+     null,
      null,
      null
     ],
@@ -59343,7 +59343,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -59519,6 +59518,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -59710,7 +59710,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -59886,6 +59885,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -60077,7 +60077,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -60253,6 +60252,7 @@
      null,
      null,
      3,
+     null,
      null,
      null
     ],
@@ -60444,7 +60444,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -60620,6 +60619,7 @@
      null,
      null,
      7,
+     null,
      null,
      null
     ],
@@ -60811,7 +60811,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -60987,6 +60986,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -61178,7 +61178,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -61354,6 +61353,7 @@
      null,
      null,
      4,
+     null,
      null,
      null
     ],
@@ -61545,7 +61545,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -61721,6 +61720,7 @@
      null,
      null,
      4,
+     null,
      null,
      null
     ],
@@ -61912,7 +61912,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -62088,6 +62087,7 @@
      null,
      null,
      4,
+     null,
      null,
      null
     ],
@@ -62279,7 +62279,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -62455,6 +62454,7 @@
      null,
      null,
      1,
+     null,
      null,
      null
     ],
@@ -62646,7 +62646,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -62822,6 +62821,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -63013,7 +63013,6 @@
      null,
      null,
      null,
-     null,
      2,
      null,
      null,
@@ -63189,6 +63188,7 @@
      null,
      null,
      2,
+     null,
      null,
      null
     ],
@@ -63380,7 +63380,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -63556,6 +63555,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -63747,7 +63747,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -63924,10 +63923,10 @@
      null,
      8,
      null,
+     null,
      null
     ],
     "CatBoost Model": [
-     null,
      null,
      null,
      null,
@@ -64291,10 +64290,10 @@
      null,
      7,
      null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
-     null,
      null,
      null,
      null,
@@ -64657,6 +64656,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -64848,7 +64848,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -65024,6 +65023,7 @@
      null,
      null,
      8,
+     null,
      null,
      null
     ],
@@ -65364,7 +65364,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -65391,11 +65390,11 @@
      null,
      null,
      7,
+     null,
      null,
      null
     ],
     "LSTM Smoothed Model": [
-     null,
      null,
      null,
      null,
@@ -65759,6 +65758,7 @@
      null,
      2,
      null,
+     null,
      null
     ],
     "TCN Base Model": [
@@ -66098,7 +66098,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -66125,6 +66124,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -66465,7 +66465,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -66492,6 +66491,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -66832,7 +66832,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -66859,6 +66858,7 @@
      null,
      null,
      7,
+     null,
      null,
      null
     ],
@@ -67204,7 +67204,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -67226,11 +67225,11 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
     "TimesFM Model": [
-     null,
      null,
      null,
      null,
@@ -67594,10 +67593,10 @@
      null,
      9,
      null,
+     null,
      null
     ],
     "MetaLearner Model": [
-     null,
      null,
      null,
      null,
@@ -67960,6 +67959,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -68305,7 +68305,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -68327,6 +68326,7 @@
      null,
      null,
      9,
+     null,
      null,
      null
     ],
@@ -68672,7 +68672,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -68695,10 +68694,10 @@
      null,
      8,
      null,
+     null,
      null
     ],
     "QuantumVQC Model": [
-     null,
      null,
      null,
      null,
@@ -69062,6 +69061,7 @@
      null,
      8,
      null,
+     null,
      null
     ],
     "ClassicalSVM Model": [
@@ -69406,7 +69406,6 @@
      null,
      null,
      null,
-     null,
      0,
      null,
      null,
@@ -69428,6 +69427,7 @@
      null,
      null,
      0,
+     null,
      null,
      null
     ],
@@ -69773,7 +69773,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -69795,6 +69794,7 @@
      null,
      null,
      4,
+     null,
      null,
      null
     ]
@@ -107541,14 +107541,15 @@
    "live_weeks": 0,
    "live_positions": 0,
    "now": {
-    "running_day": "2026-12-16",
+    "running_day": "2026-12-17",
     "first_day": "2026-12-14",
     "last_day": false,
     "week_model": "SubsetEnsemble Model",
     "day_model": "RL Position Model",
     "settled_days": [
      "2026-12-14",
-     "2026-12-15"
+     "2026-12-15",
+     "2026-12-16"
     ],
     "symbols": {
      "SHELL": {
@@ -107857,7 +107858,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-15"
+    "traded_since": "2026-12-16"
    },
    "INGA": {
     "last_close": 26.775,
@@ -108134,7 +108135,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-15"
+    "traded_since": "2026-12-16"
    },
    "ABI": {
     "last_close": 71.8,
@@ -108411,7 +108412,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-15"
+    "traded_since": "2026-12-16"
    },
    "KBC": {
     "last_close": 106.85,
@@ -108688,7 +108689,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-15"
+    "traded_since": "2026-12-16"
    },
    "UCB": {
     "last_close": 300.7,
@@ -108965,7 +108966,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-15"
+    "traded_since": "2026-12-16"
    }
   }
  },
