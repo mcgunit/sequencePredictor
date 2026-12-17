@@ -6386,6 +6386,182 @@
         "47": -8.586623,
         "48": 2.505095
       }
+    },
+    {
+      "name": "Council (record): Gemma-4-26B",
+      "predictions": [
+        [
+          35,
+          9,
+          36,
+          18,
+          19,
+          47,
+          2
+        ]
+      ],
+      "council": {
+        "kind": "record",
+        "member": "Gemma-4-26B",
+        "lab": "Google",
+        "model": "gemma-4-26b-a4b",
+        "temperature": 0.7,
+        "seed": 304195443,
+        "tries": 1,
+        "prompt": "4bd94a79e99edf56"
+      }
+    },
+    {
+      "name": "Council (draws): Granite-4.2-8B",
+      "predictions": [
+        [
+          7,
+          12,
+          23,
+          34,
+          38,
+          45,
+          3
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Granite-4.2-8B",
+        "lab": "IBM",
+        "model": "granite-4.2-8b",
+        "temperature": 0.7,
+        "seed": 1971863961,
+        "tries": 1,
+        "prompt": "71b78dbfcd977a20"
+      }
+    },
+    {
+      "name": "Council (draws): Nemotron-3.5-Bolt",
+      "predictions": [
+        [
+          7,
+          12,
+          29,
+          35,
+          44,
+          47,
+          3
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Nemotron-3.5-Bolt",
+        "lab": "NVIDIA",
+        "model": "nemotron-3.5-bolt-e4b",
+        "temperature": 0.7,
+        "seed": 1131402084,
+        "tries": 1,
+        "prompt": "71b78dbfcd977a20"
+      }
+    },
+    {
+      "name": "Council (draws): Llama-3.1-8B",
+      "predictions": [
+        [
+          34,
+          35,
+          36,
+          37,
+          44,
+          47,
+          3
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Llama-3.1-8B",
+        "lab": "Meta",
+        "model": "llama-3.1-8b",
+        "temperature": 0.7,
+        "seed": 1449640623,
+        "tries": 1,
+        "prompt": "71b78dbfcd977a20"
+      }
+    },
+    {
+      "name": "Council (draws): Gemma-4-26B",
+      "predictions": [
+        [
+          35,
+          12,
+          34,
+          44,
+          1,
+          29,
+          5
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Gemma-4-26B",
+        "lab": "Google",
+        "model": "gemma-4-26b-a4b",
+        "temperature": 0.7,
+        "seed": 169812428,
+        "tries": 1,
+        "prompt": "71b78dbfcd977a20"
+      }
+    },
+    {
+      "name": "Council (draws): gpt-oss-20b",
+      "predictions": [
+        [
+          23,
+          34,
+          39,
+          45,
+          47,
+          1,
+          2
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "gpt-oss-20b",
+        "lab": "OpenAI",
+        "model": "gpt-oss-20b",
+        "temperature": 0.7,
+        "seed": 37049242,
+        "tries": 1,
+        "prompt": "71b78dbfcd977a20"
+      }
+    },
+    {
+      "name": "Council (draws): combined",
+      "predictions": [
+        [
+          34,
+          12,
+          35,
+          44,
+          47,
+          1,
+          3
+        ]
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "combined",
+        "lab": "Alibaba",
+        "model": "qwen3.6-35b-a3b",
+        "head": "head-Qwen3.6-35B",
+        "combines": [
+          "Granite-4.2-8B",
+          "Nemotron-3.5-Bolt",
+          "Llama-3.1-8B",
+          "Gemma-4-26B",
+          "gpt-oss-20b"
+        ],
+        "temperature": 0.5,
+        "seed": 212230902,
+        "tries": 2,
+        "prompt": "df07e6a17acadd41"
+      }
     }
   ],
   "newPredictionRaw": [
