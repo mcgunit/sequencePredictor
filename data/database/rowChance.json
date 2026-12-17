@@ -80,7 +80,7 @@
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rows": {
-        "LSTM Smoothed Model": {"decidedOn": null, "flagDraws": 25, "flagMean": 1.04, "flagNull": 0.7588, "flagP": 0.02775, "mean": null, "null": null, "p": null, "since": "2026-11-22", "state": "running", "verdictAt": null, "verdictLength": 25},
+        "LSTM Smoothed Model": {"decidedOn": "2026-12-17", "flagDraws": 25, "flagMean": 1.04, "flagNull": 0.7588, "flagP": 0.02775, "mean": 0.68, "null": 0.8022, "p": 0.8503, "since": "2026-11-22", "state": "not confirmed", "verdictAt": "2026-12-16", "verdictLength": 25},
         "LightGBM Model": {"decidedOn": "2026-11-22", "flagDraws": 41, "flagMean": 0.9268, "flagNull": 0.7337, "flagP": 0.0419, "mean": 0.7561, "null": 0.7205, "p": 0.4058, "since": "2026-10-11", "state": "not confirmed", "verdictAt": "2026-11-21", "verdictLength": 41},
         "Markov Model": {"decidedOn": null, "flagDraws": 282, "flagMean": 0.8333, "flagNull": 0.7601, "flagP": 0.0379, "mean": null, "null": null, "p": null, "since": "2026-12-06", "state": "running", "verdictAt": null, "verdictLength": 52},
         "TCN Base Model": {"decidedOn": "2026-11-07", "flagDraws": 26, "flagMean": 1.0385, "flagNull": 0.7192, "flagP": 0.01143, "mean": 0.6923, "null": 0.7922, "p": 0.8124, "since": "2026-10-11", "state": "not confirmed", "verdictAt": "2026-11-06", "verdictLength": 26},
