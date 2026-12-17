@@ -65,6 +65,13 @@ jobs.refuse = { ok: false, status: 409, message: 'the schedule is disabled' };
 const later = new Date('2026-11-08T21:00:05Z');
 refused(bt.start(root, { game: 'keno', row: 'XGBoost Model', days: 30, values: 'tuned' }, 'b', jobs, later), /disabled/, 'refused by the scheduler');
 ok(!bt.readRecord(root, 'keno-xgboost-model-20261108210005'), 'a refused start leaves no record');
+// a record written before 16 Dec 2026 with Python's -Infinity or NaN (a deep-learning backtest without a scored draw) is read, the value as null
+fs.writeFileSync(path.join(root, bt.DIR, 'pick3-old-20261215172247.json'), '{\n "id": "pick3-old-20261215172247",\n "result": {\n  "score": null,\n  "tuning": {\n   "score": -Infinity,\n   "x": NaN,\n   "note": "Infinity: not a number here"\n  }\n }\n}\n');
+{
+  const old = bt.readRecord(root, 'pick3-old-20261215172247');
+  ok(old && old.result.tuning.score === null && old.result.tuning.x === null && old.result.tuning.note === 'Infinity: not a number here', 'a record with -Infinity or NaN is read, not lost; text is left alone');
+  fs.unlinkSync(path.join(root, bt.DIR, 'pick3-old-20261215172247.json'));
+}
 jobs.refuse = null;
 const r2 = bt.start(root, { game: 'keno', row: 'XGBoost Model', days: 30, values: 'tuned' }, 'b', jobs, later);
 ok(r2.ok && bt.readRecord(root, r2.id).values === 'tuned', 'a second backtest, tuned values');

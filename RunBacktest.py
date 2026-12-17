@@ -104,6 +104,19 @@ def now_iso():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def json_safe(value):
+    """The value with every non-finite number as None (16 Dec 2026). Python writes -inf and nan as -Infinity and NaN,
+    which is not JSON: the server could not read such a record and the backtest vanished from its list - a
+    deep-learning backtest without a scored draw (validation share 0) has a score of -inf."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {key: json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(item) for item in value]
+    return value
+
+
 class Record:
     """The request/progress/result file of one backtest, rewritten atomically."""
 
@@ -122,7 +135,7 @@ class Record:
         self.last_write = time.time()
         tmp = f"{self.path}.tmp"
         with open(tmp, "w") as handle:
-            json.dump(self.data, handle, indent=1)
+            json.dump(json_safe(self.data), handle, indent=1, allow_nan=False)
         os.replace(tmp, self.path)
 
 

@@ -61,7 +61,12 @@ const fileOf = (root, id) => path.join(root, DIR, `${id}.json`);
 
 function readRecord(root, id) {
   if (!ID.test(String(id || ''))) return null;
-  try { return JSON.parse(fs.readFileSync(fileOf(root, id), 'utf-8')); } catch (e) { return null; }
+  let text;
+  try { text = fs.readFileSync(fileOf(root, id), 'utf-8'); } catch (e) { return null; }
+  try { return JSON.parse(text); } catch (e) { /* below */ }
+  // Until 16 Dec 2026 RunBacktest.py wrote a non-finite number as Python does (-Infinity, NaN), which is not JSON:
+  // the record could not be read and the backtest was missing from the list. Such a value is read as null.
+  try { return JSON.parse(text.replace(/(:\s*)(-?Infinity|NaN)(\s*[,}\]\n])/g, '$1null$3')); } catch (e) { return null; }
 }
 function writeRecord(root, rec) {
   fs.mkdirSync(path.join(root, DIR), { recursive: true });
