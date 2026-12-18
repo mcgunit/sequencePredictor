@@ -1,6 +1,6 @@
 {
  "market": "cryptomonth",
- "generated_at": "2026-12-17T00:15:44+00:00",
+ "generated_at": "2026-12-18T00:15:37+00:00",
  "k": 10,
  "fee": 0.001,
  "chance": {
@@ -17,13 +17,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 44038.03,
-   "last_date": "2026-12-16",
+   "last_close": 44843.37,
+   "last_date": "2026-12-17",
    "closes": [
-    [
-     "2025-12-17",
-     86243.22
-    ],
     [
      "2025-12-18",
      85516.41
@@ -1479,10 +1475,13 @@
     [
      "2026-12-16",
      44038.03
+    ],
+    [
+     "2026-12-17",
+     44843.37
     ]
    ],
    "edges": [
-    null,
     null,
     null,
     null,
@@ -1966,10 +1965,10 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     null,
     null,
     null,
@@ -2333,11 +2332,11 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "course": {
     "Markov Model": [
-     null,
      null,
      null,
      null,
@@ -2686,6 +2685,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -2717,7 +2717,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -3053,6 +3052,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -3084,7 +3084,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -3420,6 +3419,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -3451,7 +3451,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -3787,6 +3786,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -3818,7 +3818,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -4154,6 +4153,7 @@
      null,
      null,
      5,
+     null,
      null,
      null,
      null,
@@ -4185,7 +4185,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -4536,10 +4535,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "XGBoost Model": [
-     null,
      null,
      null,
      null,
@@ -4903,10 +4902,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "LightGBM Model": [
-     null,
      null,
      null,
      null,
@@ -5270,10 +5269,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "CatBoost Model": [
-     null,
      null,
      null,
      null,
@@ -5637,6 +5636,7 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
@@ -5653,7 +5653,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -5989,6 +5988,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -6020,7 +6020,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -6356,6 +6355,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -6721,8 +6721,8 @@
      null,
      null,
      null,
-     null,
      6,
+     null,
      null,
      null,
      null,
@@ -7088,8 +7088,8 @@
      null,
      null,
      null,
-     null,
      6,
+     null,
      null,
      null,
      null,
@@ -7116,13 +7116,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 1360.46,
-   "last_date": "2026-12-16",
+   "last_close": 1437.69,
+   "last_date": "2026-12-17",
    "closes": [
-    [
-     "2025-12-17",
-     2833.49
-    ],
     [
      "2025-12-18",
      2828.57
@@ -8578,10 +8574,13 @@
     [
      "2026-12-16",
      1360.46
+    ],
+    [
+     "2026-12-17",
+     1437.69
     ]
    ],
    "edges": [
-    null,
     null,
     null,
     null,
@@ -9065,10 +9064,10 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     null,
     null,
     null,
@@ -9432,6 +9431,7 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "course": {
@@ -9449,7 +9449,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -9785,6 +9784,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -9816,7 +9816,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -10152,6 +10151,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -10183,7 +10183,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -10519,6 +10518,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -10537,7 +10537,6 @@
      null
     ],
     "LaplaceMonteCarlo Model": [
-     null,
      null,
      null,
      null,
@@ -10901,6 +10900,7 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "OrderStatistics Baseline": [
@@ -10917,7 +10917,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -11253,6 +11252,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -11284,7 +11284,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -11620,6 +11619,7 @@
      null,
      null,
      8,
+     null,
      null,
      null,
      null,
@@ -11638,7 +11638,6 @@
      null
     ],
     "XGBoost Model": [
-     null,
      null,
      null,
      null,
@@ -12002,10 +12001,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "LightGBM Model": [
-     null,
      null,
      null,
      null,
@@ -12369,10 +12368,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "CatBoost Model": [
-     null,
      null,
      null,
      null,
@@ -12736,6 +12735,7 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
@@ -12752,7 +12752,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -13088,6 +13087,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -13119,7 +13119,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -13455,6 +13454,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -13820,8 +13820,8 @@
      null,
      null,
      null,
-     null,
      1,
+     null,
      null,
      null,
      null,
@@ -14187,8 +14187,8 @@
      null,
      null,
      null,
-     null,
      9,
+     null,
      null,
      null,
      null,
@@ -14215,13 +14215,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 430.38,
-   "last_date": "2026-12-16",
+   "last_close": 435.6,
+   "last_date": "2026-12-17",
    "closes": [
-    [
-     "2025-12-17",
-     843.07
-    ],
     [
      "2025-12-18",
      830.07
@@ -15677,10 +15673,13 @@
     [
      "2026-12-16",
      430.38
+    ],
+    [
+     "2026-12-17",
+     435.6
     ]
    ],
    "edges": [
-    null,
     null,
     null,
     null,
@@ -16164,10 +16163,10 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     null,
     null,
     null,
@@ -16531,6 +16530,7 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "course": {
@@ -16548,7 +16548,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -16884,6 +16883,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -16915,7 +16915,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -17251,6 +17250,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -17282,7 +17282,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -17618,6 +17617,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -17649,7 +17649,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -17985,6 +17984,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -18016,7 +18016,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -18352,6 +18351,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -18370,7 +18370,6 @@
      null
     ],
     "GARCH Model": [
-     null,
      null,
      null,
      null,
@@ -18734,10 +18733,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "XGBoost Model": [
-     null,
      null,
      null,
      null,
@@ -19101,10 +19100,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "LightGBM Model": [
-     null,
      null,
      null,
      null,
@@ -19468,10 +19467,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "CatBoost Model": [
-     null,
      null,
      null,
      null,
@@ -19835,6 +19834,7 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
@@ -19851,7 +19851,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -20187,6 +20186,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -20218,7 +20218,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -20554,6 +20553,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -20919,8 +20919,8 @@
      null,
      null,
      null,
-     null,
      2,
+     null,
      null,
      null,
      null,
@@ -21286,8 +21286,8 @@
      null,
      null,
      null,
-     null,
      7,
+     null,
      null,
      null,
      null,
@@ -21314,13 +21314,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 0.7336,
-   "last_date": "2026-12-16",
+   "last_close": 0.7624,
+   "last_date": "2026-12-17",
    "closes": [
-    [
-     "2025-12-17",
-     1.8627
-    ],
     [
      "2025-12-18",
      1.8076
@@ -22776,10 +22772,13 @@
     [
      "2026-12-16",
      0.7336
+    ],
+    [
+     "2026-12-17",
+     0.7624
     ]
    ],
    "edges": [
-    null,
     null,
     null,
     null,
@@ -23263,10 +23262,10 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     null,
     null,
     null,
@@ -23630,6 +23629,7 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "course": {
@@ -23647,7 +23647,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -23983,6 +23982,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -24014,7 +24014,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -24350,6 +24349,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -24381,7 +24381,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -24717,6 +24716,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -24748,7 +24748,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -25084,6 +25083,7 @@
      null,
      null,
      5,
+     null,
      null,
      null,
      null,
@@ -25115,7 +25115,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -25451,6 +25450,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -25469,7 +25469,6 @@
      null
     ],
     "GARCH Model": [
-     null,
      null,
      null,
      null,
@@ -25833,10 +25832,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "XGBoost Model": [
-     null,
      null,
      null,
      null,
@@ -26200,10 +26199,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "LightGBM Model": [
-     null,
      null,
      null,
      null,
@@ -26567,6 +26566,7 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "CatBoost Model": [
@@ -26583,7 +26583,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -26919,6 +26918,7 @@
      null,
      null,
      1,
+     null,
      null,
      null,
      null,
@@ -26950,7 +26950,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -27286,6 +27285,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -27317,7 +27317,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -27653,6 +27652,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -28018,8 +28018,8 @@
      null,
      null,
      null,
-     null,
      3,
+     null,
      null,
      null,
      null,
@@ -28385,8 +28385,8 @@
      null,
      null,
      null,
-     null,
      6,
+     null,
      null,
      null,
      null,
@@ -28413,13 +28413,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 54.21,
-   "last_date": "2026-12-16",
+   "last_close": 56.11,
+   "last_date": "2026-12-17",
    "closes": [
-    [
-     "2025-12-17",
-     123.27
-    ],
     [
      "2025-12-18",
      119.6
@@ -29875,10 +29871,13 @@
     [
      "2026-12-16",
      54.21
+    ],
+    [
+     "2026-12-17",
+     56.11
     ]
    ],
    "edges": [
-    null,
     null,
     null,
     null,
@@ -30362,10 +30361,10 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     null,
     null,
     null,
@@ -30729,11 +30728,11 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "course": {
     "Markov Model": [
-     null,
      null,
      null,
      null,
@@ -31082,6 +31081,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -31113,7 +31113,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -31449,6 +31448,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -31480,7 +31480,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -31816,6 +31815,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -31847,7 +31847,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -32183,6 +32182,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -32214,7 +32214,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -32550,6 +32549,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -32581,7 +32581,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -32917,6 +32916,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -32948,7 +32948,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -33284,6 +33283,7 @@
      null,
      null,
      2,
+     null,
      null,
      null,
      null,
@@ -33315,7 +33315,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -33651,6 +33650,7 @@
      null,
      null,
      2,
+     null,
      null,
      null,
      null,
@@ -33682,7 +33682,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -34033,10 +34032,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
-     null,
      null,
      null,
      null,
@@ -34385,6 +34384,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -34416,7 +34416,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -34752,6 +34751,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -35117,8 +35117,8 @@
      null,
      null,
      null,
-     null,
      3,
+     null,
      null,
      null,
      null,
@@ -35484,8 +35484,8 @@
      null,
      null,
      null,
-     null,
      6,
+     null,
      null,
      null,
      null,
@@ -45801,7 +45801,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-16"
+    "traded_since": "2026-12-17"
    },
    "ETH": {
     "last_close": 1665.49,
@@ -45943,7 +45943,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-16"
+    "traded_since": "2026-12-17"
    },
    "BNB": {
     "last_close": 554.72,
@@ -46085,7 +46085,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-16"
+    "traded_since": "2026-12-17"
    },
    "XRP": {
     "last_close": 0.943,
@@ -46227,7 +46227,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-16"
+    "traded_since": "2026-12-17"
    },
    "SOL": {
     "last_close": 72.57,
@@ -46369,7 +46369,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-16"
+    "traded_since": "2026-12-17"
    }
   }
  },
