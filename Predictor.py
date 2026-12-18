@@ -48,6 +48,7 @@ from src.MarketSettle import settle_and_export as market_settle
 from src.MarketModels import build_market_models, GARCH_NAME
 from src import RowVariants as rowVariants
 from src import CouncilTicket as councilTicket
+from src import RebuildWindow as rebuildWindow
 from src import ParamOverrides as paramOverrides
 from src.MultiPick import config_for as multiPickConfig, ordered_and_extras as multiPickOrder, order_for as probabilityOrder, in_score_order as inScoreOrder
 from src.PrizeTables import game_of as prizeTableGame, backfill as prizeBackfill
@@ -335,7 +336,7 @@ def dayFileWithoutTicket(jsonFilePath):
     return not rows
 
 
-def stampTicket(current_json_object):
+def stampTicket(current_json_object, fittedThrough=None):
     """
     Records in the day file when its ticket (newPrediction) was made, as UTC
     ISO time: MarketSettle.ticket_times reads it to tell a ticket that was out
@@ -343,8 +344,32 @@ def stampTicket(current_json_object):
     next_day_predictions shows it as the ticket's time. A file's modification
     time was the only record until 13 Oct 2026, and update_matching_numbers'
     re-linking (a missed-day recovery) rewrites every day file.
+
+    fittedThrough (17 Dec 2026): the date of the newest draw the ticket's rows
+    were fitted on - the file's own date, for a live day and for a rebuilt
+    one (src/RebuildWindow.py). A file without the field was written before
+    that day; a rebuilt one among them was fitted through the draw before.
     """
     current_json_object["madeAt"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if fittedThrough:
+        current_json_object["fittedThrough"] = str(fittedThrough)[:10]
+
+
+def linkPreviousDay(curr_json, prev_json, name):
+    """
+    A day's played tickets are the tickets the day before made for it: the
+    previous file's newPrediction becomes this file's currentPrediction, with
+    its best match against this day's draw.
+    """
+    curr_json["currentPredictionRaw"] = prev_json.get("newPredictionRaw", [])
+    curr_json["currentPrediction"] = prev_json.get("newPrediction", [])
+    curr_json["currentNumberFrequency"] = prev_json.get("numberFrequency", {})
+
+    specialColumnCount, realMainCount = matchingSplitArgs(name, curr_json["realResult"])
+    curr_json["matchingNumbers"] = helpers.find_best_matching_prediction(
+        curr_json["realResult"], curr_json["currentPrediction"],
+        specialColumnCount=specialColumnCount, realMainCount=realMainCount, game=name
+    )
 
 
 def update_matching_numbers(name, path):
@@ -378,16 +403,7 @@ def update_matching_numbers(name, path):
         #print("prev_json: ", prev_json)
         #print("curr_json: ", curr_json)
 
-        curr_json["currentPredictionRaw"] = prev_json.get("newPredictionRaw", [])
-        curr_json["currentPrediction"] = prev_json.get("newPrediction", [])
-        curr_json["currentNumberFrequency"] = prev_json.get("numberFrequency", {})
-
-        specialColumnCount, realMainCount = matchingSplitArgs(name, curr_json["realResult"])
-        best_match = helpers.find_best_matching_prediction(
-            curr_json["realResult"], curr_json["currentPrediction"],
-            specialColumnCount=specialColumnCount, realMainCount=realMainCount, game=name
-        )
-        curr_json["matchingNumbers"] = best_match
+        linkPreviousDay(curr_json, prev_json, name)
 
         # Save updated JSON - re-linking never changes the file's own ticket (newPrediction), so its write time is
         # kept: MarketSettle reads it as when the ticket was made for the files written before "madeAt" existed
@@ -453,13 +469,17 @@ def process_single_history_entry_first_step(args):
     try: 
         listOfDecodedPredictions = []
 
+        # A rebuilt day is fitted as a live run of that day: on the draws up to
+        # and including its own (src/RebuildWindow.py, 17 Dec 2026; until then
+        # on the draws before it, so its ticket for the next draw was one draw
+        # stale).
         listOfDecodedPredictions = statisticalMethod(
-           listOfDecodedPredictions, dataPath, path, name, skipRows=len(historyData)-historyIndex
-           , skipLastColumns=skipLastColumns
+           listOfDecodedPredictions, dataPath, path, name, skipRows=rebuildWindow.skip_rows(len(historyData), historyIndex)
+           , skipLastColumns=skipLastColumns, liveDay=False
         )
 
         current_json_object["newPrediction"] = listOfDecodedPredictions
-        stampTicket(current_json_object)
+        stampTicket(current_json_object, rebuildWindow.fitted_through(historyData, historyIndex))
     except Exception as e:
         print("Failed to perform statistical method: ", e)
 
@@ -922,6 +942,27 @@ def process_single_history_entry_second_step(args):
         print("File of first step not found")
         exit()
 
+    # The draws after this day are hidden (src/RebuildWindow.py, 17 Dec 2026): none for the newest day, as a live run
+    skipRows = rebuildWindow.skip_rows(len(historyData), historyIndex)
+
+    # The RL rows learn from the stored day files and, on a live day, from the day's own: its played tickets
+    # against its own draw. Between the two steps that file holds only the first-step rows of the day before
+    # (update_matching_numbers' checkpoint), so it is linked again from the day before, which is whole by now:
+    # the days are done oldest first. A day before that is not whole (an older hole) keeps the checkpoint's link.
+    try:
+        if historyIndex > 0:
+            previousDate = historyData[historyIndex - 1][0]
+            previousPath = os.path.join(path, "data", "database", name, f"{previousDate.year}-{previousDate.month}-{previousDate.day}.json")
+            if os.path.exists(previousPath):
+                with open(previousPath, "r") as openfile:
+                    previous_json_object = json.load(openfile)
+                if previous_json_object.get("labels") and previous_json_object.get("newPrediction"):
+                    linkPreviousDay(current_json_object, previous_json_object, name)
+                    with open(jsonFilePath, "w+") as outfile:
+                        json.dump(current_json_object, outfile, indent=2)
+    except Exception as e:
+        print("Failed to link the day before: ", e)
+
     listOfDecodedPredictions = current_json_object["newPrediction"]
     unique_labels = []
 
@@ -933,7 +974,7 @@ def process_single_history_entry_second_step(args):
         # the heavy LSTM/TCN/unified trainings stay behind the flag.
         predictedSequence, dl_labels, dlRows, anomalyWatch = runDeepLearningStepInChild(
             name, dataPath, modelPath, skipLastColumns, bestParams_json_object,
-            years_back, specialColumnCount, len(historyData)-historyIndex, path, ai)
+            years_back, specialColumnCount, skipRows, path, ai)
 
         if predictedSequence is not None:
             current_json_object["newPredictionRaw"] = predictedSequence
@@ -953,12 +994,12 @@ def process_single_history_entry_second_step(args):
     if boost:
        listOfDecodedPredictions = boostingMethod(
            listOfDecodedPredictions, dataPath, path, name,
-           skipRows=(len(historyData)-historyIndex), skipLastColumns=skipLastColumns)
+           skipRows=skipRows, skipLastColumns=skipLastColumns)
 
     
     heldVariants = holdVariantRows(listOfDecodedPredictions)
     current_json_object["newPrediction"] = listOfDecodedPredictions
-    stampTicket(current_json_object)
+    stampTicket(current_json_object, rebuildWindow.fitted_through(historyData, historyIndex))
     current_json_object["labels"] = unique_labels
 
     # Calculate the frequent numbers in prediction in last step
@@ -976,7 +1017,8 @@ def process_single_history_entry_second_step(args):
                           # columns (lotto's bonus via skipLastColumns) on top
                           # of the special columns - drop both.
                           fallbackDrawSize=len(historyResult) - specialColumnCount - skipLastColumns,
-                          cutoffDate=historyDate)
+                          # the day's own file is kept, as on a live day; the days after it are hidden
+                          cutoffDate=rebuildWindow.cutoff_date(historyData, historyIndex))
     current_json_object["newPrediction"].extend(heldVariants)
     addSampledRows(current_json_object, name, jsonFilePath, bestParams_json_object)
     labelManualRows(current_json_object, name, path)
@@ -985,7 +1027,27 @@ def process_single_history_entry_second_step(args):
     with open(jsonFilePath, "w+") as outfile:
         json.dump(current_json_object, outfile, indent=2)
 
-
+    # The day after, when its file exists, was played on this day's ticket: it is linked to the finished rows now,
+    # not at the end of the rebuild, so that the RL rows of the later days read it whole - also when it is a day
+    # that is not rebuilt itself (the day after an interior hole). Its own ticket is untouched, so its write time
+    # is kept, as update_matching_numbers keeps it.
+    try:
+        if historyIndex + 1 < len(historyData):
+            nextDate = historyData[historyIndex + 1][0]
+            nextPath = os.path.join(path, "data", "database", name, f"{nextDate.year}-{nextDate.month}-{nextDate.day}.json")
+            if nextPath != jsonFilePath and os.path.exists(nextPath):
+                with open(nextPath, "r") as openfile:
+                    next_json_object = json.load(openfile)
+                linkPreviousDay(next_json_object, current_json_object, name)
+                stamp = os.stat(nextPath)
+                # written beside it and moved over it: this file may be a whole day that is not rebuilt, and a
+                # run stopped in the middle of the write must not leave it cut off
+                with open(nextPath + ".tmp", "w") as outfile:
+                    json.dump(next_json_object, outfile, indent=2)
+                os.replace(nextPath + ".tmp", nextPath)
+                os.utime(nextPath, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    except Exception as e:
+        print("Failed to link the day after: ", e)
 
     return jsonFilePath
 
@@ -1195,7 +1257,7 @@ def predict(name, model_type ,dataPath, modelPath, skipLastColumns=0, daysToRebu
 
                     heldVariants = holdVariantRows(listOfDecodedPredictions)
                     current_json_object["newPrediction"] = listOfDecodedPredictions
-                    stampTicket(current_json_object)
+                    stampTicket(current_json_object, latestDate)
 
                     # Calculate the frequent numbers in prediction
                     try:
@@ -1233,7 +1295,8 @@ def predict(name, model_type ,dataPath, modelPath, skipLastColumns=0, daysToRebu
                 #   every valid day after it.
                 # - Interior holes (e.g. corrupted files that were deleted)
                 #   within the last daysToRebuild draws are rebuilt too. Each
-                #   day only needs the draw data before it (skipRows), and
+                #   day only needs the draw data up to its own draw (skipRows
+                #   hides the later ones, src/RebuildWindow.py), and
                 #   update_matching_numbers() re-links every file pair at the
                 #   end, so filling holes out of sequence is safe.
                 # - forceRebuild (-r): explicitly re-generate (overwrite) the
@@ -1241,8 +1304,8 @@ def predict(name, model_type ,dataPath, modelPath, skipLastColumns=0, daysToRebu
                 #
                 # A huge dateRange returns the entire draw history; skipRows
                 # semantics stay exact because the list still ends at the
-                # newest draw: len(fullHistory) - absoluteIndex is the same
-                # value the old truncated-list arithmetic produced.
+                # newest draw: len(fullHistory) - absoluteIndex - 1 draws
+                # come after the day at absoluteIndex.
                 fullHistory = helpers.getLatestPrediction(dataPath, dateRange=10**9)
 
                 def entryJsonPath(entry):
@@ -1499,8 +1562,9 @@ def addRLTicketPrediction(listOfDecodedPredictions, dataPath, path, name,
             "perPositionClasses": 10,
             # During a history rebuild, day files AFTER the day being rebuilt
             # already exist on disk with realResults (step 1 writes them all
-            # first) - the cutoff keeps the RL training window strictly
-            # before the day, like skipRows does for every other model.
+            # first) - the cutoff, the next draw's date, hides them and
+            # keeps the day's own file, like skipRows does for every other
+            # model (src/RebuildWindow.py). None on a live day.
             "cutoffDate": cutoffDate,
         }
         rlRow = rlTicket.run(name, listOfDecodedPredictions,
@@ -2030,7 +2094,7 @@ def runStatisticalMemoriseRows(rows, name, skipRows, skipLastColumns, specialCol
             print(f"Failed to perform {variantName}: ", e)
 
 
-def statisticalMethod(listOfDecodedPredictions, dataPath, path, name, skipRows=0, skipLastColumns=0):
+def statisticalMethod(listOfDecodedPredictions, dataPath, path, name, skipRows=0, skipLastColumns=0, liveDay=True):
 
     bestParams_json_object = {
         "use_5":True,
@@ -2414,7 +2478,9 @@ def statisticalMethod(listOfDecodedPredictions, dataPath, path, name, skipRows=0
     # game once warm, and degrade to no row at all when those libraries are
     # absent - so they are on by default and harmless where they cannot run.
     #
-    # LIVE DAY ONLY (skipRows == 0), for two reasons that agree. A history
+    # LIVE DAY ONLY (liveDay; until 17 Dec 2026 read from skipRows == 0, which
+    # the newest rebuilt day has too since that day), for two reasons that
+    # agree. A history
     # rebuild runs this step in a pool of up to 8 spawned children, and a
     # foundation worker in each would add 0.8 GB (Chronos) or 2.8 GB
     # (TimesFM) on top of that child's TensorFlow import - 16 GB does not
@@ -2424,7 +2490,7 @@ def statisticalMethod(listOfDecodedPredictions, dataPath, path, name, skipRows=0
     for foundationFlag, foundationModel, foundationRow in (
             ("useChronos", chronosModel, "Chronos Model"),
             ("useTimesFm", timesFmModel, "TimesFM Model")):
-        if skipRows != 0 or not bestParams_json_object.get(foundationFlag, True):
+        if not liveDay or skipRows != 0 or not bestParams_json_object.get(foundationFlag, True):
             continue
         try:
             foundationModel.setDataPath(dataPath)

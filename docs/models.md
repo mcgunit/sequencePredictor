@@ -274,7 +274,7 @@ The second command pulls the CUDA build's dependencies although torch is the CPU
 
 ### Live day only
 
-The two foundation rows are built for the live day only (`skipRows == 0`), never inside a history rebuild: the rebuild runs its statistical step in a pool of spawned processes and a worker in each would multiply the memory use. A rebuilt day therefore has no `Chronos Model` or `TimesFM Model` row. The baseline row is built on rebuilt days too.
+The two foundation rows are built for the live day only, never inside a history rebuild: the rebuild runs its statistical step in a pool of spawned processes and a worker in each would multiply the memory use. A rebuilt day therefore has no `Chronos Model` or `TimesFM Model` row. The baseline row is built on rebuilt days too.
 
 ### The baseline
 
@@ -457,7 +457,15 @@ Gap recovery is automatic and does not overwrite complete files.
 - `update_matching_numbers` re-links the prediction-versus-result chain across old and new files afterwards.
 - `-r/--rebuild_history` regenerates and overwrites the last `-d` draws, existing files included.
 
-A rebuild runs in two steps: the statistical step for all days in a pool of up to eight spawned processes, then deep learning, boosting and the combining rows day by day in one process. Rows that learn from stored days (the RL rows) only read days strictly before the day being rebuilt.
+A rebuild runs in two steps: the statistical step for all days in a pool of up to eight spawned processes, then deep learning, boosting and the combining rows day by day in one process.
+
+A rebuilt day is fitted as a live run of that day (`src/RebuildWindow.py`):
+
+- Its rows see the draws up to and including its own, the draws a live run of that day had. The newest rebuilt day sees every draw.
+- The rows that learn from stored days (the RL rows) read the day files up to and including the rebuilt day's own, whose played tickets are linked from the day before first; the files of later days are hidden. A day that follows a rebuilt one is linked to it as soon as that one is finished.
+- Every day file records `fittedThrough`, the date of the newest draw its rows were fitted on: the file's own date. A file without the field is older than the field; a rebuilt one among those was fitted through the draw before its own.
+
+What a rebuild cannot give back: the values, weights and artifacts of the day itself (it runs with today's), the foundation rows, and for a day that is not the newest the history window of the deep-learning rows, which is counted back from the newest draw.
 
 ### The daily deep-learning time budget
 
@@ -499,7 +507,7 @@ The row does not predict numbers; it learns how to assemble a ticket from the da
 - **Policy**: a linear score per candidate number, tickets sampled without replacement (Plackett-Luce), trained with REINFORCE and a mean-reward baseline in pure numpy. Pick3 gets one softmax per position, so digits may repeat.
 - **Features** per number: `voteShare` and `meanRank` over the day's other rows, `drawFrequency`, `drawsSinceSeen`, and a bias; z-scored within the day.
 - **Reward**: the real payout on pick3 and keno (`Helpers.pick3_ticket_profit`, `keno_ticket_profit`), the main-ticket hit count elsewhere.
-- **Training data**: the stored day files (`currentPrediction` rows and the real draw). During a rebuild only days strictly before the rebuilt day are used.
+- **Training data**: the stored day files (`currentPrediction` rows and the real draw). During a rebuild the days after the rebuilt day are hidden; its own file is read, as on a live day.
 - It runs after the vote rows, warm-starts from the policy in `data/models/rl_model`, and its training is wall-clock capped.
 - The policy builds the main numbers only. The special column(s) are the values the day's other rows put there most often (`RLTicketModel.voted_specials`, one vote per row, ties to the smaller value). A ticket without its full special column is scored on hits only (see [scoring](scoring.md)).
 - Not built for Joker+. On the market games `RL Position Model` takes its place.

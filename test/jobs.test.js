@@ -51,6 +51,19 @@ ok(byKey.sharesPredictor.script === 'Predictor.py' && byKey.sharesPredictor.args
   const all = /default="([a-z0-9,]+)"/.exec(source.slice(source.indexOf("'--games'")))[1].split(',').sort();
   const ran = [byKey.cryptoPredictor, ...LOTTERY_JOBS, byKey.sharesPredictor].flatMap((j) => j.args[j.args.indexOf('-g') + 1].split(',')).sort();
   ok(ran.join() === all.join(), 'the daily runs together cover every game, each once');
+  // a rebuilt day is fitted as a live run of that day (17 Dec 2026, src/RebuildWindow.py): both rebuild steps take
+  // what the day may see from that one module, and nothing is left of the rule that hid the day's own draw
+  ok((source.match(/rebuildWindow\.skip_rows\(len\(historyData\), historyIndex\)/g) || []).length === 2 && !/len\(historyData\)\s*-\s*historyIndex/.test(source)
+    && /cutoffDate=rebuildWindow\.cutoff_date\(historyData, historyIndex\)/.test(source) && (source.match(/rebuildWindow\.fitted_through\(historyData, historyIndex\)/g) || []).length === 2
+    && /stampTicket\(current_json_object, latestDate\)/.test(source), 'Predictor.py: a rebuilt day sees the draws up to its own, and every day file says so');
+  ok(/skip_rows\(len\(historyData\), historyIndex\)\s*,\s*skipLastColumns=skipLastColumns,\s*liveDay=False\s*\)/.test(source) && /def statisticalMethod\([^)]*\bliveDay=True\):/.test(source)
+    && /^\s+if not liveDay or skipRows != 0 or not bestParams_json_object\.get\(foundationFlag, True\):$/m.test(source), 'the foundation rows stay rows of a live day, never of a rebuilt one');
+  // the RL rows of a rebuilt day read whole days: its own file is linked from the finished day before it first, and
+  // the day after is linked to it as soon as it is finished
+  const step2 = source.slice(source.indexOf('def process_single_history_entry_second_step('), source.indexOf('def readServedParams('));
+  ok(/if previous_json_object\.get\("labels"\) and previous_json_object\.get\("newPrediction"\):\s+linkPreviousDay\(current_json_object, previous_json_object, name\)\s+with open\(jsonFilePath, "w\+"\) as outfile:\s+json\.dump\(current_json_object, outfile/.test(step2)
+    && step2.indexOf('linkPreviousDay(current_json_object') < step2.indexOf('addRLTicketPrediction(') && step2.indexOf('addRLTicketPrediction(') < step2.indexOf('linkPreviousDay(next_json_object, current_json_object, name)')
+    && /os\.utime\(nextPath, ns=\(stamp\.st_atime_ns, stamp\.st_mtime_ns\)\)/.test(step2), 'the second rebuild step links the day to the day before it before the RL rows, and the day after it once it is finished');
 }
 ok(CHAIN_KEYS.join(',') === 'hyperoptStatistics,hyperoptBoost,hyperoptRLTicket,hyperoptEnsemble,hyperoptQuantum,trainMetaLearner,kenoSubsetTuning',
   'the weekly chain keeps the order runHyperopt.sh documented');

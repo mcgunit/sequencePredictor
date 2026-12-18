@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getAdminBacktest, getAdminBacktests, type Backtest, type BacktestList } from '../../api';
-import { DASH, fixed, short, stamp } from '../../format';
+import { getAdminBacktest, getAdminBacktests, type Backtest, type BacktestBook, type BacktestList } from '../../api';
+import { DASH, fixed, short, signedFixed, stamp } from '../../format';
 import { useLoad } from '../../hooks/useLoad';
 import { usePoll } from '../../hooks/usePoll';
 import { useSend } from '../../hooks/useSend';
 import { useParamDrawer } from '../../hooks/useUrlState';
-import { Card } from '../../components/admin/Card';
+import { Card, Scroll } from '../../components/admin/Card';
 import Chip from '../../components/admin/Chip';
 import Confirm from '../../components/admin/Confirm';
 import Drawer, { Section } from '../../components/admin/Drawer';
+import { Nb } from '../../components/draws/ResultStrip';
 import Toast from '../../components/admin/Toast';
 import { Failed, Loading, PageHead } from '../../components/admin/States';
 import BacktestStart from './BacktestStart';
@@ -48,14 +49,68 @@ function varietyOf(t: Record<string, unknown>) {
   };
 }
 const signed = (v: number, digits = 4) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fixed(Math.abs(v), digits)}`;
-// A try against the served values on the same draws (12 Dec 2026), in a few words for the list.
+const drawsText = (n: number, what = '') => `${n} ${what}${n === 1 ? 'draw' : 'draws'}`;
+const eurText = (v: number) => `${signedFixed(v, Number.isInteger(v) ? 0 : 2)} EUR`;
+const pText = (p: number) => (p < 0.001 ? 'p < 0.001' : `p ${fixed(p, 3)}`);
+// What the retrains' tickets did on the real draws (17 Dec 2026), from a deep-learning record's tuning: the profit in
+// euro where the game pays, else the numbers matched, and what fair draws give the same tickets. All there is to read
+// of a backtest without a loss score (validation share 0). A record from before that day holds one total, of each
+// ticket against the draw after its own (`late`), and no numbers matched.
+function ticketsOf(t: Record<string, unknown>, unit: 'eur' | 'hits') {
+  const n = (k: string) => (typeof t[k] === 'number' ? (t[k] as number) : null);
+  const total = n('hits');
+  const draws = n('hits_draws') ?? 0;
+  const matched = n('matched');
+  const numbers = n('numbers');
+  const counted = matched !== null && numbers !== null && numbers > 0;
+  const euro = unit === 'eur' && total !== null && draws > 0;
+  if (!counted && (total === null || draws < 1)) return null;
+  const chance = counted ? n('matched_chance') : null;
+  const count = counted ? `${matched} of ${numbers}` : null;
+  return {
+    euro,
+    main: euro ? eurText(total ?? 0) : (count ?? fixed(total, 0)),
+    word: euro ? 'profit' : count ? 'numbers matched' : total === 1 ? 'hit' : 'hits',
+    draws: euro ? draws : (n('matched_draws') ?? draws),
+    count: euro ? count : null,   // beside a profit; on a game without one the count is the headline already
+    chance,
+    p: counted ? n('matched_p') : null,
+    late: t.hits_pairing !== 'same draw',
+  };
+}
+// The draws a deep-learning backtest scored on a loss (none at validation share 0); the day lines of another row.
+const scoredOf = (r: NonNullable<Backtest['result']>) => (r.tuning.kind === 'skill_vs_counts' && typeof r.tuning.days === 'number' ? r.tuning.days : r.dayCount);
+// The tickets of a try against its reference's, in the unit of the game
+const bookWord = (k: BacktestBook) => (k.unit === 'eur' ? 'profit' : 'numbers matched');
+const bookAmount = (k: BacktestBook, v: number) => (k.unit === 'eur' ? eurText(v) : fixed(v, 0));
+const bookGap = (k: BacktestBook) =>
+  k.diff
+    ? `${signedFixed(k.diff.mean, 2)}${k.diff.se !== null ? ` ± ${fixed(k.diff.se, 2)}` : ''}${k.unit === 'eur' ? ' EUR' : ''} a draw`
+    : `${k.unit === 'eur' ? eurText(k.mine - k.theirs) : signedFixed(k.mine - k.theirs, 0)} in total`;
+// A try against the served values on the same draws (12 Dec 2026), in a few words for the list: on the loss score, on
+// the tickets (17 Dec 2026), or on both.
 function referenceText(b: Backtest) {
   const f = b.reference;
   if (!f) return null;
-  if (f.comparable && f.diff) return `against served, same draws: ${signed(f.diff.mean)}${f.diff.se !== null ? ` ± ${fixed(f.diff.se, 4)}` : ''} a draw`;
+  const loss = f.comparable && f.diff ? `${signed(f.diff.mean)}${f.diff.se !== null ? ` ± ${fixed(f.diff.se, 4)}` : ''}` : null;
+  const k = f.book;
+  if (loss && k) return `against served, same draws: score ${loss} · ${bookWord(k)} ${bookGap(k)}`;
+  if (loss) return `against served, same draws: ${loss} a draw`;
+  if (k) return `against served, same draws: ${bookWord(k)} ${bookGap(k)}`;
   if (f.status === 'queued' || f.status === 'running') return `its reference (served values, same draws) is ${f.status}`;
   if (b.status === 'queued' || b.status === 'running') return 'its reference (served values, same draws) is done';
   return f.why ? `no comparison with served: ${f.why}` : null;
+}
+// Which numbers of a ticket count as matched, as the record counts them (src/BacktestBook.py): Joker+ its leading and
+// trailing run, every other game the numbers that were drawn (pick3: whichever the place), a repeated number once.
+function marksOf(game: string, ticket: number[], result: number[]): string[] {
+  if (game !== 'jokerplus') return ticket.map((v, i) => (result.includes(v) && ticket.indexOf(v) === i ? 'm' : ''));
+  const n = Math.min(ticket.length, result.length);
+  let left = 0;
+  while (left < n && ticket[left] === result[left]) left += 1;
+  let right = 0;
+  while (left < n && right < n - left && ticket[n - 1 - right] === result[n - 1 - right]) right += 1;
+  return ticket.map((_, i) => (i < left ? 'l' : i >= n - right && i < n ? 'r' : ''));
 }
 const minutes = (s: number | null) => (s === null ? DASH : s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
 
@@ -173,7 +228,7 @@ export default function BacktestsPage() {
           lines={[
             serve.tried.map((t) => `${t.key} = ${String(t.value)}`).join(' · '),
             'They become manual values on Parameters: used from the game’s next run, and they win over the tuners until you release them there.',
-            'A backtest score on past draws is no promise for the next ones.',
+            'A backtest result on past draws is no promise for the next ones.',
           ]}
         />
       ) : null}
@@ -209,20 +264,46 @@ function ResultCell({ b }: { b: Backtest }) {
   const ref = referenceText(b);
   if (!r) return ref ? <span className="mut">{ref}</span> : <span className="mut">{DASH}</span>;
   const g = comparable(b);
-  const fv = b.reference && b.reference.comparable ? varietyOf(b.reference.tuning) : null;
+  const k = b.reference ? b.reference.book : null;
+  const fv = b.reference && (b.reference.comparable || k) ? varietyOf(b.reference.tuning) : null;
   const v = varietyOf(r.tuning);
+  const tk = r.tuning.kind === 'skill_vs_counts' ? ticketsOf(r.tuning, r.hitsUnit) : null;
+  const beside = tk ? [tk.count ? `${tk.count} numbers matched` : null, tk.chance !== null ? `chance ${fixed(tk.chance, 1)}` : null].filter(Boolean).join(', ') : '';
+  const withheld = r.lockboxWithheld ? `${r.lockboxWithheld} lockbox withheld` : '';
   return (
     <span>
-      <b>{r.score === null ? 'no score' : fixed(r.score, 4)}</b> <span className="mut">{kindText(r.tuning.kind)} · {r.dayCount} draws scored{r.lockboxWithheld ? `, ${r.lockboxWithheld} lockbox withheld` : ''}</span>
+      {r.score !== null ? (
+        <>
+          <b>{fixed(r.score, 4)}</b> <span className="mut">{kindText(r.tuning.kind)} · {scoredOf(r)} draws scored{withheld ? `, ${withheld}` : ''}</span>
+          {tk ? (
+            <span className="sub">
+              {tk.word} {tk.main} on {drawsText(tk.draws)}{beside ? ` · ${beside}` : ''}
+            </span>
+          ) : null}
+        </>
+      ) : tk ? (
+        <>
+          <b>{tk.main}</b> <span className="mut">{tk.word} on {drawsText(tk.draws)} · no loss score{withheld ? ` · ${withheld}` : ''}</span>
+          {beside ? <span className="sub">{beside}</span> : null}
+        </>
+      ) : (
+        <>
+          <b>no score</b>{' '}
+          <span className="mut">
+            {kindText(r.tuning.kind)}
+            {r.tuning.kind === 'skill_vs_counts' ? (withheld ? ` · ${withheld}` : '') : ` · ${r.dayCount} draws scored${withheld ? `, ${withheld}` : ''}`}
+          </span>
+        </>
+      )}
       {v ? (
         <span className="sub">
           {v.text} {v.blind ? <Chip kind="down">input-blind</Chip> : null}
         </span>
       ) : null}
       {ref ? <span className="sub">{ref}</span> : null}
-      {fv ? (
+      {fv || k ? (
         <span className="sub">
-          served: {fv.text} {fv.blind ? <Chip kind="down">input-blind</Chip> : null}
+          served: {[k ? `${bookWord(k)} ${bookAmount(k, k.theirs)}` : null, fv ? fv.text : null].filter(Boolean).join(' · ')} {fv && fv.blind ? <Chip kind="down">input-blind</Chip> : null}
         </span>
       ) : null}
       {g ? (
@@ -319,8 +400,15 @@ function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => voi
   const variety = varietyOf(t);
   const euro = Boolean(r && r.hitsUnit === 'eur');
   const f = b.reference;
-  const fVariety = f && f.score !== null ? varietyOf(f.tuning) : null;
-  const refDay = f && f.comparable ? new Map(f.days.map((x) => [x.date, x])) : null;
+  const k = f ? f.book : null;
+  const fVariety = f ? varietyOf(f.tuning) : null;
+  // the reference's day lines, when the server found the two runs to be the same draws
+  const refDay = f && (f.comparable || k) && f.days.length ? new Map(f.days.map((x) => [x.date, x])) : null;
+  const tk = r && t.kind === 'skill_vs_counts' ? ticketsOf(t, r.hitsUnit) : null;
+  const noLoss = Boolean(r && r.score === null);
+  const scoredDays = days.some((x) => x.excess !== null);
+  const booked = days.some((x) => x.ticket.length > 0);
+  const showDrawn = booked && days.every((x) => x.result.length <= 8);   // keno's 20 drawn numbers do not fit
   return (
     <>
       <Section title="Run">
@@ -332,19 +420,40 @@ function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => voi
         </p>
       </Section>
       {r && t.kind === 'skill_vs_counts' ? (
-        <Section title="Score">
-          <p className="line">
-            <b>{r.score === null ? 'no score' : fixed(r.score, 4)}</b> (the deep-learning tuner&apos;s score: minus the mean excess loss over the counts; 0 = as good as
-            serving the counts, above 0 = better)
-            {num('score_se') !== null ? ` · SE ${fixed(num('score_se'), 4)} over the draws (retrains on almost the same history: a floor, not a test)` : ''}
-            {num('validation_share') === 0 ? '' : ` · learns on ${num('learns_days') ?? 0} of ${r.dayCount} draws`}
-            {num('hits') !== null && (num('hits_draws') ?? 0) > 0
-              ? ` · ${euro ? `profit ${fixed(num('hits'), 0)} EUR` : `${fixed(num('hits'), 0)} hits`} on ${num('hits_draws')} draws (each retrain's ticket against the next draw; on the record, not in the score)`
-              : ''}
-          </p>
+        <Section title={noLoss ? 'Result' : 'Score'}>
+          {noLoss ? null : (
+            <p className="line">
+              <b>{fixed(r.score, 4)}</b> (the deep-learning tuner&apos;s score: minus the mean excess loss over the counts; 0 = as good as serving the counts, above 0 =
+              better)
+              {num('score_se') !== null ? ` · SE ${fixed(num('score_se'), 4)} over the draws (retrains on almost the same history: a floor, not a test)` : ''}
+              {` · learns on ${num('learns_days') ?? 0} of ${scoredOf(r)} draws`}
+            </p>
+          )}
+          {tk ? (
+            <p className="line">
+              {tk.euro ? 'Profit' : tk.word === 'numbers matched' ? 'Numbers matched' : 'Hits'}: {noLoss ? <b>{tk.main}</b> : tk.main} on {drawsText(tk.draws)}
+              {!tk.euro && tk.chance !== null ? ` · fair draws give these tickets ${fixed(tk.chance, 1)}${tk.p !== null ? ` (${pText(tk.p)})` : ''}` : ''}
+              <span className="mut">
+                {' '}
+                · {tk.late ? 'the tuner’s total, each ticket against the draw after its own: this record holds no figure per draw' : "each retrain's ticket against the draw it was made for"}
+                {noLoss ? '' : '; not in the score'}
+              </span>
+            </p>
+          ) : noLoss ? (
+            <p className="line">
+              <b>no score</b>
+            </p>
+          ) : null}
+          {tk && tk.count ? (
+            <p className="line">
+              Numbers matched: {tk.count}
+              {tk.chance !== null ? ` · fair draws give these tickets ${fixed(tk.chance, 1)}${tk.p !== null ? ` (${pText(tk.p)})` : ''}` : ''}
+            </p>
+          ) : null}
+          {tk && tk.p !== null ? <p className="fnote">p: how often fair draws match at least as many numbers with these tickets. One run among many: no proof on its own.</p> : null}
           {num('validation_share') === 0 ? (
             <p className="note">
-              <Chip kind="chg">no validation</Chip> The row trained on every draw (validation share 0), so there is no held-back loss to score. Read the {euro ? 'profit' : 'hits'} on the next draws and the tickets.
+              <Chip kind="chg">no validation</Chip> The row trained on every draw (validation share 0): there is no held-back loss, so no loss score.
             </p>
           ) : num('validation_share') !== null && num('validation_share') !== 0.2 ? (
             <p className="fnote">Validation share {fixed(num('validation_share'), 2)}: the loss is read on other draws than at 0.2, so it does not compare with a run at another share.</p>
@@ -362,8 +471,10 @@ function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => voi
             </p>
           ) : null}
           <p className="line mut">
-            {r.dayCount} draws scored{r.lockboxWithheld ? `; ${r.lockboxWithheld} lockbox draws retrained but not scored or shown` : ''}. Each retrain&apos;s own validation split
-            still contains the lockbox period, as in the tuner.{r.worker ? ` Ran on ${r.worker}.` : ''}
+            {num('validation_share') === 0
+              ? `${drawsText(r.dayCount)} retrained, none scored on a loss${r.lockboxWithheld ? `; ${drawsText(r.lockboxWithheld, 'lockbox ')} retrained but not shown` : ''}.`
+              : `${drawsText(scoredOf(r))} scored${r.lockboxWithheld ? `; ${drawsText(r.lockboxWithheld, 'lockbox ')} retrained but not scored or shown` : ''}. Each retrain's own validation split still contains the lockbox period, as in the tuner.`}
+            {r.worker ? ` Ran on ${r.worker}.` : ''}
             {gate
               ? ` The deep-learning gate (${stamp(gate.date)}, ${gate.windowDays ?? '?'} draws) scored the served values ${fixed(gate.incumbent, 4)}${gate.default !== null ? ` and the defaults ${fixed(gate.default, 4)}` : ''} on the same window size (the window moves with each new draw).`
               : ''}
@@ -390,52 +501,131 @@ function DrawerBody({ b, onServe }: { b: Backtest; onServe: (b: Backtest) => voi
         <Section title="Against the served values, same draws">
           {f.comparable && f.diff ? (
             <p className="line">
+              {k ? 'Loss score: ' : ''}
               <b>{signed(f.diff.mean)}</b> a draw{f.diff.se !== null ? ` ± ${fixed(f.diff.se, 4)}` : ''} (this try minus the served values, over {f.diff.n} draws; above 0 = the try is
               better)
             </p>
-          ) : (
-            <p className="line mut">{f.why ?? `The reference is ${f.status}.`}</p>
-          )}
-          {f.score !== null ? (
+          ) : null}
+          {k ? (
+            <>
+              <p className="line">
+                {k.unit === 'eur' ? 'Profit' : 'Numbers matched'}: <b>{bookGap(k)}</b>
+                {k.diff ? ` (this try minus the served values, over ${drawsText(k.diff.n)}; above 0 = the try is better)` : ''}
+              </p>
+              <p className="line">
+                This try <b>{bookAmount(k, k.mine)}</b> · served values <b>{bookAmount(k, k.theirs)}</b> on {drawsText(k.draws)}
+                {k.unit === 'eur' && k.matched ? ` · numbers matched ${k.matched.mine} of ${k.matched.mineOf} against ${k.matched.theirs} of ${k.matched.theirsOf}` : ''}
+              </p>
+              {k.diff ? null : <p className="line mut">These records hold one total each: no difference per draw, no standard error.</p>}
+            </>
+          ) : null}
+          {!(f.comparable && f.diff) && !k ? <p className="line mut">{f.why ?? `The reference is ${f.status}.`}</p> : null}
+          {f.score !== null || fVariety ? (
             <p className="line">
-              Served values: score <b>{fixed(f.score, 4)}</b>
-              {fVariety ? ` · ${fVariety.text}` : ''}{' '}
-              {fVariety && fVariety.blind ? <Chip kind="down">input-blind</Chip> : null}
+              Served values:{f.score !== null ? (
+                <>
+                  {' '}
+                  score <b>{fixed(f.score, 4)}</b>
+                </>
+              ) : null}
+              {fVariety ? `${f.score !== null ? ' ·' : ''} ${fVariety.text}` : ''} {fVariety && fVariety.blind ? <Chip kind="down">input-blind</Chip> : null}
             </p>
           ) : null}
           <p className="line mut">
-            The reference is a backtest of the served values over the same draws, run before this one when there was none. One run each: a small difference is
-            not proof.
+            The reference is a backtest of the served values over the same draws, run before this one when there was none. One run each
+            {k && k.unit === 'eur' ? ', and one prize can decide a profit' : ''}: a small difference is not proof.
           </p>
         </Section>
       ) : null}
-      {days.length && t.kind === 'skill_vs_counts' ? (
+      {days.length && t.kind === 'skill_vs_counts' && (booked || scoredDays) ? (
         <Section title={`Per draw (${days.length})`}>
-          <table className="tbl">
-            <thead>
-              <tr>
-                <th>Draw</th>
-                <th className="num">Score</th>
-                {refDay ? <th className="num">Served</th> : null}
-                <th className="num">Same ticket</th>
-                <th>Learning check</th>
-              </tr>
-            </thead>
-            <tbody>
-              {days.map((x, i) => (
-                <tr key={`${x.date ?? ''}-${i}`}>
-                  <td>{x.date ?? DASH}</td>
-                  <td className="num">{scoreOf(x.excess)}</td>
-                  {refDay ? <td className="num mut">{scoreOf(refDay.get(x.date)?.excess ?? null)}</td> : null}
-                  <td className="num">{x.sameTicket === null ? DASH : pct(x.sameTicket)}</td>
-                  <td className="mut">{x.verdict ?? DASH}</td>
+          <Scroll>
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>Draw</th>
+                  {booked ? <th>Ticket</th> : null}
+                  {showDrawn ? <th>Drawn</th> : null}
+                  {booked ? <th className="num">Matched</th> : null}
+                  {booked && euro ? <th className="num">Profit EUR</th> : null}
+                  {scoredDays ? <th className="num">Score</th> : null}
+                  {scoredDays ? <th className="num">Same ticket</th> : null}
+                  {scoredDays ? <th>Learning check</th> : null}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {days.map((x, i) => {
+                  const served = refDay ? refDay.get(x.date) : undefined;
+                  const marks = marksOf(b.game, x.ticket, x.result);
+                  return (
+                    <tr key={`${x.date ?? ''}-${i}`}>
+                      <td>{x.date ?? DASH}</td>
+                      {booked ? (
+                        <td>
+                          {x.ticket.length ? (
+                            <span className="nums sm">
+                              {x.ticket.map((v, j) => (
+                                <Nb key={j} v={v} mark={marks[j]} />
+                              ))}
+                            </span>
+                          ) : (
+                            DASH
+                          )}
+                        </td>
+                      ) : null}
+                      {showDrawn ? (
+                        <td>
+                          <span className="nums sm">
+                            {x.result.map((v, j) => (
+                              <Nb key={j} v={v} drawn />
+                            ))}
+                          </span>
+                        </td>
+                      ) : null}
+                      {booked ? (
+                        <td className="num">
+                          {x.hits === null ? DASH : `${x.hits} of ${x.numbers ?? DASH}`}
+                          {served && served.hits !== null ? <span className="sub">served {served.hits} of {served.numbers ?? DASH}</span> : null}
+                        </td>
+                      ) : null}
+                      {booked && euro ? (
+                        <td className="num">
+                          {x.profit === null ? DASH : signedFixed(x.profit, Number.isInteger(x.profit) ? 0 : 2)}
+                          {served && served.profit !== null ? <span className="sub">served {signedFixed(served.profit, Number.isInteger(served.profit) ? 0 : 2)}</span> : null}
+                        </td>
+                      ) : null}
+                      {scoredDays ? (
+                        <td className="num">
+                          {scoreOf(x.excess)}
+                          {served && served.excess !== null ? <span className="sub">served {scoreOf(served.excess)}</span> : null}
+                        </td>
+                      ) : null}
+                      {scoredDays ? <td className="num">{x.sameTicket === null ? DASH : pct(x.sameTicket)}</td> : null}
+                      {scoredDays ? <td className="mut">{x.verdict ?? DASH}</td> : null}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </Scroll>
+          {booked ? (
+            <p className="line mut">
+              {b.game === 'keno'
+                ? 'Ticket: the 20 numbers the retrain of that draw ranked first for it, made from the draws before it; a marked number matched. That row is no bet: the profit is that of its subsets of 5 to 10 numbers, 1 EUR each.'
+                : `Ticket: what the retrain of that draw played on it, made from the draws before it; a marked number matched${b.game === 'pick3' ? ' (a digit counts whichever its place, and once)' : b.game === 'jokerplus' ? ' (the leading and the trailing run)' : ', a repeated one once'}.`}
+            </p>
+          ) : null}
+          {scoredDays ? (
+            <p className="line mut">
+              Score: above 0 = better than the counts on that retrain&apos;s validation windows, as the score above. Same ticket: the share of those windows that got
+              the retrain&apos;s most common ticket.
+            </p>
+          ) : null}
+        </Section>
+      ) : days.length && t.kind === 'skill_vs_counts' ? (
+        <Section title={`Per draw (${days.length})`}>
           <p className="line mut">
-            Score: above 0 = better than the counts on that retrain&apos;s validation windows, as the score above. Same ticket: the share of those windows that got
-            the retrain&apos;s most common ticket.
+            {days[0].date ? `${days[0].date} → ${days[days.length - 1].date}. ` : ''}This record holds no figure per draw: no draw has a loss and no ticket was kept per draw.
           </p>
         </Section>
       ) : days.length ? (

@@ -89,7 +89,7 @@ const laneOf = (rec) => (['gpu', 'cpu', 'server'].includes(rec.worker) ? rec.wor
 const LOG_OF = { gpu: 'backtest-gpu.log', cpu: 'backtest-cpu.log', server: 'backtest.log' };
 const WORD_OF = { gpu: "the GPU worker's", cpu: "the DL360's", server: 'the' };
 // `js` is the state of the queue the record's lane runs in (the scheduler's, or a worker's).
-// What a deep-learning backtest's "hits" count (Helpers.calculate_profit, the tuner's): euro of profit on the games
+// What a deep-learning backtest's "hits" count (the tuner's unit, src/BacktestBook.unit_total): euro of profit on the games
 // with fixed prizes, matching numbers on the others. The pages label it with this word (8 Dec 2026).
 const PROFIT_GAMES = ['keno', 'pick3', 'jokerplus'];
 const hitsUnitOf = (game) => (PROFIT_GAMES.includes(game) ? 'eur' : 'hits');
@@ -128,9 +128,47 @@ function findReference(root, game, row, days) {
     && (r.status === 'queued' || r.status === 'running' || (r.status === 'done' && referenceCurrent(root, r)))) || null;
 }
 const VARIETY_KEYS = ['distinct_tickets', 'tickets', 'draws_same_ticket', 'same_ticket_mean', 'input_blind'];
-// The try against its reference, for the pages: {id, status, comparable, why, score, tuning, diff: {mean, se, n}} and,
-// in full, the reference's day lines. diff is the try's score minus the reference's per draw (above 0: the try is
-// better), over the draws both scored; se is a floor, as the score's (retrains on almost the same history).
+const meanSe = (values) => {
+  const mean = values.reduce((x, y) => x + y, 0) / values.length;
+  const sd = values.length > 1 ? Math.sqrt(values.reduce((x, y) => x + (y - mean) ** 2, 0) / (values.length - 1)) : null;
+  return { mean, se: sd === null ? null : sd / Math.sqrt(values.length), n: values.length };
+};
+const cents = (v) => Math.round(v * 100) / 100;
+// The two runs' tickets on the same draws (17 Dec 2026): what a try without a loss score - a row that trains on every
+// draw, validation share 0 - can be set beside its reference on, and a second reading beside the loss otherwise.
+// {unit, mine, theirs, draws, diff: {mean, se, n} | null, matched}: the profit in euro on the games that pay, else the
+// numbers matched (hitsUnitOf); mine and theirs are the totals of the try and of the served values over `draws`
+// draws; diff is the try's minus the reference's per draw (above 0: the try is better), from the day lines'
+// figures (src/BacktestBook.py). A record written before that day has one total and no figure per draw: the totals
+// are set side by side when both cover the same number of draws on the same pairing of ticket and draw (the older
+// total sets each ticket against the draw after its own), without a difference per draw. matched: the numbers
+// matched of the numbers played, each side, where both records hold them. A paying game whose tickets held no bet
+// (keno without a subset) is read on the numbers matched. null: nothing to set side by side.
+function bookOf(rec, ref) {
+  const mine = rec.result.days || [];
+  const theirs = ref.result.days || [];
+  const a = rec.result.tuning || {};
+  const b = ref.result.tuning || {};
+  const paid = [...mine, ...theirs].some((d) => Number.isFinite(d.profit)) || Number.isFinite(a.hits) || Number.isFinite(b.hits);
+  const unit = paid ? hitsUnitOf(rec.game) : 'hits';
+  const key = unit === 'eur' ? 'profit' : 'hits';
+  const counted = (t) => Number.isFinite(t.matched) && Number.isFinite(t.numbers) && t.numbers > 0;
+  const matched = counted(a) && counted(b) ? { mine: a.matched, mineOf: a.numbers, theirs: b.matched, theirsOf: b.numbers } : null;
+  const pairs = mine.map((d, i) => (theirs[i] && Number.isFinite(d[key]) && Number.isFinite(theirs[i][key]) ? [d[key], theirs[i][key]] : null)).filter(Boolean);
+  if (pairs.length) {
+    return { unit, mine: cents(pairs.reduce((x, p) => x + p[0], 0)), theirs: cents(pairs.reduce((x, p) => x + p[1], 0)), draws: pairs.length,
+      diff: meanSe(pairs.map((p) => p[0] - p[1])), matched };
+  }
+  if (Number.isFinite(a.hits) && Number.isFinite(b.hits) && a.hits_draws > 0 && a.hits_draws === b.hits_draws && a.hits_pairing === b.hits_pairing) {
+    return { unit, mine: a.hits, theirs: b.hits, draws: a.hits_draws, diff: null, matched };
+  }
+  return null;
+}
+// The try against its reference, for the pages: {id, status, comparable, why, score, tuning, diff: {mean, se, n},
+// book} and, in full, the reference's day lines. comparable and diff are the loss: diff is the try's score minus the
+// reference's per draw (above 0: the try is better), over the draws both scored; se is a floor, as the score's
+// (retrains on almost the same history). book is the tickets (bookOf). why: what keeps the two apart - not the same
+// draws, other values than the tried ones, or neither a loss nor a ticket to compare.
 function referenceOf(root, rec, js, full) {
   if (!rec.reference) return null;
   const ref = readRecord(root, rec.reference);
@@ -155,12 +193,15 @@ function referenceOf(root, rec, js, full) {
   else if ([...new Set([...Object.keys(a), ...Object.keys(b)])].some((k) => !own(tried, k) && !sameJson(a[k], b[k]))) out.why = 'the served values changed between the two runs';
   else {
     const diffs = mine.map((d, i) => (Number.isFinite(d.excess) && Number.isFinite(theirs[i].excess) ? theirs[i].excess - d.excess : null)).filter((v) => v !== null);
-    if (!diffs.length) out.why = 'no draw was scored in both runs';
-    else {
-      const mean = diffs.reduce((x, y) => x + y, 0) / diffs.length;
-      const sd = diffs.length > 1 ? Math.sqrt(diffs.reduce((x, y) => x + (y - mean) ** 2, 0) / (diffs.length - 1)) : null;
+    if (diffs.length) {
       out.comparable = true;
-      out.diff = { mean, se: sd === null ? null : sd / Math.sqrt(diffs.length), n: diffs.length };
+      out.diff = meanSe(diffs);
+    }
+    const book = bookOf(rec, ref);
+    if (book) out.book = book;
+    const held = [rec, ref].some((x) => Number.isFinite((x.result.tuning || {}).hits) || Number.isFinite((x.result.tuning || {}).matched));
+    if (!diffs.length && !book) {
+      out.why = held ? 'no draw was scored in both runs, and the two records do not hold their tickets\' results in the same form' : 'no draw was scored or checked in both runs';
     }
   }
   return out;
@@ -431,4 +472,4 @@ function install(app, { root, jobs, workers = null, guard, jsonBody, csrf, safe,
   }));
 }
 
-module.exports = { DIR, ROWS, GPU_ROWS, LIMITS, DAYS_DEFAULT, DAYS_MAX, GPU_DAYS_DEFAULT, GPU_DAYS_MAX, canBacktest, onGpu, limitsFor, readRecord, writeRecord, allRecords, list, start, cancel, remove, serve, triedTable, withGateAim, triedOf, viewOf, findReference, referenceOf, install };
+module.exports = { DIR, ROWS, GPU_ROWS, LIMITS, DAYS_DEFAULT, DAYS_MAX, GPU_DAYS_DEFAULT, GPU_DAYS_MAX, canBacktest, onGpu, limitsFor, readRecord, writeRecord, allRecords, list, start, cancel, remove, serve, triedTable, withGateAim, triedOf, viewOf, findReference, referenceOf, hitsUnitOf, install };

@@ -819,7 +819,7 @@ def objective_rl_ticket(trial, dataset_name, game_cfg, evaluation_days, historyD
     """
     Honest walk-forward over the pipeline's own day JSONs: for each evaluation
     day D the model is trained with cutoffDate=D (so it only ever sees days
-    strictly before D - the same look-ahead guard the history rebuild uses)
+    strictly before D - the history rebuild's look-ahead guard: the files from the draw the ticket is for are hidden)
     and its emitted ticket is scored against D's realResult. Trial value is
     the tuners' common lower-bound objective (rl_row_material, 13 Oct 2026;
     the plain mean per day before, which one straight or keno tier decided).

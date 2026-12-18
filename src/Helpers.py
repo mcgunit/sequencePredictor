@@ -3691,7 +3691,9 @@ class Helpers():
 
     def calculate_profit(self, name, path):
         """
-        Used for Hyperopt to calculate the profit of a given model.
+        The profit of a model over the day files of data/hyperOptCache/<name>: each file's currentPrediction
+        against its realResult. The deep-learning tuner totals its tickets with src/BacktestBook.unit_total since
+        17 Dec 2026; this stays as the reference that module's self-check compares it with.
         """
 
         json_dir = os.path.join(path, "data", "hyperOptCache", name)

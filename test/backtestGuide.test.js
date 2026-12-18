@@ -56,6 +56,37 @@ ok(JSON.stringify(runLines[0].differsFromServedNow) === '{}' && runLines[0].inpu
 ok(JSON.stringify(runLines[1].differsFromServedNow) === '{"unifiedLstmTcn_lstmUnits":32}' && runLines[1].distinctTickets === 9 && runLines[1].score === 0.0015
   && Math.abs(runLines[1].againstServedSameDraws.difference - 0.0006) < 1e-9, `the try: what it changed, its tickets, its difference with the served values (${JSON.stringify(runLines[1].againstServedSameDraws)})`);
 ok(!/pick3-try|pick3-ref/.test(g.prompt), 'no record id in the prompt');
+// a run without a loss score (validation share 0, 17 Dec 2026): its tickets, and their difference with the served values
+{
+  const booked = (profits) => profits.map((p, i) => ({ date: `2026-12-${String(i + 1).padStart(2, '0')}`, hits: 1, numbers: 3, profit: p, ticket: [1, 2, 3], result: [3, 4, 5], excess: null, verdict: 'unchecked', sameTicket: null }));
+  const noLoss = (extra) => tuning({ learns_days: 0, validation_share: 0, score_se: null, hits_draws: 3, hits_pairing: 'same draw', matched: 3, numbers: 9, matched_chance: 2.44, ...extra });
+  bt.writeRecord(root, { id: 'pick3-ref0', game: 'pick3', row: ROW, days: 3, values: 'served', status: 'done', worker: 'gpu', requestedAt: '2026-12-13T10:00:00Z', finishedAt: '2026-12-13T11:00:00Z',
+    result: { score: null, tuning: noLoss({ hits: -12 }), days: booked([-4, -4, -4]), values: servedValues, fromDefault: ['unifiedLstmTcn_numHeads'] } });
+  bt.writeRecord(root, { id: 'pick3-try0', game: 'pick3', row: ROW, days: 3, values: 'served', status: 'done', worker: 'gpu', requestedAt: '2026-12-13T12:00:00Z', finishedAt: '2026-12-13T13:00:00Z', reference: 'pick3-ref0',
+    tried: [{ key: 'unifiedLstmTcn_dropout', value: 0.3, served: 0.25 }],
+    result: { score: null, tuning: noLoss({ hits: 68 }), days: booked([-4, 76, -4]), values: { ...servedValues, unifiedLstmTcn_dropout: 0.3 }, fromDefault: ['unifiedLstmTcn_numHeads'] } });
+  const g0 = guide.build(root, 'pick3', ROW, 2);
+  const last = g0.prompt.split('\n').filter((l) => l.startsWith('{"date"')).map((l) => JSON.parse(l)).pop();
+  ok(last.score === null && last.learnsOnDraws === null && last.validationShare === 0 && last.ticketsProfitEur === 68 && last.ticketDraws === 3 && last.numbersMatched === 3
+    && last.numbersPlayed === 9 && last.matchedByChance === 2.44 && last.againstServedSameDraws === undefined
+    && Math.abs(last.ticketsAgainstServedSameDraws.differenceADraw - 26.7) < 0.05 && last.ticketsAgainstServedSameDraws.draws === 3, `a run without a score is read on its tickets (${JSON.stringify(last)})`);
+  ok(/ticketsProfitEur: the profit in euro/.test(g0.prompt) && /null when validationShare is 0/.test(g0.prompt) && /ticketsAgainstServedSameDraws/.test(g0.prompt), 'the prompt says what those figures are');
+  ok(last.ticketsOneDrawLate === undefined, 'a record with figures per draw is not marked as a draw late');
+  // records from before the figures per draw: one total each, a draw late, and only a difference in total
+  const oldDays = [0, 1, 2].map((i) => ({ date: `2026-12-${String(i + 1).padStart(2, '0')}`, hits: null, excess: null, verdict: 'unchecked', sameTicket: null }));
+  const oldTuning = (hits) => tuning({ validation_share: 0, score_se: null, hits, hits_draws: 2 });
+  const rewrite = (id, hits) => bt.writeRecord(root, { ...bt.readRecord(root, id), result: { ...bt.readRecord(root, id).result, tuning: oldTuning(hits), days: oldDays } });
+  rewrite('pick3-ref0', -8);
+  rewrite('pick3-try0', 72);
+  const older = guide.build(root, 'pick3', ROW, 2).prompt.split('\n').filter((l) => l.startsWith('{"date"')).map((l) => JSON.parse(l)).pop();
+  ok(older.ticketsProfitEur === 72 && older.ticketDraws === 2 && older.ticketsOneDrawLate === true && older.numbersMatched === undefined
+    && JSON.stringify(older.ticketsAgainstServedSameDraws) === '{"differenceInTotal":80,"draws":2}', `an older record: its total, marked a draw late, the difference in total only (${JSON.stringify(older)})`);
+  ok(/differenceInTotal has no se and shows nothing on its own/.test(g0.prompt) && /below about twice its se is no difference; a differenceInTotal/.test(g0.prompt), 'the prompt says how little a difference shows');
+  const twin = guide.check(root, { game: 'pick3', row: ROW, answer: JSON.stringify({ proposals: [{ reason: 'again', values: { unifiedLstmTcn_dropout: 0.3 } }] }) });
+  ok(twin.ok && twin.sets[0].notes.some((n) => /no score\): a repeat/.test(n)), 'a repeat of a run without a score is named without "score null"');
+  fs.unlinkSync(path.join(root, 'config', 'backtests', 'pick3-ref0.json'));
+  fs.unlinkSync(path.join(root, 'config', 'backtests', 'pick3-try0.json'));
+}
 
 // --- the answer ---------------------------------------------------------------------------------------------------
 const answer = (o) => `Here is my answer:\n\`\`\`json\n${JSON.stringify(o)}\n\`\`\`\nGood luck! {ignore}`;

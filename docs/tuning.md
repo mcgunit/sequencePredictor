@@ -282,7 +282,7 @@ Notes:
 
 The default reference is `Predictor.py`'s own defaults (`DeepLearningTuning.predictor_defaults`), trained and scored on the same draws with the same budget. The references cost one or two extra full trials per study.
 
-The record `tuningGate["<row> Model"]` adds `aim`, `loss_tolerance`, `train_seconds`, a `lockbox` note, and per candidate `variety_mean`, `loss_penalty_mean`, `within_tolerance`, `learns_days`, `hits`, `val_loss_mean` and `excess_mean`.
+The record `tuningGate["<row> Model"]` adds `aim`, `loss_tolerance`, `train_seconds`, a `lockbox` note, and per candidate `variety_mean`, `loss_penalty_mean`, `within_tolerance`, `learns_days`, `hits` (the total of the trial's tickets, each on the draw it was made for when `hits_pairing` is `same draw`), `val_loss_mean` and `excess_mean`.
 
 Two limits of the score:
 
@@ -484,7 +484,7 @@ python3 RunBacktest.py --gpu-rows    # the rows that run on the GPU worker, as J
 - **On a worker:** the request goes to the worker's own queue, beside the schedule and without this server's `process.lock`. Without a GPU worker a deep-learning backtest is refused (503).
 - A backtest that runs out of time keeps no score: try fewer draws.
 - The Backtests page reads the record every 5 seconds; *Stop* ends the run and the record says *stopped*.
-- The finished record holds the score (mean over the scored draws minus one standard error), every scored draw's hits (and profit where the game pays), the values it ran with, the manual ones among them, and the gate's own scores for the row.
+- The finished record holds the score (mean over the scored draws minus one standard error), every scored draw's hits (and profit where the game pays; a deep-learning record also keeps each draw's ticket and drawn numbers, below), the values it ran with, the manual ones among them, and the gate's own scores for the row.
 
 ### Trying other values
 
@@ -497,9 +497,18 @@ python3 RunBacktest.py --gpu-rows    # the rows that run on the GPU worker, as J
 
 ### The deep-learning rows
 
-LSTM, TCN, the two Unified rows, Transformer, GNN and Autoencoder are backtested with the deep-learning tuner's evaluation: every backtested draw is a retrain on the history before it with the 240 s training budget, in a spawned child. The score is the tuner's *skill* score: minus the mean excess loss over the counts (`DeepLearningTuning.day_score`), with its standard error over the draws and the learning check's verdict per draw. The settings come from the tuner's search space (`HyperoptDeepLearning.suggest_model_params`), answered with the served or tuned values and `Predictor.py`'s default where the file has none. Hits are on the record, not in the score; on keno, pick3 and Joker+ that figure is the tickets' profit in euro, and the page says so. Each retrain's own validation split still contains the lockbox period, and the result says so.
+LSTM, TCN, the two Unified rows, Transformer, GNN and Autoencoder are backtested with the deep-learning tuner's evaluation: every backtested draw is a retrain on the history before it with the 240 s training budget, in a spawned child. The score is the tuner's *skill* score: minus the mean excess loss over the counts (`DeepLearningTuning.day_score`), with its standard error over the draws and the learning check's verdict per draw. The settings come from the tuner's search space (`HyperoptDeepLearning.suggest_model_params`), answered with the served or tuned values and `Predictor.py`'s default where the file has none. Each retrain's history, and its validation split where it has one, still contains the lockbox period, and the result says so.
 
-A backtest trains with the row's own validation share ([models](models.md), Validation share), served or tried. At 0 no draw is held back, so no draw has an excess loss and the backtest has no score: it reports the hits or the profit on the next draws and the tickets. A run at another share than 0.2 reads its loss on other draws, so it does not compare with a run at another share.
+**The tickets.** Beside the score the record keeps what each retrain's ticket did on the draw it was made for (`src/BacktestBook.py`), per draw and in total. None of it is in the score:
+
+- **Profit** in euro on keno, pick3 and Joker+, as the tuner books a ticket (`BacktestBook.unit_total`, on the payout tables in `Helpers`): keno's subsets of 5 to 10 numbers are the bets, pick3 plays its four bet types on one ticket.
+- **Numbers matched** of the numbers played, main numbers only, on the History card's scale: the numbers in common (pick3: a digit counts whichever its place), and for Joker+ the leading plus the trailing run. A number played twice counts once, and a number that cannot be drawn is not a number played. On keno these are the 20-number row's; the profit is that of its subsets.
+- **What fair draws give the same tickets:** the expected count, and the exact chance of matching at least as many (`src/RowChance.py`). It is one run among many: no proof on its own.
+- The ticket and the drawn numbers of every draw.
+
+The retrain of a draw is fitted on the draws before it, so its ticket is set against that draw: as many tickets as draws. The tuner totals a trial's tickets the same way (`BacktestBook.unit_total`), and a record or trial on this pairing says so (`hits_pairing`: `same draw`). One without it holds an older total, each ticket against the draw after its own; the two kinds are not compared. Lockbox draws are left out of the lines and of the totals.
+
+A backtest trains with the row's own validation share ([models](models.md), Validation share), served or tried. At 0 no draw is held back, so no draw has an excess loss and the backtest has no loss score: the page shows the tickets' profit, or the numbers matched on a game without payouts, in its place. A run at another share than 0.2 reads its loss on other draws, so its loss does not compare with a run at another share.
 
 A deep-learning backtest has no draw limit of its own (the limit of every row, 1000). A draw takes about four minutes, and the GPU worker runs one backtest at a time.
 
@@ -508,8 +517,9 @@ A deep-learning backtest has no draw limit of its own (the limit of every row, 1
 - Starting a try looks for such a run: the same row, game and number of draws, waiting, running, or finished on today's data with the values that are served now. When there is none, one is queued in front of the try, so the first try of a day takes about twice the time and the next ones share its reference.
 - A finished reference no longer counts once a draw came in (the newest file of `data/trainingData/<game>`) or a served value of the row changed.
 - Nothing is reused in part. Within a run each draw's retrain starts from the weights of the draw before it, so a run of another length, or one ending on another draw, is not the same draws.
-- The page compares the two only when both scored the same draws and differ in the tried values alone; otherwise it says why not.
-- Each side is one run. The difference per draw cancels what the draws have in common, not the chance in a retrain: a small difference is not proof.
+- The page compares the two only when both ran the same draws and differ in the tried values alone; otherwise it says why not.
+- Two things are compared, each as the try's figure minus the reference's per draw, with its standard error: the loss score where both runs have one, and the tickets (the profit where the game pays, else the numbers matched). A try without a loss score is read on its tickets alone. Records that hold only a total are set side by side without a difference per draw.
+- Each side is one run. The difference per draw cancels what the draws have in common, not the chance in a retrain: a small difference is not proof. On a game that pays, one prize can decide the profit of a short run.
 
 ### Proposals from a language model
 
@@ -518,7 +528,7 @@ A deep-learning backtest has no draw limit of its own (the limit of every row, 1
 - **A model of the administrator's choice.** No model is called from the server: the administrator copies the prompt to a model and pastes its answer back.
 - **A local model.** One of the models the llama.cpp server on the DL360 serves answers the same prompt. Nothing leaves the network.
 
-1. **The prompt.** Built for one row on one game: how a test runs and is scored, the row's settings as served with the tuner's own range for each, and the finished backtests of the row (the newest 30). Each run is described by the settings it ran with that differ from what is served now, with its score, its tickets, whether it was input-blind, and its difference against the served values on the same draws. The prompt states that the draws test as fair and that the aim is variety within the loss tolerance, not skill.
+1. **The prompt.** Built for one row on one game: how a test runs and is scored, the row's settings as served with the tuner's own range for each, and the finished backtests of the row (the newest 30). Each run is described by the settings it ran with that differ from what is served now, with its score, its tickets and what they did on the draws, whether it was input-blind, and its differences against the served values on the same draws. The prompt states that the draws test as fair and that the aim is variety within the loss tolerance, not skill.
 2. **The answer.** Pasted back and checked before anything is queued. Only `{"proposals": [{"reason", "values"}]}` is read from it, at most 8 proposals; the rest of the text is ignored.
 3. **The proposals.** Each is checked as a try is. A value that is already served is left out. A proposal cannot be queued when a value is the wrong kind, is not a setting of the row, changes nothing, or repeats an earlier proposal of the same answer. A value outside the tuner's range and a repeat of a finished backtest are said, not refused.
 
@@ -538,7 +548,9 @@ What the Backtests page shows of a result:
 - **Score:** above 0 is better than the counts, in the list, in the drawer and per draw.
 - **Tickets:** how many different tickets the retrains gave, the share of draws on the most common one, and *input-blind* when the gate's rule calls the row so (`DeepLearningTuning.variety`). A row can equal the counts and still give one ticket for every draw; the score alone does not show it.
 - **Gate:** the gate's scores appear only when they are on the backtest's scale: the same window size, and not a gate that scored variety.
-- **Against the served values:** a try's score minus the reference's per draw, above 0 when the try is better, with the reference's score and tickets.
+- **The tickets' result:** the profit, or the numbers matched, under the score, and in its place when there is no loss score; with the numbers matched, what fair draws give the same tickets.
+- **Against the served values:** a try's score minus the reference's per draw, and the same for the tickets' result; above 0 when the try is better, with the reference's score and tickets.
+- **Per draw:** the ticket with its matched numbers marked, the drawn numbers (not on keno, where twenty do not fit), the numbers matched and the profit, with the served values' figures under the try's.
 - **Manual values:** only the row's own. The game's manual values of other rows are in the file the backtest starts from, but they change nothing in it.
 
 ### LLM manager
@@ -605,7 +617,7 @@ The addresses come from `config/workers.json` ([operations](operations.md)): `ll
 
 *Delete* removes the backtest's record; it is refused while the backtest is queued or running. The lane's log keeps its lines.
 
-Tests: `node test/backtests.test.js` (the row table against `RunBacktest.py --rows`), `node test/backtestGuide.test.js` (the prompt, the check of an answer, the queue, a question to a local model), `node test/llmManager.test.js` (the models that answer, the files on the share, a download, serving, a delete), the budget and queue rules in `node test/jobs.test.js`.
+Tests: `node test/backtests.test.js` (the row table against `RunBacktest.py --rows`, the record of a deep-learning backtest, a try against its reference), `python3 -m src.BacktestBook` (the tickets per draw), `node test/backtestGuide.test.js` (the prompt, the check of an answer, the queue, a question to a local model), `node test/llmManager.test.js` (the models that answer, the files on the share, a download, serving, a delete), the budget and queue rules in `node test/jobs.test.js`.
 
 ## The backtest record (`BacktestRecord.py`)
 

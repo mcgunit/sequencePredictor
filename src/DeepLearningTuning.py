@@ -171,8 +171,9 @@ def day_score(excess_losses, hits=None, val_losses=None, verdicts=None, same_tic
     """
     The trial's score and its diagnostics (the gate's "tuning" record): minus the mean finite excess loss over the
     rebuilt days (None or non-finite for a day without a learning check); score_se the standard error of that over
-    the days (None with fewer than two). No finite day: score -inf, which the gate never writes. hits (the profit
-    calculate_profit gives over the days), the days' val_loss and the learning-check verdicts are on the record only.
+    the days (None with fewer than two). No finite day: score -inf, which the gate never writes. hits (the total of
+    the days' tickets, each on the draw it was made for: src/BacktestBook.unit_total), the days' val_loss and the
+    learning-check verdicts are on the record only.
 
     Variety (11 Nov 2026: a usable parameter set must predict new sequences, not one ticket whatever the
     input): same_tickets is each day's learning-check sameTicket - the share of its validation windows that got the

@@ -364,6 +364,70 @@ def run(record, budget):
     return 0
 
 
+def deep_learning_result(game, result, history, lockbox, share, helpers):
+    """
+    What a deep-learning backtest's record holds of the child's answer: (tuning, day lines, lockbox draws withheld,
+    draws rebuilt). result is HyperoptDeepLearning.predict's tuple, history the rebuilt draws oldest first as
+    (date, result), share the validation share the row trained with.
+    """
+    from src import DeepLearningTuning as dlt
+    from src.Lockbox import covers
+
+    hits, _, day_excess, day_losses, verdicts, day_variety = result
+    dates = [entry[0] for entry in history]
+    results = [entry[1] for entry in history]
+    # the lockbox draws: retrained (the tuner does not withhold them) but left out of the score and the day lines
+    # the child's lists are about the draws it read itself: the same number of draws as read here and, where the
+    # child names them (since 17 Dec 2026), the same dates - a draw that came in between the two reads shifts them
+    told = day_variety.get("dates")
+    aligned = len(dates) == len(day_excess) and (told is None or told == [str(d)[:10] for d in dates])
+    if not aligned:
+        dates = [None] * len(day_excess)
+    keep = [i for i, d in enumerate(dates) if not covers(lockbox, d)]
+    withheld = len(day_excess) - len(keep)
+    # The book (src/BacktestBook.py, 17 Dec 2026): each retrain's ticket against the draw it was made for, per draw,
+    # over the draws outside the lockbox. Without it (the draws could not be lined up with the retrains) the record
+    # keeps the tuner's one total - on the same pairing since 17 Dec 2026 - which cannot be split by draw, so it is
+    # left out when a lockbox draw is in the window, and also when a lockbox is declared and the draws carry no
+    # date to tell. The book never costs a finished run its record.
+    book, totals, backtestBook = None, None, None
+    try:
+        from src import BacktestBook as backtestBook
+        if aligned:
+            book = backtestBook.book(game, day_variety["tickets"], results, helpers)
+            totals = backtestBook.totals(game, [book[i] for i in keep])
+    except Exception as error:   # noqa: BLE001 - the record matters more than its book
+        print(f"The book of the tickets could not be made: {error}", file=sys.stderr)
+        book, totals = None, None
+    blind = bool(lockbox) and not aligned
+    tuner_hits = None if withheld or blind else hits
+    tuning = dlt.day_score([day_excess[i] for i in keep], hits=totals["hits"] if totals else tuner_hits,
+                           val_losses=[day_losses[i] for i in keep], verdicts=[verdicts[i] for i in keep],
+                           same_tickets=[day_variety["sameTickets"][i] for i in keep],
+                           tickets=[day_variety["tickets"][i] for i in keep])
+    if totals:
+        tuning.update({key: totals[key] for key in ("hits_draws", "matched", "numbers", "matched_draws", "matched_chance", "matched_p")})
+    else:
+        # the tuner's total: every retrain's ticket on its own draw
+        # (a child from before 17 Dec 2026 totalled one ticket fewer, each on the draw after its own)
+        tuning["hits_draws"] = (0 if tuner_hits is None else sum(1 for ticket in day_variety["tickets"] if ticket) if day_variety.get("hitsPairing")
+                                else max(0, len(day_excess) - 1))
+    # the book's own pairing, else the pairing the child reported with its total (none: a child from before 17 Dec
+    # 2026, whose total set each ticket against the draw after its own)
+    pairing = backtestBook.PAIRING if totals else day_variety.get("hitsPairing")
+    if pairing:
+        tuning["hits_pairing"] = pairing
+    # the note is the tuner's, written for its 20%: said as the run was (17 Dec 2026)
+    tuning["lockbox"] = ("not withheld: every draw is trained on, the lockbox period included; there is no validation loss" if share == 0
+                         else dlt.LOCKBOX_NOTE.replace("20%", f"{round(share * 100)}%"))
+    tuning["train_seconds"] = dlt.TRAIN_SECONDS
+    tuning["validation_share"] = share
+    lines = [{"date": str(dates[i])[:10] if dates[i] is not None else None,
+              **(backtestBook.line(book[i]) if book else {"hits": None}),
+              "excess": day_excess[i], "verdict": verdicts[i], "sameTicket": day_variety["sameTickets"][i]} for i in keep]
+    return tuning, lines, withheld, len(day_excess)
+
+
 def run_deep_learning(record, budget, game, row, days, values):
     """
     A deep-learning row: the deep-learning tuner's trial with the served (or tuned) values - `days` retrains of the
@@ -373,7 +437,7 @@ def run_deep_learning(record, budget, game, row, days, values):
     import threading
     import HyperoptDeepLearning as hdl
     from src import DeepLearningTuning as dlt
-    from src.Lockbox import load_or_warn, covers
+    from src.Lockbox import load_or_warn
     from src.TuningGate import make_defaults
 
     root = os.getcwd()
@@ -399,7 +463,8 @@ def run_deep_learning(record, budget, game, row, days, values):
     hdl.clearFolder(model_path)
     progress_path = os.path.join(root, "data", "hyperOptCache", f"backtest-progress-{record.data.get('id')}.json")
     hdl.TRIAL_TIMEOUT_SECONDS = max(60, int(budget))
-    dates = [entry[0] for entry in (hdl.helpers.getLatestPrediction(data_path, dateRange=days) or [])]
+    # the draws the child rebuilds, oldest first: (date, result) - read here for the day lines and the book
+    history = hdl.helpers.getLatestPrediction(data_path, dateRange=days) or []
 
     record.update(status="running", startedAt=now_iso(), pid=os.getpid(), manual=own_manual(manual, trial.used), tried=tried,
                   progress={"done": 0, "total": days, "seconds": 0, "eta": None})
@@ -443,30 +508,12 @@ def run_deep_learning(record, budget, game, row, days, values):
     watcher.join()
     if result is None:
         raise RuntimeError("no draw could be rebuilt (no history in data/trainingData, or the newest draw had a prediction already)")
-    hits, _, day_excess, day_losses, verdicts, day_variety = result
-    # the lockbox draws: retrained (the tuner does not withhold them) but left out of the score and the day lines
-    lockbox = load_or_warn(root)
-    if len(dates) != len(day_excess):
-        dates = [None] * len(day_excess)
-    keep = [i for i, d in enumerate(dates) if not covers(lockbox, d)]
-    withheld = len(day_excess) - len(keep)
-    tuning = dlt.day_score([day_excess[i] for i in keep], hits=None if withheld else hits,
-                           val_losses=[day_losses[i] for i in keep], verdicts=[verdicts[i] for i in keep],
-                           same_tickets=[day_variety["sameTickets"][i] for i in keep],
-                           tickets=[day_variety["tickets"][i] for i in keep])
-    # the tuner's hits (Helpers.calculate_profit): each retrain's ticket against the next rebuilt draw, so N draws
-    # check N - 1 tickets (none for one draw)
-    tuning["hits_draws"] = 0 if withheld else max(0, len(day_excess) - 1)
-    tuning["lockbox"] = dlt.LOCKBOX_NOTE
-    tuning["train_seconds"] = dlt.TRAIN_SECONDS
-    tuning["validation_share"] = share
-    lines = [{"date": str(dates[i])[:10] if dates[i] is not None else None, "hits": None,
-              "excess": day_excess[i], "verdict": verdicts[i], "sameTicket": day_variety["sameTickets"][i]} for i in keep]
+    tuning, lines, withheld, rebuilt = deep_learning_result(game, result, history, load_or_warn(root), share, hdl.helpers)
     score = tuning.get("score")
     finite = isinstance(score, (int, float)) and math.isfinite(score)
     record.update(
         status="done", finishedAt=now_iso(), seconds=round(time.time() - started),
-        progress={"done": len(day_excess), "total": days, "seconds": round(time.time() - started), "eta": 0},
+        progress={"done": rebuilt, "total": days, "seconds": round(time.time() - started), "eta": 0},
         result={"score": float(score) if finite else None, "tuning": tuning, "days": lines, "lockboxWithheld": withheld,
                 "values": trial.used, "fromDefault": sorted(set(trial.from_default)), "gate": gate_of(tuned, row),
                 "triedUnused": sorted(line["key"] for line in tried if line["key"] not in trial.used),

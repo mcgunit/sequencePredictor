@@ -268,6 +268,101 @@ fs.rmSync(root, { recursive: true, force: true });
   ok(!bt.findReference(rroot, 'pick3', 'LSTM Base Model', 60), 'the served values changed: no reference');
   fs.writeFileSync(path.join(rroot, 'bestParams_pick3.json'), JSON.stringify({ lstm_units: 64, dropout: 0.4, windowSize: 16 }));
   ok(!bt.findReference(rroot, 'pick3', 'LSTM Base Model', 60), 'a value it took from the code default is in the file now: no reference');
+  // the tickets (17 Dec 2026): a try without a loss score - validation share 0 - is set beside its reference on what
+  // the tickets did, per draw where the day lines hold it, on the totals where they do not
+  {
+    const vals = { lstm_units: 16, dropout: 0.4, windowSize: 16 };
+    const refVals = { ...vals, lstm_units: 64 };
+    const tried = { tried: [{ key: 'lstm_units', value: 16, served: 64 }] };
+    const put = (id, days, tune, values, extra = {}) => bt.writeRecord(rroot, { ...bt.readRecord(rroot, id), status: 'done', startedAt: '2026-12-12T10:05:00+00:00',
+      result: { score: null, tuning: { kind: 'skill_vs_counts', ...tune }, days, values, fromDefault: ['windowSize'], lockboxWithheld: 0 }, ...extra });
+    const booked = (profits, excess = null) => profits.map((p, i) => ({ date: `2026-12-${String(i + 1).padStart(2, '0')}`, hits: p === null ? null : 1, numbers: p === null ? undefined : 3,
+      ...(p === null ? {} : { profit: p, ticket: [1, 2, 3], result: [3, 4, 5] }), excess: excess ? excess[i] : null, verdict: 'unchecked', sameTicket: null }));
+    const ref = () => bt.viewOf(bt.readRecord(rroot, a1.id), rg.backtestState(), { full: true, root: rroot }).reference;
+    put(ref1, booked([-4, -4, 76, null]), { hits: 68, hits_draws: 3, matched: 3, numbers: 9 }, refVals);
+    put(a1.id, booked([-4, 46, -4, -4]), { hits: 34, hits_draws: 4, matched: 4, numbers: 12 }, vals, tried);
+    const k = ref().book;
+    ok(!ref().comparable && ref().diff === undefined && ref().why === null && k.unit === 'eur' && k.draws === 3 && k.mine === 38 && k.theirs === 68
+      && k.diff.n === 3 && Math.abs(k.diff.mean + 10) < 1e-9 && k.diff.se > 0 && JSON.stringify(k.matched) === JSON.stringify({ mine: 4, mineOf: 12, theirs: 3, theirsOf: 9 }),
+    `no loss in either run: the tickets' profit per draw, over the draws both booked (${JSON.stringify(k)})`);
+    ok(bt.list(rroot, null, rg.backtestState()).backtests.find((b) => b.id === a1.id).reference.book.diff.n === 3, 'the list carries the tickets\' comparison too');
+    // a loss in both runs: both readings, each under its own name
+    put(ref1, booked([-4, -4, 76], [0.002, 0.001, 0.003]), {}, refVals);
+    put(a1.id, booked([-4, 46, -4], [0.001, 0.001, 0.001]), {}, vals, tried);
+    ok(ref().comparable && Math.abs(ref().diff.mean - 0.001) < 1e-12 && ref().book.diff.n === 3 && ref().book.matched === null, 'a loss and tickets in both: the two differences side by side');
+    // records from before the day lines held a figure: one total each, no difference per draw
+    const old = (n) => Array.from({ length: n }, (_, i) => ({ date: `2026-12-${String(i + 1).padStart(2, '0')}`, hits: null, excess: null, verdict: 'unchecked', sameTicket: null }));
+    put(ref1, old(3), { hits: -113, hits_draws: 2 }, refVals);
+    put(a1.id, old(3), { hits: -29, hits_draws: 2 }, vals, tried);
+    ok(JSON.stringify(ref().book) === JSON.stringify({ unit: 'eur', mine: -29, theirs: -113, draws: 2, diff: null, matched: null }) && ref().why === null, 'totals only: side by side, no difference per draw');
+    put(a1.id, old(3), { hits: -29, hits_draws: 1 }, vals, tried);
+    ok(ref().book === undefined && /do not hold their tickets' results in the same form/.test(ref().why), 'totals over another number of draws: nothing to compare, said so');
+    put(ref1, old(3), {}, refVals);
+    put(a1.id, old(3), {}, vals, tried);
+    ok(ref().book === undefined && /no draw was scored or checked/.test(ref().why), 'no figure at all on either record: said so');
+    // a record with figures per draw against an older one: the totals pair ticket and draw differently, never side by side
+    put(ref1, old(3), { hits: -113, hits_draws: 3 }, refVals);
+    put(a1.id, booked([-4, 46, -4]), { hits: 38, hits_draws: 3, hits_pairing: 'same draw' }, vals, tried);
+    ok(ref().book === undefined && /same form/.test(ref().why), 'a total of each ticket on its own draw is not set beside one of each ticket a draw late');
+    // tickets on both records, but not the same draws or other values than the tried one: no comparison of any kind
+    put(ref1, booked([-4, -4, 76]), { hits: 68, hits_draws: 3, hits_pairing: 'same draw' }, refVals);
+    put(a1.id, booked([-4, 46]), { hits: 42, hits_draws: 2, hits_pairing: 'same draw' }, vals, tried);
+    ok(ref().book === undefined && !ref().comparable && /not the same draws/.test(ref().why), 'not the same draws: the tickets are not compared either');
+    put(a1.id, booked([-4, 46, -4]), { hits: 38, hits_draws: 3, hits_pairing: 'same draw' }, { ...vals, dropout: 0.2 }, tried);
+    ok(ref().book === undefined && /served values changed/.test(ref().why), 'another value than the tried one differs: the tickets are not compared either');
+    // a game without payouts is read on the numbers matched; so is a paying game whose tickets held no bet
+    const counted = (hits) => hits.map((h, i) => ({ date: `2026-12-${String(i + 1).padStart(2, '0')}`, hits: h, numbers: 6, ticket: [1, 2, 3, 4, 5, 6], result: [1, 2, 3, 7, 8, 9], excess: null, verdict: 'unchecked', sameTicket: null }));
+    const pair = (game, mine, theirs) => {
+      const base = { game, row: 'LSTM Base Model', days: 3, values: 'served', status: 'done', worker: 'gpu', requestedAt: '2026-12-12T10:00:00Z' };
+      const res = (days, values) => ({ score: null, tuning: { kind: 'skill_vs_counts', matched: days.reduce((x, d) => x + d.hits, 0), numbers: 18 }, days, values, fromDefault: [], lockboxWithheld: 0 });
+      bt.writeRecord(rroot, { ...base, id: `${game}-r`, result: res(counted(theirs), { lstm_units: 64 }) });
+      bt.writeRecord(rroot, { ...base, id: `${game}-t`, reference: `${game}-r`, tried: [{ key: 'lstm_units', value: 16, served: 64 }], result: res(counted(mine), { lstm_units: 16 }) });
+      return bt.referenceOf(rroot, bt.readRecord(rroot, `${game}-t`), null, false).book;
+    };
+    const lk = pair('lotto', [1, 3, 2], [1, 1, 1]);
+    ok(lk.unit === 'hits' && lk.mine === 6 && lk.theirs === 3 && lk.diff.n === 3 && Math.abs(lk.diff.mean - 1) < 1e-12 && lk.matched.mineOf === 18, `a game without payouts: the numbers matched per draw (${JSON.stringify(lk)})`);
+    ok(pair('keno', [5, 6, 4], [5, 5, 5]).unit === 'hits', 'keno tickets without a bet: read on the numbers matched');
+    ['lotto-r', 'lotto-t', 'keno-r', 'keno-t'].forEach((id) => fs.unlinkSync(path.join(rroot, 'config', 'backtests', `${id}.json`)));
+  }
+  // the record a deep-learning backtest writes (RunBacktest.deep_learning_result): each ticket against its own draw
+  if (py) {
+    const code = `
+import json
+from datetime import datetime
+import RunBacktest as r
+from src.Helpers import Helpers
+from src import Lockbox
+day = lambda t: [{"name": "M", "predictions": [t]}]
+hist = [(datetime(2026, 12, 10 + i), res) for i, res in enumerate([[1, 2, 3], [3, 2, 1], [9, 9, 9], [4, 5, 6]])]
+tickets = [day([1, 2, 3]), day([7, 8, 0]), None, day([4, 5, 6])]
+res = lambda pairing="same draw": (-11.0, float("inf"), [None] * 4, [None] * 4, ["unchecked"] * 4, {"sameTickets": [None] * 4, "tickets": tickets, **({"hitsPairing": pairing} if pairing else {})})
+h = Helpers()
+a = r.deep_learning_result("pick3", res(), hist, None, 0.0, h)
+b = r.deep_learning_result("pick3", res(), hist, Lockbox.parse({"from": "2026-12-10", "to": "2026-12-10"}), 0.0, h)
+c = r.deep_learning_result("pick3", res(), hist[1:], None, 0.0, h)
+d = r.deep_learning_result("pick3", res(None), hist[1:], None, 0.0, h)
+e = r.deep_learning_result("pick3", res(), hist[1:], Lockbox.parse({"from": "2026-12-10", "to": "2026-12-10"}), 0.0, h)
+full = lambda extra: (-11.0, float("inf"), [None] * 4, [None] * 4, ["unchecked"] * 4, {"sameTickets": [None] * 4, "tickets": [day([1, 2, 3])] * 4, **extra})
+f = r.deep_learning_result("pick3", full({}), hist[1:], None, 0.0, h)
+g = r.deep_learning_result("pick3", full({"hitsPairing": "same draw", "dates": ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"]}), hist, None, 0.0, h)
+k = r.deep_learning_result("pick3", full({"hitsPairing": "same draw", "dates": ["2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"]}), hist, None, 0.0, h)
+print(json.dumps(r.json_safe([a, b, c, d, e, f, g, k])))`;
+    const [a, b, c, d, e, f, g, k] = JSON.parse(execFileSync('python3', ['-c', code], { cwd: path.join(__dirname, '..'), encoding: 'utf-8', env: { ...process.env, CUDA_VISIBLE_DEVICES: '-1', PYTHONDONTWRITEBYTECODE: '1' } }).trim().split('\n').pop());
+    ok(a[2] === 0 && a[3] === 4 && a[1].length === 4 && a[1][0].profit === 676 && a[1][0].hits === 3 && a[1][0].numbers === 3 && JSON.stringify(a[1][0].ticket) === '[1,2,3]'
+      && JSON.stringify(a[1][0].result) === '[1,2,3]' && a[1][1].profit === -4 && a[1][1].hits === 0 && a[1][2].hits === null && a[1][2].ticket === undefined && a[1][3].profit === 676,
+    'the day lines: the ticket of a draw\'s retrain against that draw, no figure without a ticket');
+    ok(a[0].hits === 1348 && a[0].hits_draws === 3 && a[0].matched === 6 && a[0].numbers === 9 && a[0].hits_pairing === 'same draw' && a[0].hits_tuner === undefined && a[0].score === null
+      && a[0].matched_chance > 2 && a[0].matched_chance < 3 && a[0].matched_p > 0 && a[0].matched_p < 0.05, `the totals, and what fair draws give these tickets (${a[0].matched_chance}, p ${a[0].matched_p})`);
+    ok(b[2] === 1 && b[1].length === 3 && b[1][0].date === '2026-12-11' && b[0].hits === 672 && b[0].hits_draws === 2, 'a lockbox draw: left out of the lines and of the totals');
+    ok(/every draw is trained on/.test(a[0].lockbox) && !/20%/.test(a[0].lockbox), 'the lockbox note of a run without validation draws speaks of no validation loss');
+    ok(c[1].every((l) => l.hits === null && l.ticket === undefined) && c[0].hits === -11 && c[0].hits_draws === 3 && c[0].hits_pairing === 'same draw' && c[1][0].date === null,
+      'draws that cannot be lined up with the retrains: the tuner\'s total (each ticket on its own draw), no figure per draw');
+    ok(d[0].hits === -11 && d[0].hits_pairing === undefined, 'the pairing of the tuner\'s total is the one its own code reported: none from an older child, so the record reads as a draw late');
+    ok(e[0].hits === null && e[0].hits_draws === 0 && e[2] === 0, 'no dates and a lockbox declared: the total could hold a lockbox draw, so it is left out');
+    ok(f[0].hits_draws === 3 && f[0].hits_pairing === undefined && c[0].hits_draws === 3, 'an older child totalled one ticket fewer than draws; a newer one every ticket there is');
+    ok(g[1].every((l) => l.ticket === undefined) && g[0].matched === undefined && k[1].every((l) => l.ticket !== undefined) && k[0].hits_draws === 4,
+      'the child names its draws: other dates than the ones read here mean no figure per draw, the same dates the book');
+  }
   // not the same draws, other served values, a reference that is gone
   finish(a1.id, [0.001, 0.001], { lstm_units: 16, dropout: 0.4, windowSize: 16 }, { tried: [{ key: 'lstm_units', value: 16, served: 64 }] });
   const view = () => bt.viewOf(bt.readRecord(rroot, a1.id), rg.backtestState(), { root: rroot }).reference;

@@ -28,6 +28,13 @@ writeServed(served0);
   const block = py.slice(py.indexOf('MODEL_DISPLAY_NAMES = {'), py.indexOf('}', py.indexOf('MODEL_DISPLAY_NAMES = {')));
   const pyModels = Object.fromEntries([...block.matchAll(/"(\w+)": "([^"]+)"/g)].map((m) => [m[1], m[2]]));
   ok(JSON.stringify(pyModels) === JSON.stringify(hyperopts.MODELS), `MODELS matches HyperoptDeepLearning.MODEL_DISPLAY_NAMES: ${JSON.stringify(pyModels)}`);
+  // the tuner's ticket total (17 Dec 2026): each retrain's ticket on the draw it was made for, and the trial says so
+  // The other half of the pairing: the retrain of an entry never sees that entry's draw (not RebuildWindow.skip_rows,
+  // which is one lower: with it every ticket would be scored on a draw it was fitted on).
+  ok(/^\s+profit = backtestBook\.unit_total\(name, tickets, \[entry\[1\] for entry in historyData\], helpers\)$/m.test(py) && !/helpers\.calculate_profit\(/.test(py) && !/update_matching_numbers/.test(py)
+    && /"hitsPairing": backtestBook\.PAIRING\}$/m.test(py) && /^\s+tuning\["hits_pairing"\] = dayVariety\.get\("hitsPairing"\)$/m.test(py)
+    && /^\s+name, skipLastColumns, skipRows=len\(historyData\)-historyIndex, years_back=years_back/m.test(py) && !/rebuildWindow|RebuildWindow\.skip_rows\(/.test(py.replace(/#.*$/gm, '')),
+  'the deep-learning tuner fits each retrain on the draws before its own and totals its tickets on their own draws');
   ok(/STUDY_SUFFIX = "skill"/.test(fs.readFileSync(path.join(__dirname, '..', 'src', 'DeepLearningTuning.py'), 'utf-8'))
     && hyperopts.studyKey('lotto', 'gnn_model') === 'lotto-gnn_model-skill', 'the study key is the tuner\'s');
 

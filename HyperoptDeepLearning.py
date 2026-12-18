@@ -40,6 +40,7 @@ from src.TuningGate import challenge, make_defaults
 from src.TuningScore import attrs_for_trial
 from src import TuningResult as tres
 from src import DeepLearningTuning as dlt
+from src import BacktestBook as backtestBook
 from src import SearchRanges as sranges
 
 
@@ -123,7 +124,7 @@ MODEL_DISPLAY_NAMES = {
 # UnifiedLstmGruTcn.py create_model) instead of being lumped into the
 # main numbers' output. Lotto's bonus number isn't modeled at all - it's
 # simply dropped via skip_last_columns. Module level (was in __main__)
-# because update_matching_numbers/process_single_history_entry need it to
+# because process_single_history_entry needs it to
 # score matches per pool, and spawned children re-import this file as
 # __mp_main__, which skips __main__. Mirrors Predictor.py / Helpers.
 SPECIAL_COLUMN_COUNTS = {"euromillions": 2, "eurodreams": 1, "vikinglotto": 1, "jokerplus": 1}
@@ -570,51 +571,6 @@ def print_intro():
     print(ascii_art)
     print("Find best parameters for Predictor")
 
-def update_matching_numbers(name, path):
-    json_dir = os.path.join(path, "data", "hyperOptCache", name)
-    if not os.path.exists(json_dir):
-        print(f"Directory does not exist: {json_dir}")
-        return
-
-    # Step 1: Get all JSON files
-    json_files = [f for f in os.listdir(json_dir) if f.endswith(".json")]
-
-    # Step 2: Sort by date
-    def parse_date(filename):
-        try:
-            name_part = filename.replace(".json", "")
-            return datetime.strptime(name_part, "%Y-%m-%d")
-        except ValueError:
-            return datetime.max  # Skip improperly named files
-
-    sorted_files = sorted(json_files, key=parse_date)
-
-    # Step 3: Iterate through each pair (previous, current)
-    for i in range(1, len(sorted_files)):
-        prev_file = os.path.join(json_dir, sorted_files[i - 1])
-        curr_file = os.path.join(json_dir, sorted_files[i])
-
-        with open(prev_file, "r") as f_prev, open(curr_file, "r") as f_curr:
-            prev_json = json.load(f_prev)
-            curr_json = json.load(f_curr)
-
-        curr_json["currentPredictionRaw"] = prev_json.get("newPredictionRaw", [])
-        curr_json["currentPrediction"] = prev_json.get("newPrediction", [])
-
-        specialColumnCount, realMainCount = matchingSplitArgs(name, curr_json["realResult"])
-        best_match = helpers.find_best_matching_prediction(
-            curr_json["realResult"], curr_json["currentPrediction"],
-            specialColumnCount=specialColumnCount, realMainCount=realMainCount, game=name
-        )
-        curr_json["matchingNumbers"] = best_match
-
-        # Save updated JSON
-        with open(curr_file, "w") as f_curr_out:
-            json.dump(curr_json, f_curr_out, indent=2)
-
-    print(f"Updated matching numbers in {len(sorted_files) - 1} files.")
-
-
 def process_single_history_entry(args):
     (historyIndex, historyEntry, historyData, name, model_type, dataPath, modelPath,
         skipLastColumns, years_back, previousJsonFilePath, path, modelParams, specialColumnCount, trainSeconds) = args
@@ -679,7 +635,9 @@ def process_single_history_entry(args):
     # previous day's when this one has none
     modelToUse.last_learning_check = None
 
-    # Perform training
+    # Perform training. The entry's own draw stays hidden: its ticket is the forecast of that draw, and the loss,
+    # the learning check and the tickets' total (src/BacktestBook.py) are all read against it. Deliberately not
+    # src/RebuildWindow.skip_rows, which is for a day file's ticket for the NEXT draw.
     latest_raw_predictions, unique_labels = modelToUse.run(
         name, skipLastColumns, skipRows=len(historyData)-historyIndex, years_back=years_back, strict_val=False,
         specialColumnCount=specialColumnCount)
@@ -884,7 +842,9 @@ def predict(name, model_type ,dataPath, modelPath, file, skipLastColumns=0, maxR
         Returns (profit, avg_val_loss, dayExcess, dayLosses, verdicts, dayVariety), one entry per rebuilt day in the
         lists: the learning check's excessLoss (None without one), the val_loss (None for a non-finite one) and the
         learning check's verdict (None without one); dayVariety {"sameTickets": the check's sameTicket per day,
-        "tickets": each day's newPrediction} (11 Nov 2026: the gate's variety rule, src/DeepLearningTuning.variety).
+        "tickets": each day's newPrediction} (11 Nov 2026: the gate's variety rule, src/DeepLearningTuning.variety),
+        with "dates" (the rebuilt draws' dates) and "hitsPairing" (what profit sets against what: each ticket on
+        its own draw, src/BacktestBook.PAIRING) since 17 Dec 2026.
     """
 
     modelToUse = MODEL_REGISTRY[model_type]["instance"]
@@ -973,22 +933,25 @@ def predict(name, model_type ,dataPath, modelPath, file, skipLastColumns=0, maxR
 
             print("Finished rebuild of history entries.")
 
-            # Find the matching numbers
-            update_matching_numbers(name=name, path=path)
+            # The tickets' total, each retrain's ticket against the draw it was made for (17 Dec 2026,
+            # src/BacktestBook.py): the retrain of entry i is fitted on the draws before it, so its ticket is
+            # its forecast of entry i's draw. In Helpers.calculate_profit's unit - euro on keno (its subsets),
+            # pick3 (straight/box/pairs) and Joker+ (runs and sign), main-pool hits on the games without a
+            # payout table. Until that day each day file's ticket was linked into the NEXT day's file first
+            # (as the pipeline's day files are), which set every ticket against the draw after its own: one
+            # draw late, and one ticket fewer than draws. On the record only, never in the score.
+            profit = backtestBook.unit_total(name, tickets, [entry[1] for entry in historyData], helpers)
 
-            # Calculate Profit - dispatched on the game name inside
-            # calculate_profit (keno subsets, pick3 straight/box/pair, Joker+
-            # left/right runs + sign on the 7-value row; main-pool hits for
-            # the games without a payout table).
-            profit =  helpers.calculate_profit(name=name, path=path)
-
-            # avg_val_loss is backed by every retrain's held-out validation
-            # windows (hundreds of samples) - far more reliable than profit,
-            # which is backed by only `daysToRebuild` real draws. See
-            # objective() for how the two are combined.
+            # avg_val_loss: the mean of the retrains' validation losses. Returned for the record; the score is
+            # the excess loss (objective(), src/DeepLearningTuning.day_score).
             avg_val_loss = sum(val_losses) / len(val_losses) if val_losses else float("inf")
 
-            return profit, avg_val_loss, dayExcess, dayLosses, verdicts, {"sameTickets": sameTickets, "tickets": tickets}
+            # hitsPairing: the pairing of this very total, said by the code that made it - the parent that stamps
+            # the record may have been loaded from an older file (a run that pulls, a deploy during a run)
+            # dates: the draws these lists are about, for a caller that read the history itself (RunBacktest).
+            return profit, avg_val_loss, dayExcess, dayLosses, verdicts, {"sameTickets": sameTickets, "tickets": tickets,
+                                                                          "dates": [str(entry[0])[:10] for entry in historyData],
+                                                                          "hitsPairing": backtestBook.PAIRING}
         else:
             print("Prediction already made")
     else:
@@ -1013,8 +976,8 @@ def deepLearningMethod(listOfDecodedPredictions, newPredictionRaw, labels, nOfPr
     nthPredictions["predictions"].append(predicted_digits)
 
     # Keno is the only game with playable sub-selections (5-10 numbers out of
-    # the full 20-number ticket) - without this, calculate_profit's keno
-    # branch (which only scores predictions of length 5-10, see
+    # the full 20-number ticket) - without this, the keno profit (which
+    # only scores predictions of length 5-10, see
     # Helpers.keno_ticket_profit) never had anything to score for the DL
     # models, so their Keno hyperopt profit signal was always zero. Mirrors
     # the statistical models' score_numbers() + generate_best_subset, using
@@ -1366,12 +1329,13 @@ if __name__ == "__main__":
                     # rebuilt days of the learning check's excess loss - the row's plain cross-entropy on its
                     # validation windows above the training frequencies', with no label smoothing and no L2
                     # on either, so the tuned smoothing/L2 can no longer move the yardstick. 0 = as good as
-                    # serving the counts. The hits (calculate_profit over the days) are on the record only:
+                    # serving the counts. The hits (the tickets' total, each on its own draw) are on the record only:
                     # 0.05 a hit was ~100 standard errors of the old score (the 6 Nov lotto run).
                     profit, _, dayExcess, dayLosses, verdicts, dayVariety = results[0]
                     tuning = dlt.day_score(dayExcess, hits=profit, val_losses=dayLosses, verdicts=verdicts,
                                            same_tickets=dayVariety["sameTickets"], tickets=dayVariety["tickets"],
                                            line=varietyLine, aim=scoreAim, tolerance=lossTolerance)
+                    tuning["hits_pairing"] = dayVariety.get("hitsPairing")
                     trial.set_user_attr("tuning", attrs_for_trial(tuning))
                     return tuning["score"]
 

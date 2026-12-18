@@ -489,6 +489,11 @@ async function partFour() {
   // the API on the copy; the ranking from production's git (read-only), its cache in the temp dir
   admin.install(app, { root: PROD_ROOT, dataDir: path.join(root, 'data'), rankCacheFile: path.join(tmp, 'prod-cache.json') });
   const sizes = [];
+  const dayCounts = {};
+  const marketDays = (market) => {
+    if (dayCounts[market] === undefined) dayCounts[market] = fs.readdirSync(path.join(root, 'data', 'database', market)).filter((n) => n.endsWith('.json')).length;
+    return dayCounts[market];
+  };
   const get = async (url) => {
     const r = await request(app, url, ADMIN);
     const body = JSON.stringify(r.body);
@@ -498,8 +503,17 @@ async function partFour() {
     // first written by production on 9 Nov 2026) keno's coming draw has 80 rows instead of 32 - about 70 KB on the
     // admin page, and a scored keno draw with 80 rows and their subset hits 112 KB (9 Nov 2026). Draw pages get
     // 160 KB; every other page keeps the 60 KB budget.
-    const budget = /^\/api\/admin\/draw\//.test(url) ? 160 : 60;
-    ok(body.length < budget * 1024, `production ${url}: ${body.length} bytes, under ${budget} KB`);
+    //
+    // A market's workbench pages draw every day of the record - Following the plan, Accuracy and the guarded weeks on
+    // the workbench answer, the books' series, an instrument's chart - so they grow with it: measured on production
+    // over Nov-Dec 2026, about 135 bytes a day on the crypto workbench answer, 145 on an instrument, 225 to 300 on a book.
+    // A flat 60 KB (61,440 bytes) stopped the suite on 16 Dec 2026 with nothing wrong: the crypto answer had reached
+    // 61,527 bytes. The budget is there to catch raw records leaking into an answer (the record files are
+    // megabytes), so for these pages it is 40 KB and 320 bytes for every day file the market holds (17 Dec 2026).
+    // The orders pages (/workbench/orders/<game>) are not requested here: no budget measures them.
+    const market = /^\/api\/admin\/market\/([a-z]+)\/workbench/.exec(url);
+    const budget = /^\/api\/admin\/draw\//.test(url) ? 160 * 1024 : market ? 40 * 1024 + 320 * marketDays(market[1]) : 60 * 1024;
+    ok(body.length < budget, `production ${url}: ${body.length} bytes, under ${(budget / 1024).toFixed(1)} KB`);
     return r.body;
   };
   for (const game of GAMES) {

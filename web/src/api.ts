@@ -2886,8 +2886,13 @@ function normParameters(raw: unknown, game: string): ParametersView {
 
 // --- Admin › Backtests (GET /api/admin/backtests[/:id], backtests.js; RunBacktest.py writes progress and result) -------
 export type BacktestStatus = 'queued' | 'running' | 'done' | 'failed' | 'out of time' | 'stopped' | 'cancelled' | 'ended';
-// sameTicket: a deep-learning draw's share of validation windows that got the most common ticket
-export type BacktestDay = { date: string | null; hits: number | null; profit: number | null; excess: number | null; verdict: string | null; sameTicket: number | null };
+// sameTicket: a deep-learning draw's share of validation windows that got the most common ticket. A deep-learning draw
+// since 17 Dec 2026 (src/BacktestBook.py): the ticket its retrain made for it and the drawn main numbers, hits = the
+// numbers matched of `numbers` played, profit in euro where the game pays; empty on an older record
+export type BacktestDay = {
+  date: string | null; hits: number | null; profit: number | null; excess: number | null; verdict: string | null; sameTicket: number | null;
+  numbers: number | null; ticket: number[]; result: number[];
+};
 export type BacktestWhere = 'gpu' | 'cpu' | 'server';
 export type BacktestLimits = { daysDefault: number; daysMax: number; gpu: boolean; where: BacktestWhere };
 const whereOf = (v: unknown): BacktestWhere => (v === 'gpu' || v === 'cpu' ? v : 'server');
@@ -2896,9 +2901,16 @@ function limitsOf(v: unknown): Record<string, BacktestLimits> {
     Object.entries(o(v)).map(([k, x]) => [k, { daysDefault: num(o(x).daysDefault, 90), daysMax: num(o(x).daysMax, 1000), gpu: bool(o(x).gpu), where: whereOf(o(x).where) }]),
   );
 }
+// The tickets of a try and of its reference on the same draws (backtests.js bookOf): the totals in euro of profit or
+// in numbers matched, their difference per draw (null on records without a figure per draw), the numbers matched of
+// the numbers played on each side
+export type BacktestBook = {
+  unit: 'eur' | 'hits'; mine: number; theirs: number; draws: number; diff: { mean: number; se: number | null; n: number } | null;
+  matched: { mine: number; mineOf: number; theirs: number; theirsOf: number } | null;
+};
 export type BacktestReference = {
   id: string; status: string; comparable: boolean; why: string | null; score: number | null; tuning: Record<string, unknown>;
-  diff: { mean: number; se: number | null; n: number } | null; days: BacktestDay[];
+  diff: { mean: number; se: number | null; n: number } | null; book: BacktestBook | null; days: BacktestDay[];
 };
 export type Backtest = {
   id: string; game: string; row: string; days: number; values: 'served' | 'tuned'; by: string; requestedAt: string | null; worker: BacktestWhere; phase: string | null;
@@ -2934,7 +2946,13 @@ function normBacktest(v: unknown): Backtest {
   const r = has(b.result) ? o(b.result) : null;
   const g = r && has(r.gate) ? o(r.gate) : null;
   const f = has(b.reference) ? o(b.reference) : null;
-  const dayOf = (x: unknown): BacktestDay => ({ date: ostr(o(x).date), hits: opt(o(x).hits), profit: opt(o(x).profit), excess: opt(o(x).excess), verdict: ostr(o(x).verdict), sameTicket: opt(o(x).sameTicket) });
+  const dayOf = (x: unknown): BacktestDay => ({
+    date: ostr(o(x).date), hits: opt(o(x).hits), profit: opt(o(x).profit), excess: opt(o(x).excess), verdict: ostr(o(x).verdict), sameTicket: opt(o(x).sameTicket),
+    numbers: opt(o(x).numbers), ticket: nums(o(x).ticket), result: nums(o(x).result),
+  });
+  const diffOf = (x: unknown) => (has(x) && opt(o(x).mean) !== null ? { mean: num(o(x).mean, 0), se: opt(o(x).se), n: num(o(x).n, 0) } : null);
+  const k = f && has(f.book) && opt(o(f.book).mine) !== null && opt(o(f.book).theirs) !== null ? o(f.book) : null;
+  const km = k && has(k.matched) && num(o(k.matched).mineOf, 0) > 0 && num(o(k.matched).theirsOf, 0) > 0 ? o(k.matched) : null;
   return {
     id: str(b.id), game: str(b.game), row: str(b.row), days: num(b.days, 0), values: b.values === 'tuned' ? 'tuned' : 'served', by: str(b.by), worker: whereOf(b.worker), phase: ostr(b.phase),
     requestedAt: ostr(b.requestedAt), status: BT_STATUS.includes(b.status as BacktestStatus) ? (b.status as BacktestStatus) : 'ended',
@@ -2949,7 +2967,13 @@ function normBacktest(v: unknown): Backtest {
     reference: f
       ? {
           id: str(f.id), status: str(f.status), comparable: bool(f.comparable), why: ostr(f.why), score: opt(f.score), tuning: o(f.tuning),
-          diff: has(f.diff) && opt(o(f.diff).mean) !== null ? { mean: num(o(f.diff).mean, 0), se: opt(o(f.diff).se), n: num(o(f.diff).n, 0) } : null,
+          diff: diffOf(f.diff),
+          book: k
+            ? {
+                unit: k.unit === 'eur' ? 'eur' : 'hits', mine: num(k.mine, 0), theirs: num(k.theirs, 0), draws: num(k.draws, 0), diff: diffOf(k.diff),
+                matched: km ? { mine: num(km.mine, 0), mineOf: num(km.mineOf, 0), theirs: num(km.theirs, 0), theirsOf: num(km.theirsOf, 0) } : null,
+              }
+            : null,
           days: arr(f.days as unknown[]).filter(has).map(dayOf),
         }
       : null,

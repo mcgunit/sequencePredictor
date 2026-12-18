@@ -138,8 +138,9 @@ class RLPositionModel:
         The market's day JSONs as a date-sorted list of (date 'YYYY-MM-DD',
         rows, realResult): the rows made FOR the day (currentPrediction) and
         its real bins. Days without a real result are skipped; with a
-        cutoffDate (a history rebuild) days on or after it are dropped, so
-        the policy never trains on a day that is still to be predicted.
+        cutoffDate days on or after it are dropped, so the policy never
+        trains on a day that is still to be predicted (a history rebuild
+        passes the next draw's date, the tuner the evaluation day).
         """
         entries = []
         if not historyDir or not os.path.isdir(historyDir):

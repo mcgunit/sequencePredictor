@@ -78,6 +78,7 @@ const outside = (r, v) => (!r ? null : r.choices ? (r.choices.some((c) => sameJs
 // The finished deep-learning backtests of the row on the game, oldest first: what each ran with, said as its
 // differences from what is served now, so every run is in one frame whatever was served on its day.
 function runsOf(root, game, row, servedNow) {
+  const euro = backtests.hitsUnitOf(game) === 'eur';
   return backtests.allRecords(root)
     .filter((r) => r.game === game && r.row === row && r.status === 'done' && r.result && r.result.values && typeof r.result.values === 'object'
       && (r.result.tuning || {}).kind === 'skill_vs_counts')
@@ -97,8 +98,15 @@ function runsOf(root, game, row, servedNow) {
         score: sig(r.result.score, 4), scoreSe: sig(t.score_se, 2),
         distinctTickets: typeof t.distinct_tickets === 'number' ? t.distinct_tickets : null, tickets: typeof t.tickets === 'number' ? t.tickets : null,
         topTicketShare: sig(t.draws_same_ticket, 2), inputBlind: t.input_blind === true,
-        learnsOnDraws: typeof t.learns_days === 'number' ? t.learns_days : null,
+        // nothing is checked when no draw is held back (validation share 0): not "learned on none"
+        learnsOnDraws: t.validation_share === 0 ? null : typeof t.learns_days === 'number' ? t.learns_days : null,
         ...(view && view.comparable && view.diff ? { againstServedSameDraws: { difference: sig(view.diff.mean, 3), se: sig(view.diff.se, 2) } } : {}),
+        // the tickets (17 Dec 2026): all there is to read of a run without a loss score
+        ...(typeof t.validation_share === 'number' ? { validationShare: t.validation_share } : {}),
+        ...(Number.isFinite(t.hits) && t.hits_draws > 0 ? { [euro ? 'ticketsProfitEur' : 'ticketsHits']: t.hits, ticketDraws: t.hits_draws, ...(t.hits_pairing !== 'same draw' ? { ticketsOneDrawLate: true } : {}) } : {}),
+        ...(Number.isFinite(t.matched) && t.numbers > 0 ? { numbersMatched: t.matched, numbersPlayed: t.numbers, ...(Number.isFinite(t.matched_chance) ? { matchedByChance: t.matched_chance } : {}) } : {}),
+        ...(view && view.book ? { ticketsAgainstServedSameDraws: view.book.diff ? { differenceADraw: sig(view.book.diff.mean, 3), se: sig(view.book.diff.se, 2), draws: view.book.diff.n }
+          : { differenceInTotal: sig(view.book.mine - view.book.theirs, 4), draws: view.book.draws } } : {}),
       };
     });
 }
@@ -120,6 +128,7 @@ function build(root, game, row, rawCount) {
   const runs = runsOf(root, game, row, s.served);
   const days = runs.length ? runs[runs.length - 1].draws : DAYS_FALLBACK;
   const tolerance = hyperopts.TOLERANCE.default;
+  const euro = backtests.hitsUnitOf(game) === 'eur';
   const lines = [
     `You are helping to choose hyperparameters for one neural network. Propose the next ${count === 1 ? 'setting' : `${count} sets of settings`} to test.`,
     '',
@@ -129,15 +138,17 @@ function build(root, game, row, rawCount) {
     '- A test costs about 4 minutes a draw, so only a few can be run. Choose the tests that teach the most.',
     '',
     '## How a test is scored',
-    '- score: minus the mean excess validation loss over a baseline that predicts from the counts alone. 0 = as good as the counts, above 0 = better. scoreSe is its standard error over the draws and understates the noise (the retrains share almost all their history).',
+    '- score: minus the mean excess validation loss over a baseline that predicts from the counts alone. 0 = as good as the counts, above 0 = better. scoreSe is its standard error over the draws and understates the noise (the retrains share almost all their history). null when validationShare is 0: the network then trains on every draw, no draw is held back and there is no validation loss.',
     '- distinctTickets of tickets: how many different predictions the retrains gave. topTicketShare: the share of draws that got the most common one.',
     '- inputBlind: true when the network gives the same prediction whatever input it is shown. This is the main defect to remove.',
     '- learnsOnDraws: the number of draws on which a learning check found the network using its input at all.',
     '- againstServedSameDraws: the score minus the score of the served settings on exactly the same draws. Above 0 = better than what is served. A difference below about twice its se is no difference.',
+    `- ${euro ? 'ticketsProfitEur: the profit in euro' : 'ticketsHits: the numbers matched'} of the retrains' tickets against the real draws, over ticketDraws draws. ticketsOneDrawLate: an older test, which set each ticket against the draw after its own; its figure is not on the footing of the others. numbersMatched of numbersPlayed: the numbers the network's own row matched, whatever their place, a repeated number counted once${game === 'keno' ? ' (keno: the 20-number row; the profit is that of its subsets of 5 to 10 numbers)' : ''}; matchedByChance is what fair draws give the same tickets.${euro ? ' One prize can decide the profit of a short test.' : ''}`,
+    '- ticketsAgainstServedSameDraws: the same figure minus that of the served settings on exactly the same draws: differenceADraw with its se, or differenceInTotal for an older test that kept no figure per draw. Above 0 = higher than what is served. A differenceADraw below about twice its se is no difference; a differenceInTotal has no se and shows nothing on its own. The only comparison of a test without a score.',
     '',
     '## What is known',
     '- The draws test as fair random draws. No setting of any model has shown predictive skill, and none is expected.',
-    `- The aim is therefore variety, not skill: predictions that follow the input (not input-blind, more distinct tickets) while the score stays above -${tolerance}.`,
+    `- The aim is therefore variety, not skill: predictions that follow the input (not input-blind, more distinct tickets) while the score, where there is one, stays above -${tolerance}.`,
     '- The history is small for a neural network: thousands of draws, not millions.',
     '',
     '## The settings that are served now',
@@ -207,7 +218,7 @@ function checkOne(root, game, row, raw, ctx) {
     if (o) notes.push(`${key} ${JSON.stringify(tr.tried[key])}: ${o}`);
   });
   const twin = ctx.runs.find((r) => sameJson(Object.fromEntries(Object.keys(r.differsFromServedNow).sort().map((k) => [k, r.differsFromServedNow[k]])), tr.tried));
-  if (twin) notes.push(`the same values as the backtest of ${twin.date} (score ${twin.score}): a repeat`);
+  if (twin) notes.push(`the same values as the backtest of ${twin.date} (${twin.score === null ? 'no score' : `score ${twin.score}`}): a repeat`);
   return { reason, values: given, tried: tr.tried, problem: null, notes };
 }
 function contextOf(root, game, row) {

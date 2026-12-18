@@ -123,11 +123,14 @@ class RLTicketModel():
         are skipped entirely since they can neither be scored for training
         nor contribute draw statistics.
 
-        cutoffDate: during a history rebuild, days >= the day being rebuilt
-        already exist on disk WITH their realResults (step 1 writes them all
-        before step 2 loops) - training on them would be look-ahead bias, so
-        they are dropped, mirroring the skipRows discipline every other model
-        gets. None (the daily fresh-prediction path) keeps everything.
+        cutoffDate: days on or after it are dropped. During a history rebuild
+        the days after the day being rebuilt already exist on disk WITH
+        their realResults (step 1 writes them all before step 2 loops) -
+        training on them would be look-ahead bias - so the rebuild passes the
+        next draw's date (src/RebuildWindow.cutoff_date, 17 Dec 2026): the
+        day's own file is kept, as on a live day, mirroring the skipRows
+        discipline every other model gets. The tuner passes the evaluation
+        day itself. None (the daily fresh-prediction path) keeps everything.
 
         mainCount: realResult is truncated to the main numbers - trailing
         special columns (stars/dream/viking) and lotto's bonus share value

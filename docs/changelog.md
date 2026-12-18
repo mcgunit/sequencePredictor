@@ -2,6 +2,70 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 17 December 2026
+
+### A backtest without a loss score is read on its tickets
+
+**Found.**
+
+- Two pick3 backtests of 15 December (a try and its reference, both at validation share 0) were missing from the Backtests list. Without a scored draw the tuner's score is minus infinity, which was written in a form that is not JSON: the server could not read the two records.
+- Once readable, the two showed *no score* and *no comparison with served*: the reference was compared on the loss alone, and neither run has one.
+- A deep-learning record held one total for its tickets and nothing per draw. That total, the tuner's, sets each retrain's ticket against the draw after the one it was made for: the retrain of a draw is fitted on the draws before it, and its ticket is then linked to the next day's file.
+
+**Fixed.** A record never holds a number that is not finite, and the two existing records are read with that value as empty.
+
+**Decided.**
+
+- Without a loss score the page shows the tickets' profit, or the numbers matched, in its place.
+- A try is compared with its reference on the tickets as well: per draw with a standard error, and on the totals for records without figures per draw.
+- A ticket is set against the draw it was made for, in the record and in the tuner's own total (next entry).
+- The numbers matched are counted on the History card's scale, a repeated number once, so that what fair draws give the same tickets is exact.
+
+**Built.**
+
+- `src/BacktestBook.py`: per draw the ticket, the drawn numbers, the numbers matched of the numbers played and the profit; over the run the totals, the count fair draws give and the exact chance of at least as many.
+- The list, the drawer and the per-draw table of the Backtests page; the comparison with the served values on the tickets; the same figures in the language-model guide's prompt ([tuning](tuning.md)).
+
+**Read as.** The two runs of 15 December: profit -29 EUR (dropout 0.3) against -113 EUR (served, 0.25) over 29 draws, 26 against 29 different tickets in 30 draws. These are the tuner's totals, each ticket against the draw after its own; the figures on a ticket's own draw do not exist for these two records. A pick3 ticket stakes 4 EUR a draw and a box prize is 80 EUR, so the 84 EUR between them is about one prize. No difference per draw can be given for these two records.
+
+### A rebuilt day is fitted through its own draw
+
+**Found.**
+
+- A live run fits a day's rows on every draw, the day's own included, and stores the result as the ticket for the next draw. A rebuild (a gap recovery, a game's first build, `-r`) fitted day by day on the draws before that day and stored the result in the same place: a rebuilt day's ticket for the next draw was one draw older than a live one. No draw leaked; the ticket was stale. The rule dates from 2025.
+- The stored files show it. On six rebuilt days that follow a live one, all three boosting rows are the live day's rows again (pick3 29 August, 5 September and 29 October, keno 5 September, Joker+ and crypto 29 October); on keno 29 August and 29 October two of the three are. Where the boosting values were tuned again between the live day and the rebuild (8 September) nothing repeats. On the six market games the baseline row recomputed from the draws matches "through the day before" on 29 of 29 decisive rebuilt days and "through the day" on 6 of 6 decisive live days.
+- After a rebuild the next ticket is played on the newest rebuilt day's file. The tickets played on 31 October (keno, pick3, Joker+, crypto) were fitted through 29 October; the shares ticket of 2 November through 29 October; the share-week ticket for the week ending 6 November through the week ending 23 October; both month games' November tickets, made on 18 and 19 November, through September. All count as live draws: a ticket is live when it was saved before the close, whatever it was fitted on.
+- Share of stored draws whose ticket came from a rebuilt day, for the readers that take every stored day (the all-draws History figures, the ensemble tuner, the RL rows): 21% to 31% on the lottery games and crypto, 48% on shares, 78% and 86% on the two week games, every draw with a ticket on the two month games (31 of 31). Before August 2026 the lottery figures rest on which days were committed together, not on a row that can be recomputed.
+- The deep-learning tuner totalled its tickets with the same lag: each retrain's ticket was linked into the next day's file before the total was taken.
+
+**Decided.**
+
+- A rebuilt day is fitted as a live run of that day: on the draws up to and including its own.
+- The stored days of the past stay as they are. A second rebuild would not give them back: it runs with today's values, weights and artifacts, and it would turn market days that are live into back-built ones.
+- The foundation rows stay rows of a live day.
+- The tuner's total sets each ticket against its own draw, as the backtest record does.
+
+**Fixed.**
+
+- `src/RebuildWindow.py`: what a rebuilt day may see. Both rebuild steps take it from there; the RL rows read the stored days up to and including the rebuilt day's own, whose played tickets are linked from the day before first, and a day that follows a rebuilt one is linked to it as soon as that one is finished ([models](models.md), History rebuild).
+- Every day file records `fittedThrough`, the newest draw its rows were fitted on.
+- `HyperoptDeepLearning.py` totals a trial's tickets with `BacktestBook.unit_total`; a trial, a gate record and a backtest record on this pairing carry `hits_pairing`, as reported by the code that made the total ([tuning](tuning.md)).
+
+**Checked.** Three days of pick3 rebuilt in a copy of the code, without the deep-learning rows: every statistical row of each day read the draws up to that day's own, the RL row was shown the days up to its own, and the newest day's three boosting tickets are those of a live fit. Under the rule until today they were the tickets of the day before.
+
+**Series break.**
+
+- Rebuilt days. A day rebuilt from here on is fitted through its own draw; one rebuilt before was fitted through the draw before. `fittedThrough` tells them apart; a file without it is older than the field.
+- The deep-learning tuner's `hits`. From here on they are N tickets over N draws, each on its own draw; before, N - 1 tickets, each on the draw after its own. Trials and gate records written before carry no `hits_pairing`. A figure from before and one from after are not compared. No decision changes: the score, the pruner, the gate and the variety rule never read this figure.
+
+### The size check of the market workbench grows with the record
+
+**Found.** The test chain stopped on 16 December: production's crypto workbench answer had reached 61,527 bytes against a flat 60 KB (61,440 bytes). Nothing was wrong with it. The answer draws every day of the record (the followed plan, the accuracy, the guarded weeks) and grows by about 135 bytes a day; the books and instrument pages grow by 145 to 295.
+
+**Decided.** The check is there to catch raw records leaking into an answer, not to cap a record that grows by design. For the market workbench pages it is 40 KB and 320 bytes for every day file the market holds.
+
+**Not changed.** The answers themselves. Sending the models table and the day table as rows of columns would take about 13 KB off the workbench answer; the orders pages of the workbench are not measured by the test; the largest is about 71,000 bytes.
+
 ## 15 December 2026
 
 ### The validation share of a deep-learning row is a setting
