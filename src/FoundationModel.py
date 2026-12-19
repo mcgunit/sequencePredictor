@@ -9,8 +9,20 @@
 # /root/.foundation-libs) and this class talks to a small worker process over
 # JSON lines. The worker is kept warm for the life of the object, because a
 # backtest asks for one forecast per day and paying the model load each time
-# would dominate. Any failure - libraries missing, worker crash, timeout -
-# degrades to "no scores", which costs that row for the day and nothing else.
+# would dominate. Any failure - libraries missing, weights missing, worker
+# crash, timeout - degrades to "no scores", which costs that row for the day
+# and nothing else.
+#
+# WHERE THE WEIGHTS COME FROM (decision of 18 Dec 2026). The local Hugging
+# Face cache, never the network: the worker is started with the hub offline
+# (HF_HUB_OFFLINE=1) and loads a pinned revision, or what the cache's main
+# holds when the pinned one is not there. Until that day every worker start
+# asked the hub, and a weight file changed upstream would have been
+# downloaded with no rate limit inside a nightly run, on a line that carries
+# 1 MB/s in total. FOUNDATION_ALLOW_DOWNLOAD=1 in this process's environment
+# is the only way to let a worker reach the hub; no scheduled run sets it.
+# The worker's first reply names the revision it loaded, logged once per
+# start. See the header of src/foundation/chronos_forecast.py.
 #
 # WHY THERE IS A PRECOMPUTE MODE. The meta-learner's training table is
 # collected by src/Backtester.py, which forks a pool of workers and shares
@@ -76,7 +88,7 @@ class FoundationModel:
         self.modelPath = ""
         self.recent_draws = 512          # context handed to the model
         self.quantiles = 199             # resolution of the forecast distribution
-        self.startup_timeout = 300       # first call may download the weights
+        self.startup_timeout = 300       # the model load, from the local cache (no download since 18 Dec 2026)
         self.request_timeout = 120
         self.sorted_prediction = True    # set games are played as a sorted ticket
         self.min_number = None
@@ -84,6 +96,7 @@ class FoundationModel:
         self._worker = None
         self._lock = threading.Lock()
         self._unavailable = None         # reason, once known
+        self.revision = None             # the weights' revision, as the running worker reported it
         self._cache = {}
         self._cache_only = False         # precomputed: never start a worker
         self._owner_pid = os.getpid()    # who owns the worker handle
@@ -144,7 +157,7 @@ class FoundationModel:
             return None
         if not os.path.isdir(LIBS):
             self._unavailable = (f"the foundation libraries are not installed at {LIBS} - "
-                                 f"see README 'Foundation models'")
+                                 f"see docs/models.md 'Foundation models'")
             return None
         env = {
             "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
@@ -159,9 +172,17 @@ class FoundationModel:
             "HF_HUB_DISABLE_TELEMETRY": "1",
         }
         env.update(self.WORKER_ENV)
-        for name in ("HF_HOME", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_OFFLINE", "HF_HUB_OFFLINE") + tuple(self.PASSTHROUGH_ENV):
+        for name in ("HF_HOME", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_OFFLINE", "HF_HUB_OFFLINE") + tuple(self.PASSTHROUGH_ENV):
             if os.environ.get(name):
                 env[name] = os.environ[name]
+        # Local cache only (18 Dec 2026): the hub is offline for the worker
+        # whatever this process's environment says, unless the one explicit
+        # switch came through a subclass's PASSTHROUGH_ENV. The worker script
+        # applies the same rule itself, so a direct call is offline too.
+        if env.get("FOUNDATION_ALLOW_DOWNLOAD") != "1":
+            env.pop("FOUNDATION_ALLOW_DOWNLOAD", None)
+            env["HF_HUB_OFFLINE"] = "1"
+            env["TRANSFORMERS_OFFLINE"] = "1"
         try:
             worker = subprocess.Popen(
                 [sys.executable, self.worker_path(), "--warm"],
@@ -181,6 +202,12 @@ class FoundationModel:
             return None
         self._worker = worker
         self._owner_pid = os.getpid()
+        # Once per start: which weights this worker forecasts with. The line
+        # is the worker's own - the pinned revision, or the fallback to the
+        # cache's main with the revision it found there.
+        self.revision = ready.get("revision")
+        if ready.get("line"):
+            print(f"{self.NAME}: {ready['line']}")
         return worker
 
     @staticmethod
@@ -477,7 +504,7 @@ if __name__ == "__main__":
         return count
 
     if not ChronosModel.installed():
-        print(f"Chronos is not installed at {LIBS} - see README 'Foundation models'")
+        print(f"Chronos is not installed at {LIBS} - see docs/models.md 'Foundation models'")
         sys.exit(1)
 
     model = ChronosModel()

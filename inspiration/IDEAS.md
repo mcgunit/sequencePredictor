@@ -31,3 +31,4 @@ This document outlines potential research directions to expand the scope of the 
 *Goal: Move from predicting numbers to predicting optimal player behavior.*
 
 * **Advanced Reinforcement Learning (RL):** Expand the `RL Ticket Model` to focus on complex multi-step strategies, such as adaptive stake management or dynamically adjusting subset sizes based on real-time volatility signals.
+* **Notes on HKUDS/AI-Trader (18 Dec 2026):** A hosted paper-trading venue for outside agents, with no model of its own. Two ideas kept: a prediction market's implied probability as a benchmark for the crypto day game, and drawdown beside return on the paper trader's record. See [ai_trader_notes.md](ai_trader_notes.md).

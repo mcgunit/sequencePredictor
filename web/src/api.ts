@@ -2912,6 +2912,57 @@ export type BacktestReference = {
   id: string; status: string; comparable: boolean; why: string | null; score: number | null; tuning: Record<string, unknown>;
   diff: { mean: number; se: number | null; n: number } | null; book: BacktestBook | null; days: BacktestDay[];
 };
+// Run again (18 Dec 2026, backtests.js): a deep-learning backtest retrains from a random start, so a finished one can
+// be repeated on the same draws with the same values. A run and its repeats are a group; the group's head carries it.
+// A figure over the runs that count: se is between runs (null below two runs)
+export type BacktestSpread = { n: number; mean: number; se: number | null; lowest: number; highest: number };
+// One figure of the try against the served values, pooled over both sides' runs: difference = the try's mean minus the
+// reference's (above 0: the try is higher), bar = what it has to clear (t * se), clears = whether it does. df: the
+// Welch-Satterthwaite degrees of freedom of the two sides' own spreads, floored to a whole number of at least 1
+// (18 Dec 2026; not nTry + nRef - 2). se is null unless both sides have two runs or more; df, t, bar and clears are
+// null as well when neither side has any spread (se 0: 'no spread between the runs'). note is the line that says
+// which case holds (null for 'spread').
+// verdict: the words where a verdict stands, for a difference that has a bar (null without one - the note says why):
+// 'above its bar', 'below its bar: not shown' (never "no difference": not shown is not proof of none), or 'too few
+// runs to tell' with fewer than 3 runs on a side. The pages show it as it is; only 'above its bar' marks a change.
+export type BacktestPooledKind = 'spread' | 'one run a side' | 'one reference run' | 'one try run' | 'no spread between the runs';
+export type BacktestVerdict = 'above its bar' | 'below its bar: not shown' | 'too few runs to tell';
+export type BacktestPooled = {
+  difference: number; se: number | null; nTry: number; nRef: number; df: number | null; t: number | null; bar: number | null; clears: boolean | null;
+  verdict: BacktestVerdict | null; kind: BacktestPooledKind; note: string | null; try: BacktestSpread; reference: BacktestSpread;
+};
+// One run of a group (the full view): counted = it is in the figures; reason = why not (its status while it is not
+// done, 'no result', 'other draws', 'other values'); tickets = the run's total in the group's unit; tuning = the variety keys
+export type BacktestGroupRun = {
+  id: string; status: BacktestStatus; requestedAt: string | null; startedAt: string | null; seconds: number | null; counted: boolean; reason: string | null; error: string | null;
+  score: number | null; tickets: number | null; matched: number | null; matchedOf: number | null; tuning: Record<string, unknown>;
+};
+export type BacktestFigures<T> = { score: T | null; tickets: T | null; matched: T | null };
+export type BacktestGroup = {
+  first: string; head: string; draws: number; through: string | null;
+  counts: { runs: number; done: number; counted: number; queued: number; running: number; leftOut: number };
+  unit: 'eur' | 'hits'; // of figures.tickets: euro of profit, or numbers matched
+  figures: BacktestFigures<BacktestSpread>;
+  // null: not a try. why: no reference run can be used (yet), or 'the runs of the two sides hold no figure in common'
+  // (runs on both sides, none of the three figures held by both); figures is then null
+  comparison: {
+    reference: string | null; head: string | null; why: string | null; unit: 'eur' | 'hits' | null; runs: { try: number; reference: number };
+    figures: BacktestFigures<BacktestPooled> | null;
+  } | null;
+  runs: BacktestGroupRun[]; // GET /:id only; empty in the list
+};
+// POST /api/admin/backtests/start, Run again: the body and the answer. repeats 1 to 5; withReference false repeats no
+// reference run (left out: repeated when the reference group holds a finished run that can be used - the group's
+// oldest, whichever run of the group was clicked; the answer's message says what the runs are read against)
+export const BACKTEST_START = '/api/admin/backtests/start';
+export const BACKTEST_REPEATS_MAX = 5;
+export type BacktestRerunBody = { rerunOf: string; repeats: number; withReference?: boolean };
+export type BacktestRerunDone = Done & { id: string; ids: string[]; references: string[]; rerunOf: string; through: string; repeats: number; estimateSeconds: number | null };
+export const backtestRerunBody = (id: string, repeats = 1, withReference?: boolean): BacktestRerunBody => ({
+  rerunOf: id, repeats, ...(withReference === undefined ? {} : { withReference }),
+});
+export const rerunAdminBacktest = (csrf: string, id: string, repeats = 1, withReference?: boolean): Promise<BacktestRerunDone> =>
+  postJson<BacktestRerunDone>(BACKTEST_START, csrf, backtestRerunBody(id, repeats, withReference));
 export type Backtest = {
   id: string; game: string; row: string; days: number; values: 'served' | 'tuned'; by: string; requestedAt: string | null; worker: BacktestWhere; phase: string | null;
   status: BacktestStatus; place: number | null; runId: string | null; startedAt: string | null; finishedAt: string | null; seconds: number | null;
@@ -2924,8 +2975,14 @@ export type Backtest = {
   reference: BacktestReference | null; referenceFor: string | null;
   // a try proposed by a language model (13 Dec 2026): the proposal's reason
   note: string | null; guided: boolean;
+  // Run again (18 Dec 2026). rerunOf: the first run of the group this run repeats (null: not a repeat); groupHead:
+  // the id the list folds this run under (its own without a group); through: the newest draw a repeat may see;
+  // group: on the head only, null without a repeat
+  rerunOf: string | null; groupHead: string; through: string | null; group: BacktestGroup | null;
   result: {
     score: number | null; tuning: Record<string, unknown>; lockboxWithheld: number; dayCount: number; fromDefault: string[];
+    // the newest draw the run walked (deep-learning records since 18 Dec 2026): what a repeat is pinned on
+    through: string | null;
     // what a deep-learning backtest's tuning.hits counts: euro of profit (keno, pick3, Joker+) or matching numbers
     hitsUnit: 'eur' | 'hits';
     // aim: the deep-learning gate's (variety is another score than a backtest's); null for the other gates
@@ -2952,6 +3009,52 @@ function normBacktest(v: unknown): Backtest {
   });
   const diffOf = (x: unknown) => (has(x) && opt(o(x).mean) !== null ? { mean: num(o(x).mean, 0), se: opt(o(x).se), n: num(o(x).n, 0) } : null);
   const k = f && has(f.book) && opt(o(f.book).mine) !== null && opt(o(f.book).theirs) !== null ? o(f.book) : null;
+  // Run again: the group on its head
+  const status = (x: unknown): BacktestStatus => (BT_STATUS.includes(x as BacktestStatus) ? (x as BacktestStatus) : 'ended');
+  const unitOf = (x: unknown): 'eur' | 'hits' => (x === 'eur' ? 'eur' : 'hits');
+  const spreadOf = (x: unknown): BacktestSpread | null =>
+    has(x) && opt(o(x).mean) !== null ? { n: num(o(x).n, 0), mean: num(o(x).mean, 0), se: opt(o(x).se), lowest: num(o(x).lowest, 0), highest: num(o(x).highest, 0) } : null;
+  const pooledOf = (x: unknown): BacktestPooled | null => {
+    const c = o(x);
+    const a = spreadOf(c.try);
+    const z = spreadOf(c.reference);
+    if (!a || !z || opt(c.difference) === null) return null;
+    const kind: BacktestPooledKind =
+      c.kind === 'one run a side' || c.kind === 'one reference run' || c.kind === 'one try run' || c.kind === 'no spread between the runs' ? c.kind : 'spread';
+    // the words as the server gives them; an answer without them (or without a bar) has no verdict
+    const bar = opt(c.bar);
+    const verdict: BacktestVerdict | null =
+      bar !== null && (c.verdict === 'above its bar' || c.verdict === 'below its bar: not shown' || c.verdict === 'too few runs to tell') ? c.verdict : null;
+    return {
+      difference: num(c.difference, 0), se: opt(c.se), nTry: num(c.nTry, a.n), nRef: num(c.nRef, z.n), df: opt(c.df), t: opt(c.t), bar,
+      clears: typeof c.clears === 'boolean' ? c.clears : null, verdict, kind, note: ostr(c.note), try: a, reference: z,
+    };
+  };
+  const u = has(b.group) ? o(b.group) : null;
+  const uc = u && has(u.comparison) ? o(u.comparison) : null;
+  const group: BacktestGroup | null = u
+    ? {
+        first: str(u.first), head: str(u.head), draws: num(u.draws, 0), through: ostr(u.through),
+        counts: {
+          runs: num(o(u.counts).runs, 0), done: num(o(u.counts).done, 0), counted: num(o(u.counts).counted, 0), queued: num(o(u.counts).queued, 0),
+          running: num(o(u.counts).running, 0), leftOut: num(o(u.counts).leftOut, 0),
+        },
+        unit: unitOf(u.unit),
+        figures: { score: spreadOf(o(u.figures).score), tickets: spreadOf(o(u.figures).tickets), matched: spreadOf(o(u.figures).matched) },
+        comparison: uc
+          ? {
+              reference: ostr(uc.reference), head: ostr(uc.head), why: ostr(uc.why), unit: uc.unit === 'eur' || uc.unit === 'hits' ? uc.unit : null,
+              runs: { try: num(o(uc.runs).try, 0), reference: num(o(uc.runs).reference, 0) },
+              figures: has(uc.figures) ? { score: pooledOf(o(uc.figures).score), tickets: pooledOf(o(uc.figures).tickets), matched: pooledOf(o(uc.figures).matched) } : null,
+            }
+          : null,
+        runs: arr(u.runs as unknown[]).filter(has).map((x) => ({
+          id: str(o(x).id), status: status(o(x).status), requestedAt: ostr(o(x).requestedAt), startedAt: ostr(o(x).startedAt), seconds: opt(o(x).seconds),
+          counted: bool(o(x).counted), reason: ostr(o(x).reason), error: ostr(o(x).error), score: opt(o(x).score), tickets: opt(o(x).tickets), matched: opt(o(x).matched),
+          matchedOf: opt(o(x).matchedOf), tuning: o(o(x).tuning),
+        })),
+      }
+    : null;
   const km = k && has(k.matched) && num(o(k.matched).mineOf, 0) > 0 && num(o(k.matched).theirsOf, 0) > 0 ? o(k.matched) : null;
   return {
     id: str(b.id), game: str(b.game), row: str(b.row), days: num(b.days, 0), values: b.values === 'tuned' ? 'tuned' : 'served', by: str(b.by), worker: whereOf(b.worker), phase: ostr(b.phase),
@@ -2964,6 +3067,7 @@ function normBacktest(v: unknown): Backtest {
       ? arr(b.tried as unknown[]).filter(has).map((x) => ({ key: str(o(x).key), value: o(x).value, served: o(x).served }))
       : Object.entries(o(b.tried)).map(([key, value]) => ({ key, value, served: undefined })),
     servedAt: ostr(b.servedAt), servedBy: ostr(b.servedBy), referenceFor: ostr(b.referenceFor), note: ostr(b.note), guided: bool(b.guided),
+    rerunOf: ostr(b.rerunOf), groupHead: str(b.groupHead, str(b.id)), through: ostr(b.through), group,
     reference: f
       ? {
           id: str(f.id), status: str(f.status), comparable: bool(f.comparable), why: ostr(f.why), score: opt(f.score), tuning: o(f.tuning),
@@ -2980,7 +3084,7 @@ function normBacktest(v: unknown): Backtest {
     result: r
       ? {
           score: opt(r.score), tuning: o(r.tuning), lockboxWithheld: num(r.lockboxWithheld, 0), fromDefault: strs(r.fromDefault), hitsUnit: r.hitsUnit === 'eur' ? 'eur' : 'hits',
-          dayCount: Array.isArray(r.days) ? r.days.length : num(r.dayCount, 0),
+          dayCount: Array.isArray(r.days) ? r.days.length : num(r.dayCount, 0), through: ostr(r.through),
           gate: g ? { date: ostr(g.date), windowDays: opt(g.windowDays), incumbent: opt(g.incumbent), default: opt(g.default), decision: ostr(g.decision), aim: ostr(g.aim) } : null,
           days: arr(r.days as unknown[]).filter(has).map(dayOf),
           values: o(r.values), worker: ostr(r.worker), triedUnused: strs(r.triedUnused),

@@ -28,4 +28,9 @@ from FoundationModel import FoundationModel
 class TimesFmModel(FoundationModel):
     WORKER_SCRIPT = "timesfm_forecast.py"
     NAME = "TimesFM Model"
-    PASSTHROUGH_ENV = ("TIMESFM_MODEL", "TIMESFM_DEVICE", "TIMESFM_THREADS")
+    # TIMESFM_REVISION overrides the revision the worker pins, and
+    # FOUNDATION_ALLOW_DOWNLOAD=1 is the one switch that lets the worker reach
+    # the hub (18 Dec 2026: it loads from the local cache only otherwise; no
+    # scheduled run sets the switch).
+    PASSTHROUGH_ENV = ("TIMESFM_MODEL", "TIMESFM_DEVICE", "TIMESFM_THREADS", "TIMESFM_REVISION",
+                       "FOUNDATION_ALLOW_DOWNLOAD")

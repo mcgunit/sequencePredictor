@@ -1,14 +1,9 @@
 import type { ReactNode } from 'react';
+import { Help, type HelpMore } from '../Help';
 
-// "?" next to a card's title: the one place a card explains itself (a native details, no hover).
-export function Help({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <details className="help">
-      <summary aria-label={`How to read ${title}`}>?</summary>
-      <p>{children}</p>
-    </details>
-  );
-}
+// "?" next to a card's title: the one place a card explains itself. The shared component since 18 Dec 2026
+// (components/Help.tsx: a button, its text opens in place); exported from here too, where the pages import it from.
+export { Help };
 
 // Meta items, separated by dots; empty ones are left out.
 export function Meta({ items }: { items: (ReactNode | null | undefined | false | '')[] }) {
@@ -28,6 +23,7 @@ export function Card({
   id,
   title,
   help,
+  helpMore,
   meta,
   head,
   foot,
@@ -38,6 +34,7 @@ export function Card({
   id?: string;
   title: ReactNode;
   help?: ReactNode;
+  helpMore?: HelpMore; // a link under the help's text, to the wiki page with the long version
   meta?: (ReactNode | null | undefined | false | '')[];
   head?: ReactNode; // extra header content (a switch)
   foot?: ReactNode;
@@ -49,7 +46,11 @@ export function Card({
     <div className={`card${className ? ` ${className}` : ''}`} id={id}>
       <div className="card-h">
         <h2>{title}</h2>
-        {help ? <Help title={typeof title === 'string' ? title : 'this card'}>{help}</Help> : null}
+        {help ? (
+          <Help title={typeof title === 'string' ? title : 'this card'} more={helpMore}>
+            {help}
+          </Help>
+        ) : null}
         {meta ? <Meta items={meta} /> : null}
         {head}
       </div>

@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { MONTH_GAMES, choiceName, getAdminHyperopt, getAdminHyperoptLog, getAdminHyperoptSpace, getAdminHyperopts, type Hyperopt, type HyperoptKnob, type HyperoptSaved, type HyperoptApplySide, type HyperoptList, type HyperoptStudy, type ParamValue } from '../../api';
+import { MONTH_GAMES, choiceName, getAdminHyperopt, getAdminHyperoptLog, getAdminHyperoptSpace, getAdminHyperopts, type Hyperopt, type HyperoptKnob, type HyperoptLane, type HyperoptSaved, type HyperoptApplySide, type HyperoptList, type HyperoptStudy, type ParamValue } from '../../api';
 import { DASH, fixed, short, stamp } from '../../format';
 import { useLoad } from '../../hooks/useLoad';
 import { usePoll } from '../../hooks/usePoll';
 import { useSend, type Sender } from '../../hooks/useSend';
 import { useParamDrawer } from '../../hooks/useUrlState';
+import { FieldHelp, type HelpMore } from '../../components/Help';
 import { Card } from '../../components/admin/Card';
 import Chip from '../../components/admin/Chip';
 import Confirm from '../../components/admin/Confirm';
@@ -18,13 +19,62 @@ import { Failed, Loading, PageHead } from '../../components/admin/States';
 // it does not come up), each in its worker's backtest queue, one at a time, beside the schedule. Record only: a run
 // writes nothing that is served. Its drawer (?ho=) shows each study's gate verdict and the values it would write; Apply
 // writes them into bestParams_<game>.json on this server. The variety line card sets the line.
+//
+// Little text in view (18 Dec 2026): the page, the start form and the drawer show figures, states and what an action
+// costs; every explanation sits behind a "?" (components/Help.tsx) - beside the page title, a card's title, the
+// form's title, a field's name, a drawer section's title. A caveat that qualifies a number stays on that number's
+// line, in a few words. Every "?" lives in a component that a poll re-renders but never remounts (rows and studies
+// are keyed by id; no component is defined inside a render), so an opened text stays open.
 const LIVE_MS = 10000;
 const IDLE_MS = 30000;
+const WIKI = '/admin/wiki/tuning';
 
 const hours = (s: number | null) => (s === null ? DASH : s < 5400 ? `${Math.round(s / 60)} min` : s < 2 * 86400 ? `${(s / 3600).toFixed(1)} h` : `${(s / 86400).toFixed(1)} days`);
 const val = (v: ParamValue) => (v === null || v === undefined ? 'not set' : typeof v === 'number' && !Number.isInteger(v) ? String(Number(v.toPrecision(4))) : String(v));
 const decisionText = (d: string | null) =>
   d === 'replaced' ? 'the gate would replace the served values' : d === 'reverted' ? 'the gate would serve the untuned defaults' : d === 'kept' ? 'the gate keeps what is served' : d ?? DASH;
+
+// Behind the page title's "?": what a run is, where it goes, what Apply does
+const PAGE_HELP = (
+  <>
+    <p>One tuner on one game, run beside the schedule. One run at a time per worker; a run can take hours.</p>
+    <p>
+      Deep learning runs on the GPU worker, in the same queue as the deep-learning <Link to="/admin/backtests">backtests</Link>; without a GPU worker it cannot start.
+      Statistics, boosting, ensemble, quantum and RL run on the DL360, in the same queue as its backtests. The DL360 is switched on for them; when it does not come up, or
+      none is set up, the run goes to this server (<Link to={`${WIKI}#where-a-run-goes`}>where a run goes</Link>).
+    </p>
+    <p>
+      When a study ends, its drawer shows the gate&apos;s verdict (this run&apos;s best trial against the served values and the untuned defaults, re-scored on the same
+      draws) and the values it would write. Apply writes them into bestParams for that game on this server; the next run serves them, and its commit includes the file
+      (<Link to={`${WIKI}#record-only-and-apply`}>record only, and Apply</Link>).
+    </p>
+  </>
+);
+
+// A worker's state under the page head (18 Dec 2026): what runs there, the machine, and its queue as chips
+function Lane({ what, name, l, none }: { what: string; name: string; l: HyperoptLane; none: string }) {
+  return (
+    <span className="sgroup">
+      <span className="mut">{what}</span>
+      {l.configured ? (
+        <>
+          <span>
+            {name}
+            {l.host ? ` ${l.host}` : ''}
+          </span>
+          {l.running ? <Chip>{l.local ? 'running on this server' : 'busy'}</Chip> : null}
+          {l.queued ? <Chip>{l.queued} waiting</Chip> : null}
+          {!l.running && !l.queued ? <Chip>queue empty</Chip> : null}
+        </>
+      ) : (
+        <>
+          <Chip kind="dim">no {name}</Chip>
+          <span>{none}</span>
+        </>
+      )}
+    </span>
+  );
+}
 
 export default function HyperoptsPage() {
   const [every, setEvery] = useState(LIVE_MS);
@@ -47,6 +97,8 @@ export default function HyperoptsPage() {
       title="Hyperopts"
       sub={d ? `${d.hyperopts.filter((h) => h.status === 'running').length} running · ${d.hyperopts.filter((h) => h.status === 'queued').length} queued · ${d.hyperopts.length} kept` : undefined}
       meta={['Brussels time']}
+      help={PAGE_HELP}
+      helpMore={{ to: `${WIKI}#the-hyperopts-page`, label: 'The Hyperopts page in the wiki' }}
       aside={
         <button type="button" className="btn" onClick={() => { sender.reset(); setStarting({}); }} disabled={!d}>
           New hyperopt
@@ -62,27 +114,23 @@ export default function HyperoptsPage() {
       </div>
     );
   }
-  const laneText = (l: HyperoptList['gpu'], none: string) =>
-    l.configured ? ` (${l.host ?? 'set up'}${l.running ? (l.local ? ', running on this server' : ', busy') : ''}${l.queued ? `, ${l.queued} waiting` : ''})` : none;
   return (
     <div className="admin">
       {head}
-      <p className="note">
-        One tuner on one game, run beside the schedule. Deep learning runs on the GPU worker{laneText(d.gpu, ' - none is set up on this server, so it cannot start')}, in the same queue as the
-        deep-learning <Link to="/admin/backtests">backtests</Link>. Statistics, boosting, ensemble, quantum and RL run on the DL360{laneText(d.cpu, ' - none is set up, so they run on this server')},
-        in the same queue as its backtests. The DL360 is switched on for them; when it does not come up, the run moves to this server. One run at a time per worker; a run can take hours.
+      {/* the one sentence that prevents a mistake, then where each kind of run goes and what that worker is doing */}
+      <p className="statusline">
+        <b className="sfull">Nothing a run finds is served until you apply it.</b>
+        <Lane what="Deep learning" name="GPU worker" l={d.gpu} none="cannot start" />
+        <Lane what="Other tuners" name="DL360" l={d.cpu} none="run on this server" />
       </p>
-      <p className="note">
-        <b>Nothing a run finds is served until you apply it.</b> When a study ends, its drawer shows the gate&apos;s verdict (this run&apos;s best trial against the served
-        values and the untuned defaults, re-scored on the same draws) and the values it would write. Apply writes them into bestParams for that game on this server. The
-        next run serves them, and its commit includes the file.
-      </p>
-      <VarietySetting d={d} onChanged={() => void poll.refresh()} />
-      {d.hyperopts.length ? (
-        <HyperoptTable d={d} onOpen={drawer.open} onStop={(h) => { sender.reset(); setStop(h); }} onAgain={(h) => { sender.reset(); setStarting(h); }} onDelete={(h) => { sender.reset(); setDel(h); }} />
-      ) : (
-        <p className="note">No hyperopt yet.</p>
-      )}
+      <div className="stack">
+        <VarietySetting d={d} onChanged={() => void poll.refresh()} />
+        {d.hyperopts.length ? (
+          <HyperoptTable d={d} onOpen={drawer.open} onStop={(h) => { sender.reset(); setStop(h); }} onAgain={(h) => { sender.reset(); setStarting(h); }} onDelete={(h) => { sender.reset(); setDel(h); }} />
+        ) : (
+          <p className="note">No hyperopt yet.</p>
+        )}
+      </div>
       {drawer.value ? <HyperoptDrawer key={drawer.value} id={drawer.value} onClose={drawer.close} onChanged={() => void poll.refresh()} /> : null}
       {starting ? <HyperoptStart d={d} from={starting} sender={sender} onDone={() => setStarting(null)} /> : null}
       {del ? (
@@ -133,12 +181,21 @@ function VarietySetting({ d, onChanged }: { d: HyperoptList; onChanged: () => vo
   const n = Number(v);
   const bad = v === '' || !Number.isFinite(n) || n < d.variety.min || n > d.variety.max ? `A percentage from ${d.variety.min} to ${d.variety.max}` : null;
   return (
-    <Card title="Variety rule" meta={[`now ${d.variety.varietyLine}%`]}>
-      <p className="line">
-        A usable parameter set predicts new tickets; recurring numbers are fine. A candidate that gives the same ticket on this share or more is <b>input-blind</b>: the gate
-        neither writes it nor serves it back, and it blocks nothing. Deep learning counts its validation windows (blind on at least half of its draws); the other tuners count
-        their scored backtest draws. The weekly tuning uses this line from its next run; a new hyperopt starts with it and can set its own.
-      </p>
+    <Card
+      title="Variety rule"
+      meta={[`now ${d.variety.varietyLine}%`]}
+      help={
+        <>
+          <p>
+            A usable parameter set predicts new tickets; recurring numbers are fine. A candidate that gives the same ticket on this share or more is <b>input-blind</b>:
+            the gate neither writes it nor serves it back, and it blocks nothing.
+          </p>
+          <p>Deep learning counts its validation windows (blind on at least half of its draws); the other tuners count their scored backtest draws.</p>
+          <p>The weekly tuning uses this line from its next run; a new hyperopt starts with it and can set its own.</p>
+        </>
+      }
+      helpMore={{ to: `${WIKI}#the-variety-rule`, label: 'The variety rule in the wiki' }}
+    >
       <div className="vline">
         <label className="field">
           <span>Line (%)</span>
@@ -252,7 +309,8 @@ function HyperoptTable({ d, onOpen, onStop, onAgain, onDelete }: {
   d: HyperoptList; onOpen: (id: string) => void; onStop: (h: Hyperopt) => void; onAgain: (h: Hyperopt) => void; onDelete: (h: Hyperopt) => void;
 }) {
   return (
-    <Card title="Hyperopts" meta={[`${d.hyperopts.length} kept`, 'newest first']} flush>
+    // the page head carries the title and the counts (18 Dec 2026): the card says only what the page head does not
+    <Card title="Runs" meta={['newest first']} flush>
       <table className="tbl stk">
         <thead>
           <tr>
@@ -261,7 +319,7 @@ function HyperoptTable({ d, onOpen, onStop, onAgain, onDelete }: {
             <th>Settings</th>
             <th>Status</th>
             <th>Result</th>
-            <th>Started by</th>
+            <th>Requested</th>
             <th aria-label="Action" />
           </tr>
         </thead>
@@ -277,12 +335,13 @@ function HyperoptTable({ d, onOpen, onStop, onAgain, onDelete }: {
               <td data-l="Game">{h.game}</td>
               <td data-l="Settings" className="mut">
                 {settingsText(h)}
+                {/* the run's settings as text; what sets this run apart from a plain one as chips */}
                 <span className="sub">
                   gate {h.gate ? `${h.gateSeMargin} SE` : 'off'}
                   {h.varietyLine !== null ? ` · variety ${h.varietyLine}%` : ''}
                   {h.aim ? ` · ${aimText(h)}` : ''}
-                  {h.fresh ? ' · fresh' : ''}
-                  {h.ranges.length ? ` · ${h.ranges.length} range${h.ranges.length === 1 ? '' : 's'} changed` : h.studyTag ? ' · new study' : ''}
+                  {h.fresh ? <> <Chip>fresh</Chip></> : null}
+                  {h.ranges.length ? <> <Chip>{`${h.ranges.length} range${h.ranges.length === 1 ? '' : 's'} changed`}</Chip></> : h.studyTag ? <> <Chip>new study</Chip></> : null}
                 </span>
               </td>
               <td data-l="Status">
@@ -291,24 +350,28 @@ function HyperoptTable({ d, onOpen, onStop, onAgain, onDelete }: {
               <td data-l="Result">
                 <ResultCell h={h} />
               </td>
-              <td data-l="Started by" className="mut">
-                {h.by} · {stamp(h.requestedAt)}
+              {/* when it was asked for, not when it ran (18 Dec 2026): a run can wait in the queue for hours; who asked
+                  and when it ran are in the drawer's Run section */}
+              <td data-l="Requested" className="mut">
+                {stamp(h.requestedAt)}
               </td>
               <td>
-                {h.status === 'running' || h.status === 'queued' ? (
-                  <button type="button" className="linkbtn" onClick={() => onStop(h)}>
-                    {h.status === 'running' ? 'Stop' : 'Cancel'}
-                  </button>
-                ) : (
-                  <>
-                    <button type="button" className="linkbtn" onClick={() => onAgain(h)} disabled={h.worker === 'gpu' && !d.gpu.configured}>
-                      Run again
-                    </button>{' '}
-                    <button type="button" className="linkbtn" onClick={() => onDelete(h)}>
-                      Delete
+                <span className="acts">
+                  {h.status === 'running' || h.status === 'queued' ? (
+                    <button type="button" className="btn sm danger" onClick={() => onStop(h)}>
+                      {h.status === 'running' ? 'Stop' : 'Cancel'}
                     </button>
-                  </>
-                )}
+                  ) : (
+                    <>
+                      <button type="button" className="btn sm" onClick={() => onAgain(h)} disabled={h.worker === 'gpu' && !d.gpu.configured}>
+                        Run again
+                      </button>
+                      <button type="button" className="btn sm" onClick={() => onDelete(h)}>
+                        Delete
+                      </button>
+                    </>
+                  )}
+                </span>
               </td>
             </tr>
           ))}
@@ -332,20 +395,38 @@ const AIM_ABOUT: Record<string, string> = {
   variety: 'Aim variety: a trial scores the share of its validation windows where the ticket differs from its most common one (how much it follows the input), as long as its loss stays within the tolerance of the counts; each tolerance’s worth of loss above it costs a full point. It rewards varied tickets, not hits.',
   skill: 'Aim skill: a trial scores how much lower than the counts its validation loss is (0 = no better). This pulls a row toward the counts, so toward one fixed ticket.',
 };
+// Behind the "?" beside each number field's name (18 Dec 2026). Draws per trial has none of its own: its name says it.
 const HELP: Record<string, string> = {
-  trials: 'Trials in this run. They are added to the study of this row on the worker: every earlier trial stays there and guides the sampler. A rerun never starts an empty study.',
-  days: 'Draws per trial.',
-  trainSeconds: 'Training budget of each retrain, in seconds. 240 is what the daily run gives each model.',
-  pruneAfterDays: 'Stop a trial whose score after this many draws is below the median of the earlier trials (the first 3 never are). 0 = no pruning.',
-  trialTimeout: 'Wall-clock limit of one trial, in seconds: a trial over it is recorded as pruned.',
+  trials: 'Trials of this run. They join the study of this row on the worker: every earlier trial stays there and guides the sampler. A rerun never starts an empty study.',
+  trainSeconds: 'Training budget of each retrain. 240 is what the daily run gives each model.',
+  pruneAfterDays: 'A trial stops when its score after this many draws is below the median of the earlier trials (the first 3 never are).',
+  trialTimeout: 'Wall-clock limit of one trial: a trial over it is recorded as pruned.',
   gateSeMargin: 'How many standard errors of its own score the best trial must win by.',
 };
+// The one short line that stays under a field: a value that needs saying, never an explanation
+const NOTE: Record<string, string> = { pruneAfterDays: '0 = no pruning' };
 // a month game has a draw a month: the tuner keeps 24 of them as history before the first it scores (HyperoptStatistics.window_draws)
-const MONTH_DAYS_HELP = 'Months per trial. A month game has few draws: the tuner walks at most what leaves 24 months of history before the first.';
+const MONTH_DAYS_NOTE = 'Months: this game has a draw a month';
+const MONTH_DAYS_HELP = 'A month game has few draws: the tuner walks at most what leaves 24 months of history before the first.';
 const HELP_BY: Record<string, Record<string, string>> = {
-  deeplearning: { days: 'Draws retrained per trial (3 is the gate’s window; the warm-started draws barely differ, so more mostly cost time).' },
-  ensemble: { trials: 'Row combinations the search evaluates (the stored predictions are scored, nothing is retrained).' },
+  deeplearning: { days: 'Draws retrained per trial. 3 is the gate’s window; the warm-started draws barely differ, so more mostly cost time.' },
+  ensemble: { trials: 'Row combinations the search evaluates: the stored predictions are scored, nothing is retrained.' },
 };
+
+// One field of the start form (18 Dec 2026): its name with the explanation behind a "?" beside it, the control, and
+// at most one short line under it (a value or a warning in force). A <div>, not a <label>: the "?" is a button, and a
+// button inside a wrapping label would become the label's control. The name is tied to the control by its id.
+function Field({ id, label, help, more, note, children }: { id: string; label: string; help?: ReactNode; more?: HelpMore; note?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="field">
+      <FieldHelp label={label} htmlFor={id} more={more}>
+        {help ?? null}
+      </FieldHelp>
+      {children}
+      {note ? <small>{note}</small> : null}
+    </div>
+  );
+}
 
 // The form: the tuner's own arguments, with its defaults. `from` prefills it (Run again: the same settings, Fresh off,
 // so a stopped run resumes).
@@ -466,14 +547,18 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
     const done = await sender.send<{ ok: true; message: string; id?: string }>('/api/admin/hyperopts/start', body);
     if (done) onDone();
   };
-  const field = (k: string) => (
-    <label className="field" key={k}>
-      <span>{LABEL[k] ?? k}</span>
-      <input value={v[k] ?? ''} onChange={set(k)} inputMode="decimal" autoComplete="off" />
-      <small>{k === 'days' && MONTH_GAMES.includes(game) ? MONTH_DAYS_HELP : (HELP_BY[tuner]?.[k] ?? HELP[k] ?? '')}</small>
-    </label>
-  );
+  // the fields' ids: one per form, the field's key after it
+  const uid = useId();
+  const field = (k: string) => {
+    const month = k === 'days' && MONTH_GAMES.includes(game);
+    return (
+      <Field key={k} id={`${uid}${k}`} label={LABEL[k] ?? k} help={month ? MONTH_DAYS_HELP : HELP_BY[tuner]?.[k] ?? HELP[k]} note={month ? MONTH_DAYS_NOTE : NOTE[k]}>
+        <input id={`${uid}${k}`} value={v[k] ?? ''} onChange={set(k)} inputMode="decimal" autoComplete="off" />
+      </Field>
+    );
+  };
   const rows = rowsFor(tuner, game);
+  const aimAbout = tuner === 'deeplearning' ? AIM_ABOUT[aim] : undefined;
   return (
     <Confirm
       title={from.id ? `Run again: ${rowText(from as Hyperopt)} on ${from.game}` : 'Start a hyperopt'}
@@ -483,9 +568,25 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
       disabled={Boolean(bad)}
       onConfirm={() => void start()}
       onCancel={onDone}
+      // what the chosen tuner and aim do sits behind the title's "?"; the lines keep what starting costs (18 Dec 2026)
+      help={
+        ABOUT[tuner] ? (
+          <>
+            <p>{ABOUT[tuner]}</p>
+            {aimAbout ? <p>{aimAbout}</p> : null}
+            {t && t.fixedBudget === null ? (
+              <p>
+                The time shown is the most the run may take: every trial at its time limit{gate && t.references ? ', plus the gate’s reference runs' : ''}
+                {wake ? ', plus half an hour to switch the DL360 on' : ''}.
+              </p>
+            ) : null}
+          </>
+        ) : undefined
+      }
+      helpMore={{ to: `${WIKI}#the-hyperopts-page`, label: 'The Hyperopts page in the wiki' }}
       lines={[
-        `${ABOUT[tuner] ?? ''}${tuner === 'deeplearning' ? ` ${AIM_ABOUT[aim] ?? ''}` : ''} Nothing is served until you apply the result.`,
-        `At most ${hours(budget)}${t && t.fixedBudget === null ? ` (every trial at its time limit${gate && t.references ? ', plus the gate’s reference runs' : ''}${wake ? ', plus half an hour to switch the DL360 on' : ''})` : ''}. The ${t && t.lane === 'cpu' ? 'statistical and boosting' : 'deep-learning'} backtests wait behind it.`,
+        'Nothing is served until you apply the result.',
+        `At most ${hours(budget)}. The ${t && t.lane === 'cpu' ? 'statistical and boosting' : 'deep-learning'} backtests wait behind it.`,
       ]}
     >
       <label className="field">
@@ -518,35 +619,45 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
               </option>
             ))}
           </select>
-          {tuner === 'deeplearning' ? <small>The LSTM, TCN and unified models are the slow ones: hours a study. The transformer, GNN and autoencoder are an order of magnitude faster.</small> : null}
+          {/* a cost, so it stays in view */}
+          {tuner === 'deeplearning' ? <small>LSTM, TCN and unified: hours a study. Transformer, GNN and autoencoder: about ten times faster.</small> : null}
         </label>
       ) : t ? (
         <p className="line mut">Rows: {t.rows[model] ?? Object.values(t.rows)[0]} (every one the tuner has for this game).</p>
       ) : null}
       {Object.keys(f).filter((k) => k !== 'gateSeMargin').map((k) => field(k))}
-      <label className="field">
-        <span>Gate</span>
-        <select value={gate ? 'on' : 'off'} onChange={(e) => setGate(e.target.value === 'on')}>
-          <option value="on">On: score the served values and the defaults on the same draws</option>
-          <option value="off">Off: report this run’s best trial only</option>
+      <Field
+        id={`${uid}gate`}
+        label="Gate"
+        help="On: the served values and the untuned defaults are scored on the same draws as this run’s best trial. Off: the run reports its best trial only."
+        more={{ to: `${WIKI}#the-gate-srctuninggatepy`, label: 'The gate in the wiki' }}
+      >
+        <select id={`${uid}gate`} value={gate ? 'on' : 'off'} onChange={(e) => setGate(e.target.value === 'on')}>
+          <option value="on">On</option>
+          <option value="off">Off</option>
         </select>
-      </label>
+      </Field>
       {gate && f.gateSeMargin ? field('gateSeMargin') : null}
       {!(tuner === 'rlticket' && !['lotto', 'euromillions', 'eurodreams', 'vikinglotto', 'jokerplus', 'pick3', 'keno'].includes(game)) ? (
-        <label className="field">
-          <span>Variety line (%)</span>
-          <input value={variety} onChange={(e) => setVariety(e.target.value)} inputMode="decimal" autoComplete="off" />
-          <small>
-            A candidate that gives the same ticket on this share or more{tuner === 'deeplearning' ? ' of its validation windows, on at least half of its draws,' : ' of its scored draws'} is input-blind: never written or served back. The setting is{' '}
-            {d.variety.varietyLine}%.
-          </small>
-        </label>
+        <Field
+          id={`${uid}variety`}
+          label="Variety line (%)"
+          note={`Setting: ${d.variety.varietyLine}%`}
+          help={`A candidate that gives the same ticket on this share or more${tuner === 'deeplearning' ? ' of its validation windows, on at least half of its draws,' : ' of its scored draws'} is input-blind: never written or served back.`}
+          more={{ to: `${WIKI}#the-variety-rule`, label: 'The variety rule in the wiki' }}
+        >
+          <input id={`${uid}variety`} value={variety} onChange={(e) => setVariety(e.target.value)} inputMode="decimal" autoComplete="off" />
+        </Field>
       ) : null}
       {ranged && knobs.length ? (
         <details className="ranges" open={openRanges} onToggle={(e) => setOpenRanges((e.currentTarget as HTMLDetailsElement).open)}>
           <summary>
             Search ranges <span className="mut">{changed.length ? `${changed.length} changed` : 'the tuner’s own'}</span>
           </summary>
+          {/* the warning in force stays in view; the rest of the block's reading behind its "?" (18 Dec 2026) */}
+          <FieldHelp label={<span>Outside the tuner’s own range is untested: a trial may fail or run long.</span>} title="the search ranges" more={{ to: `${WIKI}#search-ranges`, label: 'Search ranges in the wiki' }}>
+            A list is held to the ticked values. The gate still scores what is served and the defaults as they are.
+          </FieldHelp>
           <div className="rangeline head">
             <span>Setting</span>
             <span>Minimum</span>
@@ -607,63 +718,110 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
           ) : remember && changed.length ? (
             <small className="mut">The next new run of this row opens with these ranges.</small>
           ) : null}
-          <small className="mut">
-            A value outside the tuner’s own range is untested: a trial may fail or run long. A list is held to the ticked values. The gate still scores what is served and the defaults as they are.
-          </small>
         </details>
       ) : null}
       {ranged ? (
-        <label className="field">
-          <span>Study</span>
-          <select value={study} onChange={(e) => setStudy(e.target.value as 'same' | 'new' | 'kept')}>
-            {keptTag ? <option value="kept">Continue the study that run started</option> : null}
-            <option value="same">{changed.length ? 'The study of these ranges (new if they were not run before)' : 'Continue the row’s study'}</option>
+        <Field
+          id={`${uid}study`}
+          label="Study"
+          help={
+            <>
+              {keptTag ? (
+                <p>
+                  <b>Continue that run’s study</b>: the new study the repeated run started. Its trials so far steer the search.
+                </p>
+              ) : null}
+              {changed.length ? (
+                <p>
+                  <b>The study of these ranges</b>: new if these ranges were not run before. Changed ranges never share a study with the tuner’s own: earlier trials from
+                  another box would steer the search.
+                </p>
+              ) : (
+                <p>
+                  <b>Continue the row’s study</b>: its earlier trials steer the search.
+                </p>
+              )}
+              <p>
+                <b>Start a new, empty study</b>: it learns nothing from earlier trials.
+              </p>
+            </>
+          }
+          more={{ to: `${WIKI}#search-ranges`, label: 'Studies and ranges in the wiki' }}
+        >
+          {/* the option names the wiki quotes (docs/tuning.md, Search ranges) stay as they are */}
+          <select id={`${uid}study`} value={study} onChange={(e) => setStudy(e.target.value as 'same' | 'new' | 'kept')}>
+            {keptTag ? <option value="kept">Continue that run’s study</option> : null}
+            <option value="same">{changed.length ? 'The study of these ranges' : 'Continue the row’s study'}</option>
             <option value="new">Start a new, empty study</option>
           </select>
-          <small>{study === 'kept' ? 'Its trials so far steer the search.' : changed.length ? 'Changed ranges never share a study with the tuner’s own: earlier trials from another box would steer the search.' : 'A new study learns nothing from earlier trials.'}</small>
-        </label>
+        </Field>
       ) : null}
       {tuner === 'deeplearning' ? (
-        <label className="field">
-          <span>Aim</span>
-          <select value={aim} onChange={(e) => setAim(e.target.value)}>
+        <Field
+          id={`${uid}aim`}
+          label="Aim"
+          help={
+            <>
+              {Object.entries(d.aims).map(([k, text]) => (
+                <p key={k}>{text}.</p>
+              ))}
+              <p>Each aim has its own study on the worker: the first variety run of a row starts without earlier trials.</p>
+            </>
+          }
+          more={{ to: `${WIKI}#the-aim`, label: 'The aim in the wiki' }}
+        >
+          <select id={`${uid}aim`} value={aim} onChange={(e) => setAim(e.target.value)}>
             {Object.entries(d.aims).map(([k, text]) => (
               <option key={k} value={k}>
-                {text}
+                {aimName(text)}
               </option>
             ))}
           </select>
-          <small>Each aim has its own study on the worker: the first variety run of a row starts without earlier trials.</small>
-        </label>
+        </Field>
       ) : null}
       {isVariety ? (
-        <label className="field">
-          <span>Loss tolerance</span>
-          <input value={tolerance} onChange={(e) => setTolerance(e.target.value)} inputMode="decimal" autoComplete="off" />
-          <small>
-            How much worse than the counts the validation loss may be, in nats, before it costs score. {d.lossTolerance.default} fits pick3 (its UnifiedLstmGruTcn row sits near 0.02); a game with more numbers may need another value.
-          </small>
-        </label>
+        <Field
+          id={`${uid}tolerance`}
+          label="Loss tolerance (nats)"
+          note={`${d.lossTolerance.default} fits pick3; a game with more numbers may need another value.`}
+          help="How much worse than the counts the validation loss may be before it costs score. Pick3’s UnifiedLstmGruTcn row sits near 0.02."
+        >
+          <input id={`${uid}tolerance`} value={tolerance} onChange={(e) => setTolerance(e.target.value)} inputMode="decimal" autoComplete="off" />
+        </Field>
       ) : null}
       {tuner === 'deeplearning' ? (
-        <label className="field">
-          <span>Resume</span>
-          <select value={fresh ? 'fresh' : 'resume'} onChange={(e) => setFresh(e.target.value === 'fresh')}>
-            <option value="resume">Resume: an unfinished run with these settings on the GPU worker carries on</option>
-            <option value="fresh">Fresh: count this run’s trials from zero even if one with these settings is unfinished</option>
+        <Field
+          id={`${uid}resume`}
+          label="Resume"
+          help={
+            <>
+              <p>
+                <b>Resume</b>: an unfinished run with these settings on the GPU worker carries on. <b>Fresh</b>: this run’s trials are counted from zero even if one with
+                these settings is unfinished.
+              </p>
+              <p>
+                This is about the run’s trial count only: either way the trials go to the same study, which keeps every earlier trial of this row and aim. Only the latest
+                run can be resumed; a hyperopt with other settings starts a new run.
+              </p>
+            </>
+          }
+          more={{ to: `${WIKI}#resuming-a-run`, label: 'Resuming a run in the wiki' }}
+        >
+          <select id={`${uid}resume`} value={fresh ? 'fresh' : 'resume'} onChange={(e) => setFresh(e.target.value === 'fresh')}>
+            <option value="resume">Resume an unfinished run</option>
+            <option value="fresh">Fresh: trials from zero</option>
           </select>
-          <small>
-            This is about the run’s trial count only. Either way the trials go to the same study, which keeps every earlier trial of this row and aim. Only the latest run can be
-            resumed: a hyperopt with other settings starts a new run.
-          </small>
-        </label>
+        </Field>
       ) : null}
     </Confirm>
   );
 }
+// the units a hint used to carry are in the name (18 Dec 2026)
 const LABEL: Record<string, string> = {
-  trials: 'Trials', days: 'Draws per trial', trainSeconds: 'Training seconds', pruneAfterDays: 'Prune after', trialTimeout: 'Trial time limit', gateSeMargin: 'Gate margin (SE)',
+  trials: 'Trials', days: 'Draws per trial', trainSeconds: 'Training seconds', pruneAfterDays: 'Prune after (draws)', trialTimeout: 'Trial time limit (s)', gateSeMargin: 'Gate margin (SE)',
 };
+// an aim's name on the form: the server's text up to its colon ("Variety: tickets that follow the input, ...")
+const aimName = (text: string) => text.split(':')[0];
 
 function HyperoptDrawer({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
   const load = useLoad(() => getAdminHyperopt(id), [id]);
@@ -677,7 +835,7 @@ function HyperoptDrawer({ id, onClose, onChanged }: { id: string; onClose: () =>
   );
 }
 
-// the score's words per tuner, for the gate's line
+// The score's definition per tuner and aim, behind the study section's "?" (18 Dec 2026)
 const VARIETY_SCORE_TEXT =
   'the share of validation windows with another ticket than the most common one, minus one point for each tolerance’s worth of excess loss above the tolerance; 1 = a different ticket every window within the tolerance, about 0 = one fixed ticket. The standard error is over retrains on almost the same history: a floor, not a test. The validation split contains the lockbox period.';
 const SCORE_TEXT: Record<string, string> = {
@@ -688,6 +846,19 @@ const SCORE_TEXT: Record<string, string> = {
   quantum: 'hits on the holdout draws of the base models’ table.',
   rlticket: 'the paper money of the stakes over the stored draws.',
 };
+// What qualifies the three scores, in a few words, on their own line: the scale and the limits of the figure
+const DL_LIMITS = 'standard error a floor, not a test · validation includes the lockbox period';
+const VARIETY_SCORE_NOTE = `1 = another ticket every window, 0 = one fixed ticket · ${DL_LIMITS}`;
+const SCORE_NOTE: Record<string, string> = {
+  deeplearning: `0 = as good as the counts · ${DL_LIMITS}`,
+  statistics: 'a cautious lower bound · lockbox draws left out',
+  boost: 'a cautious lower bound · lockbox draws left out',
+  ensemble: 'a cautious lower bound · lockbox draws left out',
+  quantum: 'hits on the holdout draws',
+  rlticket: 'paper money of the stakes',
+};
+// the rule's words for a gate record that names the rule without them
+const VARIETY_RULE = 'a candidate that gives the same ticket on 95% or more of its validation windows on at least half of its draws is neither written nor served back, and blocks nothing';
 
 function DrawerBody({ h, onChanged }: { h: Hyperopt; onChanged: () => void }) {
   return (
@@ -733,9 +904,32 @@ function StudySection({ h, s, many, onChanged }: { h: Hyperopt; s: HyperoptStudy
   const states = s.progress?.states ?? {};
   const applied = h.appliedStudies[s.key] ?? (!many ? h.applied : null);
   const apply = h.apply[s.key] ?? null;
+  // Behind the section's "?" (18 Dec 2026): what the score is and, when the gate's record states it, the variety
+  // rule with this run's line. The figures, the decision and the chips stay in view.
+  const scoreText = h.aim === 'variety' ? VARIETY_SCORE_TEXT : SCORE_TEXT[h.tuner];
+  const ruled = records.map(([, r]) => r.variety as { rule?: string } | undefined).find(Boolean);
   return (
     <>
-      <Section title={many ? short(row) : 'Study'}>
+      <Section
+        title={many ? short(row) : 'Study'}
+        help={
+          scoreText || ruled ? (
+            <>
+              {scoreText ? (
+                <p>
+                  <b>Score</b>: {scoreText}
+                </p>
+              ) : null}
+              {ruled ? (
+                <p>
+                  <b>Variety rule</b>: {ruled.rule ?? VARIETY_RULE}.
+                </p>
+              ) : null}
+            </>
+          ) : undefined
+        }
+        helpMore={{ to: `${WIKI}#the-gate-srctuninggatepy`, label: 'The gate in the wiki' }}
+      >
         <p className="line">
           {s.status === 'done' ? 'Done' : s.status === 'gate' ? 'The gate is scoring the references' : s.status === 'failed' ? 'Failed' : s.status === 'skipped' ? `Skipped${s.reason ? `: ${s.reason}` : ''}` : s.status}
           {s.progress ? ` · ${s.progress.done} of ${s.wanted ?? h.trials} trials done` : ''}
@@ -772,13 +966,28 @@ function StudySection({ h, s, many, onChanged }: { h: Hyperopt; s: HyperoptStudy
   );
 }
 
+// The gate's three scores as labelled figures (18 Dec 2026), and under them the one line that qualifies them: the
+// draws they share, the scale and the limits. The score's definition is behind the section's "?".
 function GateLine({ h, r }: { h: Hyperopt; r: Record<string, unknown> }) {
   const n = (k: string) => (typeof r[k] === 'number' ? (r[k] as number) : null);
+  const fig = (label: string, x: number | null, none: string) => (
+    <div>
+      <dt>{label}</dt>
+      <dd className={x === null ? 'mut' : undefined}>{x === null ? none : fixed(x, 4)}</dd>
+    </div>
+  );
+  const note = h.aim === 'variety' ? VARIETY_SCORE_NOTE : SCORE_NOTE[h.tuner];
   return (
-    <p className="line mut">
-      Best trial of this run {n('challenger') === null ? DASH : fixed(n('challenger'), 4)} · served values {n('incumbent') === null ? 'not scored' : fixed(n('incumbent'), 4)} · untuned
-      defaults {n('default') === null ? 'not scored' : fixed(n('default'), 4)}, on the same {n('window_days') ?? h.days} draws: {h.aim === 'variety' ? VARIETY_SCORE_TEXT : SCORE_TEXT[h.tuner] ?? ''}
-    </p>
+    <>
+      <dl className="figs">
+        {fig('Best trial of this run', n('challenger'), DASH)}
+        {fig('Served values', n('incumbent'), 'not scored')}
+        {fig('Untuned defaults', n('default'), 'not scored')}
+      </dl>
+      <p className="line mut">
+        Score on the same {n('window_days') ?? h.days} draws, higher is better{note ? ` · ${note}` : ''}
+      </p>
+    </>
   );
 }
 
@@ -803,35 +1012,79 @@ function Variety({ r }: { r: Record<string, unknown> }) {
   const v = r.variety as { rule?: string; blind_trials?: number[] } | undefined;
   if (!shown.length && !v) return null;
   const num = (x: unknown) => (typeof x === 'number' ? x : null);
+  // One row per candidate, one column per figure (18 Dec 2026), so the three read against each other. A column shows
+  // only when a candidate has it: the blind draws for the windows measure, the loss for the variety aim. The rule
+  // itself is behind the section's "?"; which trials it left out stays in view.
+  const loss = (s: Side) => (s.kind === 'variety_within_tolerance' ? num(s.excess_mean) : null);
+  const anyWindows = shown.some(([, s]) => s!.variety_measure !== 'draws');
+  const anyLoss = shown.some(([, s]) => loss(s!) !== null);
   return (
     <>
-      {shown.map(([label, s]) => (
-        <p className="line" key={label}>
-          {s!.variety_measure === 'draws' ? (
-            <>
-              {label}: the same ticket on {pct(num(s!.same_ticket_mean) ?? 0)} of its {num(s!.tickets) ?? 0} scored draws · {num(s!.distinct_tickets) ?? 0} different tickets
-            </>
-          ) : (
-            <>
-              {label}: the same ticket on {pct(num(s!.same_ticket_mean) ?? 0)} of its validation windows on average, input-blind on {num(s!.blind_days) ?? 0} of{' '}
-              {num(s!.variety_days) ?? 0} draws{num(s!.tickets) ? ` · ${num(s!.distinct_tickets)} different tickets over ${num(s!.tickets)} draws` : ''}
-              {num(s!.draws_same_ticket) !== null ? ` · the same ticket on ${pct(num(s!.draws_same_ticket)!)} of its draws` : ''}
-              {s!.kind === 'variety_within_tolerance' && num(s!.excess_mean) !== null
-                ? ` · loss ${num(s!.excess_mean)! >= 0 ? '+' : ''}${num(s!.excess_mean)!.toFixed(4)} against the counts (tolerance ${num(s!.loss_tolerance) ?? DASH}${s!.within_tolerance === false ? ', over it' : ''})`
-                : ''}
-            </>
-          )}
-          {s!.input_blind === true ? (
-            <Chip kind="down">
-              {Array.isArray(s!.blind_by) && s!.blind_by.length === 1 ? `input-blind (${s!.blind_by[0] === 'draws' ? 'across draws' : 'within draws'})` : 'input-blind'}
-            </Chip>
-          ) : null}
-        </p>
-      ))}
-      {v ? (
+      {shown.length ? (
+        <div className="figtbl">
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Variety</th>
+                <th>Same ticket</th>
+                {anyWindows ? <th>Blind draws</th> : null}
+                <th>Different tickets</th>
+                {anyLoss ? <th>Loss against counts</th> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map(([label, side]) => {
+                const s = side!;
+                const byDraws = s.variety_measure === 'draws';
+                const e = loss(s);
+                return (
+                  <tr key={label}>
+                    <td>
+                      {label}
+                      {s.input_blind === true ? (
+                        <span className="sub">
+                          <Chip kind="down">
+                            {Array.isArray(s.blind_by) && s.blind_by.length === 1 ? `input-blind (${s.blind_by[0] === 'draws' ? 'across draws' : 'within draws'})` : 'input-blind'}
+                          </Chip>
+                        </span>
+                      ) : null}
+                    </td>
+                    <td>
+                      {pct(num(s.same_ticket_mean) ?? 0)}
+                      <span className="sub">{byDraws ? `of ${num(s.tickets) ?? 0} scored draws` : 'of validation windows, on average'}</span>
+                      {!byDraws && num(s.draws_same_ticket) !== null ? <span className="sub">{pct(num(s.draws_same_ticket)!)} of its draws</span> : null}
+                    </td>
+                    {anyWindows ? <td>{byDraws ? DASH : `${num(s.blind_days) ?? 0} of ${num(s.variety_days) ?? 0}`}</td> : null}
+                    <td>
+                      {byDraws ? num(s.distinct_tickets) ?? 0 : num(s.tickets) ? num(s.distinct_tickets) ?? DASH : DASH}
+                      {!byDraws && num(s.tickets) ? <span className="sub">over {num(s.tickets)} draws</span> : null}
+                    </td>
+                    {anyLoss ? (
+                      <td>
+                        {e === null ? (
+                          DASH
+                        ) : (
+                          <>
+                            {e >= 0 ? '+' : ''}
+                            {e.toFixed(4)}
+                            <span className="sub">
+                              tolerance {num(s.loss_tolerance) ?? DASH}
+                              {s.within_tolerance === false ? ', over it' : ''}
+                            </span>
+                          </>
+                        )}
+                      </td>
+                    ) : null}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {v && v.blind_trials && v.blind_trials.length ? (
         <p className="line mut">
-          Variety rule: {v.rule ?? 'a candidate that gives the same ticket on 95% or more of its validation windows on at least half of its draws is neither written nor served back, and blocks nothing'}.
-          {v.blind_trials && v.blind_trials.length ? ` Left out as input-blind: trial${v.blind_trials.length > 1 ? 's' : ''} ${v.blind_trials.join(', ')}.` : ''}
+          Left out as input-blind: trial{v.blind_trials.length > 1 ? 's' : ''} {v.blind_trials.join(', ')}.
         </p>
       ) : null}
     </>

@@ -241,6 +241,8 @@ Two pretrained time-series models are asked, zero-shot and without fine-tuning, 
 | `TimesFM Model` | `src/TimesFmModel.py` | `google/timesfm-3.0-pytorch` | `useTimesFm` (on) |
 | `OrderStatistics Baseline` | `Baselines.ColumnFrequencyBaseline` | none | `useOrderStatisticsBaseline` (on) |
 
+`Predictor.py` reads the three flags on every game, lottery and market. Admin › Parameters shows the two foundation rows under *Foundation models* on every game's page, where their switch is set by hand; the number games also give each row a sampled twin with its own temperature.
+
 ### How a forecast is made
 
 - Every drawn position is one univariate series (position 1 of lotto over time, position 2, ...). The model returns a quantile curve for the next value; `src/foundation/quantile_labels.py` turns it into a probability per label of the game.
@@ -258,9 +260,26 @@ The foundation libraries need a newer numpy than the pipeline's TensorFlow, so t
 - Library directory: `/root/.foundation-libs`, or the path in the `FOUNDATION_LIBS` environment variable.
 - A small worker process (`src/foundation/chronos_forecast.py`, `src/foundation/timesfm_forecast.py`) puts that directory on its path and exchanges JSON lines over stdin/stdout.
 - The worker stays warm for the life of the model object. It is launched with `PR_SET_PDEATHSIG` and closed at interpreter exit, so no worker outlives its parent.
-- The first call waits up to 300 s (it may download the weights); a later request up to 120 s.
-- Missing libraries, a worker crash or a timeout produce no ticket and one log line; the row is absent that day and nothing else is affected. `close()` re-arms the model, so a transient failure on one game does not drop the row for the next.
+- The first call waits up to 300 s for the model to load; a later request up to 120 s.
+- Missing libraries, missing weights, a worker crash or a timeout produce no ticket and one log line; the row is absent that day and nothing else is affected. `close()` re-arms the model, so a transient failure on one game does not drop the row for the next.
 - `Predictor.py` closes the worker after each game's row.
+
+### Where the weights come from
+
+The worker loads the weights from the machine's local Hugging Face cache and never from the network: the line to the outside carries 1 MB/s in total, and a download inside a nightly run would take all of it and outlast the 300 s start.
+
+- **Offline.** `FoundationModel` starts the worker with `HF_HUB_OFFLINE=1`, whatever the pipeline's environment holds, and each worker script sets it again itself, so a direct call is offline too. The worker reads a snapshot folder of the cache (`~/.cache/huggingface/hub/models--<organisation>--<name>/snapshots/<revision>/`, or under `HF_HOME` / `HF_HUB_CACHE` when set) and opens no network connection.
+- **Pinned revision.** Each worker script names the revision it loads (`PINNED_REVISION`):
+
+  | Model | Pinned revision | Files | Override |
+  |---|---|---|---|
+  | `amazon/chronos-2` | `915ec4364a8c2ad819c5cbfaf17fb092943969b0` | `config.json`, `model.safetensors` (478 MB) | `CHRONOS_REVISION` |
+  | `google/timesfm-3.0-pytorch` | `297aa8f81ab7e152fa70c00de64e2da596d50572` | `config.json`, `model.safetensors` (1.32 GB) | `TIMESFM_REVISION` |
+
+- **Fallback.** When the cache does not hold the pinned revision, the worker loads the revision the cache's `refs/main` names and says so in one line, so a machine with another snapshot keeps working. On the main server the older snapshots (`29ec3766…` of Chronos-2, `43046b85…` of TimesFM-3) link to the same weight file as the pinned ones.
+- **One line per start.** The worker's first reply names the revision it loaded and `FoundationModel` logs it: `Chronos Model: amazon/chronos-2 revision 915ec436… loaded from the local cache`, or the fallback line with both revisions. Every forecast reply carries the revision too.
+- **Weights absent.** A cache without the model gives one line that names the model, the cache folder and this page, and no download attempt; the row is dropped for that game, as with missing libraries.
+- **The one switch.** `FOUNDATION_ALLOW_DOWNLOAD=1` in the environment of the process that starts the worker lets a worker fetch a revision its cache lacks, through `huggingface_hub`, with no rate limit. No scheduled job sets it; the documented way to get weights is the rate-limited fetch below.
 
 Install, once per machine:
 
@@ -271,6 +290,34 @@ python3 -m pip install --target /root/.foundation-libs --no-deps timesfm==3.0.2
 ```
 
 The second command pulls the CUDA build's dependencies although torch is the CPU wheel; `rm -rf /root/.foundation-libs/nvidia /root/.foundation-libs/triton` reclaims that space without affecting forecasting.
+
+### Fetching the weights
+
+The weights are fetched once per machine, beforehand and by hand, at 950 kB/s like the language models ([tuning](tuning.md), LLM manager), and while no other download runs: the limit is on the line, not per download. The installed `huggingface_hub` (1.32.0) has no speed limit of its own, so `curl` writes the two files of the pinned revision into the cache layout:
+
+```
+fetch() {  # fetch <repository> <revision>
+  dir="${HF_HOME:-$HOME/.cache/huggingface}/hub/models--$(echo "$1" | sed 's#/#--#g')"
+  mkdir -p "$dir/snapshots/$2" "$dir/refs"
+  for f in config.json model.safetensors; do
+    curl -fL --retry 20 --retry-delay 30 --limit-rate 950k -C - -sS -o "$dir/snapshots/$2/$f.part" "https://huggingface.co/$1/resolve/$2/$f" || return 1
+    mv "$dir/snapshots/$2/$f.part" "$dir/snapshots/$2/$f"
+  done
+  printf %s "$2" > "$dir/refs/main"
+}
+fetch amazon/chronos-2 915ec4364a8c2ad819c5cbfaf17fb092943969b0             # 478 MB, about 8 minutes
+fetch google/timesfm-3.0-pytorch 297aa8f81ab7e152fa70c00de64e2da596d50572   # 1.32 GB, about 23 minutes
+```
+
+`-C -` resumes an interrupted file. A file gets its name only when it is complete (`.part` until then): a worker takes a snapshot that holds both file names, so a half-fetched weight file under its final name would be loaded and fail instead of falling back to the snapshot the cache already has. A machine on the local network takes a snapshot from a machine that holds it instead, with no traffic to the outside; `-L` copies the files the snapshot's links point at:
+
+```
+ssh <host> mkdir -p .cache/huggingface/hub/models--amazon--chronos-2/snapshots
+rsync -aL ~/.cache/huggingface/hub/models--amazon--chronos-2/snapshots/915ec4364a8c2ad819c5cbfaf17fb092943969b0/ \
+  <host>:.cache/huggingface/hub/models--amazon--chronos-2/snapshots/915ec4364a8c2ad819c5cbfaf17fb092943969b0/
+```
+
+The pip commands above are downloads too (about 630 MB installed) and fall under the same rule.
 
 ### Live day only
 
@@ -286,6 +333,8 @@ On a sorted set game the per-position series are order statistics: position 1 is
 ### As a meta-learner feature
 
 - `ModelFactory.BASE_MODEL_NAMES` includes `Chronos Model` and `TimesFM Model`. The Chronos column is on by default (`useChronosFeature`), the TimesFM column off (`useTimesFmFeature`); either exists only when the libraries are installed.
+- The two column switches are not the rows' switches. They are read on every game where a score table is collected (`ModelFactory.build_models` and `expected_model_names`: the meta-learner training, the quantum tuner, the keno sub-selection table, the Sunday market report, the feature control), and not by `Predictor.py`, which serves the columns the trained meta-learner names. Admin › Parameters shows them and `foundationContext` on the shared card, not to be set by hand.
+- A machine with the libraries and without a model's weights still expects the column: every forecast fails, the log says so once, and the column is all zeros.
 - The Backtester forks its worker pool, and a forked child must neither use the parent's worker nor start its own. `ModelFactory.prepare_foundation_scores` forecasts every day a backtest will ask for up front in the parent, closes the worker and switches the model to cache-only; a day nobody precomputed returns no signal.
 - A foundation model is recognised by its `IS_FOUNDATION_MODEL` attribute, and `_start_worker` refuses when the model is used in a process other than the one that built it.
 - `foundationContext` is part of the score-table cache fingerprint.

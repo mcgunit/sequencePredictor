@@ -1,15 +1,33 @@
 import type { ReactNode } from 'react';
 import { ApiError } from '../../api';
 import { retryMe, useMe } from '../../hooks/useMe';
+import { useHelp, type HelpMore } from '../Help';
 
 // The admin pages' page head: a title with its subtitle, the meta on the right (the run times, "Brussels
-// time" once), and room for the All / Top 5 switch.
-export function PageHead({ title, sub, meta, aside }: { title: string; sub?: ReactNode; meta?: ReactNode[]; aside?: ReactNode }) {
+// time" once), and room for the All / Top 5 switch. help (18 Dec 2026): the page's explanation behind a "?" beside
+// the title, its text over the full width under the head; helpMore: a link under it to the wiki page.
+export function PageHead({
+  title,
+  sub,
+  meta,
+  aside,
+  help,
+  helpMore,
+}: {
+  title: string;
+  sub?: ReactNode;
+  meta?: ReactNode[];
+  aside?: ReactNode;
+  help?: ReactNode;
+  helpMore?: HelpMore;
+}) {
   const items = (meta ?? []).filter(Boolean);
+  const h = useHelp(title, help, helpMore);
   return (
     <div className="page-head">
       <h1>
         {title}
+        {h.button}
         {sub ? <small>{sub}</small> : null}
       </h1>
       {items.length || aside ? (
@@ -24,6 +42,7 @@ export function PageHead({ title, sub, meta, aside }: { title: string; sub?: Rea
           {aside}
         </div>
       ) : null}
+      {h.text}
     </div>
   );
 }

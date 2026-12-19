@@ -34,7 +34,7 @@ from src.HybridStatisticalModel import HybridStatisticalModel
 from src.XGBoost import XGBoostKenoPredictor
 from src.Command import Command
 from src.Helpers import Helpers
-from src.DataFetcher import DataFetcher
+from src.DataFetcher import DataFetcher, year_files
 from src.HyperoptRunner import fail_stale_running_trials
 from src.TuningGate import challenge, make_defaults
 from src.TuningScore import attrs_for_trial
@@ -1241,25 +1241,9 @@ if __name__ == "__main__":
                     "file": file
                 }
 
-                if os.path.exists(os.path.join(dataPath, file)):
+                # any year file, not the current year's: each draw goes to the file of its own year (19 Dec 2026)
+                if year_files(dataPath, dataset_name):
                     print("Starting data fetcher")
-                    filePath = os.path.join(dataPath, file)
-                    dataFetcher.startDate = dataFetcher.calculate_start_date(filePath)
-                    gameName = ""
-                    if "euromillions" in dataset_name:
-                        gameName = "Euro+Millions"
-                    if "lotto" in dataset_name:
-                        gameName = "Lotto"
-                    if "eurodreams" in dataset_name:
-                        gameName = "EuroDreams"
-                    if "jokerplus" in dataset_name:
-                        gameName = "Joker%2B"
-                    if "keno" in dataset_name:
-                        gameName = "Keno"
-                    if "pick3" in dataset_name:
-                        gameName = "Pick3"
-                    if "vikinglotto" in dataset_name:
-                        gameName = "Viking+Lotto"
                     # A transient API failure here must not cost the whole
                     # model-type study (observed 2026-08-30: the autoencoder
                     # study for pick3 never ran because this fetch - the
@@ -1269,7 +1253,7 @@ if __name__ == "__main__":
                     # perfectly good fallback: at worst it misses the very
                     # newest draw.
                     try:
-                        dataFetcher.getLatestData(gameName, filePath)
+                        dataFetcher.update_game(dataset_name, dataPath)
                     except Exception as e:
                         print(f"Data fetch failed for {dataset_name} - continuing with the existing CSV: {e}")
                     #os.remove(os.path.join(dataPath, file))

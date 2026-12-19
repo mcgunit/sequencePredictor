@@ -30,7 +30,7 @@ from src.Lockbox import (load_or_warn as load_lockbox, split_rows as lockbox_spl
                          describe as describe_lockbox, describe_withheld as describe_lockbox_withheld)
 from src.Command import Command
 from src.Helpers import Helpers
-from src.DataFetcher import DataFetcher
+from src.DataFetcher import DataFetcher, year_files
 from src.HyperoptRunner import (open_study, fail_stale_running_trials, has_completed_trials, optimize_study,
                                 mark_trial_skipped, install_sigterm_handler, total_memory_gb)
 
@@ -1190,26 +1190,15 @@ if __name__ == "__main__":
             try:
                 print(f"\n{dataset_name.capitalize()}")
                 dataPath = os.path.join(path, "data", "trainingData", dataset_name)
-                file = f"{dataset_name}-gamedata-NL-{current_year}.csv"
 
                 try:
-                    if os.path.exists(os.path.join(dataPath, file)):
+                    # any year file, not the current year's: each draw goes to the file of its own year (19 Dec 2026)
+                    if year_files(dataPath, dataset_name):
                         print("Starting data fetcher")
-                        filePath = os.path.join(dataPath, file)
-                        dataFetcher.startDate = dataFetcher.calculate_start_date(filePath)
-                        gameName = {
-                            "euromillions": "Euro+Millions",
-                            "lotto": "Lotto",
-                            "eurodreams": "EuroDreams",
-                            "keno": "Keno",
-                            "pick3": "Pick3",
-                            "vikinglotto": "Viking+Lotto",
-                            "jokerplus": "Joker%2B",
-                        }.get(dataset_name, "")
                         # A failed/stalled fetch must not abort this game's
                         # tuning - the CSV on disk is at worst one draw behind.
                         try:
-                            dataFetcher.getLatestData(gameName, filePath)
+                            dataFetcher.update_game(dataset_name, dataPath)
                         except Exception as e:
                             print(f"Data fetch failed for {dataset_name} - continuing with the existing CSV: {e}")
                 except Exception as e:

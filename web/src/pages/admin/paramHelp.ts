@@ -2,6 +2,9 @@
 // each key (Predictor.py, src/*.py, the tuners' search spaces) on 11 Nov 2026; ranges are the tuners' search spaces.
 // A key is looked up exactly first, then by the longest suffix it ends with (the deep-learning suffixes keep their
 // underscore, so they never match the bare LSTM keys or quantumVqc_*). A key neither knows has no "?".
+// 18 Dec 2026: useChronos and useTimesFm said "Market games only"; Predictor.py reads both on every game (the day files
+// of all seven lottery games carry both rows). Corrected, and the foundation models' three other settings added
+// (foundationContext and the two meta-learner column switches of src/ModelFactory.py FOUNDATION_MODELS).
 const EXACT: Record<string, string> = {
   "autoencoder_labelSmoothing": "Autoencoder: label smoothing, pinned at 0.0 and not searched, because its reconstruction loss doubles as the anomaly signal and smoothing would put a floor under it.",
   "batchSize": "LSTM rows: training samples per gradient update (tuned at 4). Smaller = noisier, more frequent updates.",
@@ -16,6 +19,7 @@ const EXACT: Record<string, string> = {
   "validationShare": "LSTM rows: the share of its newest draws held back from training (0-0.5, 0.2 when not set). On those draws training is stopped, the best weights are chosen and the row is checked against the plain frequencies. 0 = train on every draw: nothing is held back, training follows the loss on the training draws, the row is not checked and fits the past more closely (overfitting). The tuner always holds 0.2 back.",
   "earlyStopPatience": "LSTM rows: epochs without a better validation loss before training stops and the best weights are restored (10-100). Higher = trains longer.",
   "epochs": "LSTM rows: maximum training epochs (tuned at 1000); in practice early stopping or the run's time budget ends training first.",
+  "foundationContext": "Past draws the Chronos and TimesFM models are shown (not set: 512; at least 8), for their rows and for their meta-learner columns. Read on every game, by the daily run and wherever the meta-learners' score tables are collected; a change makes those tables be collected again.",
   "garchDist": "GARCH shock distribution. t: Student t (fat tails, more weight on big moves); normal: Gaussian.",
   "garchMean": "GARCH return mean. constant: a fitted constant; zero: mean fixed at 0; ar1: the mean follows the previous return (AR(1)).",
   "garchWindow": "GARCH: newest returns the GARCH(1,1) is fitted on (500-3000, step 250), in game days (weeks on the week games). More = longer, slower-moving fit.",
@@ -116,7 +120,8 @@ const EXACT: Record<string, string> = {
   "useBoost": "Switch: true runs the XGBoost Model (per-position) row, false skips it. The old name of the XGBoost switch.",
   "useCatBoost": "Switch: true runs the CatBoost Model (per-position) row, false skips it.",
   "useCatBoostMultiLabel": "Switch: true runs the CatBoostMultiLabel Model row, false skips it. Set games only.",
-  "useChronos": "Switch: true runs the Chronos Model row, false skips it. Market games only.",
+  "useChronos": "Switch: true runs the Chronos Model row, false skips it (not set: on). Read by the daily run on every game, lottery and market. The row is made for the live day only, and is absent when the foundation libraries or the model's weights are not on the machine. The meta-learners' Chronos column has its own switch, useChronosFeature.",
+  "useChronosFeature": "Switch for the meta-learners' Chronos column, not for the row (not set: on). On every game, true gives the meta-learners a Chronos Model column when their score table is collected: the meta-learner training, the quantum tuner, the keno sub-selection table, the Sunday market report and the feature control. The daily run does not read it; it serves the columns the trained meta-learner names. A change makes the game's cached score table be collected again.",
   "useFinalLSTMLayer": "Stored (tuned fixed at false), but the current LSTM network has no optional final layer; a changed value only makes the LSTM rows retrain from fresh weights.",
   "useGarch": "Switch: true runs the GARCH Model row, false skips it. Market games only.",
   "useGnn": "Switch: true runs the GNN Model row, false skips it. Runs even without --ai.",
@@ -139,7 +144,8 @@ const EXACT: Record<string, string> = {
   "useRlPosition": "Switch: true runs the RL Position Model row, false skips it. Market games only.",
   "useRlTicket": "Switch: true runs the RL Ticket Model row, false skips it. Lottery games only.",
   "useTcn": "Switch: true runs the TCN Base Model row, false skips it. Also needs the run's --ai flag.",
-  "useTimesFm": "Switch: true runs the TimesFM Model row, false skips it. Market games only.",
+  "useTimesFm": "Switch: true runs the TimesFM Model row, false skips it (not set: on). Read by the daily run on every game, lottery and market. The row is made for the live day only, and is absent when the foundation libraries or the model's weights are not on the machine. The meta-learners' TimesFM column has its own switch, useTimesFmFeature.",
+  "useTimesFmFeature": "Switch for the meta-learners' TimesFM column, not for the row (not set: off; the model takes about 2.8 GB while it runs). On every game, true gives the meta-learners a TimesFM Model column when their score table is collected: the meta-learner training, the quantum tuner, the keno sub-selection table, the Sunday market report and the feature control. The daily run does not read it; it serves the columns the trained meta-learner names. A change makes the game's cached score table be collected again.",
   "useTopPrediction": "Read by HyperoptDeepLearning.py only (adds a top-3 ticket during tuning; tuned fixed at false), not by the predictor.",
   "useTransformer": "Switch: true runs the Transformer Model row, false skips it. Runs even without --ai.",
   "useUnifiedLstmGruTcn": "Switch: true runs the UnifiedLstmGruTcn Model row, false skips it. Also needs the run's --ai flag.",

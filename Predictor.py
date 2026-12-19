@@ -42,7 +42,7 @@ from src.BoostingBase import apply_boosting_params
 from src.Since import load as load_since
 from src.Command import Command
 from src.Helpers import Helpers
-from src.DataFetcher import DataFetcher, no_data_status, run_status
+from src.DataFetcher import DataFetcher, no_data_status, run_status, year_files
 from src.MarketGame import daily_refresh as market_refresh
 from src.MarketSettle import settle_and_export as market_settle
 from src.MarketModels import build_market_models, GARCH_NAME
@@ -3259,32 +3259,23 @@ if __name__ == "__main__":
                         if not os.path.exists(dataPath) or not any(f.endswith(".csv") for f in os.listdir(dataPath)):
                             print(f"{dataset_name}: no market history yet - skipping")
                             continue
-                    elif os.path.exists(os.path.join(dataPath, file)):
+                    elif not year_files(dataPath, dataset_name):
+                        # A lottery game without any year file (a game on its first run): the export of the current
+                        # year is downloaded, the only case left for it (19 Dec 2026). Until then it was downloaded
+                        # whenever the current year's file was missing, and that day nothing was asked of the API.
+                        command.run("wget -P {folder} https://prdlnboppreportsst.blob.core.windows.net/legal-reports/{file}".format(**kwargs_wget), verbose=False)
+                    if not Helpers.is_market_game(dataset_name) and year_files(dataPath, dataset_name):
                         print("Starting data fetcher")
-                        filePath = os.path.join(dataPath, file)
-                        dataFetcher.startDate = dataFetcher.calculate_start_date(filePath)
-                        gameName = ""
-                        if "euromillions" in dataset_name:
-                            gameName = "Euro+Millions"
-                        if "lotto" in dataset_name:
-                            gameName = "Lotto"
-                        if "eurodreams" in dataset_name:
-                            gameName = "EuroDreams"
-                        if "jokerplus" in dataset_name:
-                            gameName = "Joker%2B"
-                        if "keno" in dataset_name:
-                            gameName = "Keno"
-                        if "pick3" in dataset_name:
-                            gameName = "Pick3"
-                        if "vikinglotto" in dataset_name:
-                            gameName = "Viking+Lotto"
+                        # The draws are asked from the newest row of the game's whole folder on and each goes to the
+                        # file of its own year (DataFetcher.update_game, 19 Dec 2026): the game counts as asked
+                        # whether or not a file of the current year exists.
                         # A failed/stalled fetch must not cost the day's
                         # prediction for this game: the CSV on disk is at
                         # worst one draw behind (the next run catches up via
                         # the completeness-aware rebuild).
                         fetchAsked.append(dataset_name)
                         try:
-                            dataFetcher.getLatestData(gameName, filePath)
+                            dataFetcher.update_game(dataset_name, dataPath)
                         except Exception as e:
                             fetchFailed.append(dataset_name)
                             print(f"Data fetch failed for {dataset_name} - continuing with the existing CSV: {e}")
@@ -3301,9 +3292,6 @@ if __name__ == "__main__":
                                 prizeBackfill(dataPath, prizeGame, ticketDays)
                             except Exception as e:
                                 print(f"Prize tables for {dataset_name} could not be filled in: {e}")
-                        #os.remove(os.path.join(dataPath, file))
-                    else:
-                        command.run("wget -P {folder} https://prdlnboppreportsst.blob.core.windows.net/legal-reports/{file}".format(**kwargs_wget), verbose=False)
 
                     # Predict with hyperopt params
                     predict(dataset_name, model_type, dataPath, modelPath, skipLastColumns=skip_last_columns, daysToRebuild=daysToRebuild, ai=(ai and aiEnabled), boost=(boost and boostEnabled), forceRebuild=rebuildHistory)

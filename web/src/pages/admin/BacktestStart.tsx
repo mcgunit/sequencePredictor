@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { GAMES, type BacktestLimits, type ParamLine, type ParamValue } from '../../api';
 import { short } from '../../format';
 import type { Sender } from '../../hooks/useSend';
+import { FieldHelp } from '../../components/Help';
 import Confirm from '../../components/admin/Confirm';
 import { parseValue } from './paramValue';
 
@@ -12,6 +13,12 @@ import { parseValue } from './paramValue';
 // 3 draws by default and 30 at most (each draw is a retrain); the others take the props' 90 / 1000.
 // Try other values (1 Dec 2026): from a card, `settings` are the model's editable settings; a changed one is sent as
 // `tried` and used for this backtest only (backtests.js triedOf). `tryValues` opens the form on that choice.
+// Little text in view (18 Dec 2026): what the score is and how the run is queued sit behind the title's "?", what a
+// field means behind the "?" beside its name; in view stay one line for where it runs and how long, and the lines
+// that prevent a mistake.
+const WIKI = '/admin/wiki/tuning';
+// about four minutes a draw on the GPU worker
+const drawTime = (n: number) => (n * 4 < 90 ? `${n * 4} min` : `${((n * 4) / 60).toFixed(1)} h`);
 const text = (v: ParamValue) => (v === null || v === undefined ? '' : String(v));
 const servedOf = (l: ParamLine): ParamValue => (l.override ? l.override.value : l.value);
 export default function BacktestStart({
@@ -63,6 +70,7 @@ export default function BacktestStart({
     });
   }
   const changed = Object.keys(tried).length;
+  const uid = useId();
   const bad =
     !Number.isInteger(n) || n < 1 || n > lim.daysMax
       ? `a whole number of draws from 1 to ${lim.daysMax}`
@@ -82,23 +90,39 @@ export default function BacktestStart({
       disabled={Boolean(bad) || !row}
       onConfirm={() => void start()}
       onCancel={onCancel}
-      lines={
-        lim.gpu
-          ? [
-              'The deep-learning tuner’s own score: each draw is a retrain on the history before it (240 s of training, as the daily run), scored by how much better than the counts it predicts (0 = no better). The lockbox draws are left out of the score.',
-              'It runs on the GPU worker, one at a time, beside the schedule: it does not wait for the scheduled jobs. A few minutes a draw (2 for the LSTM on lotto; the training stops at 240 s).',
-              ...(values === 'try' ? ['A try is read against the served values on the same draws. When no such backtest exists for today’s draws, one is queued in front of it.'] : []),
-            ]
-          : lim.where === 'cpu'
-            ? [
-                'The weekend tuner’s own score: each draw predicted from the history before it only. The lockbox draws are backtested but never scored or shown.',
-                'It runs on the DL360, one at a time, beside the schedule (12 hours at most). The DL360 is switched on if it is off (5 to 10 minutes) and switches itself off after its idle minutes. It is about half this server’s speed: boosting rows can take two hours or more.',
-              ]
-            : [
-                'The weekend tuner’s own score: each draw predicted from the history before it only. The lockbox draws are backtested but never scored or shown.',
-                'It waits behind every scheduled job and only starts when it can finish before the next scheduled run (crypto 00:05 UTC, lottery 06:00, stocks 18:05); boosting rows can take an hour or more.',
-              ]
+      // what the score is and how the run is queued, behind the title's "?" (18 Dec 2026)
+      help={
+        <>
+          <p>
+            {lim.gpu
+              ? 'The deep-learning tuner’s own score: each draw is a retrain on the history before it (240 s of training, as the daily run), scored by how much better than the counts it predicts (0 = no better). The lockbox draws are left out of the score.'
+              : 'The weekend tuner’s own score: each draw predicted from the history before it only. The lockbox draws are backtested but never scored or shown.'}
+          </p>
+          <p>
+            {lim.gpu
+              ? 'It runs on the GPU worker, one at a time, beside the schedule: it does not wait for the scheduled jobs. A few minutes a draw (2 for the LSTM on lotto; the training stops at 240 s).'
+              : lim.where === 'cpu'
+                ? 'It runs on the DL360, one at a time, beside the schedule (12 hours at most). The DL360 is switched on if it is off (5 to 10 minutes) and switches itself off after its idle minutes. It is about half this server’s speed: boosting rows can take two hours or more.'
+                : 'It waits behind every scheduled job and only starts when it can finish before the next scheduled run (crypto 00:05 UTC, lottery 06:00, stocks 18:05); boosting rows can take an hour or more.'}
+          </p>
+          {values === 'try' ? (
+            <p>
+              The tried values are used for this backtest only.
+              {lim.gpu ? ' The try is read against the served values on the same draws. When no such backtest exists for today’s draws, one is queued in front of it.' : ''}{' '}
+              When the backtest is done, its result shows these values beside the score, with a button to serve them as manual values.
+            </p>
+          ) : null}
+        </>
       }
+      helpMore={{ to: `${WIKI}#backtests-from-the-admin-pages`, label: 'Backtests in the wiki' }}
+      // in view: where it runs and how long
+      lines={[
+        lim.gpu
+          ? `On the GPU worker, about 4 min a draw${Number.isInteger(n) && n > 0 ? `: about ${drawTime(n)}` : ''}${values === 'try' ? ', and as long again when the served values have no backtest of these draws yet' : ''}.`
+          : lim.where === 'cpu'
+            ? 'On the DL360 (switched on if it is off), 12 h at most. Boosting rows: 2 h or more.'
+            : 'On this server, behind the scheduled jobs. Boosting rows: 1 h or more.',
+      ]}
     >
       {!fixedGame || allRows.length > 1 ? (
         <label className="field">
@@ -131,24 +155,32 @@ export default function BacktestStart({
           </select>
         </label>
       ) : null}
-      <label className="field">
-        <span>Draws</span>
-        <input value={days} onChange={(e) => setDays(e.target.value)} inputMode="numeric" autoComplete="off" />
-        <small>
+      {/* a <div>, not a <label>: the "?" is a button, and a button inside a wrapping label would become the label's control */}
+      <div className="field">
+        <FieldHelp label="Draws" htmlFor={`${uid}days`}>
           {lim.gpu
-            ? `The newest draws to retrain: about 4 minutes a draw${Number.isInteger(n) && n > 0 ? `, so about ${n * 4 < 90 ? `${n * 4} minutes` : `${(n * 4 / 60).toFixed(1)} hours`}` : ''}${values === 'try' ? ', and as long again for its reference when there is none yet' : ''}.`
-            : `The newest draws to walk through (${lim.daysDefault} is the weekend tuners’ window, so the score compares with the gate’s).`}
-        </small>
-      </label>
-      <label className="field">
-        <span>Values</span>
-        <select value={values} onChange={(e) => setValues(e.target.value === 'tuned' ? 'tuned' : e.target.value === 'try' && canTry ? 'try' : 'served')}>
-          <option value="served">Served: the tuned values with the manual ones (as the daily run)</option>
-          <option value="tuned">Tuned: the tuners’ values only, no manual ones</option>
-          {canTry ? <option value="try">Try: other values, for this backtest only</option> : null}
+            ? 'The newest draws to retrain, each one a retrain of about 4 minutes.'
+            : `The newest draws to walk through. ${lim.daysDefault} is the weekend tuners’ window, so the score compares with the gate’s.`}
+        </FieldHelp>
+        <input id={`${uid}days`} value={days} onChange={(e) => setDays(e.target.value)} inputMode="numeric" autoComplete="off" />
+      </div>
+      <div className="field">
+        <FieldHelp label="Values" htmlFor={`${uid}values`}>
+          <b>Served</b>: the tuned values with the manual ones, as the daily run. <b>Tuned only</b>: the tuners’ values, no manual ones.
+          {canTry ? (
+            <>
+              {' '}
+              <b>Try other values</b>: other values, for this backtest only.
+            </>
+          ) : null}
+        </FieldHelp>
+        <select id={`${uid}values`} value={values} onChange={(e) => setValues(e.target.value === 'tuned' ? 'tuned' : e.target.value === 'try' && canTry ? 'try' : 'served')}>
+          <option value="served">Served (tuned + manual)</option>
+          <option value="tuned">Tuned only</option>
+          {canTry ? <option value="try">Try other values</option> : null}
         </select>
-        {canTry ? null : <small>To try other values, start from the model’s card on Parameters.</small>}
-      </label>
+        {canTry ? null : <small>Other values: from the model’s card on Parameters.</small>}
+      </div>
       {values === 'try' ? (
         <fieldset className="tryvals">
           <legend>
@@ -175,9 +207,7 @@ export default function BacktestStart({
               </label>
             );
           })}
-          <small className="mut">
-            Nothing that is served changes. When the backtest is done, its result shows these values beside the score, with a button to serve them as manual values.
-          </small>
+          <small className="mut">Nothing that is served changes.</small>
         </fieldset>
       ) : null}
     </Confirm>

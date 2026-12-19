@@ -81,11 +81,70 @@ ok(!/pick3-try|pick3-ref/.test(g.prompt), 'no record id in the prompt');
   const older = guide.build(root, 'pick3', ROW, 2).prompt.split('\n').filter((l) => l.startsWith('{"date"')).map((l) => JSON.parse(l)).pop();
   ok(older.ticketsProfitEur === 72 && older.ticketDraws === 2 && older.ticketsOneDrawLate === true && older.numbersMatched === undefined
     && JSON.stringify(older.ticketsAgainstServedSameDraws) === '{"differenceInTotal":80,"draws":2}', `an older record: its total, marked a draw late, the difference in total only (${JSON.stringify(older)})`);
-  ok(/differenceInTotal has no se and shows nothing on its own/.test(g0.prompt) && /below about twice its se is no difference; a differenceInTotal/.test(g0.prompt), 'the prompt says how little a difference shows');
+  // 18 Dec 2026: a difference under its bar is "not a shown difference", never "no difference" - that would be a verdict of its own
+  ok(/differenceInTotal has no se and shows nothing on its own/.test(g0.prompt) && /below about twice its se is not a shown difference; a differenceInTotal/.test(g0.prompt)
+    && /A difference below about twice its se is not a shown difference \(which is not proof that there is none\)\./.test(g0.prompt) && !/no difference/.test(g0.prompt), 'the prompt says how little a difference shows, and never calls it no difference');
   const twin = guide.check(root, { game: 'pick3', row: ROW, answer: JSON.stringify({ proposals: [{ reason: 'again', values: { unifiedLstmTcn_dropout: 0.3 } }] }) });
   ok(twin.ok && twin.sets[0].notes.some((n) => /no score\): a repeat/.test(n)), 'a repeat of a run without a score is named without "score null"');
   fs.unlinkSync(path.join(root, 'config', 'backtests', 'pick3-ref0.json'));
   fs.unlinkSync(path.join(root, 'config', 'backtests', 'pick3-try0.json'));
+}
+
+// a run and its repeats (Run again, 18 Dec 2026) are one line: n runs, the means, the se between runs, the pooled difference
+{
+  const copy = (from, id, hour, score, extra = {}) => bt.writeRecord(root, { ...bt.readRecord(root, from), id, rerunOf: from, through: '2026-12-03', requestedAt: `2026-12-14T${hour}:00:00Z`, finishedAt: '2026-12-14T20:00:00Z',
+    result: { ...bt.readRecord(root, from).result, score }, ...extra });
+  copy('pick3-ref', 'pick3-ref-b', 10, 0.0005);
+  copy('pick3-try', 'pick3-try-b', 11, 0.0021, { reference: 'pick3-ref-b' });
+  copy('pick3-try', 'pick3-try-c', 12, 0.0009);
+  bt.writeRecord(root, { ...bt.readRecord(root, 'pick3-try'), id: 'pick3-try-waits', rerunOf: 'pick3-try', status: 'queued', requestedAt: '2026-12-14T21:00:00Z', result: undefined });
+  const gr = guide.build(root, 'pick3', ROW, 2);
+  const grouped = gr.prompt.split('\n').filter((l) => l.startsWith('{"date"')).map((l) => JSON.parse(l));
+  ok(gr.runs === 2 && grouped.length === 2 && grouped[0].runs === 2 && grouped[1].runs === 3 && grouped[1].date === '2026-12-14', 'five finished runs in two groups: two lines, each saying its runs (a waiting repeat is none)');
+  // by hand: the served runs 0.0003, 0.0005 -> mean 0.0004, se 0.0001; the try 0.0015, 0.0021, 0.0009 -> mean 0.0015, se 0.0006 / sqrt(3) = 0.00035
+  ok(grouped[0].score === 0.0004 && grouped[0].scoreSeBetweenRuns === 0.0001 && JSON.stringify(grouped[0].differsFromServedNow) === '{}' && grouped[0].inputBlindRuns === 2 && grouped[0].scoreSe === undefined
+    && grouped[0].againstServedSameDraws === undefined, `the served values over two runs (${JSON.stringify(grouped[0])})`);
+  // difference 0.0011, se sqrt(0.00034641^2 + 0.0001^2) = 0.00036. Welch-Satterthwaite (18 Dec 2026): va = 1.2e-7, vb = 1e-8 ->
+  // (1.3e-7)^2 / ((1.2e-7)^2 / 2 + (1e-8)^2 / 1) = 169 / 73 = 2.32, floored to 2 degrees of freedom: bar 4.30 * 0.00036056 = 0.00155
+  ok(grouped[1].score === 0.0015 && grouped[1].scoreSeBetweenRuns === 0.00035 && JSON.stringify(grouped[1].differsFromServedNow) === '{"unifiedLstmTcn_lstmUnits":32}' && grouped[1].inputBlindRuns === 0
+    && grouped[1].distinctTickets === 9 && JSON.stringify(grouped[1].againstServedSameDraws) === '{"difference":0.0011,"se":0.00036,"bar":0.00155,"runs":3,"servedRuns":2,"reading":"too few runs to tell"}',
+  `the try over three runs, against the served values pooled (${JSON.stringify(grouped[1].againstServedSameDraws)})`);
+  ok(grouped[0].figuresOnFewerRuns === undefined && grouped[1].figuresOnFewerRuns === undefined, 'every run holds every figure: no count beside them');
+  ok(/- runs: a line with runs is one test run that many times on the same draws/.test(gr.prompt) && !/- runs: a line with runs/.test(g.prompt) && !/pick3-try-b|rerunOf/.test(gr.prompt), 'the prompt says what such a line is, only when it holds one');
+  ok(/reading says where the difference stands: "above its bar"; "below its bar: not shown", which is not proof that the two are equal; "too few runs to tell" with fewer than 3 runs on a side/.test(gr.prompt)
+    && /figuresOnFewerRuns, when given, names the figures of that line that rest on fewer runs than runs/.test(gr.prompt) && !/no difference/.test(gr.prompt), 'the prompt reads a pooled difference as the page does, and says what figuresOnFewerRuns is');
+  // a line without a bar is told by bar null alone (18 Dec 2026): runs without spread send se 0, not null
+  ok(/or, when bar is null, why there is no bar \(one run on a side, or no spread between the runs\)/.test(gr.prompt) && !/se and bar are null/.test(gr.prompt), 'the prompt names the case without a bar by bar null, whatever se holds');
+  const again = guide.check(root, { game: 'pick3', row: ROW, answer: JSON.stringify({ proposals: [{ reason: 'again', values: { unifiedLstmTcn_lstmUnits: 32 } }] }) });
+  ok(again.ok && again.sets[0].tried && again.sets[0].notes.some((n) => /score 0\.0015, 3 runs\): a repeat/.test(n)), 'a proposal equal to a finished group is still a repeat, said with its runs');
+  ['pick3-ref-b', 'pick3-try-b', 'pick3-try-c', 'pick3-try-waits'].forEach((id) => fs.unlinkSync(path.join(root, 'config', 'backtests', `${id}.json`)));
+  ok(guide.build(root, 'pick3', ROW, 2).prompt === g.prompt, 'without the repeats the prompt is as it was');
+}
+
+// a figure that not every run of a group holds says on how many runs it rests (18 Dec 2026): a first run from before
+// the figures per draw (its one total a draw late, no numbers matched) with two repeats that hold them
+{
+  const lines = (profits) => [0, 1, 2].map((i) => ({ date: `2026-12-${String(i + 1).padStart(2, '0')}`, ...(profits ? { hits: 1, numbers: 30, profit: profits[i], ticket: [1, 2, 3], result: [3, 4, 5] } : { hits: null }),
+    excess: null, verdict: 'unchecked', sameTicket: null }));
+  const held = (hits, matched) => tuning({ validation_share: 0, score_se: null, hits, hits_draws: 3, hits_pairing: 'same draw', matched, numbers: 90, matched_chance: 24.4 });
+  const tried = [{ key: 'unifiedLstmTcn_dropout', value: 0.3, served: 0.25 }];
+  const values = { ...servedValues, unifiedLstmTcn_dropout: 0.3 };
+  const put = (id, hour, extra, result) => bt.writeRecord(root, { id, game: 'pick3', row: ROW, days: 3, values: 'served', status: 'done', worker: 'gpu', requestedAt: `2026-12-15T${hour}:00:00Z`, finishedAt: `2026-12-15T${hour}:30:00Z`, ...extra,
+    result: { score: null, fromDefault: ['unifiedLstmTcn_numHeads'], ...result } });
+  put('pick3-refN', 10, {}, { tuning: held(-12, 27), days: lines([-4, -4, -4]), values: servedValues });
+  put('pick3-tryN', 11, { reference: 'pick3-refN', tried }, { tuning: tuning({ validation_share: 0, score_se: null, hits: 72, hits_draws: 2 }), days: lines(null), values });
+  put('pick3-tryN-b', 12, { reference: 'pick3-refN', tried, rerunOf: 'pick3-tryN', through: '2026-12-03' }, { tuning: held(380, 30), days: lines([-4, 388, -4]), values });
+  put('pick3-tryN-c', 13, { reference: 'pick3-refN', tried, rerunOf: 'pick3-tryN', through: '2026-12-03' }, { tuning: held(880, 31), days: lines([-4, 888, -4]), values });
+  const built = guide.build(root, 'pick3', ROW, 2);
+  const line = built.prompt.split('\n').filter((l) => l.startsWith('{"date"')).map((l) => JSON.parse(l)).find((l) => l.runs === 3);
+  // by hand: the profit over the two runs that hold it, 380 and 880 -> mean 630, se 500 / sqrt(2) / sqrt(2) = 250; matched 30, 31 -> 30.5, se 0.5
+  ok(line && line.ticketsProfitEur === 630 && line.ticketsSeBetweenRuns === 250 && line.numbersMatched === 30.5 && line.numbersMatchedSeBetweenRuns === 0.5 && line.numbersPlayed === 90 && line.matchedByChance === 24.4
+    && line.score === null && line.ticketDraws === 3 && JSON.stringify(line.figuresOnFewerRuns) === '{"ticketsProfitEur":2,"numbersMatched":2}',
+  `three runs, two hold the profit and the numbers matched: the line says so (${JSON.stringify(line)})`);
+  // against the served values: 630 - (-12) = 642 on one reference run - no se, no bar, and the words of that case
+  ok(JSON.stringify(line.ticketsAgainstServedSameDraws) === '{"differenceOfMeans":642,"se":null,"bar":null,"runs":2,"servedRuns":1,"reading":"one reference run: its own chance is not in this figure"}'
+    && line.againstServedSameDraws === undefined, `the pooled profit says its own run counts and why it has no bar (${JSON.stringify(line.ticketsAgainstServedSameDraws)})`);
+  ['pick3-refN', 'pick3-tryN', 'pick3-tryN-b', 'pick3-tryN-c'].forEach((id) => fs.unlinkSync(path.join(root, 'config', 'backtests', `${id}.json`)));
 }
 
 // --- the answer ---------------------------------------------------------------------------------------------------

@@ -37,5 +37,9 @@ class ChronosModel(FoundationModel):
     WORKER_SCRIPT = "chronos_forecast.py"
     NAME = "Chronos Model"
     # The worker's own default is amazon/chronos-2; CHRONOS_MODEL overrides it
-    # for an experiment without touching the code.
-    PASSTHROUGH_ENV = ("CHRONOS_MODEL", "CHRONOS_DEVICE", "CHRONOS_THREADS")
+    # for an experiment without touching the code. CHRONOS_REVISION overrides
+    # the revision the worker pins, and FOUNDATION_ALLOW_DOWNLOAD=1 is the one
+    # switch that lets the worker reach the hub (18 Dec 2026: it loads from
+    # the local cache only otherwise; no scheduled run sets the switch).
+    PASSTHROUGH_ENV = ("CHRONOS_MODEL", "CHRONOS_DEVICE", "CHRONOS_THREADS", "CHRONOS_REVISION",
+                       "FOUNDATION_ALLOW_DOWNLOAD")

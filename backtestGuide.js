@@ -77,38 +77,97 @@ const outside = (r, v) => (!r ? null : r.choices ? (r.choices.some((c) => sameJs
 
 // The finished deep-learning backtests of the row on the game, oldest first: what each ran with, said as its
 // differences from what is served now, so every run is in one frame whatever was served on its day.
+// A run and its repeats (Run again, backtests.js, 18 Dec 2026) are ONE line: `runs` says how many, the figures are
+// the means over the runs with the standard error between them, the differences with the served values are pooled
+// over both sides' runs. So repeats do not fill the RUNS_MAX lines, and the reader sees the retrain chance.
+// A figure that not every run holds (an older run without it) is the mean over the runs that do: the line names
+// those figures with their count in figuresOnFewerRuns, so that a mean of 2 is not read as a mean of 3.
 function runsOf(root, game, row, servedNow) {
   const euro = backtests.hitsUnitOf(game) === 'eur';
-  return backtests.allRecords(root)
-    .filter((r) => r.game === game && r.row === row && r.status === 'done' && r.result && r.result.values && typeof r.result.values === 'object'
-      && (r.result.tuning || {}).kind === 'skill_vs_counts')
-    .slice(0, RUNS_MAX).reverse()
-    .map((r) => {
-      const t = r.result.tuning || {};
-      // a code default the file still does not hold is the same value now
-      const byDefault = Array.isArray(r.result.fromDefault) ? r.result.fromDefault : [];
-      const differs = Object.fromEntries(Object.keys(r.result.values).sort()
-        .filter((k) => !(byDefault.includes(k) && !own(servedNow, k)) && !sameJson(r.result.values[k], servedNow[k])).map((k) => [k, r.result.values[k]]));
-      const view = r.reference ? backtests.referenceOf(root, r, null, false) : null;
-      return {
-        id: r.id,
-        date: String(r.finishedAt || r.requestedAt || '').slice(0, 10),
-        draws: (r.result.days || []).length || r.days,
-        differsFromServedNow: differs,
-        score: sig(r.result.score, 4), scoreSe: sig(t.score_se, 2),
-        distinctTickets: typeof t.distinct_tickets === 'number' ? t.distinct_tickets : null, tickets: typeof t.tickets === 'number' ? t.tickets : null,
-        topTicketShare: sig(t.draws_same_ticket, 2), inputBlind: t.input_blind === true,
-        // nothing is checked when no draw is held back (validation share 0): not "learned on none"
-        learnsOnDraws: t.validation_share === 0 ? null : typeof t.learns_days === 'number' ? t.learns_days : null,
-        ...(view && view.comparable && view.diff ? { againstServedSameDraws: { difference: sig(view.diff.mean, 3), se: sig(view.diff.se, 2) } } : {}),
-        // the tickets (17 Dec 2026): all there is to read of a run without a loss score
-        ...(typeof t.validation_share === 'number' ? { validationShare: t.validation_share } : {}),
-        ...(Number.isFinite(t.hits) && t.hits_draws > 0 ? { [euro ? 'ticketsProfitEur' : 'ticketsHits']: t.hits, ticketDraws: t.hits_draws, ...(t.hits_pairing !== 'same draw' ? { ticketsOneDrawLate: true } : {}) } : {}),
-        ...(Number.isFinite(t.matched) && t.numbers > 0 ? { numbersMatched: t.matched, numbersPlayed: t.numbers, ...(Number.isFinite(t.matched_chance) ? { matchedByChance: t.matched_chance } : {}) } : {}),
-        ...(view && view.book ? { ticketsAgainstServedSameDraws: view.book.diff ? { differenceADraw: sig(view.book.diff.mean, 3), se: sig(view.book.diff.se, 2), draws: view.book.diff.n }
-          : { differenceInTotal: sig(view.book.mine - view.book.theirs, 4), draws: view.book.draws } } : {}),
-      };
-    });
+  const all = backtests.allRecords(root);
+  const fits = (r) => r.game === game && r.row === row && r.status === 'done' && r.result && r.result.values && typeof r.result.values === 'object'
+    && (r.result.tuning || {}).kind === 'skill_vs_counts';
+  // a code default the file still does not hold is the same value now
+  const differsOf = (r) => {
+    const byDefault = Array.isArray(r.result.fromDefault) ? r.result.fromDefault : [];
+    return Object.fromEntries(Object.keys(r.result.values).sort()
+      .filter((k) => !(byDefault.includes(k) && !own(servedNow, k)) && !sameJson(r.result.values[k], servedNow[k])).map((k) => [k, r.result.values[k]]));
+  };
+  const dateOf = (r) => String(r.finishedAt || r.requestedAt || '').slice(0, 10);
+  const one = (r) => {
+    const t = r.result.tuning || {};
+    const view = r.reference ? backtests.referenceOf(root, r, null, false) : null;
+    return {
+      id: r.id,
+      date: dateOf(r),
+      draws: (r.result.days || []).length || r.days,
+      differsFromServedNow: differsOf(r),
+      score: sig(r.result.score, 4), scoreSe: sig(t.score_se, 2),
+      distinctTickets: typeof t.distinct_tickets === 'number' ? t.distinct_tickets : null, tickets: typeof t.tickets === 'number' ? t.tickets : null,
+      topTicketShare: sig(t.draws_same_ticket, 2), inputBlind: t.input_blind === true,
+      // nothing is checked when no draw is held back (validation share 0): not "learned on none"
+      learnsOnDraws: t.validation_share === 0 ? null : typeof t.learns_days === 'number' ? t.learns_days : null,
+      ...(view && view.comparable && view.diff ? { againstServedSameDraws: { difference: sig(view.diff.mean, 3), se: sig(view.diff.se, 2) } } : {}),
+      // the tickets (17 Dec 2026): all there is to read of a run without a loss score
+      ...(typeof t.validation_share === 'number' ? { validationShare: t.validation_share } : {}),
+      ...(Number.isFinite(t.hits) && t.hits_draws > 0 ? { [euro ? 'ticketsProfitEur' : 'ticketsHits']: t.hits, ticketDraws: t.hits_draws, ...(t.hits_pairing !== 'same draw' ? { ticketsOneDrawLate: true } : {}) } : {}),
+      ...(Number.isFinite(t.matched) && t.numbers > 0 ? { numbersMatched: t.matched, numbersPlayed: t.numbers, ...(Number.isFinite(t.matched_chance) ? { matchedByChance: t.matched_chance } : {}) } : {}),
+      ...(view && view.book ? { ticketsAgainstServedSameDraws: view.book.diff ? { differenceADraw: sig(view.book.diff.mean, 3), se: sig(view.book.diff.se, 2), draws: view.book.diff.n }
+        : { differenceInTotal: sig(view.book.mine - view.book.theirs, 4), draws: view.book.draws } } : {}),
+    };
+  };
+  // the counted runs of a group (backtests.countedOf: done, the same draws, the same values) as one line
+  const many = (key, recs) => {
+    const g = backtests.groupOf(root, key, null, { all });
+    const base = recs[0];
+    const tunings = recs.map((r) => r.result.tuning || {});
+    const fewer = {};        // field: the runs its figure rests on, where that is fewer than recs.length
+    const noted = (field, n) => { if (n > 0 && n < recs.length) fewer[field] = n; };
+    const meanOf = (field, name, among = tunings) => {
+      const v = among.map((t) => t[name]).filter((x) => Number.isFinite(x));
+      if (field) noted(field, v.length);
+      return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null;
+    };
+    const share = (base.result.tuning || {}).validation_share;
+    const cmp = (g.comparison && g.comparison.figures) || {};
+    // reading: the words the Backtests page shows for the difference (backtests.pooled: verdict, else the note)
+    const against = (c) => ({ se: sig(c.se, 2), bar: sig(c.bar, 3), runs: c.nTry, servedRuns: c.nRef, reading: c.verdict || c.note });
+    const ticketsField = g.unit === 'eur' ? 'ticketsProfitEur' : 'ticketsHits';
+    if (g.figures.score) noted('score', g.figures.score.n);
+    if (g.figures.tickets) noted(ticketsField, g.figures.tickets.n);
+    if (g.figures.matched) noted('numbersMatched', g.figures.matched.n);
+    // the numbers played and what chance gives them, over the runs whose numbers matched are in the figure
+    const matchedOf = tunings.filter((t) => Number.isFinite(t.matched) && t.numbers > 0);
+    const chance = matchedOf.every((t) => Number.isFinite(t.matched_chance)) ? meanOf(null, 'matched_chance', matchedOf) : null;
+    const line = {
+      id: base.id,
+      date: dateOf(recs[recs.length - 1]),
+      draws: g.draws,
+      differsFromServedNow: differsOf(base),
+      runs: recs.length,
+      score: g.figures.score ? sig(g.figures.score.mean, 4) : null, scoreSeBetweenRuns: g.figures.score ? sig(g.figures.score.se, 2) : null,
+      distinctTickets: sig(meanOf('distinctTickets', 'distinct_tickets'), 3), tickets: sig(meanOf('tickets', 'tickets'), 3),
+      topTicketShare: sig(meanOf('topTicketShare', 'draws_same_ticket'), 2), inputBlindRuns: tunings.filter((t) => t.input_blind === true).length,
+      learnsOnDraws: share === 0 ? null : sig(meanOf('learnsOnDraws', 'learns_days'), 3),
+      ...(cmp.score ? { againstServedSameDraws: { difference: sig(cmp.score.difference, 3), ...against(cmp.score) } } : {}),
+      ...(typeof share === 'number' ? { validationShare: share } : {}),
+      ...(g.figures.tickets ? { [ticketsField]: sig(g.figures.tickets.mean, 4), ticketsSeBetweenRuns: sig(g.figures.tickets.se, 2), ticketDraws: g.draws } : {}),
+      ...(g.figures.matched ? { numbersMatched: sig(g.figures.matched.mean, 4), numbersMatchedSeBetweenRuns: sig(g.figures.matched.se, 2), numbersPlayed: sig(meanOf(null, 'numbers', matchedOf), 4),
+        ...(chance !== null ? { matchedByChance: sig(chance, 3) } : {}) } : {}),
+      ...(cmp.tickets ? { ticketsAgainstServedSameDraws: { differenceOfMeans: sig(cmp.tickets.difference, 4), ...against(cmp.tickets) } } : {}),
+    };
+    return Object.keys(fewer).length ? { ...line, figuresOnFewerRuns: fewer } : line;
+  };
+  const groups = new Map();
+  const entries = [];      // newest first: a record on its own, or a group at its newest counted run
+  all.filter(fits).forEach((r) => {
+    const key = backtests.groupKey(r);
+    if (!groups.has(key)) groups.set(key, { recs: backtests.countedOf(all, key, null).counted.filter(fits), listed: false });
+    const g = groups.get(key);
+    if (g.recs.length < 2 || !g.recs.includes(r)) entries.push(() => one(r));
+    else if (!g.listed) { g.listed = true; entries.push(() => many(key, g.recs)); }
+  });
+  return entries.slice(0, RUNS_MAX).reverse().map((line) => line());
 }
 
 function countOf(raw) {
@@ -142,9 +201,11 @@ function build(root, game, row, rawCount) {
     '- distinctTickets of tickets: how many different predictions the retrains gave. topTicketShare: the share of draws that got the most common one.',
     '- inputBlind: true when the network gives the same prediction whatever input it is shown. This is the main defect to remove.',
     '- learnsOnDraws: the number of draws on which a learning check found the network using its input at all.',
-    '- againstServedSameDraws: the score minus the score of the served settings on exactly the same draws. Above 0 = better than what is served. A difference below about twice its se is no difference.',
+    '- againstServedSameDraws: the score minus the score of the served settings on exactly the same draws. Above 0 = better than what is served. A difference below about twice its se is not a shown difference (which is not proof that there is none).',
     `- ${euro ? 'ticketsProfitEur: the profit in euro' : 'ticketsHits: the numbers matched'} of the retrains' tickets against the real draws, over ticketDraws draws. ticketsOneDrawLate: an older test, which set each ticket against the draw after its own; its figure is not on the footing of the others. numbersMatched of numbersPlayed: the numbers the network's own row matched, whatever their place, a repeated number counted once${game === 'keno' ? ' (keno: the 20-number row; the profit is that of its subsets of 5 to 10 numbers)' : ''}; matchedByChance is what fair draws give the same tickets.${euro ? ' One prize can decide the profit of a short test.' : ''}`,
-    '- ticketsAgainstServedSameDraws: the same figure minus that of the served settings on exactly the same draws: differenceADraw with its se, or differenceInTotal for an older test that kept no figure per draw. Above 0 = higher than what is served. A differenceADraw below about twice its se is no difference; a differenceInTotal has no se and shows nothing on its own. The only comparison of a test without a score.',
+    '- ticketsAgainstServedSameDraws: the same figure minus that of the served settings on exactly the same draws: differenceADraw with its se, or differenceInTotal for an older test that kept no figure per draw. Above 0 = higher than what is served. A differenceADraw below about twice its se is not a shown difference; a differenceInTotal has no se and shows nothing on its own. The only comparison of a test without a score.',
+    // a run and its repeats are one line (18 Dec 2026): said only when the list holds one
+    ...(runs.some((r) => r.runs) ? ['- runs: a line with runs is one test run that many times on the same draws, each run retrained from another random start. Its figures are the means over the runs; a field ending in SeBetweenRuns is the standard error between the runs (the chance in a retrain), and inputBlindRuns is how many of the runs were input-blind. figuresOnFewerRuns, when given, names the figures of that line that rest on fewer runs than runs (an older run does not hold them), each with the number of runs behind its mean and its SeBetweenRuns. On such a line againstServedSameDraws and ticketsAgainstServedSameDraws are the mean of these runs minus the mean of servedRuns runs of the served settings on the same draws (difference, differenceOfMeans), with the se of that difference and the bar it has to exceed. reading says where the difference stands: "above its bar"; "below its bar: not shown", which is not proof that the two are equal; "too few runs to tell" with fewer than 3 runs on a side, whatever the bar; or, when bar is null, why there is no bar (one run on a side, or no spread between the runs) - the difference then shows nothing on its own.'] : []),
     '',
     '## What is known',
     '- The draws test as fair random draws. No setting of any model has shown predictive skill, and none is expected.',
@@ -218,7 +279,7 @@ function checkOne(root, game, row, raw, ctx) {
     if (o) notes.push(`${key} ${JSON.stringify(tr.tried[key])}: ${o}`);
   });
   const twin = ctx.runs.find((r) => sameJson(Object.fromEntries(Object.keys(r.differsFromServedNow).sort().map((k) => [k, r.differsFromServedNow[k]])), tr.tried));
-  if (twin) notes.push(`the same values as the backtest of ${twin.date} (${twin.score === null ? 'no score' : `score ${twin.score}`}): a repeat`);
+  if (twin) notes.push(`the same values as the backtest of ${twin.date} (${twin.score === null ? 'no score' : `score ${twin.score}`}${twin.runs ? `, ${twin.runs} runs` : ''}): a repeat`);
   return { reason, values: given, tried: tr.tried, problem: null, notes };
 }
 function contextOf(root, game, row) {

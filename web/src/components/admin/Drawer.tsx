@@ -1,6 +1,7 @@
 import { useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useModal } from '../../hooks/useModal';
+import { useHelp, type HelpMore } from '../Help';
 
 // A side sheet over the page (full screen under 640px), for the details that used to hide in hover titles.
 // It closes on its button, the scrim and Escape; focus moves into it when it opens, stays inside while it
@@ -34,14 +35,31 @@ export default function Drawer({ title, sub, onClose, children }: { title: React
   );
 }
 
-// One section of a drawer: a small heading (with chips or a switch beside it) and its lines.
-export function Section({ title, aside, children }: { title: ReactNode; aside?: ReactNode; children: ReactNode }) {
+// One section of a drawer: a small heading (with chips or a switch beside it) and its lines. help (18 Dec 2026): the
+// section's explanation behind a "?" beside the title; its text opens under the heading, outside it (the heading is
+// set in capitals). Escape folds an open help first, the drawer on the next press (components/Help.tsx).
+export function Section({
+  title,
+  aside,
+  help,
+  helpMore,
+  children,
+}: {
+  title: ReactNode;
+  aside?: ReactNode;
+  help?: ReactNode;
+  helpMore?: HelpMore;
+  children: ReactNode;
+}) {
+  const h = useHelp(typeof title === 'string' ? title : 'this section', help, helpMore);
   return (
     <section className="dsec">
       <h3>
         {title}
+        {h.button}
         {aside}
       </h3>
+      {h.text}
       {children}
     </section>
   );

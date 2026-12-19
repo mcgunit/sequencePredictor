@@ -2,6 +2,162 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 19 December 2026
+
+### The last draws of a year reach its file
+
+*Page: [operations](operations.md)*
+
+**Found.**
+
+- The daily run and the three tuners each fetched only when the current year's file existed, started at that file's newest row and wrote every fetched draw into that file. After a year turned nothing was asked of the API until a file of the new year existed, and the draw of 31 December was never asked for.
+- Eight draws are missing, the same in development and production, and nothing else in the 126 year files: 31 December 2024 for EuroMillions, Joker+, Keno and Pick3; 31 December 2025 for Lotto, Vikinglotto, Keno and Pick3.
+- The turn to 2025: the year files were downloads of the lottery's export. The 2024 files were last downloaded on 29 December 2024 (EuroMillions) or added on 3 January 2025 (Joker+, Keno, Pick3), without their last draw. Nothing went back to a finished year.
+- The turn to 2026: the run of 31 December 2025 fetched up to 30 December. No draw reached the files from then until 15 January 2026, when the export of 2026 was downloaded. The Keno and Pick3 tickets made for 31 December 2025 were scored against the draw of 1 January.
+- Whole rows were compared, so a date was written twice when the stored row carried the export's long date: EuroMillions 2025-06-10 and 2026-01-13, removed on 27 August 2026.
+- The start-date fix of 18 December alone would have put up to 30 December rows into a header-only file of the new year.
+- `python3 src/DataFetcher.py` without arguments dry-ran Keno and left a file of 0 bytes behind when the current year's file was missing.
+
+**Decided.**
+
+- One writer for the four, `DataFetcher.update_game`. The start is the newest row of the game's whole folder at 00:00 UTC. Each draw goes to the file of its own year. A date is written once. A new year's file is made on its first draw. Only a file that gains a row is written. The export is downloaded only for a folder without any year file.
+- The eight missing rows are not added. An older row changes the fingerprint of the deep-learning backtests pinned on or after its date and gets no day file; adding them is a separate decision. The API still serves all eight (asked on this date, nothing written).
+
+**Built.**
+
+- `update_game`, `year_files` and the one table of game names in `src/DataFetcher.py`; `getLatestData` and `calculate_start_date` are removed. `Predictor.py`, `HyperoptBoost.py`, `HyperoptStatistics.py` and `HyperoptDeepLearning.py` call it in place of their own blocks.
+- A game counts as asked whether or not a file of the current year exists, so a failed API ends the job with status 74 after a year turn too.
+- A span of more than 45 days is asked in windows of 45 days; a row with another number of fields than its file's header is refused; a draw dated outside the days asked is left out.
+- The hand tool: `python3 src/DataFetcher.py <game> [--since] [--until] [--write]`, a dry run unless `--write`.
+
+**Checked.**
+
+- The self-check of `src.DataFetcher`, on synthetic folders with the API stubbed: the year turn, a header-only, an empty and a missing new-year file, the long date, other numbers, a short row, three windows for 100 days, a row inserted by hand, a dry run, a failed fetch and a failed write, and the same result under `TZ=UTC` and `TZ=Europe/Brussels`. Each of 21 deliberate faults in the code makes it fail.
+- On copies of the 252 year files of both checkouts (50,848 rows): an answer without a new draw leaves every file untouched; a simulated turn puts 31 December on top of the 2026 file and 1 January in a new 2027 file with the 2026 header, every other byte unchanged.
+- The Keno answers saved on this date add 31 December 2024 and 2025 to the copies and nothing else; the rows made from them are the rows the old code made.
+- Against the live API, as dry runs of the hand tool in development (nothing written): an ordinary Keno fetch gives the row of 18 December that production holds, and each of the eight missing draws is answered with one row of the right number of fields.
+
+**Review.** Three reviews, each finding reproduced by a second reader; all were minor and four changed the code:
+
+- The folder was read before the fetch and written from that reading, so a row another run wrote meanwhile was lost. It is read again once the answer is in.
+- A draw in the answer was written whatever its date: an older one in an ordinary run, or one dated after now, from which every later run would have started. A draw outside the days asked is left out.
+- By hand, `--since` after the newest row wrote rows beyond a gap that no later run fills. It is asked from the newest row on.
+- The hand tool's note on backtest fingerprints read as a fact on a dry run.
+- Six rules were not held by a test (a date stored in another year's file, the header of a new file, its line ending, a header without one, the field count of the row's own file, the clock of the call); each has its case now, and each of 12 further faults makes the self-check fail.
+
+**Not done.** A refused row, and a draw that becomes payable after a newer one is written, stay missing until they are asked for by hand. The page of 62 draws is not paged. A folder whose only year file has 0 bytes fails its fetch until the file is removed by hand. The fetch blocks of the four entry points are not under a test of the chain; they were run as extracted text with the API stubbed.
+
+**Not checked.** A write against the live API, the four entry points as a real run, an answer of more than 62 draws, when the draw of 31 December becomes payable, the worker machines.
+
+**Before 1 January 2027.** This and `src/YearFiles.py` go live together before that morning's run: the first draw of 2027 makes a one-row file, which the readers in production drop for every game with a column cut off. Once a row of 2027 is stored, the draws of 31 December 2026 are asked for by hand only.
+
+## 18 December 2026
+
+### Explanations go behind the "?" again: Backtests and Hyperopts
+
+*Pages: [operations](operations.md), [tuning](tuning.md)*
+
+**Found.**
+
+- The rule of 13 October (data in view, prose behind a "?") was not followed by the pages added since November. The Backtests page opened with about 165 words of explanation and carried up to 90 more in each row; the Hyperopts page about 240, and its start dialog up to 480.
+- The "?" itself had gaps: it looked like a button only inside a card head, it did not close on Escape, and it could not sit beside a page title, a drawer section, a dialog title or a field.
+- About 30 explanations on other pages exist only as hover text, which a phone and a keyboard cannot reach. They are not changed yet.
+
+**Decided.**
+
+- One shared component for every "?". It opens in place under its line, starts folded, and closes on a second press or on Escape; inside a drawer or a dialog Escape folds the help first.
+- The pages are cleaned one at a time, the ones with the most text in view first. This entry covers Backtests and Hyperopts.
+- A row holds chips and one result line; sentences move to the drawer or behind the "?". Row actions are buttons. A caveat stays on the line of its number.
+
+**Built.**
+
+- `web/src/components/Help.tsx`, with a `help` on the page head, the drawer section, the dialog and a field label.
+- The Backtests page: about 11 words above the list and about 19 in a row; the start and guide dialogs with their explanation behind the "?".
+- The Hyperopts page: about 31 words above the list; the start dialog about 125, with a "?" per field; the gate's three scores as labelled figures in the drawer.
+- Both lists head their time column *Requested*: it is the time of the request.
+
+**Not checked.** No page of this entry was seen in a browser before it was handed over; the checks are the type check and renders outside a browser.
+
+### A deep-learning backtest can be run again
+
+*Page: [tuning](tuning.md)*
+
+**Found.**
+
+- A deep-learning retrain starts from a random initialisation and trains against the clock, so two runs of the same values on the same draws differ. One run each of a try and of its reference cannot tell that chance from a difference.
+- A record held only the number of draws. After the next draw a second run walked other draws.
+- A second try reused the one finished reference, so that run's own chance sat in every difference.
+- The statistical, market and boosting rows are seeded: a repeat gives the same number.
+
+**Decided.**
+
+- *Run again* is for the deep-learning rows only, from a finished run, 1 to 5 runs in one request.
+- A repeat walks the same draws (a pin on the newest draw of the first run, with a fingerprint of the data up to it) with the same values (those the first run recorded).
+- The reference is repeated as often as the try by default, the two alternating in the queue.
+- The runs form a group with the mean and the standard error between runs. The try is read against the served values pooled, not paired.
+- A difference gets one of three words: *above its bar*, *below its bar: not shown*, *too few runs to tell* (under three runs a side). The words "no difference" are not used: a handful of runs proves neither a difference nor its absence.
+
+**Built.** `src/BacktestPin.py`; the replay and the pin in `RunBacktest.py`; the second form of the start request, the groups and the pooled comparison in `backtests.js`; the list, the dialog and the *Repeats* section of the Backtests page; a group as one line in the language-model guide's prompt.
+
+**Found in review.** The first version set the bar at the degrees of freedom of two equal sides. Simulated without a true difference, it was cleared in 9% of cases with 5 runs against 2, and in 19% when the two sides also differed in spread. The bar now uses the Welch-Satterthwaite degrees of freedom, rounded down, and the verdict waits for three runs a side: *above its bar* then shows in 2.5 to 5.5% of such cases.
+
+**Not checked.** No repeat has run on the GPU worker: the pin, the replay and the fingerprint are checked on copies of the production data and records with the training itself left out.
+
+### Roadmap item 18, and a read of AI-Trader
+
+*Pages: [roadmap](roadmap.md), [models](models.md)*
+
+**Found.**
+
+- Amazon's Chronos-3 (4 December 2026) and Mistral's Timestral (15 October 2026) both exist with open weights that run locally; the facts on the roadmap page were checked twice against the publishers' pages. Their benchmark figures are the publishers' own.
+- The repository HKUDS/AI-Trader, read on this date, is the source of a hosted paper-trading venue that outside agents connect to. It holds no forecasting model and no validated method, and its leaderboard has no baseline.
+
+**Decided.**
+
+- Item 18: the two models as two more foundation rows, feature columns off by default, weights fetched beforehand under the limit of the line. Built when its turn comes.
+- From AI-Trader two ideas are kept as notes (`inspiration/ai_trader_notes.md`): a prediction market's implied probability as a benchmark for the crypto day game, and drawdown beside return on the paper trader's record. No code is taken, and no agent of this project is connected to that service.
+
+### A year file with one row, or with none
+
+*Page: [models](models.md)*
+
+**Found.**
+
+- The four readers of a game's year files (`src/Helpers.py`) lost a file that holds exactly one row whenever columns are cut off: Lotto, and the main numbers of EuroMillions, EuroDreams, Vikinglotto and Joker+. That is the state of a new year between its first and its second draw. The newest draw was scored and shown, and the statistical, foundation, baseline and boosting rows, and Lotto's deep-learning rows, predicted from a history without it.
+- A file with only its header raised inside the one reader that lists the draws: the files listed after it were not read, so the "latest" draw could be an older one, or none.
+- The fetcher's start date read the second line of the file and raised on a header alone, before the fetch that would have filled the file.
+- Both file states are in the repository's history of January 2025: a header-only EuroMillions file on 2 January, one-row files for Lotto, EuroDreams and Vikinglotto on 4 January. January 2026 shows neither, for another reason: no 2026 file existed until 15 January, so every draw of 1 to 14 January was missing until that day.
+- Not fixed here: the last draws of a year never reach its file. The files hold no row for 31 December 2025 (Keno, Pick3, Lotto, Vikinglotto) nor for 31 December 2024 (Keno, Pick3, EuroMillions, Joker+): after the year turns, only the new year's file is filled.
+
+**Decided.** One shared reader: a one-row file is one row, a file without rows is skipped with one line, a file that cannot be read costs that file and never the folder. Files with two or more rows are read by the same call as before.
+
+**Fixed.** `src/YearFiles.py`, used by the four readers; the fetcher's start date takes a header-only file as an empty one; a self-check in the test chain.
+
+**Checked.** Old against new on the 13 game folders of development and production data, 1,860 calls: no difference. On copies with a one-row 2027 file the row is the newest row for every column cut in use, where the old readers gave 1,587 of 1,588 Lotto rows; a header-only file changes nothing. A second, independent comparison agrees.
+
+**Not checked.** What the lottery's file store serves on 1 January 2027, and the worker machines.
+
+### Foundation rows: every game on Parameters, and no call to the hub
+
+*Pages: [models](models.md), [operations](operations.md)*
+
+**Found.**
+
+- Parameters presented the switches of `Chronos Model` and `TimesFM Model` as market games only, while the day files of all 13 games carry both rows. On a lottery game the server refused the switch; no game's page showed a card for the rows.
+- The two worker scripts loaded their model by name, with no revision and no offline mode: every start asked the Hugging Face hub (176 and 32 connections a start), and a changed weight file would have been downloaded without a limit inside a nightly run.
+
+**Decided.**
+
+- The workers load from the local cache only. One switch allows the network (`FOUNDATION_ALLOW_DOWNLOAD=1`); no scheduled run sets it.
+- Each worker prefers a pinned revision and falls back to what the cache holds, with one line that names the revision loaded. Weights that are absent give one clear line and no row; nothing is downloaded.
+- Weights are fetched beforehand, by hand, at 950 kB/s ([models](models.md), *Fetching the weights*).
+
+**Fixed.** Cards for both rows on every game, with a switch that can be set, and help texts for the five foundation settings; the two worker scripts and `src/FoundationModel.py`; the pointers that still named the README.
+
+**Checked.** With the network cut, both models load and give forecasts identical to the unmodified scripts in every variant (pinned, an older snapshot, a revision that is not cached, no warm start); no network connection is opened; an empty cache fails in a tenth of a second with its one line.
+
+**Not checked.** A real download; which snapshot the CPU worker's cache holds (without one, its Chronos column is collected as zeros, with one log line, where it used to download); the Parameters page in a browser.
+
 ## 17 December 2026
 
 ### A backtest without a loss score is read on its tickets

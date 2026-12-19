@@ -26,11 +26,23 @@ back), 3 draws by default (the deep-learning gate's window) (10 Nov 2026; 30 at 
 are left out of the score and the day lines; each retrain's own validation split still contains the lockbox period,
 as in the tuner (LOCKBOX_NOTE), and the result says so.
 
+Run again (18 Dec 2026): a deep-learning retrain starts from a random initialisation, so two runs of the same values
+on the same draws differ, and the Backtests page can repeat a finished run to show that spread (backtests.js). Such
+a record carries `through` - the newest draw the run may see: the run reads a copy of the game's training data cut
+at that date (src/BacktestPin.py), so it walks the very draws of the first run whatever came in since - and
+`replay` - the values the first run ran with, laid over what is served today (with_replay) in place of the tried
+values. A run that cannot walk those draws, or cannot be given those values, fails in words before it trains.
+A value the first run took from a default that has moved since is replayed as recorded, not refused. Every
+deep-learning result carries `dataSha256`, the fingerprint of the training data up to its newest draw; a repeat
+whose `replay` holds one reads data with that fingerprint or fails before it trains (other data is not the same
+draws); a first run without one is repeated unchecked.
+
     python3 RunBacktest.py --id <id> [--budget SECONDS]
     python3 RunBacktest.py --rows        (the rows and games it covers, as JSON - backtests.js is checked against it)
     python3 RunBacktest.py --gpu-rows    (the rows that run on the GPU worker, as JSON)
 """
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -298,6 +310,138 @@ def with_tried(params, tried):
     return {**params, **tried}, lines
 
 
+def same_value(a, b):
+    """Two settings' values are the same: 0 and 0.0 are, True and 1 are not."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    return a == b
+
+
+def with_replay(params, replay, share_key=None, defaults_of=None):
+    """
+    The values of a repeated run (Run again, 18 Dec 2026): what is served today with the first run's own values laid
+    over it - every key of replay["values"] set to that value, every key of replay["fromDefault"] taken out, so the
+    code default applies as it did then. The request's tried values are not laid over: they are inside the replayed
+    values already. The row's validation share (share_key) is not a setting the trial asks for: a first run without
+    one among its values trained with the default share, so today's is taken out as well.
+    A whole number where today's value is a fraction becomes one: the server's JSON does not tell 0 from 0.0.
+
+    A default that moved (decision of 18 Dec 2026): the record holds the value the first run took from its default,
+    so when today's default is another one - the code table was edited, or the served value it is derived from
+    changed (a prefixed row's yearsOfHistory follows the bare key) - that key keeps the recorded value instead of
+    being taken out: the repeat runs with the first run's values, it is not refused. defaults_of(values) gives
+    today's default-for-a-name callable (KeyError: none) for the values without the fromDefault keys; without it
+    every fromDefault key is taken out.
+    """
+    values = replay.get("values") if isinstance(replay, dict) else None
+    if not isinstance(values, dict):
+        return dict(params)
+    out = dict(params)
+    laid = {}
+    for key, value in values.items():
+        if isinstance(value, int) and not isinstance(value, bool) and isinstance(params.get(key), float):
+            value = float(value)
+        laid[key] = value
+    out.update(laid)
+    from_default = [key for key in (replay.get("fromDefault") or []) if isinstance(key, str)]
+    for key in from_default:
+        out.pop(key, None)
+    if share_key and share_key not in values:
+        out.pop(share_key, None)
+    if defaults_of:
+        default_for = defaults_of(dict(out))
+        for key in from_default:
+            if key not in laid:
+                continue
+            try:
+                unmoved = same_value(default_for(key), laid[key])
+            except KeyError:
+                unmoved = False
+            if not unmoved:
+                out[key] = laid[key]
+    return out
+
+
+def replay_mismatch(used, replay):
+    """
+    Why a repeated run would not run with the first run's values, one phrase a setting ([]: it does): `used` is what
+    the row's trial answered today from with_replay's values, replay["values"] what the first run ran with. They
+    differ when the row reads a setting today that it did not read then (added since) or no longer reads one. A
+    default that moved is no reason (with_replay replays the recorded value); the third phrase stays as a guard for
+    a value that still comes out as another one. Said before the first retrain, in the record's error: a repeat
+    with other values would be left out of its group's figures after hours of training.
+    """
+    values = replay.get("values") if isinstance(replay, dict) else None
+    if not isinstance(values, dict):
+        return []
+    out = []
+    for key in sorted(set(used) | set(values)):
+        if key not in values:
+            out.append(f"{key} is read today and was not then (now {used[key]!r})")
+        elif key not in used:
+            out.append(f"{key} is no longer read (then {values[key]!r})")
+        elif not same_value(used[key], values[key]):
+            out.append(f"{key} is {used[key]!r} now and was {values[key]!r}")
+    return out
+
+
+def tried_lines(tried):
+    """A repeated run's tried values as the lines a finished record holds: its first run's, kept as they are."""
+    if isinstance(tried, list):
+        return [line for line in tried if isinstance(line, dict) and isinstance(line.get("key"), str)]
+    if isinstance(tried, dict):
+        return [{"key": key, "value": tried[key], "served": None} for key in sorted(tried)]
+    return []
+
+
+# the checkout whose cut copy of the training data is in use (pinned_data), for the stop handler: os._exit skips
+# every finally
+PINNED_ROOT = None
+
+
+@contextlib.contextmanager
+def pinned_data(root, game, through, fingerprint=None):
+    """
+    The folder a deep-learning backtest reads its draws from: the game's training data, or - for a record with
+    `through` (Run again, 18 Dec 2026) - a copy of it cut at that date (src/BacktestPin.py), removed when the run
+    ends, however it ends. fingerprint: the first run's (replay["dataSha256"]); the cut copy has to carry the same
+    one, or the run fails here, before it trains (ValueError). None: a first run from before the fingerprint, so
+    the data is not checked.
+    """
+    data_path = os.path.join(root, "data", "trainingData", game)
+    if not through:
+        yield data_path
+        return
+    from src import BacktestPin as backtestPin
+    global PINNED_ROOT
+    PINNED_ROOT = root
+    try:
+        pinned = backtestPin.pinned_path(root, game)
+        cut = backtestPin.cut_copy(data_path, pinned, through)
+        backtestPin.check_fingerprint(cut["sha256"], fingerprint, through)
+        yield pinned
+    finally:
+        backtestPin.remove(root)
+        PINNED_ROOT = None
+
+
+def data_fingerprint(data_path, newest):
+    """
+    The fingerprint of the training data a deep-learning run reads, up to its newest draw (src/BacktestPin.
+    fingerprint, 18 Dec 2026): written into the result, so that a repeat can tell that it reads the same data.
+    None when there is no draw or it cannot be made - it never costs a run its record, and a result without one is
+    repeated unchecked.
+    """
+    if not newest:
+        return None
+    try:
+        from src import BacktestPin as backtestPin
+        return backtestPin.fingerprint(data_path, newest)
+    except Exception as error:   # noqa: BLE001 - the record matters more than its fingerprint
+        print(f"The fingerprint of the training data could not be made: {error}", file=sys.stderr)
+        return None
+
+
 def gate_of(tuned, row):
     """The weekend gate's scores of this row on its own window (comparable when the windows are the same size)."""
     gate = (tuned.get("tuningGate") or {}).get(row) or {}
@@ -317,6 +461,8 @@ def run(record, budget):
         if game not in covered()[row]:
             raise ValueError(f"{game} does not run {row}")
         return run_deep_learning(record, budget, game, row, days, values)
+    if req.get("through") or req.get("replay"):
+        raise ValueError(f"{row} repeats the same result on the same draws: a pinned repeat is for the deep-learning rows only")
     tuner, objective, defaults_for = resolve(row, game)
     from src.Lockbox import load_or_warn
     from HyperoptStatistics import ALL_GAME_CONFIG as GAME_CONFIG
@@ -433,7 +579,17 @@ def run_deep_learning(record, budget, game, row, days, values):
     A deep-learning row: the deep-learning tuner's trial with the served (or tuned) values - `days` retrains of the
     newest draws, each on the history before it with production's training budget, in a spawned child
     (HyperoptDeepLearning.runPredictInChild) - scored as the tuner scores (src/DeepLearningTuning.day_score).
+    A record with `through` walks the draws up to that date instead of the newest ones (pinned_data).
     """
+    through = record.data.get("through") or None
+    replay = record.data.get("replay")
+    fingerprint = replay.get("dataSha256") if isinstance(replay, dict) else None
+    with pinned_data(os.getcwd(), game, through, fingerprint) as data_path:
+        return walk_deep_learning(record, budget, game, row, days, values, data_path, through)
+
+
+def walk_deep_learning(record, budget, game, row, days, values, data_path, through=None):
+    """run_deep_learning on the data in data_path: the game's training data, or its copy cut at `through`."""
     import threading
     import HyperoptDeepLearning as hdl
     from src import DeepLearningTuning as dlt
@@ -442,22 +598,42 @@ def run_deep_learning(record, budget, game, row, days, values):
 
     root = os.getcwd()
     tuned, params, manual = served_params(root, game, values)
-    params, tried = with_tried(params, record.data.get("tried"))
     model_type = GPU_ROWS[row]
+    prefix = hdl.MODEL_PARAM_PREFIX.get(model_type)
+    share_key = f"{prefix}_validationShare" if prefix else "validationShare"
+    # Run again (18 Dec 2026): the first run's values in place of today's with the tried ones laid over; the record
+    # keeps the first run's tried lines and manual values, which say what those values were
+    replay = record.data.get("replay")
+    replay = replay if isinstance(replay, dict) and isinstance(replay.get("values"), dict) else None
+    if replay:
+        # a default that moved since the first run is replayed with the recorded value, not refused (18 Dec 2026)
+        params = with_replay(params, replay, share_key,
+                             defaults_of=lambda served: make_defaults(dlt.predictor_defaults(prefix, served), served))
+        tried = tried_lines(record.data.get("tried"))
+        manual = [line for line in (record.data.get("manual") or []) if isinstance(line, dict) and "key" in line]
+    else:
+        params, tried = with_tried(params, record.data.get("tried"))
     # Predictor.py's values for a key the file lacks, as the deep-learning gate's defaults
-    trial = make_trial(params, make_defaults(dlt.predictor_defaults(hdl.MODEL_PARAM_PREFIX.get(model_type), params), params))
+    trial = make_trial(params, make_defaults(dlt.predictor_defaults(prefix, params), params))
     model_params = hdl.suggest_model_params(trial, model_type)
     # The row's validation share (src/ValidationSplit.py, 15 Dec 2026): not a setting the tuner searches, so it is
     # read here - a backtest trains as the row is served (or tried). With 0 no draw is held back, so no day has a
     # learning check and the backtest has no score: its hits and its tickets are what there is to read.
     from src import ValidationSplit as validationSplit
-    prefix = hdl.MODEL_PARAM_PREFIX.get(model_type)
-    share_key = f"{prefix}_validationShare" if prefix else "validationShare"
     share = validationSplit.clamp_share(params.get(share_key, validationSplit.DEFAULT_SHARE))
     if share_key in params:
         trial.used[share_key] = share
     model_params["validationShare"] = share
-    data_path = os.path.join(root, "data", "trainingData", game)
+    # keno's tickets are bets on the subset sizes that are served (HyperoptDeepLearning.tuned_keno_subset_sizes reads
+    # them from the settings file in the training child): not a value of the row, so the record names them
+    keno_subsets = list(hdl.tuned_keno_subset_sizes(game)) if game == "keno" else None
+    if replay:
+        differs = replay_mismatch(trial.used, replay)
+        then = replay.get("kenoSubsets")
+        if isinstance(then, list) and keno_subsets is not None and sorted(then) != sorted(keno_subsets):
+            differs.append(f"keno's subset sizes are {sorted(keno_subsets)} now and were {sorted(then)}")
+        if differs:
+            raise ValueError("this run cannot be repeated with the values of the first run: " + "; ".join(differs) + " - start a new backtest")
     model_path = os.path.join(root, "data", "hyperOptCache", "models", model_type)
     os.makedirs(model_path, exist_ok=True)
     hdl.clearFolder(model_path)
@@ -465,6 +641,14 @@ def run_deep_learning(record, budget, game, row, days, values):
     hdl.TRIAL_TIMEOUT_SECONDS = max(60, int(budget))
     # the draws the child rebuilds, oldest first: (date, result) - read here for the day lines and the book
     history = hdl.helpers.getLatestPrediction(data_path, dateRange=days) or []
+    if through:
+        # the same draws or none: exactly `days` draws that end on the pin
+        from src import BacktestPin as backtestPin
+        backtestPin.check(history, days, through)
+    # The data's fingerprint up to the newest draw (18 Dec 2026), taken before the training reads it: a repeat is
+    # checked against it. A pinned run's is that of its cut copy, which pinned_data has checked against the first run's.
+    newest = str(history[-1][0])[:10] if history else None
+    fingerprint = data_fingerprint(data_path, newest)
 
     record.update(status="running", startedAt=now_iso(), pid=os.getpid(), manual=own_manual(manual, trial.used), tried=tried,
                   progress={"done": 0, "total": days, "seconds": 0, "eta": None})
@@ -481,12 +665,15 @@ def run_deep_learning(record, budget, game, row, days, values):
 
     watcher = threading.Thread(target=watch, daemon=True)
     watcher.start()
+    # The file name the tuner's predict() takes and never reads (its data fetcher takes the folder since 19 Dec 2026); a pinned run names the
+    # year of its pin all the same, so that it is a file of the data it runs on (the year of today may have none).
+    year_file = f"{game}-gamedata-NL-{str(through)[:4] if through else datetime.now().year}.csv"
     import optuna
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             result = hdl.runPredictInChild(
-                None, progress_path, game, model_type, data_path, model_path, f"{game}-gamedata-NL-{datetime.now().year}.csv",
+                None, progress_path, game, model_type, data_path, model_path, year_file,
                 skipLastColumns=GPU_SKIP_LAST_COLUMNS.get(game, 0), years_back=model_params["yearsOfHistory"],
                 daysToRebuild=days, modelParams=model_params, specialColumnCount=hdl.SPECIAL_COLUMN_COUNTS.get(game, 0),
                 trainSeconds=dlt.TRAIN_SECONDS)
@@ -509,16 +696,34 @@ def run_deep_learning(record, budget, game, row, days, values):
     if result is None:
         raise RuntimeError("no draw could be rebuilt (no history in data/trainingData, or the newest draw had a prediction already)")
     tuning, lines, withheld, rebuilt = deep_learning_result(game, result, history, load_or_warn(root), share, hdl.helpers)
+    # The newest draw the run walked, lockbox or not (18 Dec 2026): what a repeat is pinned on. The child's own word
+    # where it names its draws, else the history read here.
+    walked = walked_through(result, history)
+    if through and walked != through:
+        raise RuntimeError(f"the run walked the draws up to {walked}, not up to its pin {through}")
+    if walked != newest:
+        # a draw came in between the read here and the child's: the fingerprint is that of the draws it walked
+        fingerprint = data_fingerprint(data_path, walked)
     score = tuning.get("score")
     finite = isinstance(score, (int, float)) and math.isfinite(score)
     record.update(
         status="done", finishedAt=now_iso(), seconds=round(time.time() - started),
         progress={"done": rebuilt, "total": days, "seconds": round(time.time() - started), "eta": 0},
         result={"score": float(score) if finite else None, "tuning": tuning, "days": lines, "lockboxWithheld": withheld,
+                "through": walked, **({"dataSha256": fingerprint} if fingerprint else {}),
                 "values": trial.used, "fromDefault": sorted(set(trial.from_default)), "gate": gate_of(tuned, row),
                 "triedUnused": sorted(line["key"] for line in tried if line["key"] not in trial.used),
+                **({"kenoSubsets": keno_subsets} if keno_subsets is not None else {}),
                 "worker": os.uname().nodename})
     return 0
+
+
+def walked_through(result, history):
+    """The newest draw date of the data a deep-learning run walked, 'YYYY-MM-DD' (None: no draw)."""
+    told = (result[5] or {}).get("dates") if isinstance(result, (list, tuple)) and len(result) > 5 and isinstance(result[5], dict) else None
+    if told:
+        return str(told[-1])[:10]
+    return str(history[-1][0])[:10] if history else None
 
 
 def main():
@@ -550,6 +755,13 @@ def main():
             except Exception:  # noqa: BLE001 - gone already
                 pass
         record.update(status="stopped", finishedAt=now_iso(), error="stopped by an administrator")
+        if PINNED_ROOT:
+            # a pinned run's cut copy of the training data (pinned_data): os._exit runs no finally
+            try:
+                from src import BacktestPin as backtestPin
+                backtestPin.remove(PINNED_ROOT)
+            except Exception:  # noqa: BLE001 - the next pinned run replaces it
+                pass
         remove_lock()
         os._exit(130)
 

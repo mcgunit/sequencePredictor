@@ -40,6 +40,14 @@ const SHARED = [
   { key: 'useMemoriseRows', note: 'the memorise rows on or off for this game (not set: on)', fallback: true },
   { key: 'memoriseWindowDraws', note: 'the newest draws a statistical memorise row reads (not set: 30)', fallback: 30 },
   { key: 'sampleTemperatures', note: 'per row, the temperature its sampled twin draws with (a row not listed: 1)', fallback: {} },
+  // The foundation models' settings that are not a row's switch (18 Dec 2026: no card showed them). Read on every
+  // game. Shown, not set by hand: the two column switches are read where the meta-learners' score tables are collected
+  // (src/ModelFactory.py FOUNDATION_MODELS, through TrainMetaLearner.py, HyperoptQuantum.py, HyperoptStatistics.py's
+  // keno table, MarketRows.py, IrrelevantFeatureControl.py), not by the daily run, and an override reaches the first
+  // of those only; a context served by hand differs from the one the trained meta-learner's column was collected with.
+  { key: 'foundationContext', note: 'past draws the Chronos and TimesFM models are shown, for their rows and their meta-learner columns (not set: 512)', fallback: 512 },
+  { key: 'useChronosFeature', note: 'the meta-learners\' Chronos column on or off, not the row (not set: on); read where their score tables are collected, not by the daily run', fallback: true },
+  { key: 'useTimesFmFeature', note: 'the meta-learners\' TimesFM column on or off, not the row (not set: off); read where their score tables are collected, not by the daily run', fallback: false },
 ];
 // The tuners' own bookkeeping, not settings: shown as the cards' "last tuned" and score lines.
 const RECORDS = ['tuningGate', 'modelScores'];
@@ -54,8 +62,11 @@ const UNREAD = {
 // One family per card. prefixes claim every key that starts with them (the longest matching prefix wins, so
 // "markovMc" goes to MarkovMonteCarlo, not Markov); keys claims exact names; switch is the use-flag that turns the row
 // on or off; rows are the row names the card covers (gate records and scores are looked up under them); games limits
-// the family to lottery or market games; memorise says whether the row has a memorise twin ('dl', 'stat', 'boost',
-// 'catboost' when only on with memoriseCatBoost).
+// the family to lottery or market games: its card is not built for another game, and the server refuses to set its
+// switch, its keys and its row's sample temperature there ("not a setting of a model <game> runs"), so games must say
+// where the predictor runs the row, no more and no less; memorise says whether the row has a memorise twin ('dl',
+// 'stat', 'boost', 'catboost' when only on with memoriseCatBoost); untuned marks a row no tuner writes a key for,
+// whose card is shown all the same (its switch is the one thing to set).
 const DL_PREFIXES = [
   ['tcn', 'TCN Base Model', 'useTcn'],
   ['unifiedLstmTcn', 'UnifiedLstmTcn Model', 'useUnifiedLstmTcn'],
@@ -109,10 +120,14 @@ const FAMILIES = [
   { group: 'Market rows', rows: ['Regime HMM Model', 'Regime HMM ZeroMean Model', 'Regime HMM Single Model'], prefixes: ['regimeHmm'], switches: ['useRegimeHmm'], games: 'market',
     title: 'Regime HMM Model (and its two ablations)' },
   { group: 'Market rows', rows: ['RL Position Model'], prefixes: ['rlPosition'], switches: ['useRlPosition'], games: 'market' },
-  { group: 'Market rows', rows: ['Chronos Model'], switches: ['useChronos'], games: 'market' },
-  { group: 'Market rows', rows: ['TimesFM Model'], switches: ['useTimesFm'], games: 'market' },
+  // foundation rows (Predictor.py's foundation row loop: both rows on every game, switch on unless the file says false).
+  // Until 18 Dec 2026 the two cards sat under "Market rows" with games: 'market', while the day files of all seven
+  // lottery games carry both rows: a lottery game had no card for them and the server refused their switch and their
+  // sampled twin's temperature there; a market game listed them under "Nothing stored for", without a switch to set.
+  { group: 'Foundation models', rows: ['Chronos Model'], switches: ['useChronos'], untuned: true },
+  { group: 'Foundation models', rows: ['TimesFM Model'], switches: ['useTimesFm'], untuned: true },
 ];
-const GROUP_ORDER = ['Statistical', 'Boosting', 'Deep learning', 'Quantum', 'Ensembles and meta-learners', 'Keno sub-selections', 'Market rows'];
+const GROUP_ORDER = ['Statistical', 'Boosting', 'Deep learning', 'Foundation models', 'Quantum', 'Ensembles and meta-learners', 'Keno sub-selections', 'Market rows'];
 
 const isMarket = (game) => MARKET_GAMES.includes(game);
 const appliesTo = (f, game) => !f.games || (f.games === 'market' ? isMarket(game) : f.games === 'lottery' ? !isMarket(game) : f.games.includes(game));
@@ -379,10 +394,14 @@ function parametersView(game, params, stat = null, now = new Date(), manual = {}
         .map((r) => [r, require('./backtests').limitsFor(r, Boolean(require('./workers').configOf('cpu')))])),
     };
   });
-  const groups = GROUP_ORDER.map((label) => ({ label, cards: cards.filter((c) => c.group === label && (c.stored || c.gates.length || c.manual || c.params.length)) }))
+  // a card is shown when it has something to show; an untuned row's card (the foundation rows) also when the game has
+  // a file at all, as the validation share is: nothing is ever stored for it, and its switch would have no place
+  const untuned = new Set(params && typeof params === 'object' ? families.filter((f) => f.untuned).map((f) => f.rows[0]) : []);
+  const shownCard = (c) => Boolean(c.stored || c.gates.length || c.manual || c.params.length || untuned.has(c.rows[0]));
+  const groups = GROUP_ORDER.map((label) => ({ label, cards: cards.filter((c) => c.group === label && shownCard(c)) }))
     .filter((g) => g.cards.length);
   // the models this game can run that have nothing in the file: they run entirely on their code defaults
-  const empty = cards.filter((c) => !c.stored && !c.gates.length && !c.manual && !c.params.length).map((c) => c.title);
+  const empty = cards.filter((c) => !shownCard(c)).map((c) => c.title);
   const shared = SHARED.map((s) => ({ key: s.key, value: has(p, s.key) ? p[s.key] : null, set: has(p, s.key), note: s.note, override: ov(s.key),
     editable: !!SHARED_TARGETS[s.key], type: SHARED_TARGETS[s.key] ? SHARED_TARGETS[s.key].type : null, retrains: SHARED_TARGETS[s.key] ? targetOf(game, p, s.key).dl : [] }));
   // every override of the game in one list, including one whose setting is no longer shown (so it can be released)

@@ -11,11 +11,17 @@
 // process.lock, not tied to the schedule), 3 draws by default (30 at most until 12 Dec 2026): each draw is a retrain. With a
 // CPU worker set up (the DL360, since 10 Nov 2026) the other rows run there, in its own queue; without one, in the
 // scheduler's queue as before. A record keeps the lane it was queued in ("worker": gpu, cpu or server).
+//
+// Run again (18 Dec 2026): a deep-learning backtest retrains from a random initialisation, so two runs of the same
+// values on the same draws differ. A finished one can be repeated (start with {rerunOf}): the new records are pinned
+// on the first run's draws and replay its values, they form a group with it, and the pages read the spread between
+// the runs - see "Run again" below.
 const fs = require('fs');
 const path = require('path');
 
 const DIR = path.join('config', 'backtests');
-const KEPT = 100;                // the newest records the list shows
+const KEPT = 100;                // the newest backtests the list shows: groups of repeats count once (18 Dec 2026)
+const REPEATS_MAX = 5;           // runs one Run again queues (each with its reference run: twice as many)
 const DAYS_MAX = 1000;
 const DAYS_DEFAULT = 90;         // the weekend tuners' window (HyperoptStatistics/HyperoptBoost DEFAULT_DAYS)
 const VALUES = ['served', 'tuned'];
@@ -122,9 +128,10 @@ function referenceCurrent(root, rec) {
   const fromDefault = Array.isArray(r.fromDefault) ? r.fromDefault : [];
   return Object.keys(r.values).every((k) => (fromDefault.includes(k) ? !own(now, k) : sameJson(now[k], r.values[k])));
 }
+// never a repeat (rerunOf) or a pinned run (through): it did not walk today's newest draws (18 Dec 2026)
 function findReference(root, game, row, days) {
   return allRecords(root).find((r) => r.game === game && r.row === row && r.days === days && (r.values || 'served') === 'served'
-    && !Object.keys(triedTable(r.tried)).length && laneOf(r) === 'gpu'
+    && !Object.keys(triedTable(r.tried)).length && laneOf(r) === 'gpu' && !r.rerunOf && !r.through
     && (r.status === 'queued' || r.status === 'running' || (r.status === 'done' && referenceCurrent(root, r)))) || null;
 }
 const VARIETY_KEYS = ['distinct_tickets', 'tickets', 'draws_same_ticket', 'same_ticket_mean', 'input_blind'];
@@ -207,9 +214,243 @@ function referenceOf(root, rec, js, full) {
   return out;
 }
 
-function viewOf(rec, js, { full = false, root = null } = {}) {
+// --- Run again: the group of a run and its repeats (18 Dec 2026) --------------------------------------------------------
+// A repeat's record carries rerunOf = the id of the group's first run (a repeat of a repeat names the same first run,
+// never a chain), through = the newest draw it may see (RunBacktest.py runs it on the training data cut at that date:
+// the same draws whatever came in since) and replay = the values the first run ran with. A group is the first run
+// and every record whose rerunOf is its id; when the first run's record was deleted the group is still there, under
+// its oldest remaining member.
+//
+// What the figures say: the spread between runs is the chance in a retrain on these draws - nothing about other
+// draws. Everything below is pure: records in, figures out.
+const isDay = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const dayDates = (rec) => ((rec && rec.result && rec.result.days) || []).map((d) => (d ? d.date : null));
+const hasValues = (rec) => Boolean(rec && rec.result && rec.result.values && typeof rec.result.values === 'object' && !Array.isArray(rec.result.values));
+const groupKey = (rec) => (rec.rerunOf && ID.test(String(rec.rerunOf)) ? String(rec.rerunOf) : rec.id);
+const sameValues = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => own(a, k) && own(b, k) && sameJson(a[k], b[k]));
+const onlyTriedDiffer = (a, b, tried) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => own(tried, k) || sameJson(a[k], b[k]));
+// The newest draw a finished run walked: what a repeat is pinned on. RunBacktest.py writes it (result.through) since
+// 18 Dec 2026; an older record tells it only when its day lines are every draw it walked - as many lines as draws,
+// each with its date - since the lockbox draws are left out of the lines. null: it cannot be told.
+function throughOf(rec) {
+  const r = rec && rec.result;
+  if (!r) return null;
+  if (isDay(r.through)) return r.through;
+  const dates = dayDates(rec);
+  if (!dates.length || dates.length !== rec.days || !dates.every(isDay)) return null;
+  return dates.reduce((a, b) => (a > b ? a : b));
+}
+// the group's records in run order (oldest first), from the records given
+function membersOf(all, key) {
+  return all.filter((r) => groupKey(r) === key)
+    .sort((a, b) => String(a.requestedAt || '').localeCompare(String(b.requestedAt || '')) || String(a.id).localeCompare(String(b.id)));
+}
+const headOf = (members, key) => members.find((r) => r.id === key) || members[0] || null;
+// {n, mean, se, lowest, highest} of the numbers among `values` (se between runs: sd / sqrt(n), null below 2), or null.
+// Runs that all gave the same figure have a spread of exactly 0 and that figure as their mean, whatever the rounding
+// of a sum leaves (18 Dec 2026): pooled() tells "no spread" by it.
+function spread(values) {
+  const v = values.filter((x) => typeof x === 'number' && Number.isFinite(x));
+  if (!v.length) return null;
+  const m = meanSe(v);
+  const lowest = Math.min(...v);
+  const highest = Math.max(...v);
+  const flat = lowest === highest;
+  return { n: m.n, mean: flat ? lowest : m.mean, se: flat && m.n > 1 ? 0 : m.se, lowest, highest };
+}
+// The two-sided 95% value of Student's t by degrees of freedom: what a difference of two means has to clear, in
+// standard errors. Past 30 the value of the range's lower end, so never too low.
+const T95 = [null, 12.71, 4.30, 3.18, 2.78, 2.57, 2.45, 2.36, 2.31, 2.26, 2.23, 2.20, 2.18, 2.16, 2.14, 2.13, 2.12, 2.11, 2.10, 2.09, 2.09,
+  2.08, 2.07, 2.07, 2.06, 2.06, 2.06, 2.05, 2.05, 2.05, 2.04];
+const t95 = (df) => (!Number.isInteger(df) || df < 1 ? null : df <= 30 ? T95[df] : df <= 40 ? 2.04 : df <= 60 ? 2.02 : df <= 120 ? 2.00 : 1.98);
+// The tickets of whole runs, in bookOf's unit: euro of profit where the game pays and a bet was booked, else the
+// numbers matched. A run's figure is the total over its draws: the day lines' where they hold one, else the record's
+// one total when that sets each ticket against its own draw (an older total, a draw late, is not on this footing).
+function ticketsUnit(game, recs) {
+  const paid = recs.some((r) => (r.result.days || []).some((d) => d && Number.isFinite(d.profit)) || Number.isFinite((r.result.tuning || {}).hits));
+  return paid ? hitsUnitOf(game) : 'hits';
+}
+function ticketsTotal(rec, unit) {
+  const key = unit === 'eur' ? 'profit' : 'hits';
+  const v = (rec.result.days || []).map((d) => (d ? d[key] : null)).filter((x) => Number.isFinite(x));
+  if (v.length) return cents(v.reduce((x, y) => x + y, 0));
+  const t = rec.result.tuning || {};
+  return Number.isFinite(t.hits) && t.hits_draws > 0 && t.hits_pairing === 'same draw' && unit === hitsUnitOf(rec.game) ? t.hits : null;
+}
+const matchedTotal = (rec) => { const t = rec.result.tuning || {}; return Number.isFinite(t.matched) && t.numbers > 0 ? t.matched : null; };
+// the three figures over runs: the score (none at validation share 0), the tickets, the numbers matched. A record
+// that does not hold a figure is left out of that figure only.
+const figuresOf = (recs, unit) => ({
+  score: spread(recs.map((r) => r.result.score)), tickets: spread(recs.map((r) => ticketsTotal(r, unit))), matched: spread(recs.map(matchedTotal)),
+});
+// The runs of one group that count: done, and comparable with the oldest done one (the base) - the same draw dates
+// and the same values. {members, head, base, counted, views, reasonOf}: reasonOf(record) is null for a counted run,
+// else why not - its status while it is not done, 'other draws', 'other values'.
+function countedOf(all, key, js) {
+  const members = membersOf(all, key);
+  const views = new Map(members.map((r) => [r.id, viewOf(r, js)]));
+  const base = members.find((r) => views.get(r.id).status === 'done' && hasValues(r)) || null;
+  const dates = base ? dayDates(base) : [];
+  const reasonOf = (r) => {
+    const status = views.get(r.id).status;
+    if (status !== 'done') return status;
+    if (!hasValues(r)) return 'no result';
+    if (!sameJson(dayDates(r), dates)) return 'other draws';
+    return sameValues(r.result.values, base.result.values) ? null : 'other values';
+  };
+  return { members, head: headOf(members, key), base, counted: members.filter((r) => reasonOf(r) === null), views, reasonOf };
+}
+const NOTE_OF = {
+  spread: null, 'one run a side': 'one run a side: no spread', 'one reference run': 'one reference run: its own chance is not in this figure',
+  'one try run': 'one run of the try: its own chance is not in this figure', 'no spread between the runs': 'no spread between the runs: no bar',
+};
+// What stands where a verdict would (18 Dec 2026). A "no effect" verdict needs as much proof as a signal, so a
+// difference under its bar is never called "no difference": it is not shown, which is all the runs say. With fewer
+// than VERDICT_RUNS counted runs on a side nothing is concluded either way.
+const VERDICT_RUNS = 3;
+const VERDICT = { above: 'above its bar', below: 'below its bar: not shown', few: 'too few runs to tell' };
+// One figure of the try against the served values, pooled (not paired): the mean of the try's runs minus the mean of
+// the reference's (the score, the profit and the numbers matched alike: above 0, the try is higher). se: of that
+// difference, sqrt(se_try^2 + se_ref^2) - the two sides' spreads are not assumed equal - only when both sides have
+// two runs or more. bar: what the difference has to clear, t * se with Student's two-sided 95% value at df degrees of
+// freedom. df (18 Dec 2026): Welch-Satterthwaite's, (va + vb)^2 / (va^2 / (nTry - 1) + vb^2 / (nRef - 1)) with va and
+// vb the two squared standard errors, floored to a whole number of at least 1 for the table (lower is the safe side:
+// a higher bar). nTry + nRef - 2, as it was first built, belongs to a pooled variance and is a 95% bar only when both
+// sides have as many runs and the same spread: with 5 runs against 2 it cleared in 9 to 19% of cases by chance.
+// Without spread on either side (every run of a side gave the same figure) the se is 0 and there is no bar: any
+// difference at all would clear it. kind says which case holds and note is its line for the page (null for the
+// normal case, 'spread'); verdict is the word for a difference that has a bar (VERDICT; null without one).
+// Decision of 18 Dec 2026: when one side has more than twice the runs of the other (DF_RATIO), df is the smaller
+// side's own, min(nTry, nRef) - 1 - never above Welch-Satterthwaite's. The floored Welch value is a 95% bar for
+// sides of about the same size only. Tries that share one reference group fill it together, so 3 runs against 11
+// is reachable: simulated without a true difference and with the same spread on both sides, "above its bar" then
+// showed in 6.2% of cases (7.0% with 3 against 30). With the smaller side's own it shows in 0.1 to 4.8% (3 against
+// 11, bell-shaped figures, spreads equal or up to ten times apart); up to twice the runs the Welch value stays at
+// 2.5 to 5.7% (3 against 3, 5, 6; 4 against 8; 5 against 5).
+const DF_RATIO = 2;
+function pooled(a, b) {
+  if (!a || !b) return null;
+  const difference = a.mean - b.mean;
+  const both = a.n >= 2 && b.n >= 2;
+  const se = both ? Math.sqrt(a.se ** 2 + b.se ** 2) : null;
+  const barred = both && se > 0;
+  const kind = barred ? 'spread' : both ? 'no spread between the runs' : a.n === 1 && b.n === 1 ? 'one run a side' : b.n === 1 ? 'one reference run' : 'one try run';
+  let df = null;
+  if (barred) {
+    const va = a.se ** 2;
+    const vb = b.se ** 2;
+    // 1e-9: a whole number that the arithmetic leaves a hair under itself (4 as 3.9999999999) is that number
+    df = Math.max(a.n, b.n) > DF_RATIO * Math.min(a.n, b.n) ? Math.min(a.n, b.n) - 1
+      : Math.max(1, Math.floor((va + vb) ** 2 / (va ** 2 / (a.n - 1) + vb ** 2 / (b.n - 1)) + 1e-9));
+  }
+  const t = barred ? t95(df) : null;
+  const bar = barred ? t * se : null;
+  const clears = barred ? Math.abs(difference) > bar : null;
+  const verdict = !barred ? null : Math.min(a.n, b.n) < VERDICT_RUNS ? VERDICT.few : clears ? VERDICT.above : VERDICT.below;
+  return { difference, se, nTry: a.n, nRef: b.n, df, t, bar, clears, verdict, kind, note: NOTE_OF[kind], try: a, reference: b };
+}
+const NO_FIGURE_IN_COMMON = 'the runs of the two sides hold no figure in common';
+// The reference runs of a try's group (18 Dec 2026: one answer for the group's comparison and for Run again, whichever
+// member is looked at). The reference group is the group of the reference of the oldest member whose reference still
+// has a record. When no named reference has a record, it is the group keyed by a named id while that group still
+// holds a run (decision of 18 Dec 2026: the first reference run was deleted, its repeats remain and still count).
+// `usable`: the reference group's finished runs on the try's draw dates whose values differ from the try's in the
+// tried keys alone, oldest first - all with the values of the oldest of them, so one set of values stands on the
+// reference side. They are taken from every finished run of the reference group, not only from those that count in
+// its own figures (decision of 18 Dec 2026): a reference repeated on the draws of a try whose reference walked other
+// draws is 'other draws' in the reference group and usable for that try. When the reference group's oldest finished
+// run is on the try's draws - the normal case - these are the runs its own figures count.
+// `fitting`: the oldest finished run of the reference group, on whatever draws, whose values differ from the try's in
+// the tried keys alone: what Run again replays on the try's draws when no run is usable.
+// {key, theirs, usable, fitting, why, named}: why says that there is no usable run (yet), named is the reference id
+// the oldest member carries. null: the group is not a try's.
+const WAITING = 'waiting for a reference run';
+function referenceRunsOf(all, mine, js) {
+  if (!mine.base) return null;
+  const named = mine.members.filter((r) => r.reference);
+  if (!named.length) return null;
+  const refRec = named.map((m) => all.find((r) => r.id === m.reference)).find(Boolean);
+  const key = refRec ? groupKey(refRec) : named.map((m) => String(m.reference)).find((id) => membersOf(all, id).length) || null;
+  if (!key) return { key: null, theirs: null, usable: [], fitting: null, why: 'the reference was deleted', named: named[0].reference };
+  const theirs = countedOf(all, key, js);
+  const tried = triedTable(mine.base.tried);
+  const dates = dayDates(mine.base);
+  const pin = throughOf(mine.base);
+  const fits = (r) => onlyTriedDiffer(r.result.values, mine.base.result.values, tried);
+  const finished = theirs.members.filter((r) => theirs.views.get(r.id).status === 'done' && hasValues(r));
+  const onDraws = finished.filter((r) => sameJson(dayDates(r), dates));
+  const oldest = onDraws.find(fits) || null;
+  const usable = oldest ? onDraws.filter((r) => sameValues(r.result.values, oldest.result.values)) : [];
+  let why = null;
+  if (!usable.length) {
+    // a run that waits pinned on other draws than the try's will not be usable: it is not waited for
+    const waiting = theirs.members.some((r) => ['queued', 'running'].includes(theirs.views.get(r.id).status) && (!isDay(r.through) || !pin || r.through === pin));
+    why = waiting ? WAITING : !finished.length ? 'no reference run gave a result'
+      : !onDraws.length ? 'no reference run on the same draws' : 'the reference runs differ in other values than the tried ones';
+  }
+  return { key, theirs, usable, fitting: finished.find(fits) || null, why, named: named[0].reference };
+}
+// The try's group against its reference's group (referenceRunsOf). null: the group is not a try's. why: no reference
+// run can be used (yet), or the two sides have runs but no figure that both hold (a try without a score beside an
+// older reference whose ticket total is a draw late); figures is then null.
+function comparisonOf(all, mine, js) {
+  const refs = referenceRunsOf(all, mine, js);
+  if (!refs) return null;
+  const out = { reference: refs.key, head: refs.theirs && refs.theirs.head ? refs.theirs.head.id : null, why: refs.why, unit: null,
+    runs: { try: mine.counted.length, reference: refs.usable.length }, figures: null };
+  if (!refs.usable.length) return out;
+  const unit = ticketsUnit(mine.base.game, [...mine.counted, ...refs.usable]);
+  const a = figuresOf(mine.counted, unit);
+  const b = figuresOf(refs.usable, unit);
+  const figures = { score: pooled(a.score, b.score), tickets: pooled(a.tickets, b.tickets), matched: pooled(a.matched, b.matched) };
+  if (!figures.score && !figures.tickets && !figures.matched) return { ...out, why: NO_FIGURE_IN_COMMON };
+  return { ...out, unit, figures };
+}
+// A group for the pages: {first (the id every repeat names), head (the record the pages fold it under), draws,
+// through, counts: {runs, done, counted, queued, running, leftOut}, unit, figures: {score, tickets, matched} (each
+// {n, mean, se, lowest, highest} or null), comparison} and, in full, runs: one line a run. js: the state of the
+// lane's queue (null: the statuses as recorded). null: no such record.
+function groupOf(root, key, js = null, { all = null, full = false } = {}) {
+  const recs = all || allRecords(root);
+  const mine = countedOf(recs, key, js);
+  if (!mine.head) return null;
+  const { members, base, counted, views, reasonOf } = mine;
+  const statusIs = (word) => members.filter((r) => views.get(r.id).status === word).length;
+  const counts = { runs: members.length, done: statusIs('done'), counted: counted.length, queued: statusIs('queued'), running: statusIs('running') };
+  counts.leftOut = counts.runs - counts.counted - counts.queued - counts.running;
+  const unit = ticketsUnit(mine.head.game, counted);
+  const out = { first: key, head: mine.head.id, draws: base ? dayDates(base).length : mine.head.days, through: (base && throughOf(base)) || mine.head.through || null,
+    counts, unit, figures: figuresOf(counted, unit), comparison: comparisonOf(recs, mine, js) };
+  if (full) {
+    out.runs = members.map((r) => {
+      const view = views.get(r.id);
+      const done = view.status === 'done' && r.result;
+      const t = (done && r.result.tuning) || {};
+      const why = reasonOf(r);
+      return { id: r.id, status: view.status, requestedAt: r.requestedAt || null, startedAt: r.startedAt || null, seconds: Number.isFinite(r.seconds) ? r.seconds : null,
+        counted: why === null, reason: why, error: why !== null && view.error ? String(view.error) : null,
+        score: done && Number.isFinite(r.result.score) ? r.result.score : null, tickets: done ? ticketsTotal(r, unit) : null,
+        matched: done ? matchedTotal(r) : null, matchedOf: done && matchedTotal(r) !== null ? t.numbers : null,
+        tuning: Object.fromEntries(VARIETY_KEYS.filter((k) => own(t, k)).map((k) => [k, t[k]])) };
+    });
+  }
+  return out;
+}
+
+// all: every record, when the caller has read them (the list); with a root the view says where the record stands in
+// its group - rerunOf (null: not a repeat), groupHead (the id the pages fold it under: its own without a group) - and
+// the head carries the group (null without a repeat). The list leaves the replayed values out, as it does the result's.
+function viewOf(rec, js, { full = false, root = null, all = null } = {}) {
   const lane = laneOf(rec);
-  const out = { ...rec, worker: lane, manual: ownManual(rec) };
+  const out = { ...rec, worker: lane, manual: ownManual(rec), rerunOf: rec.rerunOf || null, groupHead: groupKey(rec) };
+  if (root) {
+    const recs = all || allRecords(root);
+    const key = groupKey(rec);
+    const members = membersOf(recs, key);
+    out.groupHead = (headOf(members, key) || rec).id;
+    out.group = out.groupHead === rec.id && members.some((r) => r.rerunOf) ? groupOf(root, key, js, { all: recs, full }) : null;
+  }
+  if (!full) delete out.replay;
   if (root && rec.reference) out.reference = referenceOf(root, rec, js, full);
   else if (rec.reference) out.reference = { id: rec.reference, status: 'unknown', comparable: false, why: null };
   if (out.result) out.result = { ...out.result, hitsUnit: hitsUnitOf(rec.game) };
@@ -238,7 +479,12 @@ function viewOf(rec, js, { full = false, root = null } = {}) {
 // ws: the GPU worker's state, cs: the CPU worker's (workers.lane(kind).backtestState), null without one
 function list(root, js, ws = null, cs = null) {
   const states = { gpu: ws, cpu: cs, server: js };
-  const recs = allRecords(root).slice(0, KEPT).map((r) => withGateAim(root, viewOf(r, states[laneOf(r)], { root })));
+  // The newest KEPT backtests, a run with its repeats counted once (18 Dec 2026): a group stands where its newest
+  // run stands, its head first and the other runs under it in run order - repeats push no other backtest out.
+  const all = allRecords(root);
+  const keys = [...new Set(all.map(groupKey))].slice(0, KEPT);
+  const shown = keys.flatMap((key) => { const members = membersOf(all, key); const head = headOf(members, key); return [head, ...members.filter((r) => r !== head)]; });
+  const recs = shown.map((r) => withGateAim(root, viewOf(r, states[laneOf(r)], { root, all })));
   return {
     backtests: recs, rows: ROWS, limits: limitsAll(Boolean(cs && cs.configured)), daysDefault: DAYS_DEFAULT, daysMax: DAYS_MAX,
     // when a backtest queued now could start: budget 0 = after the next scheduled run
@@ -270,9 +516,173 @@ function triedOf(root, game, row, tried) {
   return { tried: out };
 }
 
+// Run again (18 Dec 2026): start's second form of body, {rerunOf: <id>, repeats: 1..5 (1), withReference: true|false}.
+// The source: a finished deep-learning backtest with the values it ran with. The statistical, market and boosting
+// rows are seeded - a repeat on the same draws is the same number - so they are refused. Each repeat is a new record
+// with rerunOf (the group's first run), through (the source's newest draw: the same draws) and replay (the source's
+// result.values and fromDefault, copied here, never taken from the request: the same values); it keeps the source's
+// tried lines, so the pages and Serve read it as the source.
+// The reference: a try is read against the served values on the same draws, and that run is a random retrain too, so
+// by default it is repeated as often - every repeat queues a repeat of the reference in front of it (ref 1, try 1,
+// ref 2, try 2: a stop halfway leaves the reference at most one run ahead, and both sides run through the same hours).
+// Which reference (18 Dec 2026): the group's, not the clicked record's - the oldest finished run of the reference
+// group that the group's comparison counts (referenceRunsOf: the same draws, values that differ in the tried keys
+// alone). So the outcome is the same from whichever run of the group Run again was clicked: a repeat whose own
+// reference failed still gets the reference repeated, and a deleted first reference does not stop it while the
+// reference group holds a finished run. When no reference is repeated (none can be used, or withReference false) the
+// new records name that same run as their reference - the reference group's head when none is finished - and the
+// message says which holds. Only a source that is itself left out of its group's figures keeps its own reference.
+// A try whose reference walked other draws (decision of 18 Dec 2026): no reference run is usable, but the reference
+// group holds a finished run whose values differ from the try's in the tried keys alone (referenceRunsOf: fitting).
+// Its values are then replayed on the TRY's pin, with the try group's fingerprint of the data (the reference's own
+// is for another cut). These runs join the reference group (rerunOf its first run), where they are 'other draws',
+// and count for this try's comparison because they are on its dates; the message says so. Without such a run, and
+// none on its way, the message says that a reference needs a new backtest.
+// All or nothing: one id that exists or one refusal of the queue, and nothing stays written or queued - but for a
+// run that had started meanwhile (kept: its id; it keeps its record and the message says whether it was stopped).
+// {ok, status, message, id (the first new run), ids, references, rerunOf, through, repeats, estimateSeconds, detail}
+const hoursText = (seconds) => { const h = Math.max(1, Math.round(seconds / 1800)) / 2; return h === 0.5 ? 'half an hour' : h === 1 ? '1 hour' : `${h} hours`; };
+function rerun(root, b, user, now, workers) {
+  const src = readRecord(root, b.rerunOf);
+  if (!src) return { ok: false, status: 404, message: 'no such backtest' };
+  const repeats = b.repeats === undefined || b.repeats === null || b.repeats === '' ? 1 : Number(b.repeats);
+  if (!Number.isInteger(repeats) || repeats < 1 || repeats > REPEATS_MAX) return { ok: false, status: 400, message: `repeats is a whole number from 1 to ${REPEATS_MAX}` };
+  if (b.withReference !== undefined && b.withReference !== null && typeof b.withReference !== 'boolean') return { ok: false, status: 400, message: 'withReference is true or false' };
+  const { game, row, days } = src;
+  const name = String(row || 'that row').replace(/ Model$/, '');
+  if (!onGpu(row) || laneOf(src) !== 'gpu' || !canBacktest(game, row)) return { ok: false, status: 400, message: `a repeat of ${name} gives the same result on the same draws: start a new backtest instead` };
+  const lane = workers && typeof workers.lane === 'function' ? workers.lane('gpu') : null;
+  if (!lane || !lane.config()) return { ok: false, status: 503, message: 'no GPU worker is set up (config/workers.json): the deep-learning rows cannot be backtested on this server' };
+  const js = typeof lane.backtestState === 'function' ? lane.backtestState() : null;
+  const status = viewOf(src, js).status;
+  if (status !== 'done') return { ok: false, status: 409, message: `that backtest is ${status}: only a finished one can be run again` };
+  if (!hasValues(src)) return { ok: false, status: 409, message: 'that backtest does not hold the values it ran with: start a new backtest' };
+  const through = throughOf(src);
+  if (!through) return { ok: false, status: 409, message: 'the draws of this run cannot be told exactly (it is from before 18 Dec 2026 and lockbox draws were left out): start a new backtest' };
+  // the reference: the group's (referenceRunsOf), repeated when it holds a finished run that can be used
+  const first = groupKey(src);
+  const all = allRecords(root);
+  const mine = countedOf(all, first, js);
+  const refs = referenceRunsOf(all, mine, js);
+  const leftOut = mine.reasonOf(src);          // null: the source counts in its group
+  let refSrc = null;         // the run whose values the reference repeats replay
+  let refElsewhere = false;  // that run walked other draws than the try: its values are run on the try's pin
+  let refWhy = null;         // why none is repeated
+  let refNamed = null;       // the reference the new records name when none is repeated
+  let refTail = '';          // what the runs are read against then
+  if (refs && leftOut !== null) {
+    refWhy = `this run is left out of its group's figures: ${leftOut}`;
+    refNamed = src.reference || null;
+    refTail = refNamed ? ', so each run is read against the reference of the run it was started from' : '';
+  } else if (refs) {
+    const oldest = refs.usable[0] || null;
+    // no usable run and none on its way: a finished reference run with fitting values is repeated on these draws
+    const elsewhere = !oldest && refs.why !== WAITING ? refs.fitting : null;
+    refNamed = oldest ? oldest.id : refs.theirs && refs.theirs.head ? refs.theirs.head.id : refs.named;
+    if (oldest) {
+      if (b.withReference === false) refWhy = 'as asked';
+      else refSrc = oldest;
+      refTail = ', so each run is read against the oldest finished reference run';
+    } else if (elsewhere && b.withReference !== false) {
+      refSrc = elsewhere;
+      refElsewhere = true;
+    } else if (elsewhere) {
+      refWhy = 'as asked';
+      refTail = ', and there is no finished reference run on the same draws to read the runs against';
+    } else {
+      refWhy = refs.why;
+      const finished = Boolean(refs.theirs && refs.theirs.base);
+      refTail = refs.why === WAITING ? ', and there is no finished reference run to read the runs against'
+        : finished ? ', and no finished reference run has values that can be repeated on these draws: start a new backtest to get a reference'
+          : ', and there is no finished reference run to read the runs against: start a new backtest to get a reference';
+    }
+  }
+  const by = String(user || 'admin').slice(0, 64);
+  // dataSha256 (18 Dec 2026): the fingerprint of the training data up to the pin, which RunBacktest.py writes into every
+  // deep-learning result and checks before a repeat trains. The group's: that of its oldest counted run that holds
+  // one (the same from whichever run was clicked); a group without one is repeated unchecked.
+  const shaIn = (recs) => { const held = recs.find((r) => typeof r.result.dataSha256 === 'string' && /^[0-9a-f]{64}$/.test(r.result.dataSha256)); return held ? held.result.dataSha256 : null; };
+  const replayOf = (rec, sha) => ({ values: rec.result.values, fromDefault: Array.isArray(rec.result.fromDefault) ? rec.result.fromDefault : [],
+    ...(Array.isArray(rec.result.kenoSubsets) ? { kenoSubsets: rec.result.kenoSubsets } : {}), ...(sha ? { dataSha256: sha } : {}) });
+  const srcSha = shaIn(leftOut === null ? mine.counted : [src]);
+  const refSha = !refSrc ? null : refElsewhere ? srcSha : shaIn(refs.usable);
+  // what says how the replayed values came about, kept as the source's finished record holds it
+  const kept = (rec) => {
+    const table = triedTable(rec.tried);
+    const tried = !Object.keys(table).length ? null : Array.isArray(rec.tried) ? rec.tried : Object.keys(table).sort().map((key) => ({ key, value: table[key], served: null }));
+    const manual = ownManual(rec);
+    return { ...(tried ? { tried } : {}), ...(Array.isArray(manual) && manual.length ? { manual } : {}) };
+  };
+  const plan = [];       // in queue order
+  const ids = [];
+  const references = [];
+  for (let k = 0; k < repeats; k += 1) {
+    // a second apart, as several guided tries are: a backtest's id holds the second it was asked
+    const at = new Date(now.getTime() + k * 1000);
+    const id = `${game}-${slug(row)}-${at.toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}`;
+    // the try is asked a millisecond after its reference, as it is queued behind it: the list (newest first) then
+    // gives the try's group before the reference's
+    const common = { game, row, days, by, requestedAt: new Date(at.getTime() + 1).toISOString(), status: 'queued', worker: 'gpu' };
+    if (refSrc) {
+      plan.push({ id: `${id}-ref`, ...common, requestedAt: at.toISOString(), values: VALUES.includes(refSrc.values) ? refSrc.values : 'served', ...kept(refSrc), referenceFor: id,
+        rerunOf: groupKey(refSrc), through, replay: replayOf(refSrc, refSha) });
+      references.push(`${id}-ref`);
+    }
+    const reference = refSrc ? `${id}-ref` : refNamed;
+    plan.push({ id, ...common, values: VALUES.includes(src.values) ? src.values : 'served', ...kept(src), ...(reference ? { reference } : {}),
+      ...(typeof src.note === 'string' && src.note ? { note: src.note } : {}), ...(src.guided === true ? { guided: true } : {}),
+      rerunOf: first, through, replay: replayOf(src, srcSha) });
+    ids.push(id);
+  }
+  if (plan.some((rec) => readRecord(root, rec.id) || fs.existsSync(fileOf(root, rec.id)))) return { ok: false, status: 409, message: 'a backtest of this row was started this very second - try again' };
+  const written = [];
+  const queued = [];
+  for (const rec of plan) {
+    let q;
+    try {
+      writeRecord(root, rec);
+      written.push(rec.id);
+      q = lane.queue(rec.id, by, days);
+    } catch (e) { q = { ok: false, status: 500, message: `could not queue ${rec.id} (${e.code || e.message})` }; }
+    if (q.ok) { queued.push(rec.id); continue; }
+    // undo: out of the queue, the records gone. One that started meanwhile keeps its record and is asked to stop.
+    // The stop's answer is read (18 Dec 2026): the worker's lane refuses a run that has not reported its PID yet,
+    // which is every run that started within this very call - the message says "asked to stop" only when it was,
+    // else that the run runs on and is to be stopped on the page. The ids that stay are returned (kept) and audited.
+    const stays = [];
+    const words = [];
+    queued.forEach((id) => {
+      const c = typeof lane.cancel === 'function' ? lane.cancel(id, by) : { ok: false };
+      if (c && c.ok) return;
+      const state = typeof lane.backtestState === 'function' ? lane.backtestState() : null;
+      if (!(state && state.current && state.current.id === id)) return;
+      const stop = typeof lane.stopRun === 'function' ? lane.stopRun(state.current.runId, by) : null;
+      stays.push(id);
+      words.push(stop && stop.ok ? `${id} had started already and was asked to stop` : `${id} had started already and is still running: stop it on the Backtests page`);
+    });
+    written.filter((id) => !stays.includes(id)).forEach((id) => { try { fs.unlinkSync(fileOf(root, id)); } catch (e) { /* gone */ } });
+    return { ...q, ok: false, message: `Nothing was queued: ${q.message}${words.length ? ` (${words.join('; ')})` : ''}`,
+      ...(stays.length ? { kept: stays, detail: `${game} ${row} ${days} gpu rerunOf ${first} not queued (${q.message}); ${words.join('; ')}` } : {}) };
+  }
+  const seconds = (rec) => (Number.isFinite(rec.seconds) && rec.seconds > 0 ? rec.seconds : null);
+  const one = seconds(src);
+  const estimateSeconds = one === null ? null : Math.round(repeats * (one + (refSrc ? seconds(refSrc) || one : 0)));
+  const runs = (n) => `${n} ${n === 1 ? 'run' : 'runs'}`;
+  const withRuns = !refSrc ? '' : `, each behind a run of the served values (${repeats} reference ${repeats === 1 ? 'run' : 'runs'}${
+    refElsewhere ? `: no finished reference run can be used on these draws, so the values of ${refSrc.id} are run on them` : ''})`;
+  const keptNote = refWhy ? `; the reference is not repeated (${refWhy})${refTail}` : '';
+  const time = estimateSeconds === null ? '' : ` About ${hoursText(estimateSeconds)} on the GPU worker, one after the other.`;
+  const message = `${runs(repeats)} of ${name} on ${game} queued${withRuns}, on the ${days} draws up to ${through}${keptNote}.${time}`;
+  const from = src.id === first ? '' : ` (from ${src.id})`;
+  return { ok: true, status: 200, id: ids[0], ids, references, rerunOf: first, through, repeats, estimateSeconds, message,
+    detail: `${game} ${row} ${days} gpu rerunOf ${first}${from} repeats ${repeats} ids ${ids.join(' ')}${references.length ? ` references ${references.join(' ')}` : ''}` };
+}
+
 // Starts one: validates, writes the record, queues the scheduler's job (or the GPU worker's). {ok, status, message, id}
+// A body with rerunOf is Run again (rerun above): repeats of a finished deep-learning backtest.
 function start(root, body, user, jobs, now = new Date(), workers = null) {
   const b = body || {};
+  if (b.rerunOf !== undefined && b.rerunOf !== null) return rerun(root, b, user, now, workers);
   const game = String(b.game || '');
   const row = String(b.row || '');
   if (!ROWS[row]) return { ok: false, status: 400, message: `${row || 'that row'} cannot be backtested here yet: the statistical, market, boosting and deep-learning rows can; the quantum, ensemble, meta-learner and RL rows come later` };
@@ -453,7 +863,11 @@ function install(app, { root, jobs, workers = null, guard, jsonBody, csrf, safe,
   app.post('/api/admin/backtests/start', guard, jsonBody, csrf, safe((req, res) => {
     const r = start(root, req.body, req.user.name, jobs, new Date(), workers);
     if (r.ok) audit.record('backtest.started', req, req.user.name, r.detail);
-    reply(res, r, r.ok ? { id: r.id } : {});
+    // a Run again that was taken back while one of its runs had started: that run stays, so it is audited (18 Dec 2026)
+    else if (Array.isArray(r.kept) && r.kept.length) audit.record('backtest.started', req, req.user.name, r.detail);
+    // Run again answers with every new run as well, and the time the batch takes
+    const again = r.ok && r.ids ? { ids: r.ids, references: r.references, rerunOf: r.rerunOf, through: r.through, repeats: r.repeats, estimateSeconds: r.estimateSeconds } : {};
+    reply(res, r, r.ok ? { id: r.id, ...again } : {});
   }));
   app.post('/api/admin/backtests/:id/cancel', guard, jsonBody, csrf, safe((req, res) => {
     const r = cancel(root, String(req.params.id || ''), req.user.name, jobs && typeof jobs.backtestState === 'function' ? jobs : null, workers);
@@ -472,4 +886,6 @@ function install(app, { root, jobs, workers = null, guard, jsonBody, csrf, safe,
   }));
 }
 
-module.exports = { DIR, ROWS, GPU_ROWS, LIMITS, DAYS_DEFAULT, DAYS_MAX, GPU_DAYS_DEFAULT, GPU_DAYS_MAX, canBacktest, onGpu, limitsFor, readRecord, writeRecord, allRecords, list, start, cancel, remove, serve, triedTable, withGateAim, triedOf, viewOf, findReference, referenceOf, hitsUnitOf, install };
+module.exports = { DIR, KEPT, REPEATS_MAX, ROWS, GPU_ROWS, LIMITS, DAYS_DEFAULT, DAYS_MAX, GPU_DAYS_DEFAULT, GPU_DAYS_MAX, canBacktest, onGpu, limitsFor, readRecord, writeRecord, allRecords, list, start, cancel, remove, serve, triedTable, withGateAim, triedOf, viewOf, findReference, referenceOf, hitsUnitOf,
+  // Run again (18 Dec 2026): the group of a run and its repeats
+  groupKey, membersOf, throughOf, spread, t95, pooled, countedOf, groupOf, install };

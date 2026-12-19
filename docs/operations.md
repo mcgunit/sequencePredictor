@@ -216,7 +216,28 @@ The wiki (`/app/admin/wiki`, `/app/admin/wiki/<page>`) shows this documentation 
 
 ### Explanations behind a "?"
 
-Every page shows its data and keeps the prose that explains it (how to read a table or chart, definitions, method, caveats) behind a small round **?** that opens in place: a native `<details>`, no hover (`Help` in `web/src/components/admin/Card.tsx`). Titles, summary lines, the data, the headline results, a plan's orders and a one-line version of any warning a reader must see before acting stay visible.
+Every page shows its data and keeps the prose that explains it (how to read a table or chart, definitions, method, caveats) behind a small round **?**. Titles, summary lines, the data, the headline results, a plan's orders and a one-line version of any warning a reader must see before acting stay visible.
+
+The **?** is one shared component, `web/src/components/Help.tsx` (`Help` is also exported from `web/src/components/admin/Card.tsx`, where the pages import it from):
+
+- It is a real button, a 24 px circle that looks the same wherever it sits, with a 40 px touch target on a touch screen. It is named "How to read …" for a screen reader and says whether its text is open.
+- The text opens in place, as a block under the line the button sits on. Nothing floats over the page and nothing depends on hover, so it reads the same on a phone and with a keyboard.
+- It starts folded on every visit and does not remember that it was opened. A second press folds it; so does Escape. A press elsewhere on the page leaves it open.
+- Escape folds the help the key is pressed in, else the newest open one. The focus goes back to the **?** only when it was on the button, in the help's text or nowhere, and the page does not scroll. Pressed in a field elsewhere, Escape folds the newest open help and leaves the caret where it is.
+- Inside a drawer or a dialog, Escape folds an open help first and closes the drawer or dialog on the next press. The help listens for the key on the document in the capture phase, ahead of the modals' own listener (`web/src/hooks/useModal.ts`), and lets the key through when no open help can be reached: none is open in the top modal, or the open ones are out of view. A help left open inside a block that was folded or hidden since does not take the key, so the dialog closes on the first press.
+- The text is one paragraph, or several paragraphs and lists when it is given as blocks. An optional link under it leads to the wiki page that holds the long version. It opens in a new tab, so what was typed in a dialog is not lost; it is marked **↗** and named "… (opens in a new tab)".
+
+Where it sits:
+
+| Place | How | Where the text opens |
+|---|---|---|
+| A card | `help` (and `helpMore` for the link) on `Card` | over the full width under the card's head |
+| A page title | `help` (and `helpMore`) on `PageHead` | over the full width under the page head |
+| A drawer section | `help` (and `helpMore`) on `Section` | under the section's heading |
+| A dialog | `help` (and `helpMore`) on `Confirm` | under the title, above the dialog's lines |
+| A form field, a sub-heading, a table heading | `FieldHelp` (with `more` for the link): the line with the **?** at its end | right after that line |
+
+`useHelp` gives the button and the text apart, for a spot none of these covers. Three older kinds of block are still a native `<details>`, which also opens in place without hover: the per-setting **?** on Parameters, the "How to read …" lines in the controls drawer, on Phase-shift and on the trader card, and the disclaimer's "Read more".
 
 ### Old page addresses
 
@@ -555,7 +576,12 @@ Without a `gpu` entry the deep-learning rows cannot be backtested. Without a `cp
 
 On each worker, `<dir>/venv` holds the pipeline's Python packages (without TensorFlow on the CPU worker), `<dir>/app` the copy the backtests use, `<dir>/hyperopt` the copy and the Optuna studies of the hyperopts, and `<dir>/controls` the copy of the controls.
 
-The CPU worker also needs the foundation libraries in `/root/.foundation-libs` and the Chronos weights ([models](models.md), *Foundation models*: the same install commands, run with the worker's Python). Which models a cached meta-learner table is expected to hold depends on whether those libraries are installed, so a worker without them refuses every table the main server cached.
+The CPU worker also needs the foundation libraries in `/root/.foundation-libs` ([models](models.md), *Foundation models*: the same install commands, run with the worker's Python) and, in its own Hugging Face cache, the weights of every foundation model whose meta-learner column is on:
+
+- Chronos-2 (`amazon/chronos-2`, 478 MB): its column is on by default on every game (`useChronosFeature`), so every job that collects a meta-learner score table there asks for it.
+- TimesFM-3 (`google/timesfm-3.0-pytorch`, 1.32 GB): only when a game sets `useTimesFmFeature`, which is off by default.
+
+No job downloads weights: they are fetched at 950 kB/s or copied from the main server beforehand ([models](models.md), *Fetching the weights*). A worker whose cache holds another revision than the pinned one forecasts with that one and names both in the job's log. A worker with the libraries and without the weights logs the missing cache folder once and collects that column as zeros. Which models a cached meta-learner table is expected to hold depends on whether those libraries are installed, so a worker without them refuses every table the main server cached.
 
 ### A backtest on a worker
 
@@ -659,8 +685,34 @@ https://apim.prd.natlot.be/api/v4/draw-games/draws?status=PAYABLE&date-from=<ms>
 For the latest draws of every game: `https://apim.prd.natlot.be/api/v4/draw-games/draws?status=PAYABLE&previous-draws=5`. The dates are in milliseconds since 1970.
 
 - A failed answer is tried three times in all, after waits of 30 and 120 seconds; each failure is logged with its HTTP status and what the API sent: for a web page its title and visible text, not its markup.
-- When the API still fails, the game falls back to its CSV on disk.
-- When that happens for every game of the run, the run ends with status 74 and the schedule starts it again; see [A run without data](#a-run-without-data).
-- The CSV files with the real draws can also be downloaded from the lottery's website.
+- When the API still fails, nothing is written and the game falls back to its CSV on disk.
+- When that happens for every game of the run, the run ends with status 74 and the schedule starts it again; see [A run without data](#a-run-without-data). A game counts as asked whether or not a file of the current year exists.
+
+### The year files
+
+A game's draws are in `data/trainingData/<game>/<game>-gamedata-NL-<year>.csv`: a header line, then one row per draw, `YYYY-MM-DD;n;...`, newest first. One function writes them, `DataFetcher.update_game`, for the daily run and the three tuners:
+
+- **The start is the newest row of the game's folder**, whatever year file holds it, at 00:00 UTC; the end is the moment of the call. That day's draw is asked again and left out by its date. A folder without a row asks for the last 30 days. Every moment is UTC, so a scheduled run (`TZ=UTC`) and a run by hand give the same result.
+- **Each draw goes to the file of its own year.** The draw of 31 December is fetched on 1 January and lands on top of the old year's file.
+- **A new year's file is made on its first draw**, with the header line of the newest year file. A file of 0 bytes beside other year files counts as missing. A folder whose only year file has 0 bytes is a failed fetch on every run (the export is not downloaded over it): remove the file by hand.
+- **A date is written once.** A draw whose date has a row in any year file is left out, whatever the stored row looks like (the export's `YYYY-MM-DD 00:00:00.0000000`, zero-padded numbers). When the numbers differ, one line says so and the stored row stays.
+- **A draw dated outside the days asked is left out**, with one line: an answer wider than its question writes neither an older row nor a row dated after now.
+- **A row with another number of fields than the header of its file is refused**, with one line: one short row costs the readers the whole year file.
+- **Only a file that gains a row is written**, through a temporary file that is renamed over it; its other lines stay byte for byte. When nothing is new no file is touched. The folder is read again once the answer is in, so a row written meanwhile by another run is kept.
+- **A span of more than 45 days is asked in windows of 45 days**, oldest first: the API's page is 62 draws and is not paged. An answer of 62 draws or more prints a warning.
+- **The lottery's export** (`https://prdlnboppreportsst.blob.core.windows.net/legal-reports/<game>-gamedata-NL-<year>.csv`) is downloaded only for a folder without any year file.
+
+### Fetching by hand
+
+```
+python3 src/DataFetcher.py <game> [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--write]
+```
+
+Run from the repository root, on `data/trainingData/<game>`. It is a dry run unless `--write`: it prints what it would add and writes or creates nothing. Without a game it prints its usage. It takes no lock: run it while no lottery job runs.
+
+`--since` and `--until` (whole UTC days, both inclusive) replace the window. They are the only way to ask for a draw older than the newest row. `--since` moves the start back, never forward: a date after the newest row is asked from that row on, so that no draw in between is skipped. An older row is inserted at its place in its year file, and it changes two things:
+
+- the fingerprint of every deep-learning backtest pinned on or after its date, so *Run again* refuses those backtests (`src/BacktestPin.py`, see [Run again](tuning.md#run-again));
+- nothing in `data/database/<game>`: no day file is made for it.
 
 The market data (crypto and shares) is documented in [markets](markets.md).

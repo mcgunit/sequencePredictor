@@ -76,6 +76,28 @@ const cb = params.parametersView('lotto', { catBoostEstimators: 9 });
 ok(cb.groups.flatMap((g) => g.cards).find((c) => c.id === 'catboost-model').variants.memorise.state === 'off', 'CatBoost memorise off unless memoriseCatBoost');
 const none = params.parametersView('shares', null);
 ok(!none.file.exists && none.groups.length === 0, 'no file: no cards, says so');
+// the foundation rows (18 Dec 2026): Predictor.py serves Chronos and TimesFM on every game, so their cards and switches
+// are on every game's page (they sat under "Market rows", market games only, and were shown on no game at all)
+ok(rowOf('useChronos') === 'Chronos Model' && rowOf('useTimesFm') === 'TimesFM Model', 'the two foundation switches have their cards');
+ok(params.FAMILIES.filter((f) => /^(Chronos|TimesFM) Model$/.test(f.rows[0])).every((f) => !f.games && f.group === 'Foundation models'), 'foundation cards: no game limit');
+[['lotto', v, true], ['crypto', m, false], ['pick3', p3, false]].forEach(([game, view, sampled]) => {
+  const group = view.groups.find((g) => g.label === 'Foundation models');
+  ok(group && group.cards.map((c) => c.id).join() === 'chronos-model,timesfm-model', `${game}: both foundation cards, though nothing is stored for them`);
+  const c = group.cards[0];
+  ok(c.switches.length === 1 && c.switches[0].key === 'useChronos' && !c.switches[0].set && c.switches[0].editable && c.stored === 0, `${game}: the Chronos switch, not set, can be set`);
+  ok(c.variants.memorise.state === 'none' && c.variants.sampled.length === (sampled ? 1 : 0), `${game}: no memorise twin, a sampled twin ${sampled ? 'on a number game' : 'nowhere else'}`);
+  ok(!view.empty.some((t) => /Chronos|TimesFM/.test(t)), `${game}: not among the models with nothing to show`);
+  const ctx = view.shared.find((s) => s.key === 'foundationContext');
+  ok(ctx && !ctx.set && !ctx.editable && /512/.test(ctx.note), `${game}: foundationContext on the shared card, with its default`);
+  ok(['useChronosFeature', 'useTimesFmFeature'].every((k) => { const s = view.shared.find((x) => x.key === k); return s && !s.set && !s.editable && /column/.test(s.note) && /not by the daily run/.test(s.note); }),
+    `${game}: the two meta-learner column switches on the shared card, shown and not set by hand`);
+});
+ok(/not set: on/.test(v.shared.find((s) => s.key === 'useChronosFeature').note) && /not set: off/.test(v.shared.find((s) => s.key === 'useTimesFmFeature').note), 'the column switches say their defaults (ModelFactory.FOUNDATION_MODELS)');
+ok(!v.groups.find((g) => g.label === 'Foundation models').cards.some((c) => c.group === 'Market rows') && !m.groups.find((g) => g.label === 'Market rows').cards.some((c) => /Chronos|TimesFM/.test(c.title)), 'the foundation cards are not market cards');
+ok(none.empty.includes('Chronos Model'), 'no file: the foundation rows are listed with the other models, as before');
+const held = params.parametersView('lotto', { useChronos: false, useChronosFeature: false, foundationContext: 256 });
+ok(held.groups.find((g) => g.label === 'Foundation models').cards[0].switches[0].value === false && held.unassigned.length === 0
+  && held.shared.find((s) => s.key === 'foundationContext').value === 256 && held.shared.find((s) => s.key === 'useChronosFeature').value === false, 'foundation keys a file holds: on the card and the shared card, none unassigned');
 
 // --- readParams on a temp dir; a missing file is null, not an error ------------------------------------------------
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'params-test-'));
@@ -184,6 +206,15 @@ params.GAMES.forEach((game) => {
   ok(/at least 0/.test(params.setOverride(root, 'lotto', 'validationShare', -0.1, null, 'alice', later).message), 'below 0 refused');
   ok(params.setOverride(root, 'lotto', 'validationShare', 0.1, null, 'alice', later).ok, 'the LSTM rows\' bare key');
   ok(/not a setting/.test(params.setOverride(root, 'lotto', 'markov_validationShare', 0, null, 'alice', later).message) || /not in bestParams/.test(params.setOverride(root, 'lotto', 'markov_validationShare', 0, null, 'alice', later).message), 'no validation share on a statistical row');
+  // the foundation rows on a lottery game (18 Dec 2026): the switch and the sampled twin's temperature can be set, as
+  // the predictor reads them there; the meta-learner column switches and the context are shown only
+  r = params.setOverride(root, 'lotto', 'useChronos', false, null, 'alice', later);
+  ok(r.ok && /useChronos is set to false for lotto/.test(r.message) && /next lottery run/.test(r.message) && !/new weights/.test(r.message), `the Chronos row switched off on a lottery game (${r.message})`);
+  ok(params.served({}, params.gameOverrides(root, 'lotto').overrides).useChronos === false, 'and served to the predictor');
+  ok(params.gameView(root, 'lotto').groups.find((g) => g.label === 'Foundation models').cards[0].switches[0].override.value === false, 'and shown on its card');
+  ok(params.setOverride(root, 'lotto', 'sampleTemperatures/TimesFM Model', 0.5, null, 'alice', later).ok, 'the sample temperature of a foundation row on a number game');
+  ok(params.setOverride(root, 'pick3', 'useTimesFm', false, null, 'alice', later).ok && params.setOverride(root, 'cryptoweek', 'useTimesFm', false, null, 'alice', later).ok, 'the TimesFM switch on a positional and on a market game');
+  ['useChronosFeature', 'useTimesFmFeature', 'foundationContext'].forEach((k) => refused(params.setOverride(root, 'lotto', k, k === 'foundationContext' ? 256 : false, null, 'x', later), /cannot be overridden/, `${k}: shown, not set by hand`));
   fs.rmSync(root, { recursive: true, force: true });
 }
 

@@ -15,6 +15,13 @@ try:
     from src import PrizeTables
 except ImportError:  # imported from within src/
     import PrizeTables
+# One reader for a year file's rows (src/YearFiles.py, 18 Dec 2026): a file with a single row is one row, a file
+# with only its header gives none - each reader below handled numpy's answer for such a file by itself until then,
+# and lost the newest draw of a new year.
+try:
+    from src.YearFiles import read_rows as read_year_rows
+except ImportError:  # imported from within src/
+    from YearFiles import read_rows as read_year_rows
 
 
 # ---------------------------------------------------------------------------
@@ -2424,12 +2431,10 @@ class Helpers():
                     # Construct full file path
                     file_path = os.path.join(csvPath, csvFile)
                     
-                    # Load data from the file
-                    csvData = np.genfromtxt(file_path, delimiter=';', dtype=str, skip_header=1)
-
-                    if not isinstance(csvData[0], (list, np.ndarray)):
-                        print("Need to reform loaded latest prediction data")
-                        csvData = [csvData.tolist()]
+                    # Load data from the file: its rows, 2-D whatever it holds. A file without rows or one
+                    # that cannot be read is reported there and gives none, so the folder is read on (18 Dec
+                    # 2026: until then such a file ended this loop, and the files listed after it were not read).
+                    csvData = read_year_rows(file_path, one_row_message="Need to reform loaded latest prediction data")
 
                     #print("Reading CSV: ", csvFile)
                     
@@ -2885,16 +2890,11 @@ class Helpers():
                     # Construct full file path
                     file_path = os.path.join(dataPath, csvFile)
 
-                    # Load data from the file
-                    if maxRows > 0:
-                        csvData = np.genfromtxt(file_path, delimiter=';', dtype=str, skip_header=1, max_rows=maxRows)
-                    else:
-                        csvData = np.genfromtxt(file_path, delimiter=';', dtype=str, skip_header=1)
+                    # Load data from the file: its rows, 2-D whatever it holds (18 Dec 2026: a one-row file
+                    # was made a list until then, the column cut below raised on it and the file was dropped -
+                    # the newest draw of a new year, for every game read with skipLastColumns > 0).
+                    csvData = read_year_rows(file_path, max_rows=maxRows, one_row_message="Need to reform loaded csv data")
 
-                    if not isinstance(csvData[0], (list, np.ndarray)):
-                        print("Need to reform loaded csv data")
-                        csvData = [csvData.tolist()]
-                        
                     # Skip last number of columns by slicing (if required)
                     if skipLastColumns > 0:
                         csvData = csvData[:, :-skipLastColumns]
@@ -3053,18 +3053,9 @@ class Helpers():
                     # Construct full file path
                     file_path = os.path.join(dataPath, csvFile)
 
-                    # Load data from the file
-                    if maxRows > 0:
-                        csvData = np.genfromtxt(file_path, delimiter=';', dtype=str, skip_header=1, max_rows=maxRows)
-                    else:
-                        csvData = np.genfromtxt(file_path, delimiter=';', dtype=str, skip_header=1)
+                    # Load data from the file: its rows, 2-D whatever it holds (18 Dec 2026, as in load_data)
+                    csvData = read_year_rows(file_path, max_rows=maxRows, one_row_message="Need to reform loaded csv data")
 
-                
-                    if not isinstance(csvData[0], (list, np.ndarray)):
-                        print("Need to reform loaded csv data")
-                        csvData = [csvData.tolist()]
-                        
-                    
                     # Skip last number of columns by slicing (if required)
                     if skipLastColumns > 0:
                         csvData = csvData[:, :-skipLastColumns]
@@ -3420,12 +3411,8 @@ class Helpers():
                     # Construct full file path
                     file_path = os.path.join(dataPath, csvFile)
 
-                    # Load data from the file
-                    csvData = np.genfromtxt(file_path, delimiter=';', dtype=str, skip_header=1)
-
-                    # Ensure the data is in the correct format
-                    if not isinstance(csvData[0], (list, np.ndarray)):
-                        csvData = [csvData.tolist()]
+                    # Load data from the file: its rows, 2-D whatever it holds (18 Dec 2026, as in load_data)
+                    csvData = read_year_rows(file_path)
 
                     # Process each entry in the CSV data
                     for entry in csvData:

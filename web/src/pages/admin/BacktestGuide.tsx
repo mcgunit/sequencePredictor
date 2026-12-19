@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getAdminBacktestGuide, getAdminGuideAsk, normGuideSets, type BacktestLimits, type GuideSet } from '../../api';
 import { short } from '../../format';
 import { useLoad } from '../../hooks/useLoad';
 import { usePoll } from '../../hooks/usePoll';
 import type { Sender } from '../../hooks/useSend';
+import { FieldHelp } from '../../components/Help';
 import Confirm from '../../components/admin/Confirm';
 
 // Proposals from a language model for a deep-learning row (backtestGuide.js, 13 Dec 2026), in three steps in one
@@ -15,6 +16,9 @@ import Confirm from '../../components/admin/Confirm';
 // Who answers (14 Dec 2026): "I carry it myself" (as above) or one of the local models (the LLM manager lists them).
 // A local model is asked in the background (POST .../guide/ask): the DL360 is switched on, the model thinks, and
 // the dialog reads the state every 5 s (it can be closed meanwhile: the answer waits). Its proposals arrive checked.
+// Little text in view (18 Dec 2026): how the three steps work sits behind the title's "?"; in view stay the line that
+// says what leaves the network and how long a local model takes, the states, the counts and the time estimate.
+const WIKI = '/admin/wiki/tuning';
 const ASK_POLL_MS = 5000;
 const mins = (ms: number) => `${Math.max(0, Math.round(ms / 60000))} min`;
 const ANSWER_MAX = 12000;
@@ -46,6 +50,7 @@ export default function BacktestGuide({
   const [sets, setSets] = useState<GuideSet[] | null>(null);
   const [picked, setPicked] = useState<boolean[]>([]);
   const promptBox = useRef<HTMLTextAreaElement>(null);
+  const uid = useId();
   // a local model: the last question asked (for any row), read again while the dialog is open
   const [who, setWho] = useState('');   // '' = carried by hand, else a local model's id
   const asked = usePoll(getAdminGuideAsk, ASK_POLL_MS);
@@ -143,10 +148,30 @@ export default function BacktestGuide({
       disabled={Boolean(bad) || !g}
       onConfirm={() => void act()}
       onCancel={onCancel}
+      help={
+        <>
+          <p>
+            For a deep-learning row. The server builds a prompt from the row&apos;s served settings, the tuner&apos;s range for each and every finished backtest of the row;
+            a language model answers with proposals of values to try.
+          </p>
+          <p>
+            {who
+              ? 'A local model on the DL360 answers. The machine is switched on first (5 to 10 minutes), then the model reads the prompt and thinks: a quarter of an hour or more. You can close this and come back: the answer waits.'
+              : 'No model is called from this server: you carry the prompt to a model of your choice and paste its answer back.'}
+          </p>
+          <p>
+            Only the proposals are read from the answer, and each value is checked as a try is. The ticked ones are queued as tries: each is read against the served
+            values on the same draws, and a result is served from its own line. More tries on the same draws is more selection on chance: repeat a result (Run again)
+            before serving it.
+          </p>
+        </>
+      }
+      helpMore={{ to: `${WIKI}#proposals-from-a-language-model`, label: 'Proposals from a language model in the wiki' }}
+      // in view: what leaves the network, and how long a local model takes
       lines={[
         who
-          ? 'For a deep-learning row. A local model on the DL360 answers: nothing leaves the network. It is slow: 5 to 10 minutes to switch on, then a quarter of an hour or more. You can close this and come back.'
-          : 'For a deep-learning row. Nothing is sent from this server: you carry the prompt to the model and its answer back.',
+          ? 'A local model on the DL360: nothing leaves the network. Slow: 5 to 10 min to switch on, then 15 min or more; you can close this meanwhile.'
+          : 'Nothing is sent from this server: you carry the prompt and the answer.',
       ]}
     >
       <label className="field">
@@ -189,19 +214,18 @@ export default function BacktestGuide({
       <label className="field">
         <span>Who answers</span>
         <select value={who} onChange={(e) => setWho(e.target.value)}>
-          <option value="">A model of my choice: I copy the prompt and paste the answer</option>
+          <option value="">A model of my choice (copy and paste)</option>
           {models.map((m) => (
             <option key={m} value={m}>
-              {m} (local, on the DL360)
+              {m} (local, DL360)
             </option>
           ))}
         </select>
         <small>
-          {models.length ? 'The local models are listed on ' : 'No local model is known yet: see '}
+          {models.length ? 'Local models: ' : 'No local model yet: '}
           <Link to="/admin/llm" onClick={onCancel}>
             LLM manager
           </Link>
-          .
         </small>
       </label>
 
@@ -242,7 +266,7 @@ export default function BacktestGuide({
           {guide.kind === 'error'
             ? guide.error.message
             : g
-              ? `${g.settings} settings and ${g.runs} finished ${g.runs === 1 ? 'backtest' : 'backtests'} of this row.${who ? '' : ' Paste it into the model you use.'}`
+              ? `${g.settings} settings and ${g.runs} finished ${g.runs === 1 ? 'backtest' : 'backtests'} of this row.`
               : ''}
         </small>
       </label>
@@ -258,9 +282,13 @@ export default function BacktestGuide({
       )}
 
       {who ? null : (
-      <label className="field">
-        <span>2 · The model&apos;s answer</span>
+      <div className="field">
+        {/* a <div>, not a <label>: the "?" is a button, and a button inside a wrapping label would become the label's control */}
+        <FieldHelp label="2 · The model’s answer" title="the model’s answer" htmlFor={`${uid}answer`}>
+          Paste the model&apos;s whole answer, or only its JSON. Only the proposals are read from it, and each value is checked as a try is.
+        </FieldHelp>
         <textarea
+          id={`${uid}answer`}
           rows={5}
           value={answer}
           onChange={(e) => {
@@ -271,8 +299,7 @@ export default function BacktestGuide({
           spellCheck={false}
           autoComplete="off"
         />
-        <small>Only the proposals are read from it, and each value is checked as a try is.</small>
-      </label>
+      </div>
       )}
 
       {sets ? (
@@ -308,7 +335,7 @@ export default function BacktestGuide({
                 : 'About 4 minutes a draw.'}
             </small>
           </label>
-          <small className="mut">Nothing that is served changes. Each try is read against the served values on the same draws; serve a result from its own line.</small>
+          <small className="mut">Nothing that is served changes.</small>
         </fieldset>
       ) : null}
     </Confirm>

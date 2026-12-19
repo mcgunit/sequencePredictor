@@ -9,7 +9,7 @@ This page lists what is open or partly open in the project: for each item, what 
 | Lottery | best-combination search on profit; tuners and meta-learners on profit; lotto multi-pick (item 10); positional soft vote (item 7); Council rows on the market games (item 12); the backtest record for the rows it does not cover yet (item 13) |
 | Markets | item 11: instructions from a paper trader instead of fixed intervals, with the month game; item 4: Bolero tiers, the order-book review, sentiment feeds, the first shares tuning reading |
 | Users' side | a beginners' page |
-| Research | item 6: Q2 extensions, Q3, Q4; dead deep-learning settings; the deep-learning tuner's lockbox; the control readings; an experiment: tuning the Council's row models (item 14) |
+| Research | item 6: Q2 extensions, Q3, Q4; dead deep-learning settings; the deep-learning tuner's lockbox; the control readings; an experiment: tuning the Council's row models (item 14); two newer foundation rows, Chronos-3 and Timestral (item 18) |
 | Platform | item 8: notifications to a chat app (Telegram or similar), low priority; item 9: day files to SQLite; cleanup |
 
 ## Lottery
@@ -168,10 +168,53 @@ The design of the track, the controls and how to read them are in [research](res
 - Two scores, kept apart. Arrival and variety are measured directly and can be tuned. Profit goes through the same gate as every other tuner; the expectation written down beforehand is "no better than a random ticket", because the controls find no structure in the draws for a setting to exploit.
 - Later, only if the first part shows something: fine-tuning a small model on the draws (LoRA, models up to about 4B on the 11 GB card).
 
+### 18. Two newer foundation rows: Chronos-3 and Timestral
+
+**Built.** Nothing of the two new rows. `Chronos Model` (Chronos-2) and `TimesFM Model`, and the class they share, are on [models](models.md), *Foundation models*.
+
+**What.** Two more zero-shot rows beside those two: a subclass of `src/FoundationModel.py` and a worker script in `src/foundation/` each, on the same input (one series per drawn position, the last `foundationContext` draws, one step ahead). Local open weights only, no outside API: Chronos-3's steering by text is documented only through a paid cloud service, so only its numeric forecasts are in scope.
+
+| Fact | Amazon Chronos-3 | Mistral Timestral |
+|---|---|---|
+| Released | 4 December 2026 | 15 October 2026 ([arXiv:2610.37585](https://arxiv.org/abs/2610.37585)) |
+| Checkpoints: parameters, download | `amazon/chronos-3-tiny` 25M, 50 MB; `-mini` 46M, 93 MB; `-small` 156M, 311 MB; `-base` 473M, 947 MB; `-large` 1.5B, 3.0 GB | `mistralai/Timestral-5M` 21 MB; `-28M` 111 MB; `-123M` 490 MB; `-209M` 837 MB |
+| Licence | Apache-2.0, code and weights | code Apache-2.0; weights under a modified MIT licence with a revenue clause, to be read before use |
+| Package | `chronos-forecasting` 3.0 from PyPI | from its Git repository only; no PyPI package |
+| Minimum versions | Python 3.10, torch 2.7, transformers 5.0, numpy 2.0, pandas 2.2.2, accelerate 1.3.0 | Python 3.10, torch 2.4 |
+| Output | 103 quantile levels, 0.001 to 0.999 | 21 quantile levels, 0.01 to 0.99, not evenly spaced |
+| On a CPU | the publisher names tiny, mini and small for CPUs and says base and large require a GPU; no timings published | the publisher reports CPU operation (17 to 113 ms a forecast on 8 threads, its own measurement on another task) |
+
+- The library directory on the main server meets every minimum (Python 3.10.12, torch 2.14, transformers 5.17, numpy 2.2.6, pandas 2.3.3, accelerate 1.15). The installed `chronos-forecasting` is 2.3.2. Installing 3.0 replaces it, and the Chronos-2 row loads through the same package.
+- `src/foundation/quantile_labels.py` needs no new mapping: `label_probabilities` reads any increasing list of levels. `levels_within` gives evenly spaced levels only, so the Timestral worker passes its 21 levels as published and the Chronos-3 worker asks within 0.001 to 0.999.
+
+**Decided (18 December 2026).**
+
+- Checkpoints: `amazon/chronos-3-small` or `amazon/chronos-3-base`, and `mistralai/Timestral-209M`. The main server is CPU-only with 16 GB; the first timing there settles the Chronos-3 size.
+- The rows are on by default, as the existing two. The meta-learner feature columns are off by default: a default-on column changes the base-model set, so every cached score table is recollected, and a machine without the model's package gives an all-zero column.
+- Weights and wheels are fetched beforehand under the 1 MB/s limit of the line ([tuning](tuning.md)), on the main server and on the CPU worker, never by a nightly run: a worker process loads from the local cache only ([models](models.md), *Fetching the weights*), so a model whose weights are not there gives no row.
+- Revisions are pinned as for the two existing rows: the checkpoint revisions, and the Timestral commit.
+
+**Why the expectation is modest.** The benchmark figures of both models are the publishers' own; no independent replication is found. Published tests of earlier models of this kind (the Chronos family, TimesFM, Moirai) on financial returns do not find them reliably better than no-change: none of 160 tested cases beat it on intraday index futures ([arXiv:2611.12141](https://arxiv.org/abs/2611.12141)), gains over a random walk on daily share returns are "small and sparse" ([arXiv:2606.27100](https://arxiv.org/abs/2606.27100)), and off-the-shelf models "generally perform poorly" on daily excess returns ([arXiv:2511.18578](https://arxiv.org/abs/2511.18578)); neither new model is in those tests. This project's record since September 2026 has two readings of the existing rows:
+
+- **Performance report** (hits, 18 December 2026): the Chronos-2 and TimesFM rows are not told apart from chance on any game (smallest one-sided p 0.17 before correction), and neither is in a top 5.
+- **Sunday market report** (proper score, eight readings from 18 October to 13 December 2026): Chronos-2 is above uniform on crypto every week (+0.065 to +0.076 nats), no different from the column frequency and below GARCH: it follows how often each bin comes up, not when. On shares and the crypto week game it is no different from uniform; on the shares week game it is below uniform since 8 November. TimesFM has no proper-score reading: its feature column is off.
+
+The item tests newer technology against the same controls and is not an expected improvement. A reading that does not tell the new rows apart from chance would be a result for these models on this record, not a verdict on the games.
+
+**Remains.**
+
+- A subclass and a worker script per model, on the JSON-lines contract of the two existing workers.
+- The five places in `Predictor.py` (import, instance, row loop, meta-learner feature loop, instance map) and `src/ModelFactory.py` (`BASE_MODEL_NAMES`, `FOUNDATION_MODELS`, the self-check cases), with the worker-script list in the self-check of `src/FoundationModel.py`.
+- A row switch and a feature switch per model, each with its Parameters card and help text.
+- Docs: [models](models.md), [research](research.md), [tuning](tuning.md), [operations](operations.md) and the README.
+- Installs on both machines, the main server and the CPU worker: libraries and weights, with a check that package 3.0 still loads `amazon/chronos-2`.
+- The reading on the lottery games: the rows against `OrderStatistics Baseline` and the chance level in the performance report ([scoring](scoring.md)), counted only when a result stays week after week.
+- The reading on the market games: the proper score against GARCH and the column frequency in the Sunday market report ([markets](markets.md)). That report scores a foundation model only when its feature column is on, so how the two rows get into it is settled before the first reading.
+- Open: whether `Chronos Model` (Chronos-2) stays beside the Chronos-3 row for a period, so the two are compared on the same days.
+
 ### Later, only if the tracked results justify it
 
 - Fine-tuning a foundation model instead of using it zero-shot.
-- A third foundation checkpoint: a subclass of `src/FoundationModel.py` and a worker script.
 
 ## Platform
 

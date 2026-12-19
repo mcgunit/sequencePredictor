@@ -45,7 +45,9 @@ BASE_MODEL_NAMES = [
 
 # The foundation models (README roadmap item 5) are the only base models that
 # are not always available: they need their own library directory, which a
-# machine may not have. They are also the only ones that cannot be run inside
+# machine may not have, and their weights in that machine's local Hugging
+# Face cache (18 Dec 2026: the worker never downloads them, see
+# src/FoundationModel.py). They are also the only ones that cannot be run inside
 # the Backtester's forked pool - see prepare_foundation_scores below, which
 # every caller that collects a table must invoke. Chronos-2 is a feature by
 # default; TimesFM-3 costs ~2.8 GB against Chronos's ~0.8 GB for a second
@@ -280,7 +282,8 @@ def prepare_foundation_scores(models, start_index, total_rows, skipLastColumns=0
         done[name] = model.precompute(keys, label=f"{label}{name}")
         if done[name] == 0:
             print(f"{label}{name}: no forecast succeeded - the column will be all zeros "
-                  f"(is {name} installed? see README 'Foundation models')")
+                  f"(are the libraries and the weights of {name} on this machine? "
+                  f"see docs/models.md 'Foundation models')")
     return done
 
 

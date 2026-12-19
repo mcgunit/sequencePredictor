@@ -16,18 +16,36 @@ Two honest differences from the Chronos worker, both reported in the reply:
     the request's "quantiles" resolution is ignored - a label distribution
     here is read off nine knots instead of Chronos-2's twenty-one. Finer
     structure is therefore less trustworthy, never more.
-  * it is a bigger model: ~2.8 GB resident against Chronos-2's ~0.8 GB, and
-    the first run downloads ~1.2 GB of weights.
+  * it is a bigger model: ~2.8 GB resident against Chronos-2's ~0.8 GB, from
+    a 1.32 GB weight file.
 
 This script runs in its OWN interpreter environment (FOUNDATION_LIBS), not
 the pipeline's - see src/FoundationModel.py. Nothing here may be imported by
 the pipeline.
+
+WHERE THE WEIGHTS COME FROM (decision of 18 Dec 2026): the local Hugging Face
+cache only, exactly as in chronos_forecast.py, whose header has the reasons.
+The hub is offline unless FOUNDATION_ALLOW_DOWNLOAD=1; the pinned revision
+(PINNED_REVISION, override TIMESFM_REVISION) is loaded when the cache holds
+it, otherwise the cache's refs/main with ONE line naming the revision; a
+cache without the model is one clear line and no download attempt. The warm
+line and every forecast reply name the revision that was loaded.
+
+The block that finds the snapshot is repeated from chronos_forecast.py: each
+worker is a stand-alone script. Change both together.
 """
 
+import contextlib
 import json
 import os
 import sys
 import time
+
+# Before anything imports huggingface_hub: it reads these once, at import.
+ALLOW_DOWNLOAD = os.environ.get("FOUNDATION_ALLOW_DOWNLOAD", "") == "1"
+if not ALLOW_DOWNLOAD:
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
 LIBS = os.environ.get("FOUNDATION_LIBS", "/root/.foundation-libs")
 if os.path.isdir(LIBS) and LIBS not in sys.path:
@@ -35,7 +53,19 @@ if os.path.isdir(LIBS) and LIBS not in sys.path:
 
 from quantile_labels import label_probabilities
 
-MODEL = os.environ.get("TIMESFM_MODEL", "google/timesfm-3.0-pytorch")
+DEFAULT_MODEL = "google/timesfm-3.0-pytorch"
+# The snapshot in use on the main server on 18 Dec 2026 (its cache's refs/main
+# since 27 Nov 2026). The older snapshot there, 43046b85ec22d584a13f8098c2ed39c889e129c2
+# of 21 Sep 2026, links to the same config and the same 1,322,898,824-byte
+# weight file, so the two give the same model.
+PINNED_REVISION = "297aa8f81ab7e152fa70c00de64e2da596d50572"
+MODEL = os.environ.get("TIMESFM_MODEL", DEFAULT_MODEL)
+# The pin belongs to the default repository: another TIMESFM_MODEL is loaded
+# at its cache's main unless TIMESFM_REVISION names a revision for it.
+REVISION = os.environ.get("TIMESFM_REVISION") or (PINNED_REVISION if MODEL == DEFAULT_MODEL else "")
+# Everything a start reads from the repository: the main server's cache holds
+# these two files per snapshot and nothing else.
+WEIGHT_FILES = ("config.json", "model.safetensors")
 DEVICE = os.environ.get("TIMESFM_DEVICE", "cpu")
 # Same reasoning as the Chronos worker: a lottery position series is
 # stationary by construction, so a few hundred draws carry whatever structure
@@ -44,18 +74,97 @@ MAX_CONTEXT = int(os.environ.get("TIMESFM_CONTEXT") or os.environ.get("FOUNDATIO
 THREADS = int(os.environ.get("TIMESFM_THREADS", "4"))
 
 _forecaster = None
+_loaded = {}                      # revision, pinned, line - what the replies report
+
+
+class WeightsMissing(RuntimeError):
+    """The model is not in the local cache. Its text is the one line to log."""
+
+
+def _snapshot(folder, revision):
+    """The snapshot folder of `revision` when it holds every weight file, else None."""
+    if not revision:
+        return None
+    ref = os.path.join(folder, "refs", revision)          # a branch or tag name
+    if os.path.isfile(ref):
+        with open(ref) as handle:
+            revision = handle.read().strip()
+    path = os.path.join(folder, "snapshots", revision)
+    return path if all(os.path.isfile(os.path.join(path, name)) for name in WEIGHT_FILES) else None
+
+
+def locate_weights():
+    """
+    (folder to load, revision, pinned, line to log) - see the header. Reads
+    the cache's folders only; the network is touched in one case, a missing
+    revision with FOUNDATION_ALLOW_DOWNLOAD=1.
+    """
+    if os.path.isdir(MODEL):
+        return MODEL, "local folder", False, f"{MODEL} loaded from that folder"
+
+    from huggingface_hub import constants
+    folder = os.path.join(constants.HF_HUB_CACHE, "models--" + MODEL.replace("/", "--"))
+
+    path = _snapshot(folder, REVISION)
+    if path:
+        revision = os.path.basename(path)
+        return path, revision, True, f"{MODEL} revision {revision} loaded from the local cache"
+
+    fetch_failed = ""
+    if ALLOW_DOWNLOAD:
+        try:
+            from huggingface_hub import snapshot_download
+            path = snapshot_download(repo_id=MODEL, revision=REVISION or None, allow_patterns=list(WEIGHT_FILES))
+            if all(os.path.isfile(os.path.join(path, name)) for name in WEIGHT_FILES):
+                revision = os.path.basename(path)
+                return path, revision, revision == REVISION, (
+                    f"{MODEL} revision {revision} fetched from the hub (FOUNDATION_ALLOW_DOWNLOAD=1) and loaded")
+            fetch_failed = "; the hub's snapshot lacks a weight file"
+        except Exception as exc:
+            fetch_failed = f"; fetching it failed ({type(exc).__name__})"
+
+    path = _snapshot(folder, "main")
+    if path:
+        revision = os.path.basename(path)
+        if REVISION:
+            return path, revision, False, (
+                f"{MODEL}: revision {REVISION} is not in the local cache ({folder}){fetch_failed}; "
+                f"loaded the cache's main revision {revision} instead")
+        return path, revision, False, f"{MODEL} revision {revision} (the local cache's main) loaded"
+
+    raise WeightsMissing(
+        f"{MODEL} is not in the local Hugging Face cache ({folder} holds no snapshot with "
+        f"{' and '.join(WEIGHT_FILES)}){fetch_failed}. "
+        f"{'Fetch' if ALLOW_DOWNLOAD else 'The worker does not download it: fetch'} "
+        f"{'revision ' + REVISION if REVISION else 'it'} beforehand under the rate limit, "
+        f"see docs/models.md 'Fetching the weights'")
 
 
 def forecaster():
     global _forecaster
     if _forecaster is None:
+        # Before the heavy imports: a machine without the weights answers at once.
+        path, revision, pinned, line = locate_weights()
+        if not pinned:
+            # A direct call sees it here; src/FoundationModel.py discards
+            # stderr and logs the same line from the warm reply.
+            print(line, file=sys.stderr, flush=True)
         import torch
         import timesfm
         torch.set_num_threads(THREADS)
         if DEVICE == "cpu":
             os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
-        _forecaster = timesfm.TimesFM3Forecaster.from_pretrained(MODEL)
+        # stdout is the protocol: huggingface_hub prints "Loading weights from
+        # local directory" there when it is given a folder, which the caller
+        # would read as a broken first reply.
+        with contextlib.redirect_stdout(sys.stderr):
+            _forecaster = timesfm.TimesFM3Forecaster.from_pretrained(path)
+        _loaded.update(revision=revision, pinned=pinned, line=line)
     return _forecaster
+
+
+def error_text(exc):
+    return str(exc) if isinstance(exc, WeightsMissing) else f"{type(exc).__name__}: {exc}"
 
 
 def quantile_levels(count):
@@ -100,19 +209,20 @@ def forecast(request):
         scores.append(label_probabilities(row, levels, labels))
 
     return {"ok": True, "scores": scores, "seconds": round(time.time() - started, 3),
-            "model": MODEL, "levels": len(levels or []),
+            "model": MODEL, "revision": _loaded.get("revision"), "levels": len(levels or []),
             "context": min(MAX_CONTEXT, max(len(s) for s in series))}
 
 
 def main():
-    # Warm the model before the first reply so the caller's timeout applies to
-    # the forecast, not to a 1.2 GB download on a fresh machine.
+    # Warm the model before the first reply so the caller's request timeout
+    # applies to the forecast, not to reading the 1.32 GB weight file from the
+    # local cache (18 Dec 2026: no download here any more - see the header).
     if "--warm" in sys.argv:
         try:
             forecaster()
-            print(json.dumps({"ok": True, "warm": True, "model": MODEL}), flush=True)
+            print(json.dumps({"ok": True, "warm": True, "model": MODEL, **_loaded}), flush=True)
         except Exception as exc:
-            print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}), flush=True)
+            print(json.dumps({"ok": False, "error": error_text(exc)}), flush=True)
             return 1
 
     for line in sys.stdin:
@@ -122,7 +232,7 @@ def main():
         try:
             reply = forecast(json.loads(line))
         except Exception as exc:
-            reply = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            reply = {"ok": False, "error": error_text(exc)}
         print(json.dumps(reply), flush=True)
     return 0
 
