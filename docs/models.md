@@ -78,7 +78,7 @@ Common behaviour of every deep-learning row:
 
 - Training uses `EarlyStopping(restore_best_weights=True)`, `ReduceLROnPlateau`, `ModelCheckpoint`, `TerminateOnNaN` and a wall-clock budget (see *The daily deep-learning time budget*).
 - Weights are saved with a fingerprint of the architecture-shaping parameters (`<model>.weights.h5` and `<model>.fingerprint.json`). The next run loads them only when the fingerprint matches, so a tuned change of units, layers or window trains fresh instead of loading stale weights.
-- A row's history depth is `<prefix>_yearsOfHistory`, falling back to the bare `yearsOfHistory` (default 20); the LSTM rows use the bare key.
+- A row's history depth is `<prefix>_yearsOfHistory`, falling back to the bare `yearsOfHistory` (default 20); the LSTM rows use the bare key. The window starts on the calendar day of the newest draw, that many years earlier; for a newest draw of 29 February in a year that has none it starts on 28 February, the rule `src/MarketData.years_back` uses for the market history.
 - On keno every row plays the subset sizes `getKenoSubsetSizes` returns: the sizes whose `use_5` .. `use_10` flag is true in `bestParams_keno.json`.
 
 ### LSTM (`src/LSTM.py`)

@@ -2,6 +2,76 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 20 December 2026
+
+### The eight missing draws of 31 December are added
+
+*Page: [operations](operations.md)*
+
+**Decided.** The eight draws found missing on 19 December are added to production's year files.
+
+**Done.** With the hand tool, one call per draw, a dry run first, while no job ran (04:52, between the weekly chain and the lottery run of 06:00): 31 December 2024 for EuroMillions, Joker+, Keno and Pick3; 31 December 2025 for Lotto, Vikinglotto, Keno and Pick3.
+
+**Checked.** Each of the eight files is its former bytes plus one row under the header. The EuroMillions prize table of 31 December 2024 is stored with it; those of Lotto and Vikinglotto for 31 December 2025 were already held. No stored backtest carried a data fingerprint, so none lost its "Run again".
+
+**Not checked.** The effect on the tuners' caches and on the weekly control series: six games have one more draw in their history from this date on, Keno and Pick3 two.
+
+### Cached score tables carry their dates
+
+*Pages: [research](research.md), [tuning](tuning.md)*
+
+**Found.** A cached meta-learner score table held each row's position in the history and no date; its readers dated a row by that position in the history as loaded at reading time. The eight draws added on this date sit in the middle of the histories, so in the feature control, which accepts a table up to seven draws behind, every cached row after one was dated a draw early and the lockbox days moved by one or two draws (EuroMillions: the lockbox draw of 2 December 2025 entered the fits). A table of equal draw count with other content passed the check of the trainer and the quantum tuner.
+
+**Decided.** A table stores the day of every draw of the history it was collected on (`history_dates`); the format number stays 2. The feature control places the rows by date before the lockbox split, counts inserted draws in its tolerance like appended ones, and refuses a table whose history holds a date the file no longer has. The trainer and the quantum tuner also recollect a table of equal count with other dates. A table without dates is read as before, and the feature control says that its rows are dated by position. Its *behind the data file … accepted* line is printed once every check has passed.
+
+**Built.** `iso_day`, `iso_days` and `place_history` in `src/Lockbox.py`; `dates` in `save_meta_score_table` and `load_meta_score_table`; the record fields `inserted_before` and `rows_dated_by`; self-checks of `TrainMetaLearner.py`, `HyperoptQuantum.py` (the table part) and `IrrelevantFeatureControl.py`, now in the test chain.
+
+**Checked.** The former and the new reader agree on every read of a table without dates (17,280 reads; on copies of production's eleven tables, 6,336). On dated copies of production's tables with the two 31 December draws taken out of the collected history, every row lands on its own date: the lockbox withholds 7 rows by date against 9 by position (Keno, Pick3, Joker+, crypto), 25 against 26 (Lotto). The dates add 0.3% to 10.7% to a table (Pick3: 103 KB).
+
+**Not done.** The tables collected on 19 and 20 December carry no dates. This Sunday's feature-control reading was made on them, by position; the next weekly chain writes dated tables.
+
+### Run again on a backtest without a data fingerprint
+
+*Page: [tuning](tuning.md#run-again)*
+
+**Found.** Records written before 18 December hold no fingerprint of their training data; in production ten deep-learning backtests on Pick3 can be run again. A repeat of one would run unchecked and be shown as a repeat on the same data, although two draws were added to the middle of Pick3's history on this date; no repeat has run in production yet. Several repeats asked at once all ran unchecked, and runs with different fingerprints were counted together.
+
+**Decided.** Such a side is repeated once, unchecked, and *Run again* takes no other request on it until that repeat has finished; its fingerprint is then the group's, marked as taken at that repeat. A finished run whose fingerprint differs from its group's is left out as `other data`. The page and the backtest guide say when a group's first run has no fingerprint.
+
+**Built.** In `backtests.js`: `noFingerprint` on a record, its group and the comparison, the two refusals, `replay.dataSha256From`, the reason `other data`. In `RunBacktest.py`: `result.dataChecked` false on an unchecked repeat. In `src/BacktestPin.py`: the words of a mismatch against a fingerprint taken at a repeat. In `backtestGuide.js`: `dataNotChecked` on a group's line. On the Backtests page: the lines and the grey chip.
+
+**Checked.** `node test/backtests.test.js` and `node test/backtestGuide.test.js`, `python3 -m src.BacktestPin`, the web type check. On a copy of production's records ten carry the new word and nothing else changes; for first runs with a fingerprint the server answers and writes as before.
+
+**Not done.** No repeat ran on the GPU worker with this code, and the page was not seen in a browser.
+
+### The fetch blocks under test, and a folder with only an empty year file
+
+*Page: [operations](operations.md)*
+
+**Found.** The fetch blocks of `Predictor.py` and the three tuners were under no test. A folder whose only year file had 0 bytes was a failed fetch on every run until the file was removed by hand. `wget` never writes over a file: beside an existing file it saves the export as `<file>.1`. A year file of white space only was read as a header of one field, so every fetched row was refused.
+
+**Decided.** The blocks are two functions in `src/DataFetcher.py`, which the entry points call. A year file of 0 bytes or white space only counts as missing. In the daily run a folder with nothing else downloads the export of the current year: the empty file is set aside for the download and put back when no export arrives, so the run still ends with status 74. A file set aside by a run that was stopped is put back by the next one. The tuners download nothing. `update_game` never invents a header.
+
+**Built.** `daily_fetch`, `tuner_fetch`, `year_files_with_header`; small checks in the self-check, each on a folder of its own, and a reading of the four entry points that fails when one fetches by itself again; `*.csv.empty` and `*.csv.[0-9]*` in `.gitignore`. The hand tool's notes for a row older than the newest stored draw name the tickets already made and the cached score tables.
+
+**Checked.** Each block as it stood against the new function over 22 folder cases: printed lines, files, requests, the asked and failed lists and exceptions are identical outside the new rule. The real `wget` against a local server: an empty file is replaced by the export, and put back when the server has none. A stop during the download (SIGTERM) followed by a run: the file is put back and the game is asked and failed. Every year file of both checkouts holds a header line and is read as before.
+
+**Not done.** A folder without any year file whose export does not arrive is still not counted as asked. A run killed while `wget` writes can leave a half-written year file. The lottery's server was not contacted.
+
+### A newest draw of 29 February, a test of adoption after a restart, rotated logs
+
+*Pages: [models](models.md), [operations](operations.md)*
+
+**Found.** The loader's window of years (`Helpers.load_data`, `years_back`) raised `ValueError` for a newest draw of 29 February and a target year without one; the first case is 29 February 2028 with the served 10 years. The adoption of a local job after a server restart had no test, and `test/jobs.test.js` failed when the shell held `SCHEDULER=on` or `off`. Rotated job logs (`log/<job>.log.1`) were committed and pushed by the jobs at every rotation, sixteen times since 22 September; `.gitignore` covered `*.log` only.
+
+**Decided.** The loader uses the rule of `src/MarketData.years_back`: 28 February when the year has no 29th. New rotated logs are not added to git. The six already tracked stay tracked until they are untracked on production itself, while no job runs: untracking them from development would delete them from production's disk at its next pull.
+
+**Built.** The fallback and its self-check in `src/Helpers.py`; in `test/jobs.test.js` checks of a restart (a live run that carries its run id is adopted, a recycled PID is not, a run that ended meanwhile is closed with its exit code, a run that is gone is recorded as such) and its own scheduler mode; `*.log.[0-9]*` in `.gitignore`; the DL360's foundation libraries in [operations](operations.md) (TimesFM is added only before a game switches its column on); the header of `data/links_to_data.md`.
+
+**Checked.** The loader before and after on every newest date from 2019 to 2032 with 1, 3, 4 and 10 years: identical except the 12 loads dated 29 February, where the old code raised. `test/jobs.test.js` passes with `SCHEDULER` on, off, dry and unset, and leaves no process or folder behind.
+
+**Not done.** No predictor or tuner run on a history that ends on 29 February.
+
 ## 19 December 2026
 
 ### The last draws of a year reach its file

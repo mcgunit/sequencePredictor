@@ -116,7 +116,8 @@ function runsOf(root, game, row, servedNow) {
         : { differenceInTotal: sig(view.book.mine - view.book.theirs, 4), draws: view.book.draws } } : {}),
     };
   };
-  // the counted runs of a group (backtests.countedOf: done, the same draws, the same values) as one line
+  // the counted runs of a group (backtests.countedOf: done, the same draws, the same values, and not 'other data' - a
+  // run whose own fingerprint is not the group's, 20 Dec 2026) as one line
   const many = (key, recs) => {
     const g = backtests.groupOf(root, key, null, { all });
     const base = recs[0];
@@ -145,6 +146,8 @@ function runsOf(root, game, row, servedNow) {
       draws: g.draws,
       differsFromServedNow: differsOf(base),
       runs: recs.length,
+      // 20 Dec 2026: the runs, or the served settings' runs set against them, are not known to have read one history
+      ...(g.noFingerprint || (g.comparison && g.comparison.noFingerprint) ? { dataNotChecked: true } : {}),
       score: g.figures.score ? sig(g.figures.score.mean, 4) : null, scoreSeBetweenRuns: g.figures.score ? sig(g.figures.score.se, 2) : null,
       distinctTickets: sig(meanOf('distinctTickets', 'distinct_tickets'), 3), tickets: sig(meanOf('tickets', 'tickets'), 3),
       topTicketShare: sig(meanOf('topTicketShare', 'draws_same_ticket'), 2), inputBlindRuns: tunings.filter((t) => t.input_blind === true).length,
@@ -206,6 +209,7 @@ function build(root, game, row, rawCount) {
     '- ticketsAgainstServedSameDraws: the same figure minus that of the served settings on exactly the same draws: differenceADraw with its se, or differenceInTotal for an older test that kept no figure per draw. Above 0 = higher than what is served. A differenceADraw below about twice its se is not a shown difference; a differenceInTotal has no se and shows nothing on its own. The only comparison of a test without a score.',
     // a run and its repeats are one line (18 Dec 2026): said only when the list holds one
     ...(runs.some((r) => r.runs) ? ['- runs: a line with runs is one test run that many times on the same draws, each run retrained from another random start. Its figures are the means over the runs; a field ending in SeBetweenRuns is the standard error between the runs (the chance in a retrain), and inputBlindRuns is how many of the runs were input-blind. figuresOnFewerRuns, when given, names the figures of that line that rest on fewer runs than runs (an older run does not hold them), each with the number of runs behind its mean and its SeBetweenRuns. On such a line againstServedSameDraws and ticketsAgainstServedSameDraws are the mean of these runs minus the mean of servedRuns runs of the served settings on the same draws (difference, differenceOfMeans), with the se of that difference and the bar it has to exceed. reading says where the difference stands: "above its bar"; "below its bar: not shown", which is not proof that the two are equal; "too few runs to tell" with fewer than 3 runs on a side, whatever the bar; or, when bar is null, why there is no bar (one run on a side, or no spread between the runs) - the difference then shows nothing on its own.'] : []),
+    ...(runs.some((r) => r.dataNotChecked) ? ['- dataNotChecked: the runs of that line, or the runs of the served settings it is set against, are not known to have read the same history (a first run from before the training data was fingerprinted), so its spread and differences are not retrain chance alone.'] : []),
     '',
     '## What is known',
     '- The draws test as fair random draws. No setting of any model has shown predictive skill, and none is expected.',

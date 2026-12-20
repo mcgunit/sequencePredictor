@@ -124,6 +124,10 @@ def split_rows(rows, dates, lockbox):
     `dates` are the loader's dates in the same order. Returns (kept, locked):
     rows outside and inside the lockbox, both in their original order. Rows
     whose index has no date are kept - nothing is silently dropped.
+
+    The index must be a position in `dates` AS GIVEN: rows collected in the
+    same run are, rows read from a cached table are only once the reader has
+    placed them in the current history (place_history below, 20 Dec 2026).
     """
     if not lockbox:
         return list(rows), []
@@ -133,6 +137,70 @@ def split_rows(rows, dates, lockbox):
         when = dates[index] if isinstance(index, int) and 0 <= index < len(dates) else None
         (locked if covers(lockbox, when) else kept).append(row)
     return kept, locked
+
+
+def iso_day(value):
+    """
+    A draw date as "YYYY-MM-DD", or None when the value is not a date. Takes
+    what the loaders hold and what a table stores: datetime and date (a pandas
+    Timestamp is a datetime), numpy datetime64, and a string that starts with
+    the day - the lottery and the market games alike load datetimes at
+    midnight (20 Dec 2026, the dated score tables).
+    """
+    if value is None:
+        return None
+    try:
+        return _to_date(value).isoformat()
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def iso_days(dates):
+    """iso_day of every date, or None when one of them is not a date: a history is dated as a whole or not at all."""
+    days = [iso_day(value) for value in dates]
+    return None if any(day is None for day in days) else days
+
+
+def place_history(collected, current):
+    """
+    Where the draws of a history as it was when a table was collected sit in
+    the history as loaded now; both are ISO days in file order (20 Dec 2026:
+    eight draws were inserted in the middle of the histories, and every cached
+    row after one was dated a draw early by its position).
+
+    Returns a dict:
+      "prefix"    the collected history is still the beginning of the current
+                  one (nothing inserted, removed or re-dated; draws may have
+                  been appended) - positions are then unchanged;
+      "positions" for every collected draw its index now, or None when the
+                  histories cannot be matched (see the next two);
+      "missing"   the first collected date the current history does not hold
+                  (a removed or re-dated draw), else None;
+      "duplicate" the first date that occurs twice in either history when the
+                  draws had to be matched by date, else None;
+      "added"     the current dates the collected history did not hold, in
+                  order (appended and inserted together).
+    """
+    collected, current = list(collected), list(current)
+    if current[:len(collected)] == collected:
+        return {"prefix": True, "positions": list(range(len(collected))), "missing": None, "duplicate": None,
+                "added": current[len(collected):]}
+    refused = {"prefix": False, "positions": None, "missing": None, "duplicate": None, "added": []}
+    where = {}
+    for index, day in enumerate(current):
+        if day in where:
+            return {**refused, "duplicate": day}
+        where[day] = index
+    seen, positions = set(), []
+    for day in collected:
+        if day in seen:
+            return {**refused, "duplicate": day}
+        seen.add(day)
+        if day not in where:
+            return {**refused, "missing": day}
+        positions.append(where[day])
+    return {"prefix": False, "positions": positions, "missing": None, "duplicate": None,
+            "added": [day for day in current if day not in seen]}
 
 
 def split_by_date(items, lockbox, date_of=lambda item: item[0]):
@@ -233,6 +301,38 @@ if __name__ == "__main__":
           "split_by_date with its own date accessor")
     check(describe_withheld("lotto", box, 22, 68).startswith("lotto: lockbox 2026-07-01 to 2026-09-26")
           and describe_withheld("lotto", box, 22, 68).endswith("- 22 day(s) withheld from tuning, 68 scored"), describe_withheld("lotto", box, 22, 68))
+    # the dated score tables (20 Dec 2026): a date in one spelling, and a collected history placed in the current one
+    import numpy as np
+    check([iso_day(v) for v in (datetime(2026, 7, 1, 0, 0), date(2026, 7, 1), "2026-07-01", "2026-07-01 00:00:00",
+                                np.datetime64("2026-07-01"), np.datetime64("2026-07-01T00:00:00.000000000"))] == ["2026-07-01"] * 6,
+          "iso_day: datetime, date, string and numpy datetime64 are one day")
+    check([iso_day(v) for v in (None, "soon", 20260701, np.datetime64("NaT"), "01/07/2026")] == [None] * 5, "iso_day: not a date is None")
+    check(iso_days([date(2026, 7, 1), "2026-07-02"]) == ["2026-07-01", "2026-07-02"] and iso_days([date(2026, 7, 1), "soon"]) is None
+          and iso_days([]) == [], "iso_days: every date or none")
+    was = ["2026-06-27", "2026-06-30", "2026-07-04", "2026-07-07"]
+    placed = place_history(was, was + ["2026-07-11"])
+    check(placed["prefix"] and placed["positions"] == [0, 1, 2, 3] and placed["added"] == ["2026-07-11"], f"appended: {placed}")
+    placed = place_history(was, ["2026-06-27", "2026-06-30", "2026-07-01", "2026-07-04", "2026-07-07", "2026-07-11"])
+    check(not placed["prefix"] and placed["positions"] == [0, 1, 3, 4] and placed["added"] == ["2026-07-01", "2026-07-11"]
+          and placed["missing"] is None and placed["duplicate"] is None, f"inserted and appended: {placed}")
+    placed = place_history(was, ["2026-06-27", "2026-06-30", "2026-07-05", "2026-07-07"])
+    check(placed["positions"] is None and placed["missing"] == "2026-07-04" and not placed["prefix"], f"a re-dated draw is missing: {placed}")
+    check(place_history(was, was[:3])["missing"] == "2026-07-07", "a removed newest draw is missing")
+    check(place_history(was, [was[0], was[0]] + was[1:])["duplicate"] == was[0] and place_history([was[0]] + was, ["2026-06-01"] + was)["duplicate"] == was[0],
+          "a date twice in either history cannot be matched by date")
+    check(place_history([was[0]] + was, [was[0]] + was + ["2026-07-11"])["prefix"], "a date twice is no obstacle while the history is only appended to")
+    # the 20 Dec case in small: a draw inserted before the lockbox edge moves every later row one place; by position
+    # the first lockbox draw is dated the day before the lockbox and kept, by date it is withheld
+    edge = parse({"from": "2026-07-04", "to": "2026-07-31"})
+    now = ["2026-06-27", "2026-06-28", "2026-06-30", "2026-07-04", "2026-07-07"]
+    table_rows = [{"index": i} for i in range(len(was))]
+    by_position = split_rows(table_rows, now, edge)
+    check([r["index"] for r in by_position[1]] == [3], "by position the lockbox takes one row, the wrong one (the defect)")
+    positions = place_history(was, now)["positions"]
+    by_date = split_rows([{"index": positions[r["index"]]} for r in table_rows], now, edge)
+    check([now[r["index"]] for r in by_date[1]] == ["2026-07-04", "2026-07-07"] and [now[r["index"]] for r in by_date[0]] == ["2026-06-27", "2026-06-30"],
+          f"placed by date the lockbox takes exactly its own two draws: {by_date}")
+
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         said = []

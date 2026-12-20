@@ -57,6 +57,11 @@ cover/
 
 # Django stuff:
 *.log
+# rotated job logs (log/<job>.log.1) are not added (20 Dec 2026); the six tracked before stay tracked until untracked on production
+*.log.[0-9]*
+# a year file set aside during an export download, and wget's copies beside an existing file (20 Dec 2026)
+*.csv.empty
+*.csv.[0-9]*
 local_settings.py
 db.sqlite3
 db.sqlite3-journal

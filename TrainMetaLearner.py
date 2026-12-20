@@ -18,6 +18,7 @@ from src.QuantumModels import fit_quantum_kernel, fit_quantum_vqc, fit_classical
 from src.Calibration import calibration_report, describe as describe_calibration
 from src import ParamOverrides as paramOverrides
 from src.Lockbox import load as load_lockbox, split_rows as lockbox_split, describe as describe_lockbox, as_json as lockbox_json
+from src.Lockbox import iso_days, place_history
 
 from HyperoptStatistics import GAME_CONFIG
 
@@ -437,22 +438,53 @@ def meta_table_cache_path(path, dataset_name, table_kind="score"):
     return os.path.join(cacheDir, f"meta_{table_kind}_table_{dataset_name}.joblib")
 
 
-def save_meta_score_table(path, dataset_name, results, model_names, days_back, total_rows, bestParams, table_kind="score"):
+# The dates a table is collected on (20 Dec 2026). A row carries "index", its position in the loader's history at
+# collection time, and the readers date it by that position in the history AS LOADED NOW (src/Lockbox.split_rows).
+# That holds only while draws are appended: on 20 Dec 2026 eight draws were inserted in the middle of the histories
+# (the 31 December draws of 2024 and 2025), every cached row after one was dated a draw early, and one lockbox draw
+# entered the feature control's fits. Since then the writers store the ISO day of every draw of the history the table
+# was collected on ("history_dates", total_rows of them: a row's date is history_dates[its index]), and the readers
+# that are given the current history's dates hold the two against each other:
+# - the strict readers (the trainer, the quantum tuner) also refuse a table whose history differs from the current
+#   one at an equal number of draws (one draw removed and one added passed the count);
+# - the tolerant reader (the feature control) places every row in the current history BY DATE before anything dates
+#   it by position, counts the draws inserted before the table's newest row in its tolerance together with the
+#   appended ones (the rows after an inserted draw were fitted without it, and the table has no row for it: the same
+#   staleness, so the tolerance stays the difference in draws it always was), and refuses a table whose history holds
+#   a date the current history lacks - a removed or re-dated draw makes it the table of another history.
+# The format number is not raised: a table without dates is read exactly as before, by position, and the tolerant
+# reader says so in one line.
+def save_meta_score_table(path, dataset_name, results, model_names, days_back, total_rows, bestParams, table_kind="score",
+                          dates=None):
     try:
-        joblib.dump({
+        table = {
             "results": results,
             "model_names": model_names,
             "days": days_back,
             "total_rows": total_rows,
             "base_params": base_param_subset(bestParams),
             "format": META_TABLE_FORMAT,
-        }, meta_table_cache_path(path, dataset_name, table_kind))
+        }
+        if dates is not None:
+            days = iso_days(dates)
+            if days is not None and len(days) == total_rows:
+                table["history_dates"] = days
+            else:
+                print(f"{dataset_name}: the {table_kind} table is saved without dates (the history's dates do not cover its "
+                      f"{total_rows} draws) - its rows will be dated by position")
+        joblib.dump(table, meta_table_cache_path(path, dataset_name, table_kind))
     except Exception as e:
         print(f"Could not persist the {dataset_name} {table_kind}-table cache (continuing): {e}")
 
 
+def _days_text(days, most=4):
+    """The dates of a printed line, comma-separated: at most `most` of them, then how many more."""
+    shown = ", ".join(days[:most])
+    return shown + (f" and {len(days) - most} more" if len(days) > most else "")
+
+
 def load_meta_score_table(path, dataset_name, days_back, total_rows, bestParams, table_kind="score",
-                          model_names=None, tolerate_rows=0):
+                          model_names=None, tolerate_rows=0, dates=None, placement=None):
     """
     Returns (results, model_names) sliced to the newest days_back days, or None.
 
@@ -461,6 +493,17 @@ def load_meta_score_table(path, dataset_name, days_back, total_rows, bestParams,
     does not train - IrrelevantFeatureControl.py on Sunday, a day after the
     chain collected the table - accept a table that is at most that many
     draws behind the data file; the shortfall is printed so it is on record.
+
+    `dates` (20 Dec 2026) are the loader's dates of the history as loaded
+    now, total_rows of them. With them and a table that stores its own (see
+    above save_meta_score_table) the strict readers refuse a table collected
+    on another history of the same length, and the tolerant reader returns
+    COPIES of the rows with "index" set to the position of each row's date in
+    the current history, so that Lockbox.split_rows dates them right whatever
+    was inserted since. `placement` is a dict the tolerant reader fills for
+    its caller's record: "dated_by" ("date" or "position"), and for "date"
+    the ISO days "appended" after the table's newest row and "inserted"
+    before it.
     """
     cachePath = meta_table_cache_path(path, dataset_name, table_kind)
     if not os.path.exists(cachePath):
@@ -470,11 +513,48 @@ def load_meta_score_table(path, dataset_name, days_back, total_rows, bestParams,
     except Exception:
         return None
     behind = total_rows - int(cache.get("total_rows") or 0)
+    tolerant = int(tolerate_rows or 0) > 0
+
+    # the table's history and the current one as ISO days, when both are known in full (else: by position, as before)
+    collected = cache.get("history_dates")
+    current = iso_days(dates) if dates is not None else None
+    dated = (isinstance(collected, list) and len(collected) == int(cache.get("total_rows") or 0)
+             and current is not None and len(current) == total_rows)
+    placed = appended = inserted = None
+    if dated and tolerant:
+        placed = place_history(collected, current)
+        if placed["missing"] is not None:
+            print(f"{dataset_name}: the cached score table was collected on a history with a draw of {placed['missing']}, which the "
+                  f"data file no longer holds (removed or re-dated) - not the table of this history, not used")
+            return None
+        if placed["duplicate"] is not None:
+            print(f"{dataset_name}: two draws carry the date {placed['duplicate']}, so the cached score table's rows cannot be matched "
+                  f"to the data file by date - not used")
+            return None
+        try:
+            row_indexes = [row["index"] for row in cache.get("results") or []]
+            newest_day = collected[max(row_indexes)]
+            if not all(isinstance(index, int) and 0 <= index < len(collected) for index in row_indexes):
+                raise IndexError
+        except (AttributeError, KeyError, TypeError, ValueError, IndexError):
+            print(f"{dataset_name}: the cached score table has no rows, or a row without a place in the history it was collected on - "
+                  f"not used")
+            return None
+        # the history's beginning unchanged: whatever is new was appended; else the new draws lie on either side of
+        # the table's newest row (no date occurs twice there, place_history saw to that)
+        appended = [day for day in placed["added"] if placed["prefix"] or day > newest_day]
+        inserted = [day for day in placed["added"] if not placed["prefix"] and day < newest_day]
+
     if behind != 0 and not (0 < behind <= int(tolerate_rows or 0)):
+        if placed is not None:
+            print(f"{dataset_name}: the cached score table is {behind} draw(s) behind the data file ({len(appended)} appended after its "
+                  f"newest row, {len(inserted)} inserted before it) - more than the tolerance of {tolerate_rows}, not used")
         return None
-    if behind:
-        print(f"{dataset_name}: the cached score table is {behind} draw(s) behind the data file - accepted "
-              f"(tolerance {tolerate_rows})")
+    if dated and not tolerant and collected != current:
+        differs = next(i for i, (was, now) in enumerate(zip(collected, current)) if was != now)
+        print(f"{dataset_name}: the cached score table was collected on another history of the same {total_rows} draws (row "
+              f"{differs} of the history was {collected[differs]}, it is {current[differs]} now) - not reused")
+        return None
     if cache.get("days", 0) < days_back or len(cache.get("results") or []) == 0:
         return None
     # The base-model SET, not just their parameters: a table collected before
@@ -495,9 +575,32 @@ def load_meta_score_table(path, dataset_name, days_back, total_rows, bestParams,
             return None
     except (AttributeError, TypeError, ValueError):
         return None
+    if placed is not None:
+        # after the floor, which is about the positions at collection time: from here a row's index is its place in
+        # the history as loaded now
+        results = [{**row, "index": placed["positions"][row["index"]]} for row in results]
     sliced = results[-min(len(results), days_back):] if days_back else results
+    # "accepted" only once every check has passed (20 Dec 2026): printed before the days, model set, parameter, format
+    # and floor checks it left "accepted" in the log of a table that was then refused
+    if behind and placed is not None:
+        print(f"{dataset_name}: the cached score table is {behind} draw(s) behind the data file - {len(appended)} appended after its "
+              f"newest row, {len(inserted)} inserted before it"
+              + (f" ({_days_text(inserted)}; its rows are matched to the data file by date)" if inserted else "")
+              + f" - accepted (tolerance {tolerate_rows})")
+    elif behind:
+        print(f"{dataset_name}: the cached score table is {behind} draw(s) behind the data file - accepted "
+              f"(tolerance {tolerate_rows})")
     print(f"{dataset_name}: reusing the cached base-model score table "
           f"({len(sliced)} of {len(results)} cached days) - skipping the backtest")
+    if tolerant and not dated:
+        why = ("the table carries no dates (the writers store them since 20 Dec 2026)" if not isinstance(collected, list)
+               else "the table's dates or the data file's are incomplete")
+        print(f"{dataset_name}: {why} - its rows are dated by their position in the data file")
+    if placement is not None:
+        # a dated table that reaches this line strict was collected on this very history: nothing appended or inserted
+        placement.clear()
+        placement.update({"dated_by": "date", "appended": list(appended or []), "inserted": list(inserted or [])} if dated
+                         else {"dated_by": "position"})
     return sliced, cache["model_names"]
 
 
@@ -626,7 +729,8 @@ def train_meta_learner(dataset_name, game_cfg, path, days_back, lockbox_report=F
     start_index = meta_table_start_index(total_rows, days_back)
 
     cached = load_meta_score_table(path, dataset_name, days_back, total_rows, bestParams, table_kind,
-                                   model_names=expected_model_names(dataPath, bestParams, is_positional=is_positional, game=dataset_name))
+                                   model_names=expected_model_names(dataPath, bestParams, is_positional=is_positional, game=dataset_name),
+                                   dates=dates)
     if cached is not None:
         results, model_names = cached
     else:
@@ -669,7 +773,8 @@ def train_meta_learner(dataset_name, game_cfg, path, days_back, lockbox_report=F
             game=dataset_name if is_positional else None
         )
         if results:
-            save_meta_score_table(path, dataset_name, results, model_names, days_back, total_rows, bestParams, table_kind)
+            save_meta_score_table(path, dataset_name, results, model_names, days_back, total_rows, bestParams, table_kind,
+                                  dates=dates)
 
     if not results:
         print(f"No backtest rows produced for {dataset_name}, skipping.")
@@ -906,6 +1011,266 @@ def remove_lock():
         os.remove(LOCK_FILE)
     except FileNotFoundError:
         pass
+
+
+
+def _check_history(first, count, weekly=False):
+    """Draw days for the self-checks: Wednesdays and Saturdays from `first` (a Wednesday), or one a week."""
+    from datetime import timedelta
+    days, day = [], first
+    for i in range(count):
+        days.append(day)
+        day = day + timedelta(days=7 if weekly else (3 if i % 2 == 0 else 4))
+    return days
+
+
+def _check_write_history(root, game, days, columns):
+    """One year file of a scratch game for the self-checks, newest first as the real files are: date;n;n;..."""
+    folder = os.path.join(root, "data", "trainingData", game)
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, f"{game}-gamedata-NL-2026.csv"), "w") as handle:
+        handle.write("Datum;" + ";".join(f"Nummer {c + 1}" for c in range(columns)) + "\n")
+        for i, day in sorted(enumerate(days), key=lambda item: item[1], reverse=True):
+            handle.write(f"{day:%Y-%m-%d};" + ";".join(str((i + c) % 9 + 1) for c in range(columns)) + "\n")
+    return folder
+
+
+def _self_check():
+    """
+    The dated score tables (20 Dec 2026), on real joblib files in a temporary folder - no backtest, no fit:
+    python3 -c 'import TrainMetaLearner; TrainMetaLearner._self_check()'
+    A history of twelve draws, a table of its newest six, a lockbox on two of them. Each item is one situation:
+    the writer; the same history; a draw appended (and a table refused after the count); a draw inserted (the 20 Dec case, by position and by date); two
+    inserted and one appended; the tolerance; a date gone; the same count with another date; a date twice; a row
+    without a place; the history floor; the market games' dates; and the trainer handing its dates to both sides.
+    """
+    import contextlib
+    import io
+    import tempfile
+    from src.Lockbox import parse as parse_lockbox, iso_day
+
+    module = globals()
+    names = ["A Model", "B Model"]
+    params = {"markovOrder": 2, "quantumKernel_C": 1.0}
+    history = _check_history(datetime(2026, 6, 3), 12)                 # 3 Jun ... 11 Jul 2026
+    iso = [iso_day(d) for d in history]
+    assert iso[6:] == ["2026-06-24", "2026-06-27", "2026-07-01", "2026-07-04", "2026-07-08", "2026-07-11"], iso
+    box = parse_lockbox({"from": "2026-07-01", "to": "2026-07-05"})    # the draws of 1 and 4 July
+    extra = {name: datetime.strptime(name, "%Y-%m-%d") for name in ("2026-06-04", "2026-06-30", "2026-07-15")}
+
+    def table_rows(first=6, last=12):
+        # "day" is the check's own note of the draw a row was scored on; the readers never look at it
+        return [{"index": i, "day": iso[i], "actual": [i]} for i in range(first, last)]
+
+    def with_days(*added, without=()):
+        return sorted([d for d in history if iso_day(d) not in without] + [extra.get(a) or datetime.strptime(a, "%Y-%m-%d") for a in added])
+
+    def read(root, now, tolerate=0, days=6, game="lotto", kind="score"):
+        placement, said = {}, io.StringIO()
+        with contextlib.redirect_stdout(said):
+            out = load_meta_score_table(root, game, days, len(now), params, kind, model_names=names, tolerate_rows=tolerate,
+                                        dates=now, placement=placement)
+        return (out[0] if out else None), said.getvalue().splitlines(), placement
+
+    def locked_days(rows, now):
+        kept, locked = lockbox_split(rows, now, box)
+        return [r["day"] for r in locked], [r["day"] for r in kept]
+
+    reuse = "lotto: reusing the cached base-model score table (6 of 6 cached days) - skipping the backtest"
+    by_position = "lotto: the table carries no dates (the writers store them since 20 Dec 2026) - its rows are dated by their position in the data file"
+
+    with tempfile.TemporaryDirectory() as dated, tempfile.TemporaryDirectory() as undated, tempfile.TemporaryDirectory() as scratch:
+        # --- the writer -------------------------------------------------------------------------------------------
+        save_meta_score_table(undated, "lotto", table_rows(), names, 6, 12, params)
+        was = os.path.join(scratch, "was.joblib")
+        joblib.dump({"results": table_rows(), "model_names": names, "days": 6, "total_rows": 12,
+                     "base_params": {"markovOrder": 2}, "format": META_TABLE_FORMAT}, was)
+        with open(was, "rb") as a, open(meta_table_cache_path(undated, "lotto"), "rb") as b:
+            assert a.read() == b.read(), "without dates the writer writes the file it always wrote, byte for byte"
+        save_meta_score_table(dated, "lotto", table_rows(), names, 6, 12, params, dates=history)
+        written = joblib.load(meta_table_cache_path(dated, "lotto"))
+        assert written.pop("history_dates") == iso and written == joblib.load(was), "with dates: the same table plus the history's ISO days"
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            save_meta_score_table(scratch, "lotto", table_rows(), names, 6, 12, params, dates=history[:11])
+            save_meta_score_table(scratch, "pick3", table_rows(), names, 6, 12, params, dates=history[:11] + ["soon"])
+        assert "history_dates" not in joblib.load(meta_table_cache_path(scratch, "lotto")) and "history_dates" not in joblib.load(meta_table_cache_path(scratch, "pick3"))
+        assert said.getvalue().count("is saved without dates") == 2, "dates that do not cover the history are not stored, and that is said"
+
+        # --- the same history ---------------------------------------------------------------------------------------
+        for root in (dated, undated):
+            rows, lines, placement = read(root, history)
+            assert rows == table_rows() and lines == [reuse], (root == dated, lines)
+            assert placement == ({"dated_by": "date", "appended": [], "inserted": []} if root == dated else {"dated_by": "position"}), placement
+            assert locked_days(rows, history) == (["2026-07-01", "2026-07-04"], ["2026-06-24", "2026-06-27", "2026-07-08", "2026-07-11"])
+        rows, lines, placement = read(dated, history, tolerate=7)
+        assert rows == table_rows() and lines == [reuse] and placement == {"dated_by": "date", "appended": [], "inserted": []}, (lines, placement)
+        rows, lines, placement = read(undated, history, tolerate=7)
+        assert rows == table_rows() and lines == [reuse, by_position] and placement == {"dated_by": "position"}, (lines, placement)
+
+        # --- a draw appended ----------------------------------------------------------------------------------------
+        now = with_days("2026-07-15")
+        for root in (dated, undated):
+            assert read(root, now) == (None, [], {}), "the strict readers recollect on a new draw, silently as before"
+        rows, lines, placement = read(dated, now, tolerate=7)
+        assert rows == table_rows() and placement == {"dated_by": "date", "appended": ["2026-07-15"], "inserted": []}, placement
+        assert lines == ["lotto: the cached score table is 1 draw(s) behind the data file - 1 appended after its newest row, 0 inserted "
+                         "before it - accepted (tolerance 7)", reuse], lines
+        rows, lines, placement = read(undated, now, tolerate=7)
+        assert rows == table_rows() and lines == ["lotto: the cached score table is 1 draw(s) behind the data file - accepted (tolerance 7)",
+                                                  reuse, by_position], lines
+        # within the tolerance but refused by a later check: nothing "accepted" in the log (20 Dec 2026)
+        for root in (dated, undated):
+            for days, model_set, game_params in ((6, names + ["C Model"], params), (7, names, params), (6, names, {"markovOrder": 3})):
+                said = io.StringIO()
+                with contextlib.redirect_stdout(said):
+                    out = load_meta_score_table(root, "lotto", days, len(now), game_params, model_names=model_set, tolerate_rows=7, dates=now)
+                assert out is None and said.getvalue() == "", (root == dated, days, said.getvalue())
+            # and the two checks after those: another format, a first row below the history floor (20 Dec 2026)
+            for change in ({"format": META_TABLE_FORMAT - 1}, {"results": table_rows(first=5)}):
+                with tempfile.TemporaryDirectory() as altered:
+                    table = joblib.load(meta_table_cache_path(root, "lotto"))
+                    joblib.dump({**table, **change}, meta_table_cache_path(altered, "lotto"))
+                    said = io.StringIO()
+                    with contextlib.redirect_stdout(said):
+                        out = load_meta_score_table(altered, "lotto", 6, len(now), params, model_names=names, tolerate_rows=7, dates=now)
+                assert out is None and "accepted" not in said.getvalue(), (root == dated, sorted(change), said.getvalue())
+
+        # --- a draw inserted before the lockbox edge: the 20 Dec case -------------------------------------------------
+        now = with_days("2026-06-30")
+        assert read(dated, now) == (None, [], {}) and read(undated, now) == (None, [], {}), "strict: another count, recollect"
+        rows, lines, placement = read(undated, now, tolerate=7)
+        assert locked_days(rows, now) == (["2026-07-04", "2026-07-08"], ["2026-06-24", "2026-06-27", "2026-07-01", "2026-07-11"]), \
+            "a table without dates is dated by position as before: the lockbox draw of 1 July stays in the fits (the defect, said in a line)"
+        assert lines[-1] == by_position and placement == {"dated_by": "position"}
+        rows, lines, placement = read(dated, now, tolerate=7)
+        assert [r["index"] for r in rows] == [6, 7, 9, 10, 11, 12] and [r["day"] for r in rows] == iso[6:], rows
+        assert all(iso_day(now[r["index"]]) == r["day"] for r in rows), "every row sits on its own date in the history as loaded now"
+        assert locked_days(rows, now) == (["2026-07-01", "2026-07-04"], ["2026-06-24", "2026-06-27", "2026-07-08", "2026-07-11"]), \
+            "the lockbox withholds exactly the rows whose own dates it holds"
+        assert placement == {"dated_by": "date", "appended": [], "inserted": ["2026-06-30"]}, placement
+        assert lines == ["lotto: the cached score table is 1 draw(s) behind the data file - 0 appended after its newest row, 1 inserted "
+                         "before it (2026-06-30; its rows are matched to the data file by date) - accepted (tolerance 7)", reuse], lines
+        assert joblib.load(meta_table_cache_path(dated, "lotto"))["results"] == table_rows(), "the rows are placed in a copy, the file keeps its own"
+        # inserted before the table's first row (a daily game's 31 December): every row moves, none is left behind
+        now = with_days("2026-06-04")
+        rows, _, placement = read(dated, now, tolerate=7)
+        assert [r["index"] for r in rows] == [7, 8, 9, 10, 11, 12] and placement["inserted"] == ["2026-06-04"]
+        assert locked_days(rows, now)[0] == ["2026-07-01", "2026-07-04"]
+
+        # --- two inserted and one appended, and the tolerance ---------------------------------------------------------
+        now = with_days("2026-06-04", "2026-06-30", "2026-07-15")
+        rows, lines, placement = read(dated, now, tolerate=3)
+        assert [r["index"] for r in rows] == [7, 8, 10, 11, 12, 13] and locked_days(rows, now)[0] == ["2026-07-01", "2026-07-04"]
+        assert placement == {"dated_by": "date", "appended": ["2026-07-15"], "inserted": ["2026-06-04", "2026-06-30"]}, placement
+        assert lines[0] == ("lotto: the cached score table is 3 draw(s) behind the data file - 1 appended after its newest row, 2 inserted "
+                            "before it (2026-06-04, 2026-06-30; its rows are matched to the data file by date) - accepted (tolerance 3)"), lines
+        rows, lines, placement = read(dated, now, tolerate=2)
+        assert rows is None and placement == {} and lines == [
+            "lotto: the cached score table is 3 draw(s) behind the data file (1 appended after its newest row, 2 inserted before it) - "
+            "more than the tolerance of 2, not used"], "inserted draws count in the tolerance like appended ones"
+        assert read(undated, now, tolerate=2) == (None, [], {}), "a table without dates over the tolerance: refused silently as before"
+
+        # --- a date of the table's history that the file no longer holds ----------------------------------------------
+        for gone, added in (("2026-07-04", "2026-07-05"), ("2026-06-13", "2026-06-14"), ("2026-07-11", None)):
+            now = with_days(*([added] if added else []), without=(gone,))
+            rows, lines, placement = read(dated, now, tolerate=7)
+            assert rows is None and placement == {} and len(lines) == 1 and f"a draw of {gone}" in lines[0] and "not used" in lines[0], lines
+        # --- the same count with another date: the strict readers --------------------------------------------------------
+        now = with_days("2026-06-14", without=("2026-06-13",))
+        rows, lines, _ = read(dated, now)
+        assert rows is None and lines == ["lotto: the cached score table was collected on another history of the same 12 draws (row 3 of "
+                                          "the history was 2026-06-13, it is 2026-06-14 now) - not reused"], lines
+        rows, lines, _ = read(undated, now)
+        assert rows == table_rows() and lines == [reuse], "a table without dates passes on the count alone, as before"
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert load_meta_score_table(dated, "lotto", 6, 12, params, "score", model_names=names) is not None, \
+                "a reader that gives no dates reads a dated table on the count, as before"
+
+        # --- a date twice, a row without a place ------------------------------------------------------------------------
+        now = sorted(with_days("2026-06-30") + [extra["2026-06-30"]])
+        rows, lines, _ = read(dated, now, tolerate=7)
+        assert rows is None and len(lines) == 1 and "two draws carry the date 2026-06-30" in lines[0], lines
+        rows, _, placement = read(dated, history + [history[-1]], tolerate=7)
+        assert rows == table_rows() and placement == {"dated_by": "date", "appended": ["2026-07-11"], "inserted": []}, \
+            "while the history is only appended to, positions hold and a date twice is no obstacle"
+        for stray in ({"day": iso[11], "actual": [11]}, {"index": -1, "actual": [11]}, {"index": 11.0, "actual": [11]}):
+            save_meta_score_table(scratch, "lotto", table_rows()[:5] + [stray], names, 6, 12, params, dates=history)
+            rows, lines, _ = read(scratch, with_days("2026-06-30"), tolerate=7)
+            assert rows is None and len(lines) == 1 and "a row without a place" in lines[0], (stray, lines)
+
+        # --- dates that do not cover the table's history are no dates ---------------------------------------------------------
+        short = joblib.load(meta_table_cache_path(dated, "lotto"))
+        short["history_dates"] = iso[:11]
+        joblib.dump(short, meta_table_cache_path(scratch, "lotto"))
+        rows, lines, placement = read(scratch, with_days("2026-07-15"), tolerate=7)
+        assert rows == table_rows() and placement == {"dated_by": "position"}, placement
+        assert lines[-1] == "lotto: the table's dates or the data file's are incomplete - its rows are dated by their position in the data file", lines
+        assert read(scratch, with_days("2026-06-14", without=("2026-06-13",)))[1] == [reuse], "and the strict readers count, as before"
+
+        # --- the history floor is about the positions at collection time ---------------------------------------------------
+        save_meta_score_table(scratch, "lotto", table_rows(first=5), names, 7, 12, params, dates=history)
+        assert read(scratch, with_days("2026-06-04"), tolerate=7, days=7)[0] is None, "a table that started below the floor is not saved by a shift"
+        assert [r["index"] for r in read(dated, with_days("2026-06-04", "2026-06-30"), tolerate=7)[0]][0] == 7, "and one on the floor is not lost by it"
+
+        # --- the market games: one draw a week, dates in every spelling ------------------------------------------------------
+        weeks = _check_history(datetime(2026, 3, 1), 12, weekly=True)
+        week_iso = [iso_day(d) for d in weeks]
+        week_rows = [{"index": i, "day": week_iso[i], "actual_ordered": [i % 10] * 5} for i in range(6, 12)]
+        save_meta_score_table(dated, "cryptoweek", week_rows, names, 6, 12, params, "position", dates=[np.datetime64(d) for d in weeks])
+        assert joblib.load(meta_table_cache_path(dated, "cryptoweek", "position"))["history_dates"] == week_iso
+        for spelling in (weeks, [d.date() for d in weeks], week_iso, [f"{d} 00:00:00" for d in week_iso], [np.datetime64(d, "ns") for d in weeks]):
+            rows, lines, _ = read(dated, spelling, game="cryptoweek", kind="position")
+            assert rows == week_rows and len(lines) == 1, lines
+        late = weeks[:8] + [datetime(2026, 4, 29)] + weeks[8:]             # a week inserted before the table's third row
+        rows, lines, placement = read(dated, [d.date() for d in late], tolerate=7, game="cryptoweek", kind="position")
+        assert [r["index"] for r in rows] == [6, 7, 9, 10, 11, 12] and placement["inserted"] == ["2026-04-29"], (rows, placement)
+        rows, lines, placement = read(dated, list(range(13)), tolerate=7, game="cryptoweek", kind="position")
+        assert [r["index"] for r in rows] == [6, 7, 8, 9, 10, 11] and placement == {"dated_by": "position"}, placement
+        assert lines[-1] == "cryptoweek: the table's dates or the data file's are incomplete - its rows are dated by their position in the data file", lines
+
+    # --- the trainer hands the loader's dates to the writer and to the reader ------------------------------------------------
+    # real year files and a real table; only the base models and the backtest are stand-ins, and a lockbox on the whole
+    # history ends the run before any fit
+    calls = []
+
+    class Backtest:
+        def __init__(self, loader):
+            pass
+
+        def add_model(self, name, model):
+            pass
+
+        def backtest(self, start_index, end_index, **_):
+            calls.append((start_index, end_index))
+            return [{"index": i, "actual": [i]} for i in range(start_index, end_index)]
+
+    saved = {key: module[key] for key in ("build_models", "prepare_foundation_scores", "Backtester")}
+    cfg = GAME_CONFIG["lotto"]
+    whole = parse_lockbox({"from": "2026-01-01", "to": "2026-12-31"})
+    try:
+        module.update(build_models=lambda dataPath, bestParams, **k: dict.fromkeys(expected_model_names(dataPath, bestParams, **k)),
+                      prepare_foundation_scores=lambda *a, **k: None, Backtester=Backtest)
+        with tempfile.TemporaryDirectory() as root:
+            _check_write_history(root, "lotto", history, 7)
+            with contextlib.redirect_stdout(io.StringIO()):
+                train_meta_learner("lotto", cfg, root, 6, lockbox=whole)
+            table = joblib.load(meta_table_cache_path(root, "lotto"))
+            assert calls == [(6, 12)] and table["history_dates"] == iso and table["total_rows"] == 12, (calls, table.get("history_dates"))
+            with contextlib.redirect_stdout(io.StringIO()):
+                train_meta_learner("lotto", cfg, root, 6, lockbox=whole)
+            assert calls == [(6, 12)], "the same history: the table is reused"
+            _check_write_history(root, "lotto", with_days("2026-06-14", without=("2026-06-13",)), 7)
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                train_meta_learner("lotto", cfg, root, 6, lockbox=whole)
+            assert calls == [(6, 12), (6, 12)] and "collected on another history of the same 12 draws" in said.getvalue(), \
+                "the same count with another date: the trainer recollects"
+            assert joblib.load(meta_table_cache_path(root, "lotto"))["history_dates"][3] == "2026-06-14"
+    finally:
+        module.update(saved)
+    print("TrainMetaLearner self-check OK: the score tables carry their history's dates; a table without them is read as before; "
+          "an inserted draw no longer moves the lockbox, a removed or re-dated one refuses the table")
 
 
 if __name__ == "__main__":

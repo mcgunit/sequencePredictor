@@ -1,3 +1,6 @@
+# Where the lottery data comes from
+
+The year files in `data/trainingData/<game>/` are kept up to date by the pipeline from the lottery's API: see *Fetching data* in [docs/operations.md](../docs/operations.md). The exports below are the lottery's own yearly files. The daily run downloads one only for a game folder without a usable year file; the commands are kept here for a download by hand.
 
 ## Euromillions
 

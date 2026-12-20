@@ -34,7 +34,7 @@ from src.HybridStatisticalModel import HybridStatisticalModel
 from src.XGBoost import XGBoostKenoPredictor
 from src.Command import Command
 from src.Helpers import Helpers
-from src.DataFetcher import DataFetcher, year_files
+from src.DataFetcher import DataFetcher, tuner_fetch
 from src.HyperoptRunner import fail_stale_running_trials
 from src.TuningGate import challenge, make_defaults
 from src.TuningScore import attrs_for_trial
@@ -1241,22 +1241,11 @@ if __name__ == "__main__":
                     "file": file
                 }
 
-                # any year file, not the current year's: each draw goes to the file of its own year (19 Dec 2026)
-                if year_files(dataPath, dataset_name):
-                    print("Starting data fetcher")
-                    # A transient API failure here must not cost the whole
-                    # model-type study (observed 2026-08-30: the autoencoder
-                    # study for pick3 never ran because this fetch - the
-                    # THIRD one of the same run, the CSV already fresh from
-                    # the transformer/gnn entries seconds earlier - threw
-                    # into the per-dataset except). The CSV on disk is a
-                    # perfectly good fallback: at worst it misses the very
-                    # newest draw.
-                    try:
-                        dataFetcher.update_game(dataset_name, dataPath)
-                    except Exception as e:
-                        print(f"Data fetch failed for {dataset_name} - continuing with the existing CSV: {e}")
-                    #os.remove(os.path.join(dataPath, file))
+                # The game's new draws; a failed fetch must not cost the model-type study, the CSV on disk is at worst
+                # one draw behind. The block is src/DataFetcher.tuner_fetch since 20 Dec 2026, under the chain's
+                # self-check; contained=False: anything else than a failed fetch raises into the per-dataset except,
+                # as it did here.
+                tuner_fetch(dataFetcher, dataset_name, dataPath, contained=False)
                 #command.run("wget -P {folder} https://prdlnboppreportsst.blob.core.windows.net/legal-reports/{file}".format(**kwargs_wget), verbose=False)
 
 

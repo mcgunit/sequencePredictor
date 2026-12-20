@@ -1,9 +1,11 @@
 // What the schedule in jobs.js must keep doing (see the header there).
-// Pure logic only: no job is started, nothing is written, so this is safe to
-// run anywhere. Run with: npm test
+// No pipeline job is started and nothing is written in the repository; one block runs a stand-in script and two
+// sleep processes of its own in a temporary folder, so this is safe to run anywhere. Run with: npm test
 // The schedule is Brussels time (production's server runs in it); the night runs are UTC slots, so the tests that
 // compare the two need the zone pinned, whatever the machine running them is set to.
 process.env.TZ = 'Europe/Brussels';
+// The mode is the tests' own: production's SCHEDULER=on (or off) in the shell made older blocks fail (20 Dec 2026).
+delete process.env.SCHEDULER;
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -885,6 +887,135 @@ ok(nextDaily(at('2026-09-23T10:00:00'), { hour: 9, minute: 0 }).getTime() === at
     for (let i = 0; i < results.length; i += 2) ok(results[i], results[i + 1]);
   } finally {
     console.log = quiet;
+    if (copy) copy.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// --- a restart: the run recorded as current is adopted, or closed (20 Dec 2026) -------------------------------------
+// On a copy of jobs.js in a temp dir. Each case writes config/scheduler.json as a server that went down left it and
+// starts the copy with the schedule off (scheduler.disabled): start() adopts or closes the run and starts nothing.
+// That the queue goes on is shown with the schedule dry and startNext() alone - no tick, so nothing depends on the
+// hour the test runs at. What it launches is a stand-in Predictor.py next to the copy, which prints one line and ends:
+// no job of the pipeline runs. The two processes that live are "sleep 30" of this test's own, ended by their PID.
+{
+  const os = require('os');
+  const { spawn, spawnSync } = require('child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jobs-adopt-'));
+  const runs = path.join(dir, 'config', 'runs');
+  const off = path.join(dir, 'config', 'scheduler.disabled');
+  const stateFile = path.join(dir, 'config', 'scheduler.json');
+  const schedulerLog = path.join(dir, 'log', 'scheduler.log');
+  fs.copyFileSync(path.join(__dirname, '..', 'jobs.js'), path.join(dir, 'jobs.js'));
+  fs.writeFileSync(path.join(dir, 'config.js'), `module.exports = { CONFIG_DIR: ${JSON.stringify(path.join(dir, 'config'))} };`);
+  fs.writeFileSync(path.join(dir, 'Predictor.py'), 'print("stand-in for the test: nothing runs")\n');
+  fs.mkdirSync(runs, { recursive: true });
+  const mine = [];
+  const sleeper = (argv0) => { const p = spawn('sleep', ['30'], { stdio: 'ignore', ...(argv0 ? { argv0 } : {}) }); p.unref(); mine.push(p); return p; };
+  const gone = spawnSync('true').pid;                       // the PID of a process that has ended
+  const scheduler = process.env.SCHEDULER;
+  process.env.SCHEDULER = 'dry';                            // without scheduler.disabled: only what was queued by hand starts
+  const quiet = console.log;
+  console.log = () => {};
+  let copy;
+  try {
+    copy = require(path.join(dir, 'jobs.js'));
+    const c = copy._internals;
+    const st = () => c.state();
+    const notes = [];
+    c.setNotifier((n) => { notes.push(n); return n; });
+    const queued = () => st().queue.map((q) => q.key).join();
+    const last = () => st().history[0] || {};
+    const DISAPPEARED = 'the job disappeared without writing an exit code (killed?)';
+    let n = 0;
+    // a run as launch() records it, started ten minutes ago
+    const recorded = (extra = {}) => {
+      n += 1;
+      const runId = `cryptoPredictor-2026-12-20T00-05-0${n}-000Z`;
+      return Object.assign({ runId, key: 'cryptoPredictor', name: 'Night predictor: crypto', reason: 'schedule 00:05 UTC',
+        startedAt: Math.floor(Date.now() / 1000) * 1000 - 600 * 1000, pid: null, pidFile: path.join(runs, `${runId}.pid`), exitFile: path.join(runs, `${runId}.exit`),
+        logFile: path.join(dir, 'log', 'cryptoPredictor.log'), sha: false, mode: 'on' }, extra);
+    };
+    // the server comes back: that run as current, one job queued behind it; answers what the scheduler's log says of it
+    const restart = (current) => {
+      fs.writeFileSync(off, '');
+      fs.rmSync(schedulerLog, { force: true });
+      notes.length = 0;
+      fs.writeFileSync(stateFile, JSON.stringify({ version: 1, occurrences: {}, history: [], current, baselinedAt: 'x', lotterySplitAt: 'x',
+        queue: [{ key: 'sharesPredictor', reason: 'run by hand', queuedAt: Date.now(), manual: true }], baselinedPlans: { [CHAIN_PLAN]: 'x', [CONTROLS_PLAN]: 'x' } }));
+      copy.start();
+      copy.stop();
+      return fs.readFileSync(schedulerLog, 'utf-8');
+    };
+    // the queue goes on: the job that waited starts (the stand-in), ends and is recorded
+    const goesOn = () => {
+      fs.unlinkSync(off);
+      c.startNext();
+      fs.writeFileSync(off, '');
+      const run = st().current;
+      if (!run || run.key !== 'sharesPredictor' || st().queue.length) return false;
+      const written = () => { try { return /^\d+\s*$/.test(fs.readFileSync(run.exitFile, 'utf-8')); } catch (e) { return false; } };
+      for (let i = 0; i < 200 && !written(); i += 1) spawnSync('sleep', ['0.05']);
+      c.tick();                                              // the schedule is off: it only reads the exit file
+      return st().current === null && last().key === 'sharesPredictor' && last().exit === 0
+        && /stand-in for the test/.test(fs.readFileSync(path.join(dir, 'log', 'sharesPredictor.log'), 'utf-8'));
+    };
+
+    // 1. the run still goes and its command line carries the run id: adopted
+    const live = recorded();
+    const job = sleeper(`job ${live.runId}`);
+    fs.writeFileSync(live.pidFile, `${job.pid}\n`);
+    let text = restart(live);
+    ok(job.pid > 0 && st().current && st().current.runId === live.runId && st().current.pid === job.pid && JSON.parse(fs.readFileSync(stateFile, 'utf-8')).current.pid === job.pid,
+      'a run whose process lives and carries its run id is adopted, with the PID of its pid file');
+    ok(text.includes(`adopted Night predictor: crypto (pid ${job.pid}, started `) && queued() === 'sharesPredictor' && st().history.length === 0 && notes.length === 0,
+      `the log says so, the queue behind it is kept and nothing is recorded as ended: ${text}`);
+    fs.unlinkSync(off);
+    c.startNext();
+    fs.writeFileSync(off, '');
+    ok(st().current.runId === live.runId && queued() === 'sharesPredictor' && fs.readdirSync(runs).join() === `${live.runId}.pid`,
+      'nothing is started beside it, also when the schedule may start what waits');
+    fs.writeFileSync(live.exitFile, '0\n');
+    job.kill('SIGKILL');
+    c.tick();
+    ok(st().current === null && last().key === 'cryptoPredictor' && last().exit === 0 && last().pid === job.pid && queued() === 'sharesPredictor' && fs.readdirSync(runs).length === 0,
+      `it ends with an exit file: recorded with that code, its run files gone: ${JSON.stringify(last())}`);
+    ok(goesOn(), 'and the job that waited behind it starts');
+
+    // 2. the PID lives but belongs to another process (a recycled PID): its command line does not carry the run id
+    const stranger = sleeper();
+    text = restart(recorded({ pid: stranger.pid }));
+    ok(!text.includes('adopted') && st().current === null && last().exit === null && last().note === DISAPPEARED && last().pid === stranger.pid && queued() === 'sharesPredictor',
+      `another process on the run's PID is not adopted: the run is closed as gone, the queue kept: ${text}`);
+    ok(fs.readFileSync(`/proc/${stranger.pid}/cmdline`, 'utf-8').startsWith('sleep'), 'and that process is left alone');
+
+    // 3. the run ended while the server was down: its exit file says how, and when
+    const ended = recorded({ pid: gone });
+    fs.writeFileSync(ended.exitFile, '3\n');
+    fs.utimesSync(ended.exitFile, ended.startedAt / 1000 + 90, ended.startedAt / 1000 + 90);
+    text = restart(ended);
+    ok(!text.includes('adopted') && st().current === null && last().exit === 3 && last().note === null && last().seconds === 90 && fs.readdirSync(runs).length === 0,
+      `a run that ended meanwhile is closed with its exit code, ended when the exit file was written: ${JSON.stringify(last())}`);
+    ok(notes.length === 1 && notes[0].title === 'Night predictor: crypto ended with exit code 3', 'and reported as a run that failed, not as one that was lost');
+    ok(queued() === 'sharesPredictor' && goesOn(), 'and the queue goes on');
+
+    // 4. the run is gone and left no exit file (killed, a reboot): exit unknown, and said why
+    const lost = recorded({ pid: gone });
+    fs.writeFileSync(lost.pidFile, `${gone}\n`);            // killed: the wrapper never removed its pid file
+    text = restart(lost);
+    ok(!text.includes('adopted') && st().current === null && last().exit === null && last().note === DISAPPEARED && last().pid === gone && queued() === 'sharesPredictor'
+      && fs.readdirSync(runs).length === 0, `a run that is gone without an exit file is recorded as disappeared, the queue kept: ${JSON.stringify(last())}`);
+    ok(notes.length === 1 && notes[0].kind === 'job-failed' && notes[0].level === 'error' && notes[0].title === `Night predictor: crypto: ${DISAPPEARED}`, 'and the administrator is told');
+    // no PID at all (the server went down before the wrapper wrote one): the restart is named only inside the
+    // half minute a launch gets to report its PID; after it, the launch is what failed
+    restart(recorded({ startedAt: Date.now() - 1000 }));
+    ok(st().current === null && last().exit === null && last().note === 'the server was restarted and the job was gone when it came back', `no PID, started a second ago: ${last().note}`);
+    restart(recorded());
+    ok(st().current === null && last().exit === null && last().note === 'the job never reported a PID - launch failed', `no PID, started ten minutes ago: ${last().note}`);
+  } finally {
+    console.log = quiet;
+    if (scheduler === undefined) delete process.env.SCHEDULER; else process.env.SCHEDULER = scheduler;
+    mine.forEach((p) => { try { p.kill('SIGKILL'); } catch (e) { /* ended */ } });
     if (copy) copy.stop();
     fs.rmSync(dir, { recursive: true, force: true });
   }

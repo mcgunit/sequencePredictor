@@ -2932,7 +2932,7 @@ export type BacktestPooled = {
   verdict: BacktestVerdict | null; kind: BacktestPooledKind; note: string | null; try: BacktestSpread; reference: BacktestSpread;
 };
 // One run of a group (the full view): counted = it is in the figures; reason = why not (its status while it is not
-// done, 'no result', 'other draws', 'other values'); tickets = the run's total in the group's unit; tuning = the variety keys
+// done, 'no result', 'other draws', 'other values', 'other data'); tickets = the run's total in the group's unit; tuning = the variety keys
 export type BacktestGroupRun = {
   id: string; status: BacktestStatus; requestedAt: string | null; startedAt: string | null; seconds: number | null; counted: boolean; reason: string | null; error: string | null;
   score: number | null; tickets: number | null; matched: number | null; matchedOf: number | null; tuning: Record<string, unknown>;
@@ -2948,7 +2948,11 @@ export type BacktestGroup = {
   comparison: {
     reference: string | null; head: string | null; why: string | null; unit: 'eur' | 'hits' | null; runs: { try: number; reference: number };
     figures: BacktestFigures<BacktestPooled> | null;
+    noFingerprint: boolean; // the served values' side, when it holds a repeat (see the group's)
   } | null;
+  // 20 Dec 2026: the group's first run holds no fingerprint of its data (a record from before 18 Dec 2026), so its
+  // repeats are not known to have read the first run's data - the server's word, the pages derive nothing
+  noFingerprint: boolean;
   runs: BacktestGroupRun[]; // GET /:id only; empty in the list
 };
 // POST /api/admin/backtests/start, Run again: the body and the answer. repeats 1 to 5; withReference false repeats no
@@ -2979,6 +2983,11 @@ export type Backtest = {
   // the id the list folds this run under (its own without a group); through: the newest draw a repeat may see;
   // group: on the head only, null without a repeat
   rerunOf: string | null; groupHead: string; through: string | null; group: BacktestGroup | null;
+  // 20 Dec 2026: on a run that can be run again - its repeats, or those of the served values it would queue, have no
+  // first run's fingerprint to be checked against
+  noFingerprint: boolean;
+  // 20 Dec 2026: noFingerprint is about the served values' side alone (the run's own side has a fingerprint to hand on)
+  noFingerprintServedOnly: boolean;
   result: {
     score: number | null; tuning: Record<string, unknown>; lockboxWithheld: number; dayCount: number; fromDefault: string[];
     // the newest draw the run walked (deep-learning records since 18 Dec 2026): what a repeat is pinned on
@@ -3046,8 +3055,10 @@ function normBacktest(v: unknown): Backtest {
               reference: ostr(uc.reference), head: ostr(uc.head), why: ostr(uc.why), unit: uc.unit === 'eur' || uc.unit === 'hits' ? uc.unit : null,
               runs: { try: num(o(uc.runs).try, 0), reference: num(o(uc.runs).reference, 0) },
               figures: has(uc.figures) ? { score: pooledOf(o(uc.figures).score), tickets: pooledOf(o(uc.figures).tickets), matched: pooledOf(o(uc.figures).matched) } : null,
+              noFingerprint: uc.noFingerprint === true,
             }
           : null,
+        noFingerprint: u.noFingerprint === true,
         runs: arr(u.runs as unknown[]).filter(has).map((x) => ({
           id: str(o(x).id), status: status(o(x).status), requestedAt: ostr(o(x).requestedAt), startedAt: ostr(o(x).startedAt), seconds: opt(o(x).seconds),
           counted: bool(o(x).counted), reason: ostr(o(x).reason), error: ostr(o(x).error), score: opt(o(x).score), tickets: opt(o(x).tickets), matched: opt(o(x).matched),
@@ -3067,7 +3078,8 @@ function normBacktest(v: unknown): Backtest {
       ? arr(b.tried as unknown[]).filter(has).map((x) => ({ key: str(o(x).key), value: o(x).value, served: o(x).served }))
       : Object.entries(o(b.tried)).map(([key, value]) => ({ key, value, served: undefined })),
     servedAt: ostr(b.servedAt), servedBy: ostr(b.servedBy), referenceFor: ostr(b.referenceFor), note: ostr(b.note), guided: bool(b.guided),
-    rerunOf: ostr(b.rerunOf), groupHead: str(b.groupHead, str(b.id)), through: ostr(b.through), group,
+    rerunOf: ostr(b.rerunOf), groupHead: str(b.groupHead, str(b.id)), through: ostr(b.through), group, noFingerprint: b.noFingerprint === true,
+    noFingerprintServedOnly: b.noFingerprintServedOnly === true,
     reference: f
       ? {
           id: str(f.id), status: str(f.status), comparable: bool(f.comparable), why: ostr(f.why), score: opt(f.score), tuning: o(f.tuning),

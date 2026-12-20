@@ -166,6 +166,22 @@ const bookDiff = (k: BacktestBook, unit = '') => {
 const figSay = (k: FigKey, unit: Unit) => (k === 'score' ? 'score' : isEur(k, unit) ? 'profit' : 'numbers matched');
 // Run again is offered where the server allows it (it decides; an older record can still be refused, in its words)
 const canAgain = (b: Backtest) => b.status === 'done' && b.worker === 'gpu' && b.result !== null;
+// A first run from before 18 Dec 2026 holds no fingerprint of its training data, so a repeat is not known to read the
+// data the first run read (decision of 20 Dec 2026). The server says when (noFingerprint, backtests.js); the page
+// shows this one line where Run again is confirmed and where a group's figures are read, and a grey chip on the
+// group's line in the list. On a group: its own runs or the served values' runs it is read against, each side its own
+// line (20 Dec 2026); Run again names neither side, and counts the served values' side only while they are repeated
+// too (againUnchecked).
+const NO_FINGERPRINT = 'The first run has no data fingerprint: the history may have changed since.';
+const NO_FINGERPRINT_SERVED = 'The served values\' first run has no data fingerprint: the history may have changed since.';
+const NO_FINGERPRINT_AGAIN = 'A first run to be repeated has no data fingerprint: the history may have changed since.';
+const groupUnchecked = (g: BacktestGroup | null) => Boolean(g && (g.noFingerprint || (g.comparison && g.comparison.noFingerprint)));
+// Run again's line (20 Dec 2026): a side without a fingerprint to hand on counts only when it is repeated - the served
+// values' side only while "Also repeat the served values" is ticked (both)
+const againUnchecked = (b: Backtest, g: BacktestGroup | null, both: boolean) =>
+  Boolean((b.noFingerprint && !b.noFingerprintServedOnly) || (g && g.noFingerprint) ||
+    (both && ((b.noFingerprint && b.noFingerprintServedOnly) || (g && g.comparison && g.comparison.noFingerprint))));
+const uncheckedLines = (g: BacktestGroup) => [g.noFingerprint ? NO_FINGERPRINT : '', g.comparison && g.comparison.noFingerprint ? NO_FINGERPRINT_SERVED : ''].filter(Boolean);
 // the newest draw a run and its repeats share, when the record tells it
 const throughOf = (b: Backtest) => (b.group ? b.group.through : null) ?? b.through ?? (b.result ? b.result.through : null);
 // One run's figures in a few words, for the confirmation that serves its values
@@ -199,6 +215,7 @@ function groupFigures(g: BacktestGroup): string[] {
   return [
     `Over ${runsText(g.counts.counted)} on the same ${drawsText(g.draws)}: ${own || 'no figure'}.`,
     vs ? `Against the served values: ${vs}.` : c && c.why ? `No comparison with the served values: ${c.why}.` : '',
+    ...uncheckedLines(g),
   ];
 }
 
@@ -589,11 +606,16 @@ function RunAgain({ b, group, sender, onDone, onCancel }: { b: Backtest; group: 
             The runs fold under the first one in the list, which then shows the mean and the spread between runs. That spread is the chance in a retrain on these draws: it
             says nothing about other draws. Nothing that is served changes.
           </p>
+          <p>
+            A repeat is checked against the fingerprint of the first run&apos;s training data and fails in words when a row was changed, added or removed since. A first run
+            from before 18 Dec 2026 has none: it is run again once first, unchecked, and later repeats are checked against the data of that repeat.
+          </p>
         </>
       }
       helpMore={{ to: `${WIKI}#run-again`, label: 'Run again in the wiki' }}
       lines={[
         through ? `The same ${drawsText(b.days)}, up to ${day(through)}.` : '',
+        againUnchecked(b, group, both) ? NO_FINGERPRINT_AGAIN : '',
         total !== null
           ? `About ${minutes(total)} on the GPU worker, one after the other${both ? ' (each run behind a run of the served values)' : ''}.`
           : bad ? '' : 'On the GPU worker, one after the other; this record holds no duration to tell how long.',
@@ -751,6 +773,8 @@ function RowChips({ b, served }: { b: Backtest; served: boolean }) {
     b.rerunOf ? 'repeat' : null,
     b.guided ? 'LLM' : null,
     b.worker === 'gpu' ? 'GPU' : b.worker === 'cpu' ? 'DL360' : null,
+    // on a group's head only (20 Dec 2026): its line gives figures over runs that are not known to have read the same data
+    groupUnchecked(b.group) ? 'no data fingerprint' : null,
   ].filter((c): c is string => c !== null);
   if (!chips.length) return null;
   return (
@@ -939,7 +963,7 @@ const REPEATS_HELP = (
   <>
     <p>
       A deep-learning retrain starts from a random start and trains against the clock, so runs of the same values on the same draws differ. A run counts when it is done
-      on the same draws with the same values as the first; any other is listed in grey with the reason and left out of the figures.
+      on the same draws with the same values as the first, and did not read other data; any other is listed in grey with the reason and left out of the figures.
     </p>
     <p>
       <b>SE between runs</b>: the chance in a retrain on these draws only. It says nothing about other draws: the standard error over the draws and the caution about
@@ -957,6 +981,10 @@ const REPEATS_HELP = (
     </p>
     <p>Profit on pick3, keno and Joker+ hangs on single prizes: the numbers matched and the score are the steadier figures.</p>
     <p>More tries on the same draws is more selection on chance: a repeat checks one candidate, it does not rescue the best of many.</p>
+    <p>
+      <b>No data fingerprint</b>: a first run from before 18 Dec 2026 holds no fingerprint of its training data, so it is run again once first, unchecked: rows may
+      have been changed, added or removed in the history since the first run. Later repeats are checked against the data of that repeat, not of the first run.
+    </p>
   </>
 );
 
@@ -989,6 +1017,11 @@ function Repeats({ b, g, busy, error, retry, onOpen }: {
         {c.leftOut ? ` · ${c.leftOut} left out` : ''} · the same {drawsText(g.draws)}
         {g.through ? `, up to ${day(g.through)}` : ''}
       </p>
+      {uncheckedLines(g).map((line) => (
+        <p key={line} className="line mut">
+          {line}
+        </p>
+      ))}
       {g.runs.length ? (
         <div className="figtbl">
           <table className="tbl">

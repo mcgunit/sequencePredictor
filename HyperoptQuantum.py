@@ -299,6 +299,8 @@ def collect_score_table(dataset_name, game_cfg, path, days_back, lockbox=None, p
     if total_rows == 0:
         print(f"No data found for {dataset_name}, skipping.")
         return None
+    # the history's dates, for the cached table (20 Dec 2026: stored with it and held against it on reuse)
+    dates = list(getattr(loader, "dates", []))
 
     # the trainer's history floor (13 Oct 2026): without it a 300-day table of a 306-draw game started at row 6
     start_index = meta_table_start_index(total_rows, days_back)
@@ -307,7 +309,8 @@ def collect_score_table(dataset_name, game_cfg, path, days_back, lockbox=None, p
     # collects first persists the table, the other reuses it - see the cache
     # validity rules next to load_meta_score_table.
     cached = load_meta_score_table(path, dataset_name, days_back, total_rows, bestParams, table_kind,
-                                   model_names=expected_model_names(dataPath, bestParams, is_positional=is_positional, game=dataset_name))
+                                   model_names=expected_model_names(dataPath, bestParams, is_positional=is_positional, game=dataset_name),
+                                   dates=dates)
     if cached is not None:
         results, model_names = cached
     else:
@@ -341,7 +344,8 @@ def collect_score_table(dataset_name, game_cfg, path, days_back, lockbox=None, p
                                (lambda day, _rows, days=total_rows - start_index: progress(day, days)))
         )
         if results:
-            save_meta_score_table(path, dataset_name, results, model_names, days_back, total_rows, bestParams, table_kind)
+            save_meta_score_table(path, dataset_name, results, model_names, days_back, total_rows, bestParams, table_kind,
+                                  dates=dates)
 
     if not results:
         print(f"No backtest rows produced for {dataset_name}, skipping.")
@@ -352,7 +356,7 @@ def collect_score_table(dataset_name, game_cfg, path, days_back, lockbox=None, p
     # the positional one of Pick3 and Joker+, which returns early.
     locked = []
     if lockbox:
-        results, locked = lockbox_split(results, list(getattr(loader, "dates", [])), lockbox)
+        results, locked = lockbox_split(results, dates, lockbox)
         print(f"{dataset_name}: {describe_lockbox(lockbox)} - {len(locked)} table day(s) withheld from tuning, "
               f"{len(results)} remain")
         if not results:
@@ -838,6 +842,69 @@ def tune_variant(dataset_name, variant_name, fit_func, suggest_func, studyName, 
                                finishedAt=tres.now_iso(), **writes)
 
 
+def _self_check_table():
+    """
+    The tuner hands the loader's dates to the cached score table, to the writer and to the reader (20 Dec 2026):
+    python3 -c 'import HyperoptQuantum; HyperoptQuantum._self_check_table()'
+    Real year files and a real table in a temporary folder; only the base models and the backtest are stand-ins. The
+    table's own rules are TrainMetaLearner._self_check.
+    """
+    import contextlib
+    import io
+    import tempfile
+    import joblib
+    from datetime import datetime
+    from src.Lockbox import parse as parse_lockbox, iso_day
+    from TrainMetaLearner import _check_history, _check_write_history, meta_table_cache_path
+
+    module = globals()
+    calls = []
+
+    class Backtest:
+        def __init__(self, loader):
+            pass
+
+        def add_model(self, name, model):
+            pass
+
+        def backtest(self, start_index, end_index, **_):
+            calls.append((start_index, end_index))
+            return [{"index": i, "actual_ordered": [i % 10] * 3} for i in range(start_index, end_index)]
+
+    cfg = GAME_CONFIG["pick3"]
+    history = _check_history(datetime(2026, 6, 3), 12)                 # 3 Jun ... 11 Jul 2026, rows 6-11 in the table
+    box = parse_lockbox({"from": "2026-07-01", "to": "2026-07-05"})    # the draws of 1 and 4 July
+    saved = {key: module[key] for key in ("build_models", "prepare_foundation_scores", "Backtester")}
+    try:
+        module.update(build_models=lambda dataPath, bestParams, **k: dict.fromkeys(expected_model_names(dataPath, bestParams, **k)),
+                      prepare_foundation_scores=lambda *a, **k: None, Backtester=Backtest)
+        with tempfile.TemporaryDirectory() as root:
+            _check_write_history(root, "pick3", history, 3)
+            with contextlib.redirect_stdout(io.StringIO()):
+                rows, _names, key, withheld = collect_score_table("pick3", cfg, root, 6, lockbox=box)
+            path = meta_table_cache_path(root, "pick3", "position")
+            assert calls == [(6, 12)] and joblib.load(path)["history_dates"] == [iso_day(d) for d in history], calls
+            assert key == "actual_ordered" and withheld == 2 and [r["index"] for r in rows] == [6, 7, 10, 11], rows
+            with contextlib.redirect_stdout(io.StringIO()):
+                again = collect_score_table("pick3", cfg, root, 6, lockbox=box)
+            assert calls == [(6, 12)] and again[0] == rows, "the same history: the table is reused"
+            # a lockbox on the newest table row (20 Dec 2026): split on a date list without the newest draw, it stayed in
+            with contextlib.redirect_stdout(io.StringIO()):
+                newest = collect_score_table("pick3", cfg, root, 6, lockbox=parse_lockbox({"from": "2026-07-10", "to": "2026-07-12"}))
+            assert calls == [(6, 12)] and newest[3] == 1 and [r["index"] for r in newest[0]] == [6, 7, 8, 9, 10], newest
+            # the same count with another date (13 June re-dated 14 June): counted alone it passed, dated it is recollected
+            _check_write_history(root, "pick3", [d if iso_day(d) != "2026-06-13" else datetime(2026, 6, 14) for d in history], 3)
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                collect_score_table("pick3", cfg, root, 6, lockbox=box)
+            assert calls == [(6, 12), (6, 12)] and "collected on another history of the same 12 draws" in said.getvalue(), said.getvalue()
+            assert joblib.load(path)["history_dates"][3] == "2026-06-14"
+    finally:
+        module.update(saved)
+    print("HyperoptQuantum table self-check OK: the cached score table is written with the history's dates and recollected "
+          "when the history is another one of the same length")
+
+
 def _self_check():
     """
     The variety rule and the result file (12 Nov 2026), on a hand-made score table (no backtest, no quantum fit):
@@ -847,12 +914,14 @@ def _self_check():
     - tune_game on a scratch root with a result file (collect_score_table and VARIANTS replaced by hand-made ones, two
       trials, one at a time): running -> done with the record, the rows and what the decision wrote; with the stuck
       classifier every trial is blind and the decision is "kept"; a table too short is "skipped".
+    It starts with _self_check_table (20 Dec 2026): the cached score table and the history's dates.
     """
     import contextlib
     import io
     import tempfile
     import optuna
 
+    _self_check_table()
     module = globals()
     cfg = GAME_CONFIG["lotto"]
     rng = np.random.RandomState(5)

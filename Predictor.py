@@ -42,7 +42,7 @@ from src.BoostingBase import apply_boosting_params
 from src.Since import load as load_since
 from src.Command import Command
 from src.Helpers import Helpers
-from src.DataFetcher import DataFetcher, no_data_status, run_status, year_files
+from src.DataFetcher import DataFetcher, no_data_status, run_status, daily_fetch
 from src.MarketGame import daily_refresh as market_refresh
 from src.MarketSettle import settle_and_export as market_settle
 from src.MarketModels import build_market_models, GARCH_NAME
@@ -3237,61 +3237,15 @@ if __name__ == "__main__":
                     print(f"\n{dataset_name.capitalize()}")
                     modelPath = os.path.join(path, "data", "models", model_type)
                     dataPath = os.path.join(path, "data", "trainingData", dataset_name)
-                    file = f"{dataset_name}-gamedata-NL-{current_year}.csv"
 
-                    kwargs_wget = {
-                        "folder": dataPath,
-                        "file": file
-                    }
-
-                    # Lets check if file exists
-                    if Helpers.is_market_game(dataset_name):
-                        # A market game's history is cut from the bars in
-                        # data/markets.sqlite3 (src/MarketGame.py): fetch the
-                        # newest bars and rewrite the yearly CSV here, where a
-                        # lottery game downloads its CSV. A source that does
-                        # not answer leaves the CSV a day short, and the run
-                        # predicts from what is on disk - as for the lottery.
-                        try:
-                            market_refresh(path, dataset_name)
-                        except Exception as e:
-                            print(f"{dataset_name}: market refresh failed - continuing with the existing history: {e}")
-                        if not os.path.exists(dataPath) or not any(f.endswith(".csv") for f in os.listdir(dataPath)):
-                            print(f"{dataset_name}: no market history yet - skipping")
-                            continue
-                    elif not year_files(dataPath, dataset_name):
-                        # A lottery game without any year file (a game on its first run): the export of the current
-                        # year is downloaded, the only case left for it (19 Dec 2026). Until then it was downloaded
-                        # whenever the current year's file was missing, and that day nothing was asked of the API.
-                        command.run("wget -P {folder} https://prdlnboppreportsst.blob.core.windows.net/legal-reports/{file}".format(**kwargs_wget), verbose=False)
-                    if not Helpers.is_market_game(dataset_name) and year_files(dataPath, dataset_name):
-                        print("Starting data fetcher")
-                        # The draws are asked from the newest row of the game's whole folder on and each goes to the
-                        # file of its own year (DataFetcher.update_game, 19 Dec 2026): the game counts as asked
-                        # whether or not a file of the current year exists.
-                        # A failed/stalled fetch must not cost the day's
-                        # prediction for this game: the CSV on disk is at
-                        # worst one draw behind (the next run catches up via
-                        # the completeness-aware rebuild).
-                        fetchAsked.append(dataset_name)
-                        try:
-                            dataFetcher.update_game(dataset_name, dataPath)
-                        except Exception as e:
-                            fetchFailed.append(dataset_name)
-                            print(f"Data fetch failed for {dataset_name} - continuing with the existing CSV: {e}")
-                        # The prize tables of every draw this game has scored
-                        # tickets for (src/PrizeTables.py, 3 Nov 2026): the
-                        # fetch above keeps the new draws' tables, this fills
-                        # in the older ones once - a few requests the first
-                        # time, none after. A failure costs profit, never the run.
-                        prizeGame = prizeTableGame(dataset_name)
-                        if prizeGame:
-                            try:
-                                ticketDays = [f for f in os.listdir(os.path.join(path, "data", "database", dataset_name))
-                                              if f.endswith(".json") and f[:4].isdigit()]
-                                prizeBackfill(dataPath, prizeGame, ticketDays)
-                            except Exception as e:
-                                print(f"Prize tables for {dataset_name} could not be filled in: {e}")
+                    # The game's data before its prediction: a market game's history is refreshed from the bars, a
+                    # lottery game's export is downloaded when its folder holds no year file with a header line, and
+                    # its new draws are fetched. The block is src/DataFetcher.daily_fetch since 20 Dec 2026, where
+                    # the chain's self-check runs it: it fills fetchAsked and fetchFailed, and False skips the game
+                    # (a market game without history).
+                    if not daily_fetch(dataFetcher, dataset_name, path, current_year, fetchAsked, fetchFailed,
+                                       run=command.run, is_market_game=Helpers.is_market_game, market_refresh=market_refresh):
+                        continue
 
                     # Predict with hyperopt params
                     predict(dataset_name, model_type, dataPath, modelPath, skipLastColumns=skip_last_columns, daysToRebuild=daysToRebuild, ai=(ai and aiEnabled), boost=(boost and boostEnabled), forceRebuild=rebuildHistory)

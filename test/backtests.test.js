@@ -401,12 +401,15 @@ print(json.dumps(r.json_safe([a, b, c, d, e, f, g, k])))`;
     excess: -0.001, verdict: 'counts-only', sameTicket: 0.5 }));
   const refValues = { lstm_units: 64, dropout: 0.4, windowSize: 16 };
   const tryValues = { ...refValues, lstm_units: 16 };
-  // a finished run as RunBacktest.py writes it; through: null = a record from before 18 Dec 2026
-  const finishIn = (folder) => (id, { score, profits, matched, values, through = '2026-12-14', seconds = 3600, last = 14, extra = {}, sha = null }) => bt.writeRecord(folder, { ...bt.readRecord(folder, id), status: 'done',
+  // a finished run as RunBacktest.py writes it; through: null = a record from before 18 Dec 2026, which holds no
+  // fingerprint of its data either (sha: FP0 by default since 20 Dec 2026, null for none); unchecked: a repeat that had
+  // no fingerprint to be checked against says so in its result (20 Dec 2026)
+  const FP0 = '0'.repeat(64);
+  const finishIn = (folder) => (id, { score, profits, matched, values, through = '2026-12-14', seconds = 3600, last = 14, extra = {}, sha = through ? FP0 : null, unchecked = false }) => bt.writeRecord(folder, { ...bt.readRecord(folder, id), status: 'done',
     startedAt: '2026-12-15T10:05:00+00:00', seconds, ...extra,
     result: { score, tuning: { kind: 'skill_vs_counts', distinct_tickets: 3, tickets: 3, draws_same_ticket: 0.33, same_ticket_mean: 0.5, input_blind: false, val_loss_mean: 2.3,
       hits: profits.reduce((x, y) => x + y, 0), hits_draws: profits.length, hits_pairing: 'same draw', matched, numbers: 9 },
-    days: dayLines(profits, last), values, fromDefault: ['windowSize'], lockboxWithheld: 0, ...(through ? { through } : {}), ...(sha ? { dataSha256: sha } : {}) } });
+    days: dayLines(profits, last), values, fromDefault: ['windowSize'], lockboxWithheld: 0, ...(through ? { through } : {}), ...(sha ? { dataSha256: sha } : {}), ...(unchecked ? { dataChecked: false } : {}) } });
   const finish = finishIn(groot);
   const triedLines = [{ key: 'lstm_units', value: 16, served: 64 }];
 
@@ -455,12 +458,12 @@ print(json.dumps(r.json_safe([a, b, c, d, e, f, g, k])))`;
     'the message: what was queued, on which draws, and the time (6 runs of an hour)');
   ok(new RegExp(`rerunOf ${try0} repeats 3 ids ${T.join(' ')} references ${R.join(' ')}`).test(r1.detail), `the audit line: ${r1.detail}`);
   const t1 = bt.readRecord(groot, T[0]);
-  ok(t1.rerunOf === try0 && t1.through === '2026-12-14' && same(t1.replay, { values: tryValues, fromDefault: ['windowSize'] }) && t1.status === 'queued' && t1.worker === 'gpu'
+  ok(t1.rerunOf === try0 && t1.through === '2026-12-14' && same(t1.replay, { values: tryValues, fromDefault: ['windowSize'], dataSha256: FP0 }) && t1.status === 'queued' && t1.worker === 'gpu'
     && t1.game === 'pick3' && t1.days === 3 && t1.values === 'served' && t1.by === 'erin', 'a repeat: the first run, the pin and the values, copied from the source and never from the request');
   ok(same(t1.tried, triedLines) && t1.note === 'smaller' && t1.guided === true && same(t1.manual, [{ key: 'dropout', value: 0.4, tuned: 0.5 }]) && t1.reference === R[0],
     'it keeps the source\'s tried lines (stored form), its note and its own manual values; its reference is the repeat queued in front of it');
   const f1 = bt.readRecord(groot, R[0]);
-  ok(f1.rerunOf === ref0 && f1.referenceFor === T[0] && f1.through === '2026-12-14' && same(f1.replay, { values: refValues, fromDefault: ['windowSize'] }) && f1.tried === undefined
+  ok(f1.rerunOf === ref0 && f1.referenceFor === T[0] && f1.through === '2026-12-14' && same(f1.replay, { values: refValues, fromDefault: ['windowSize'], dataSha256: FP0 }) && f1.tried === undefined
     && f1.reference === undefined && f1.values === 'served', 'the reference\'s repeat: in the reference\'s group, with the reference\'s values and the same pin');
   ok(bt.readRecord(groot, R[2]).requestedAt === '2026-12-16T09:00:02.000Z' && bt.readRecord(groot, T[2]).requestedAt === '2026-12-16T09:00:02.001Z' && bt.readRecord(groot, T[2]).reference === R[2],
     'the third: two seconds on, with its own reference, asked just before it');
@@ -758,7 +761,6 @@ print(json.dumps(r.json_safe([a, b, c, d, e, f, g, k])))`;
     const done = finishIn(sroot);
     const rec = (id) => bt.readRecord(sroot, id);
     const run = (body, at, W = SW) => bt.start(sroot, body, 'erin', sj, new Date(at), W);
-    const shaA = 'a'.repeat(64);
     const shaB = 'b'.repeat(64);
     // a try and its reference, then Run again x2: T1/R1 and T2/R2. R1 fails.
     const s0 = bt.start(sroot, { game: 'pick3', row: ROW, days: 3, tried: { lstm_units: 16 } }, 'dana', sj, new Date('2026-12-15T10:00:00Z'), SW);
@@ -770,10 +772,12 @@ print(json.dumps(r.json_safe([a, b, c, d, e, f, g, k])))`;
     const s1 = run({ rerunOf: sTry, repeats: 2 }, '2026-12-16T09:00:00Z');
     const [T1, T2] = s1.ids;
     const [R1, R2] = s1.references;
-    ok(s1.ok && rec(T1).replay.dataSha256 === undefined && rec(R1).replay.dataSha256 === undefined, 'a first run without a fingerprint of its data: the repeats carry none and run unchecked');
-    done(T1, { score: 0.026, profits: [-4, -4, 76], matched: 7, values: tryValues, sha: shaA });
-    done(T2, { score: 0.014, profits: [-4, -4, -4], matched: 8, values: tryValues, sha: shaB });
-    done(R2, { score: 0.012, profits: [-4, 46, -4], matched: 3, values: { ...refValues }, seconds: 1800, sha: shaB });
+    // 20 Dec 2026: the first runs hold a fingerprint (a group without one is repeated once at a time, and a run whose
+    // own fingerprint differs from its group's is left out as 'other data')
+    ok(s1.ok && rec(T1).replay.dataSha256 === FP0 && rec(R1).replay.dataSha256 === FP0, 'the repeats carry the first runs\' fingerprint of the data');
+    done(T1, { score: 0.026, profits: [-4, -4, 76], matched: 7, values: tryValues });
+    done(T2, { score: 0.014, profits: [-4, -4, -4], matched: 8, values: tryValues });
+    done(R2, { score: 0.012, profits: [-4, 46, -4], matched: 3, values: { ...refValues }, seconds: 1800 });
     bt.writeRecord(sroot, { ...rec(R1), status: 'failed', error: 'CUDA out of memory' });
     sg.queued = [];
     // T1's own reference is the failed R1: the group's reference group still holds finished runs, so the reference
@@ -795,7 +799,7 @@ print(json.dumps(r.json_safe([a, b, c, d, e, f, g, k])))`;
       && /^1 run of LSTM Base on pick3 queued, each behind a run of the served values \(1 reference run\), on the 3 draws up to 2026-12-14\. About 2 hours/.test(fromT1.message) && fromT1.estimateSeconds === 7200,
     `Run again from a repeat whose own reference failed: the group's oldest finished reference run is repeated (${fromT1.message})`);
     ok(same(fromFirst, fromT1) && same(fromT2, fromT1), 'the same outcome from the first run, from the repeat whose reference failed and from the other repeat');
-    ok(fromT1.sha === shaA && fromT1.ref.sha === shaB, 'the fingerprint of the data is the group\'s: that of its oldest counted run that holds one, whichever run was clicked');
+    ok(fromT1.sha === FP0 && fromT1.ref.sha === FP0, 'the fingerprint of the data is the group\'s: that of its oldest counted run that holds one, whichever run was clicked');
     // not repeated: the new run names the oldest finished reference run, not the clicked run's own (failed) one
     const asked = outcome(T1, '2026-12-16T12:01:00Z', { withReference: false });
     ok(asked.references === 0 && asked.reference === sRef && /not repeated \(as asked\), so each run is read against the oldest finished reference run/.test(asked.message)
@@ -814,7 +818,7 @@ print(json.dumps(r.json_safe([a, b, c, d, e, f, g, k])))`;
     ok(none.references === 0 && none.reference === R1 && /not repeated \(no reference run gave a result\), and there is no finished reference run to read the runs against: start a new backtest to get a reference\./.test(none.message)
       && same(outcome(sTry, '2026-12-16T12:04:00Z'), none) && same(outcome(T1, '2026-12-16T12:04:00Z'), none), `no finished reference run: said, from any run (${none.message})`);
     // a run that is itself left out of its group's figures keeps its own reference, and the message says why
-    done(R2, { score: 0.012, profits: [-4, 46, -4], matched: 3, values: refValues, sha: shaB });
+    done(R2, { score: 0.012, profits: [-4, 46, -4], matched: 3, values: refValues });
     bt.writeRecord(sroot, { id: 'pick3-odd', game: 'pick3', row: ROW, days: 3, values: 'served', status: 'queued', worker: 'gpu', requestedAt: '2026-12-16T11:00:00.000Z', rerunOf: sTry, through: '2026-12-14', reference: R1, tried: triedLines });
     done('pick3-odd', { score: 0.9, profits: [900, 900, 900], matched: 9, values: { ...tryValues, dropout: 0.2 }, sha: shaB });
     const odd = outcome('pick3-odd', '2026-12-16T12:05:00Z');
@@ -1016,6 +1020,372 @@ print(json.dumps(r.json_safe([a, b, c, d, e, f, g, k])))`;
     fs.rmSync(nroot, { recursive: true, force: true });
   }
 
+  // --- a first run without a fingerprint of its data (20 Dec 2026) ----------------------------------------------------
+  // Records from before 18 Dec 2026 hold no result.dataSha256. Their repeats run unchecked and say so; the first
+  // unchecked repeat's own fingerprint is what the later repeats are checked against, marked as taken at that repeat.
+  {
+    const froot = fs.mkdtempSync(path.join(os.tmpdir(), 'backtests-again-nofp-'));
+    fs.writeFileSync(path.join(froot, 'bestParams_pick3.json'), JSON.stringify({ lstm_units: 64, dropout: 0.4 }));
+    fs.writeFileSync(path.join(froot, 'bestParams_lotto.json'), JSON.stringify({ markovAlpha: 0.5 }));
+    const fg = gpuWorker();
+    const FW = { lane: (k) => (k === 'gpu' ? fg : noCpuLane) };
+    const done = finishIn(froot);
+    const rec = (id) => bt.readRecord(froot, id);
+    const gone = (id) => fs.unlinkSync(path.join(froot, bt.DIR, `${id}.json`));
+    const run = (body, at) => bt.start(froot, body, 'erin', sj, new Date(at), FW);
+    const view = (id, full = false) => bt.viewOf(rec(id), fg.backtestState(), { root: froot, full });
+    const listed = (id) => bt.list(froot, sj.backtestState(), fg.backtestState()).backtests.find((b) => b.id === id);
+    const shaA = 'a'.repeat(64);
+    const shaB = 'b'.repeat(64);
+    const WORDS = ['noFingerprint', 'dataSha256From', 'dataChecked'];
+    const silent = (o) => !WORDS.some((w) => JSON.stringify(o).includes(w));
+
+    // an old try and its reference: no fingerprint on either
+    const oldTry = run({ game: 'pick3', row: ROW, days: 3, tried: { lstm_units: 16 } }, '2026-12-10T10:00:00Z').id;
+    const oldRef = `${oldTry}-ref`;
+    done(oldRef, { score: 0.010, profits: [-4, -4, -4], matched: 3, values: refValues, through: null });
+    done(oldTry, { score: 0.020, profits: [-4, 46, -4], matched: 6, values: tryValues, extra: { tried: triedLines }, through: null });
+    fg.queued = [];
+    ok(view(oldTry).noFingerprint === true, 'a finished run without a fingerprint says so before any repeat');
+    ok(view(oldRef).noFingerprint === true, 'and so does its reference');
+    ok(listed(oldTry).noFingerprint === true, 'the list carries the word too');
+    ok(view(oldTry, true).noFingerprint === true, 'and so does the single view');
+    ok(view(oldTry).noFingerprintServedOnly === undefined && listed(oldTry).noFingerprintServedOnly === undefined, 'both sides without one: the word is not about the served values alone');
+    ok(view(oldTry).group === null, 'a run without repeats has no group to say it on');
+
+    // the first Run again: nothing to check against, so one run at a time (20 Dec 2026)
+    const ONCE = 'The first run has no data fingerprint: it is repeated once first, and that repeat\'s data becomes the reference. Ask again for more once it has finished.';
+    const WAIT = 'The first run has no data fingerprint and its unchecked repeat has not finished yet: ask again once it has, as that repeat\'s data becomes the reference.';
+    const files = () => fs.readdirSync(path.join(froot, bt.DIR)).length;
+    const before = files();
+    const many = run({ rerunOf: oldTry, repeats: 3 }, '2026-12-20T08:00:00Z');
+    ok(!many.ok && many.status === 409 && many.message === ONCE, `more than one run is refused: ${many.message}`);
+    ok(files() === before && fg.queued.length === 0, 'and nothing is written or queued');
+    const one = run({ rerunOf: oldTry }, '2026-12-20T09:00:00Z');
+    const N1 = one.id;
+    const F1 = one.references[0];
+    ok(one.ok && one.references.length === 1, `Run again on such a run is not refused: ${one.message}`);
+    const queuedNow = [...fg.queued];
+    [oldTry, oldRef].forEach((id) => [{}, { withReference: false }].forEach((body) => {
+      const waits = run({ rerunOf: id, ...body }, '2026-12-20T09:30:00Z');
+      ok(!waits.ok && waits.status === 409 && waits.message === WAIT, `while that repeat waits, no other is queued (from ${id}, ${JSON.stringify(body)}): ${waits.message}`);
+    }));
+    ok(same(fg.queued, queuedNow), 'and the queue is as it was');
+    // running, not only queued (20 Dec 2026): the reference's repeat has finished, the try's own repeat runs
+    {
+      const refWas = rec(F1);
+      done(F1, { score: 0.012, profits: [-4, 46, -4], matched: 4, values: refValues, sha: shaA, unchecked: true });
+      fg.queued = queuedNow.filter((id) => id !== N1 && id !== F1);
+      fg.current = { id: N1, runId: 'gpu-run-n1' };
+      ok(view(N1).status === 'running', 'the try\'s repeat is running');
+      [{}, { withReference: false }].forEach((body) => {
+        const waits = run({ rerunOf: oldTry, ...body }, '2026-12-20T09:40:00Z');
+        ok(!waits.ok && waits.status === 409 && waits.message === WAIT, `while that repeat runs, no other is queued (${JSON.stringify(body)}): ${waits.message}`);
+      });
+      ok(fg.queued.length === queuedNow.length - 2, 'and nothing is queued');
+      bt.writeRecord(froot, refWas);
+      fg.current = null;
+      fg.queued = [...queuedNow];
+    }
+    ok(rec(N1).replay.dataSha256 === undefined, 'the first repeat carries no fingerprint: it runs unchecked');
+    ok(rec(N1).replay.dataSha256From === undefined, 'and so no word on where one was taken');
+    ok(rec(F1).replay.dataSha256 === undefined && rec(F1).replay.dataSha256From === undefined, 'the same for the reference\'s repeat');
+    ok(view(oldTry).group.noFingerprint === true, 'the group says it while its repeat waits');
+    ok(view(N1).noFingerprint === undefined, 'a queued repeat cannot be run again: no word on it');
+
+    // it finishes: RunBacktest.py wrote the fingerprint of its own cut copy and that it ran unchecked
+    done(F1, { score: 0.012, profits: [-4, 46, -4], matched: 4, values: refValues, sha: shaA, unchecked: true, extra: { startedAt: '2026-12-20T09:05:00+00:00' } });
+    done(N1, { score: 0.026, profits: [-4, -4, 76], matched: 7, values: tryValues, sha: shaA, unchecked: true, extra: { startedAt: '2026-12-20T10:05:00+00:00' } });
+    fg.queued = [];
+    ok(view(N1).noFingerprint === true, 'the finished unchecked repeat says it');
+    ok(view(oldTry).noFingerprint === true, 'the first run still says it: it holds none itself');
+    const g1 = view(oldTry, true).group;
+    ok(g1.noFingerprint === true, 'the group\'s figures are labelled');
+    ok(g1.counts.counted === 2, 'the unchecked repeat still counts in them');
+    ok(g1.comparison.noFingerprint === true, 'the comparison with the served values is labelled: that side has no first-run fingerprint either');
+    ok(g1.comparison.figures !== null && same(g1.comparison.runs, { try: 2, reference: 2 }), 'and it is still made');
+
+    // the second Run again is checked against the fingerprint taken at the first repeat
+    const two = run({ rerunOf: oldTry }, '2026-12-20T12:00:00Z');
+    const N2 = two.id;
+    const F2 = two.references[0];
+    ok(rec(N2).replay.dataSha256 === shaA, 'a later repeat is checked: it carries the first repeat\'s fingerprint');
+    ok(same(rec(N2).replay.dataSha256From, { run: N1, at: '2026-12-20T10:05:00+00:00' }), `marked as taken at that repeat, with its time: ${JSON.stringify(rec(N2).replay.dataSha256From)}`);
+    ok(same(Object.keys(rec(N2).replay), ['values', 'fromDefault', 'dataSha256', 'dataSha256From']), 'the replay: the values, then the fingerprint and where it is from');
+    ok(rec(F2).replay.dataSha256 === shaA && same(rec(F2).replay.dataSha256From, { run: F1, at: '2026-12-20T09:05:00+00:00' }), 'the reference\'s repeat likewise, from the reference\'s own unchecked repeat');
+    [N2, F2].forEach(gone);
+    fg.queued = [];
+    const fromRepeat = run({ rerunOf: N1 }, '2026-12-20T12:00:00Z');
+    ok(same(rec(fromRepeat.id).replay, { values: tryValues, fromDefault: ['windowSize'], dataSha256: shaA, dataSha256From: { run: N1, at: '2026-12-20T10:05:00+00:00' } }), 'the same from whichever run of the group was clicked');
+    ok(two.message === '1 run of LSTM Base on pick3 queued, each behind a run of the served values (1 reference run), on the 3 draws up to 2026-12-14. About 2 hours on the GPU worker, one after the other.',
+      `the answer of Run again is as it was: ${two.message}`);
+
+    // the checked repeat finishes with the same fingerprint; then one fails on other data
+    const N3 = fromRepeat.id;
+    const F3 = fromRepeat.references[0];
+    done(F3, { score: 0.011, profits: [-4, -4, -4], matched: 3, values: refValues, sha: shaA, extra: { startedAt: '2026-12-20T12:05:00+00:00' } });
+    done(N3, { score: 0.014, profits: [-4, -4, -4], matched: 8, values: tryValues, sha: shaA, extra: { startedAt: '2026-12-20T13:05:00+00:00' } });
+    fg.queued = [];
+    ok(view(N3).noFingerprint === true, 'a repeat checked against a repeat\'s fingerprint is still not checked against the first run');
+    ok(view(oldTry).group.noFingerprint === true && view(oldTry).group.counts.counted === 3, 'three runs count, and the label stays');
+    const late = run({ rerunOf: oldTry, withReference: false }, '2026-12-21T09:00:00Z');
+    const MISMATCH = 'ValueError: the training data up to 2026-12-14 is not what the repeat of 2026-12-20 read (the first run holds no fingerprint, so this one was taken at that repeat, and it differs: a row was changed, added or removed since) - the same draws cannot be walked again: start a new backtest';
+    bt.writeRecord(froot, { ...rec(late.id), status: 'failed', error: MISMATCH });
+    fg.queued = [];
+    const g3 = view(oldTry, true).group;
+    const lateLine = g3.runs.find((l) => l.id === late.id);
+    ok(lateLine.counted === false && lateLine.reason === 'failed', 'a repeat that failed on other data is left out of the figures');
+    ok(lateLine.error === MISMATCH, 'and its line carries the words of the mismatch');
+    ok(g3.counts.counted === 3 && g3.counts.leftOut === 1, 'the figures are those of the runs before it');
+    ok(view(late.id).noFingerprint === undefined, 'a failed run cannot be run again: no word on it');
+
+    // the repeat the fingerprint was taken at is deleted: the next oldest hands the same mark on
+    gone(N1);
+    const after = run({ rerunOf: oldTry, withReference: false }, '2026-12-21T10:00:00Z');
+    ok(rec(after.id).replay.dataSha256 === shaA, 'with the first repeat deleted the reference is the next run\'s fingerprint');
+    ok(same(rec(after.id).replay.dataSha256From, { run: N1, at: '2026-12-20T10:05:00+00:00' }), 'still marked as taken at the deleted repeat: a checked repeat hands the mark on');
+    gone(after.id);
+    fg.queued = [];
+
+    // a repeat written by the script of 18-19 Dec: a fingerprint without the word; its record tells that it ran unchecked
+    const early = run({ game: 'pick3', row: 'GNN Model', days: 3 }, '2026-12-10T11:00:00Z').id;
+    done(early, { score: 0.010, profits: [-4, -4, -4], matched: 3, values: refValues, through: null });
+    fg.queued = [];
+    const e1 = run({ rerunOf: early }, '2026-12-19T09:00:00Z').id;
+    done(e1, { score: 0.012, profits: [-4, -4, -4], matched: 3, values: refValues, sha: shaB, extra: { startedAt: '2026-12-19T09:05:00+00:00' } });
+    fg.queued = [];
+    ok(rec(e1).result.dataChecked === undefined && view(e1).noFingerprint === true, 'no word in its result, and still told: its record handed it no fingerprint');
+    const e2 = run({ rerunOf: early }, '2026-12-20T09:00:00Z').id;
+    ok(same(rec(e2).replay.dataSha256From, { run: e1, at: '2026-12-19T09:05:00+00:00' }) && rec(e2).replay.dataSha256 === shaB, 'its fingerprint is handed on as taken at that repeat');
+    // the result's own word is read first: unchecked, whatever its record was handed
+    bt.writeRecord(froot, { ...rec(e2), startedAt: '2026-12-20T09:05:00+00:00', finishedAt: '2026-12-21T01:00:00+00:00', replay: { ...rec(e2).replay, dataSha256: shaB, dataSha256From: undefined } });
+    done(e2, { score: 0.013, profits: [-4, -4, -4], matched: 3, values: refValues, sha: shaB, unchecked: true, extra: { startedAt: '2026-12-20T09:05:00+00:00' } });
+    gone(e1);
+    fg.queued = [];
+    const e3 = run({ rerunOf: early }, '2026-12-20T15:00:00Z').id;
+    ok(same(rec(e3).replay.dataSha256From, { run: e2, at: '2026-12-20T09:05:00+00:00' }), 'a result that says it ran unchecked is taken at its word, at the time it started (not when it ended)');
+    // a time to name: when it ran, else when it ended, else when it was asked
+    bt.writeRecord(froot, { ...rec(e2), startedAt: undefined, finishedAt: '2026-12-20T09:59:00+00:00' });
+    gone(e3);
+    fg.queued = [];
+    const e4 = run({ rerunOf: early }, '2026-12-20T15:00:00Z').id;
+    ok(rec(e4).replay.dataSha256From.at === '2026-12-20T09:59:00+00:00', 'without a start time the mark carries the time the repeat ended');
+    bt.writeRecord(froot, { ...rec(e2), startedAt: undefined, finishedAt: undefined });
+    gone(e4);
+    fg.queued = [];
+    ok(same(rec(run({ rerunOf: early }, '2026-12-20T15:00:00Z').id).replay.dataSha256From, { run: e2, at: null }), 'without either the mark names the repeat alone');
+    // a group without a finished run has no figures to label
+    const dead = run({ game: 'pick3', row: 'UnifiedLstmGruTcn Model', days: 3 }, '2026-12-10T11:30:00Z').id;
+    done(dead, { score: 0.010, profits: [-4, -4, -4], matched: 3, values: refValues, through: null });
+    fg.queued = [];
+    run({ rerunOf: dead }, '2026-12-20T16:00:00Z');
+    ok(view(dead).group.noFingerprint === true, 'a group of an old first run and a waiting repeat: labelled');
+    bt.writeRecord(froot, { ...rec(dead), status: 'failed', error: 'CUDA out of memory', result: undefined });
+    ok(view(dead).group !== null && view(dead).group.noFingerprint === undefined, 'no finished run left in it: no word');
+
+    // --- nothing changes for a first run that holds a fingerprint ---
+    const newRun = run({ game: 'pick3', row: 'Transformer Model', days: 3 }, '2026-12-19T10:00:00Z').id;
+    done(newRun, { score: 0.010, profits: [-4, -4, -4], matched: 3, values: refValues, sha: shaA });
+    fg.queued = [];
+    ok(view(newRun).noFingerprint === undefined && !('noFingerprint' in view(newRun)), 'a run with a fingerprint carries no word');
+    ok(silent(listed(newRun)), 'not in the list');
+    ok(silent(view(newRun, true)), 'not in the single view');
+    const n1 = run({ rerunOf: newRun, repeats: 2 }, '2026-12-20T10:00:00Z');
+    ok(same(rec(n1.ids[0]).replay, { values: refValues, fromDefault: ['windowSize'], dataSha256: shaA }), 'its repeat carries the first run\'s fingerprint and nothing more, as before');
+    done(n1.ids[0], { score: 0.012, profits: [-4, 46, -4], matched: 4, values: refValues, sha: shaA });
+    fg.queued = [n1.ids[1]];
+    ok(view(newRun, true).group.noFingerprint === undefined && silent(view(newRun, true).group), 'the group carries no word');
+    ok(view(n1.ids[0]).noFingerprint === undefined, 'nor does the checked repeat');
+    const n2 = run({ rerunOf: n1.ids[0] }, '2026-12-20T11:00:00Z');
+    ok(same(rec(n2.id).replay, { values: refValues, fromDefault: ['windowSize'], dataSha256: shaA }), 'Run again from the checked repeat: the first run\'s fingerprint, not marked');
+    // the first run's record deleted: its checked repeat stands for it, and its fingerprint is still a first run's
+    gone(newRun);
+    gone(n2.id);
+    const n3 = run({ rerunOf: n1.ids[0] }, '2026-12-20T11:30:00Z');
+    ok(same(rec(n3.id).replay, { values: refValues, fromDefault: ['windowSize'], dataSha256: shaA }), 'with the first run deleted, a checked repeat\'s fingerprint is still not marked as taken at a repeat');
+    ok(view(n1.ids[0]).noFingerprint === undefined, 'and no word appears on what is left of the group');
+
+    // a run that is left out of its group's figures is repeated with its own fingerprint: the word is about that one
+    bt.writeRecord(froot, { id: 'pick3-odd', game: 'pick3', row: 'Transformer Model', days: 3, values: 'served', status: 'queued', worker: 'gpu', requestedAt: '2026-12-20T11:40:00.000Z', rerunOf: newRun, through: '2026-12-14' });
+    done('pick3-odd', { score: 0.9, profits: [900, 900, 900], matched: 9, values: { ...refValues, dropout: 0.2 }, sha: shaB });
+    ok(view(n1.ids[0], true).group.runs.find((l) => l.id === 'pick3-odd').reason === 'other values', 'a repeat with other values is left out of its group');
+    ok(view('pick3-odd').noFingerprint === true, 'handed no fingerprint, it says so, in a group that holds one');
+    ok(view(n1.ids[0]).noFingerprint === undefined, 'and the group\'s counted runs still carry no word');
+    gone('pick3-odd');
+    // a checked repeat whose own fingerprint could not be made: its repeats get the group's, so no word
+    done(n1.ids[1], { score: 0.011, profits: [-4, -4, -4], matched: 3, values: refValues, sha: null });
+    fg.queued = [];
+    ok(rec(n1.ids[1]).result.dataSha256 === undefined && view(n1.ids[1]).noFingerprint === undefined, 'a counted run without a fingerprint of its own, in a group that holds a first run\'s: no word');
+    // a try with a fingerprint against served values with one: no word on the group or its comparison
+    // (4 draws: the served values of 3 draws have a finished run without a fingerprint in this folder)
+    const fpValues = { ...refValues, dropout: 0.3 };
+    const fpTry = run({ game: 'pick3', row: ROW, days: 4, tried: { dropout: 0.3 } }, '2026-12-19T12:00:00Z').id;
+    done(`${fpTry}-ref`, { score: 0.010, profits: [-4, -4, -4, -4], matched: 3, values: refValues, sha: shaA });
+    done(fpTry, { score: 0.020, profits: [-4, 46, -4, -4], matched: 6, values: fpValues, sha: shaA, extra: { tried: [{ key: 'dropout', value: 0.3, served: 0.4 }] } });
+    fg.queued = [];
+    const fp1 = run({ rerunOf: fpTry }, '2026-12-20T12:30:00Z');
+    ok(fp1.ok && fp1.references.length === 1, `a try with a fingerprint is repeated with its reference: ${fp1.message}`);
+    done(fp1.references[0], { score: 0.012, profits: [-4, 46, -4, -4], matched: 4, values: refValues, sha: shaA });
+    done(fp1.id, { score: 0.026, profits: [-4, -4, 76, -4], matched: 7, values: fpValues, sha: shaA });
+    fg.queued = [];
+    ok(view(fpTry, true).group.comparison.figures !== null, 'the comparison of the two sides is made');
+    ok(silent(view(fpTry, true)), 'and neither the run, its group nor the comparison carries a word');
+    ok(silent(listed(fpTry)) && silent(listed(fp1.id)), 'nor do the list\'s lines');
+
+    // --- nothing changes for a record that cannot be run again ---
+    const seededRun = bt.start(froot, { game: 'lotto', row: 'Markov Model', days: 3 }, 'dana', sj, new Date('2026-12-10T12:00:00Z'), FW).id;
+    bt.writeRecord(froot, { ...rec(seededRun), status: 'done', result: { score: 0.8, tuning: {}, days: dayLines([0, 0, 0]), values: { markovAlpha: 0.5 }, fromDefault: [] } });
+    ok(silent(view(seededRun)) && silent(view(seededRun, true)), 'a seeded row: no word, though its result holds no fingerprint');
+    const lockboxedRun = run({ game: 'pick3', row: 'TCN Base Model', days: 4 }, '2026-12-10T12:10:00Z').id;
+    done(lockboxedRun, { score: 0.01, profits: [-4, -4, -4], matched: 3, values: refValues, through: null });
+    ok(silent(view(lockboxedRun)), 'an old record whose draws cannot be told is refused by Run again: no word');
+    const waiting = run({ game: 'pick3', row: 'Autoencoder Model', days: 3 }, '2026-12-10T12:20:00Z').id;
+    ok(silent(view(waiting)), 'a queued run: no word');
+    bt.writeRecord(froot, { ...rec(waiting), status: 'failed', error: 'CUDA out of memory' });
+    ok(silent(view(waiting)), 'a failed run: no word');
+    bt.writeRecord(froot, { ...rec(oldTry), status: 'stopped' });
+    ok(view(oldTry).noFingerprint === undefined, 'a record that is not done says nothing, whatever it holds');
+    fs.rmSync(froot, { recursive: true, force: true });
+  }
+
+  // --- other data, the two sides, and the reference of a first run without a fingerprint (20 Dec 2026) -------------
+  {
+    const xroot = fs.mkdtempSync(path.join(os.tmpdir(), 'backtests-again-data-'));
+    fs.writeFileSync(path.join(xroot, 'bestParams_pick3.json'), JSON.stringify({ lstm_units: 64, dropout: 0.4 }));
+    const xg = gpuWorker();
+    const XW = { lane: (k) => (k === 'gpu' ? xg : noCpuLane) };
+    const done = finishIn(xroot);
+    const rec = (id) => bt.readRecord(xroot, id);
+    const run = (body, at) => bt.start(xroot, body, 'erin', sj, new Date(at), XW);
+    const view = (id, full = false) => bt.viewOf(rec(id), xg.backtestState(), { root: xroot, full });
+    const shaA = 'a'.repeat(64);
+    const shaB = 'b'.repeat(64);
+    const SERVED_ONCE = 'The served values\' first run has no data fingerprint: it is repeated once first, and that repeat\'s data becomes the reference. Ask again for more once it has finished.';
+    const SERVED_WAIT = 'The served values\' first run has no data fingerprint and its unchecked repeat has not finished yet: ask again once it has, as that repeat\'s data becomes the reference.';
+    // a repeat as the server of 18-19 Dec queued it, by hand: three at once, all unchecked
+    const repeatOf = (id, first, values, at, more = {}) => bt.writeRecord(xroot, { id, game: 'pick3', row: rec(first).row, days: rec(first).days, values: 'served', status: 'queued', worker: 'gpu',
+      requestedAt: at, rerunOf: first, through: '2026-12-14', replay: { values, fromDefault: ['windowSize'] }, ...more });
+
+    // other data: an old batch of repeats whose own fingerprints differ (A, B, B) - only those that read the group's
+    // reference (the oldest one held, A) count; the others are left out, on the try's side and the served values' side
+    const lt = run({ game: 'pick3', row: ROW, days: 3, tried: { lstm_units: 16 } }, '2026-12-10T10:00:00Z').id;
+    const ltr = `${lt}-ref`;
+    done(ltr, { score: 0.010, profits: [-4, -4, -4], matched: 3, values: refValues, through: null });
+    done(lt, { score: 0.020, profits: [-4, 46, -4], matched: 6, values: tryValues, extra: { tried: triedLines }, through: null });
+    [['a', shaA], ['b', shaB], ['c', shaB]].forEach(([k, sha], i) => {
+      repeatOf(`${ltr}-${k}`, ltr, refValues, `2026-12-19T09:0${i}:00.000Z`, { referenceFor: `${lt}-${k}` });
+      repeatOf(`${lt}-${k}`, lt, tryValues, `2026-12-19T09:0${i}:00.001Z`, { reference: `${ltr}-${k}`, tried: triedLines });
+      done(`${ltr}-${k}`, { score: 0.011, profits: [-4, -4, -4], matched: 3, values: refValues, sha, unchecked: true });
+      done(`${lt}-${k}`, { score: 0.020 + i / 100, profits: [-4, 46, -4], matched: 6, values: tryValues, sha, unchecked: true });
+    });
+    xg.queued = [];
+    const lg = view(lt, true).group;
+    const reasons = Object.fromEntries(lg.runs.map((l) => [l.id, l.reason]));
+    ok(same(reasons, { [lt]: null, [`${lt}-a`]: null, [`${lt}-b`]: 'other data', [`${lt}-c`]: 'other data' }), `a run whose own fingerprint is not the group's is left out as other data: ${JSON.stringify(reasons)}`);
+    ok(lg.counts.counted === 2 && lg.counts.leftOut === 2 && lg.figures.score.n === 2 && near(lg.figures.score.mean, 0.020), 'the figures are those of the first run and the repeat that read A');
+    ok(view(ltr, true).group.runs.filter((l) => l.reason === 'other data').length === 2, 'the same in the served values\' group');
+    ok(same(lg.comparison.runs, { try: 2, reference: 2 }), 'and on the served values\' side of the comparison');
+    ok(lg.noFingerprint === true && lg.comparison.noFingerprint === true, 'both sides still say they are not checked against a first run');
+    const next = run({ rerunOf: lt }, '2026-12-20T09:00:00Z');
+    ok(next.ok && rec(next.id).replay.dataSha256 === shaA && rec(next.id).replay.dataSha256From.run === `${lt}-a`
+      && rec(next.references[0]).replay.dataSha256 === shaA && rec(next.references[0]).replay.dataSha256From.run === `${ltr}-a`, 'the next repeats are checked against A, as taken at the oldest repeat that read it');
+    [next.id, ...next.references].forEach((id) => fs.unlinkSync(path.join(xroot, bt.DIR, `${id}.json`)));
+    xg.queued = [];
+
+    // the two sides in different states: a try with a fingerprint against served values without one
+    const ft = run({ game: 'pick3', row: ROW, days: 4, tried: { lstm_units: 16 } }, '2026-12-19T10:00:00Z').id;
+    const ftr = `${ft}-ref`;
+    done(ftr, { score: 0.010, profits: [-4, -4, -4, -4], matched: 3, values: refValues, sha: null });
+    done(ft, { score: 0.020, profits: [-4, 46, -4, -4], matched: 6, values: tryValues, sha: shaA, extra: { tried: triedLines } });
+    xg.queued = [];
+    ok(view(ft).noFingerprint === true && view(ft).group === null, 'before any repeat the try says it: Run again would repeat the served values unchecked');
+    // 20 Dec 2026: and says that the word is about the served values alone, so Run again's dialog shows it only while they are repeated too
+    ok(view(ft).noFingerprintServedOnly === true && view(ft, true).noFingerprintServedOnly === true
+      && bt.list(xroot, sj.backtestState(), xg.backtestState()).backtests.find((b) => b.id === ft).noFingerprintServedOnly === true, 'the served values\' side alone: said on the view, the single view and the list');
+    const ftMany = run({ rerunOf: ft, repeats: 2 }, '2026-12-20T10:00:00Z');
+    ok(!ftMany.ok && ftMany.status === 409 && ftMany.message === SERVED_ONCE, `more than one run with the served values is refused, in their words: ${ftMany.message}`);
+    const alone = run({ rerunOf: ft, withReference: false }, '2026-12-20T10:01:00Z');
+    ok(alone.ok && rec(alone.id).replay.dataSha256 === shaA, 'without them the try\'s own side is checked');
+    done(alone.id, { score: 0.022, profits: [-4, 46, -4, -4], matched: 6, values: tryValues, sha: shaA });
+    xg.queued = [];
+    const fg1 = view(ft, true).group;
+    ok(fg1.noFingerprint === undefined && fg1.comparison.noFingerprint === undefined && same(fg1.comparison.runs, { try: 2, reference: 1 }),
+      'the served values\' side holds its first run alone: no word on the group or its comparison');
+    ok(view(ft).noFingerprint === true, 'the try still says it: Run again would repeat the served values unchecked');
+    const both = run({ rerunOf: ft }, '2026-12-20T11:00:00Z');
+    const fr1 = both.references[0];
+    ok(both.ok && rec(both.id).replay.dataSha256 === shaA && rec(fr1).replay.dataSha256 === undefined, 'once: the try\'s repeat checked, the served values\' unchecked');
+    const ftWait = run({ rerunOf: ft }, '2026-12-20T11:30:00Z');
+    ok(!ftWait.ok && ftWait.status === 409 && ftWait.message === SERVED_WAIT, `and no other while it waits: ${ftWait.message}`);
+    done(fr1, { score: 0.012, profits: [-4, -4, -4, -4], matched: 3, values: refValues, sha: shaB, unchecked: true });
+    done(both.id, { score: 0.024, profits: [-4, 46, -4, -4], matched: 7, values: tryValues, sha: shaA });
+    xg.queued = [];
+    const fg2 = view(ft, true).group;
+    ok(fg2.noFingerprint === undefined && fg2.comparison.noFingerprint === true, 'then the comparison says it and the try\'s group does not');
+    // and the reverse: a try without a fingerprint against served values with one
+    const rt = run({ game: 'pick3', row: ROW, days: 5, tried: { lstm_units: 16 } }, '2026-12-19T12:00:00Z').id;
+    done(`${rt}-ref`, { score: 0.010, profits: [-4, -4, -4, -4, -4], matched: 3, values: refValues, sha: shaA });
+    done(rt, { score: 0.020, profits: [-4, 46, -4, -4, -4], matched: 6, values: tryValues, sha: null, extra: { tried: triedLines } });
+    xg.queued = [];
+    ok(view(rt).noFingerprint === true && view(rt).noFingerprintServedOnly === undefined, 'the try without one says it, and not as the served values\' alone');
+    const rt1 = run({ rerunOf: rt }, '2026-12-20T12:00:00Z');
+    ok(rt1.ok && rec(rt1.id).replay.dataSha256 === undefined && rec(rt1.references[0]).replay.dataSha256 === shaA, 'its repeat runs unchecked, the served values\' is checked');
+    done(rt1.references[0], { score: 0.011, profits: [-4, -4, -4, -4, -4], matched: 3, values: refValues, sha: shaA });
+    done(rt1.id, { score: 0.021, profits: [-4, 46, -4, -4, -4], matched: 6, values: tryValues, sha: shaA, unchecked: true });
+    xg.queued = [];
+    const rg = view(rt, true).group;
+    ok(rg.noFingerprint === true && rg.comparison.noFingerprint === undefined, 'the try\'s group says it and the comparison does not');
+
+    // both sides without one: the served values' own unchecked repeat, asked from their run, holds the try back too
+    const u = run({ game: 'pick3', row: ROW, days: 6, tried: { lstm_units: 16 } }, '2026-12-10T12:30:00Z').id;
+    done(`${u}-ref`, { score: 0.010, profits: [-4, -4, -4, -4, -4, -4], matched: 3, values: refValues, through: null });
+    done(u, { score: 0.020, profits: [-4, 46, -4, -4, -4, -4], matched: 6, values: tryValues, through: null, extra: { tried: triedLines } });
+    xg.queued = [];
+    const uRef1 = run({ rerunOf: `${u}-ref` }, '2026-12-20T12:30:00Z');
+    ok(uRef1.ok && rec(uRef1.id).replay.dataSha256 === undefined, 'Run again on the served values\' run: once, unchecked');
+    const uWait = run({ rerunOf: u }, '2026-12-20T12:31:00Z');
+    ok(!uWait.ok && uWait.status === 409 && uWait.message === SERVED_WAIT, `the try waits for it, though its own side has nothing queued: ${uWait.message}`);
+    const uAlone = run({ rerunOf: u, withReference: false }, '2026-12-20T12:32:00Z');
+    ok(uAlone.ok && uAlone.references.length === 0 && rec(uAlone.id).replay.dataSha256 === undefined, 'without the served values it is repeated once, unchecked');
+    xg.queued = [];
+
+    // a first run without a fingerprint whose only fingerprinted repeat looks checked (queued by the server of 18-19
+    // Dec against an unchecked repeat that was deleted since): its fingerprint is still not a first run's
+    const z = run({ game: 'pick3', row: 'Transformer Model', days: 3 }, '2026-12-10T13:00:00Z').id;
+    done(z, { score: 0.010, profits: [-4, -4, -4], matched: 3, values: refValues, through: null });
+    repeatOf(`${z}-2`, z, refValues, '2026-12-19T13:00:00.000Z', { replay: { values: refValues, fromDefault: ['windowSize'], dataSha256: shaA } });
+    done(`${z}-2`, { score: 0.011, profits: [-4, -4, -4], matched: 3, values: refValues, sha: shaA, extra: { startedAt: '2026-12-19T13:05:00+00:00', finishedAt: '2026-12-19T14:05:00+00:00' } });
+    xg.queued = [];
+    ok(view(z).group.noFingerprint === true && view(z).noFingerprint === true && view(`${z}-2`).noFingerprint === true, 'the group, its first run and the repeat say it');
+    const zNext = run({ rerunOf: z }, '2026-12-20T13:00:00Z');
+    ok(same(rec(zNext.id).replay.dataSha256From, { run: `${z}-2`, at: '2026-12-19T13:05:00+00:00' }) && rec(zNext.id).replay.dataSha256 === shaA, 'the next repeat is marked as taken at that repeat');
+    fs.unlinkSync(path.join(xroot, bt.DIR, `${zNext.id}.json`));
+    xg.queued = [];
+
+    // the only fingerprint on a run that is left out: the group still says it
+    const w = run({ game: 'pick3', row: 'GNN Model', days: 3 }, '2026-12-10T14:00:00Z').id;
+    repeatOf(`${w}-2`, w, refValues, '2026-12-19T14:00:00.000Z', { replay: { values: refValues, fromDefault: ['windowSize'], dataSha256: shaA } });
+    repeatOf(`${w}-3`, w, refValues, '2026-12-19T14:01:00.000Z', { replay: { values: { ...refValues, dropout: 0.2 }, fromDefault: ['windowSize'], dataSha256: shaA } });
+    done(`${w}-2`, { score: 0.011, profits: [-4, -4, -4], matched: 3, values: refValues, sha: null });
+    done(`${w}-3`, { score: 0.012, profits: [-4, -4, -4], matched: 3, values: { ...refValues, dropout: 0.2 }, sha: shaA });
+    fs.unlinkSync(path.join(xroot, bt.DIR, `${w}.json`));
+    xg.queued = [];
+    const wg = view(`${w}-2`, true).group;
+    ok(wg.runs.find((l) => l.id === `${w}-3`).reason === 'other values' && wg.noFingerprint === true, 'the only fingerprint is on a run left out of the figures: the group still says it');
+
+    // a fingerprint that is not one is none; a finished record without its values says nothing
+    const xyz = run({ game: 'pick3', row: 'Autoencoder Model', days: 3 }, '2026-12-19T15:00:00Z').id;
+    done(xyz, { score: 0.010, profits: [-4, -4, -4], matched: 3, values: refValues, sha: 'xyz' });
+    xg.queued = [];
+    ok(view(xyz).noFingerprint === true, 'a result.dataSha256 that is not one: no fingerprint');
+    const xyz1 = run({ rerunOf: xyz }, '2026-12-20T15:00:00Z');
+    ok(xyz1.ok && rec(xyz1.id).replay.dataSha256 === undefined, 'and its repeat is handed none');
+    const bare = run({ game: 'pick3', row: 'TCN Base Model', days: 3 }, '2026-12-19T16:00:00Z').id;
+    bt.writeRecord(xroot, { ...rec(bare), status: 'done', result: { score: 0.01, tuning: {}, days: dayLines([-4, -4, -4]), through: '2026-12-14' } });
+    ok(bt.throughOf(rec(bare)) === '2026-12-14' && view(bare).noFingerprint === undefined, 'a finished record without the values it ran with cannot be run again: no word');
+    fs.rmSync(xroot, { recursive: true, force: true });
+  }
+
   // the list's limit counts groups, not records: a run with many repeats pushes no other backtest out
   const kroot = fs.mkdtempSync(path.join(os.tmpdir(), 'backtests-kept-'));
   const stamp = (i) => new Date(Date.parse('2026-12-01T00:00:00Z') + i * 60000).toISOString();
@@ -1120,6 +1490,88 @@ with tempfile.TemporaryDirectory() as root:
     except ValueError as error:
         out["badPin"] = str(error)
     out["untouched"] = open(this, "rb").read() == whole and os.path.exists(next_year)
+    # a reference taken at a repeat (20 Dec 2026): the same check, and the words name that repeat
+    taken = {"run": "pick3-lstm-base-model-20261220090000", "at": "2026-12-20T10:05:00+00:00"}
+    with r.pinned_data(root, "pick3", "2026-12-14", mark, taken) as cut:
+        out["taken"] = {"same": r.data_fingerprint(cut, "2026-12-14") == mark}
+    open(this, "wb").write(whole.replace(b"2026-12-13;0;1;2", b"2026-12-13;0;1;3"))
+    try:
+        with r.pinned_data(root, "pick3", "2026-12-14", mark, taken) as cut:
+            out["taken"]["trained"] = True
+    except ValueError as error:
+        out["taken"]["refused"] = str(error)
+    out["taken"]["gone"] = not os.path.exists(os.path.join(root, "data", "hyperOptCache", "pinned")) and r.PINNED_ROOT is None
+    open(this, "wb").write(whole)
+# what a result says about its data (20 Dec 2026): a pinned run without a fingerprint to check against ran unchecked
+m = "f" * 64
+out["marks"] = {"first": r.data_marks(m, None, None), "checked": r.data_marks(m, "2026-12-14", {"values": {}, "dataSha256": m}),
+                "unchecked": r.data_marks(m, "2026-12-14", {"values": {}}), "noReplay": r.data_marks(m, "2026-12-14", None),
+                "emptyOne": r.data_marks(m, "2026-12-14", {"dataSha256": ""}), "noMark": r.data_marks(None, "2026-12-14", {"values": {}}),
+                "nothing": r.data_marks(None, None, None), "order": list(r.data_marks(m, "2026-12-14", None))}
+# The whole pinned run with the training left out: a stand-in for HyperoptDeepLearning answers each draw without a
+# retrain, in a temporary folder that holds the settings, the draws and the records. The record is the request
+# backtests.js writes; what is read back is what RunBacktest.py wrote.
+import sys, types
+stand_in = types.ModuleType("HyperoptDeepLearning")
+stand_in.MODEL_PARAM_PREFIX = {"lstm_model": "lstm"}
+stand_in.SPECIAL_COLUMN_COUNTS = {}
+stand_in.helpers = Helpers()
+stand_in.clearFolder = lambda path: None
+stand_in.tuned_keno_subset_sizes = lambda game: []
+stand_in.suggest_model_params = lambda trial, model_type: {"yearsOfHistory": trial.suggest_int("lstm_yearsOfHistory", 1, 30)}
+trained = []
+def no_training(trial, progress_path, game, model_type, data_path, model_path, year_file, **kw):
+    history = stand_in.helpers.getLatestPrediction(data_path, dateRange=kw["daysToRebuild"])
+    trained.append(os.path.basename(os.path.dirname(data_path)))
+    n = len(history)
+    return (0, None, [0.001] * n, [2.3] * n, ["counts-only"] * n,
+            {"dates": [str(d)[:10] for d, _ in history], "tickets": [[1, 2, 3]] * n, "sameTickets": [0.5] * n, "hitsPairing": "same draw"})
+stand_in.runPredictInChild = no_training
+real_module = sys.modules.get("HyperoptDeepLearning")
+sys.modules["HyperoptDeepLearning"] = stand_in
+here = os.getcwd()
+try:
+    with tempfile.TemporaryDirectory() as root:
+        os.chdir(root)
+        data = os.path.join(root, "data", "trainingData", "pick3")
+        os.makedirs(data)
+        os.makedirs(os.path.join(root, r.RECORD_DIR))
+        json.dump({"lstm_yearsOfHistory": 5}, open(os.path.join(root, "bestParams_pick3.json"), "w"))
+        year = os.path.join(data, "pick3-gamedata-NL-2026.csv")
+        whole = bom + b"Datum;N1;N2;N3\\r\\n2026-12-16;1;2;3\\r\\n2026-12-15;4;5;6\\r\\n2026-12-14;7;8;9\\r\\n2026-12-13;0;1;2\\r\\n2026-12-12;3;4;5\\r\\n"
+        open(year, "wb").write(whole)
+        values = {"values": {"lstm_yearsOfHistory": 5}, "fromDefault": []}
+        def repeat(name, replay, through="2026-12-14"):
+            request = {"id": name, "game": "pick3", "row": "LSTM Base Model", "days": 2, "values": "served", "status": "queued", "worker": "gpu",
+                       **({"rerunOf": "first", "through": through, "replay": replay} if through else {})}
+            json.dump(request, open(os.path.join(root, r.RECORD_DIR, name + ".json"), "w"))
+            try:
+                code = r.run(r.Record(root, name), 600)
+            except Exception as error:
+                return {"error": str(error), "trained": len(trained)}
+            back = json.load(open(os.path.join(root, r.RECORD_DIR, name + ".json")))
+            return {"code": code, "status": back["status"], "through": back["result"].get("through"), "sha": back["result"].get("dataSha256"),
+                    "word": back["result"].get("dataChecked", "absent"), "keys": list(back["result"]), "dates": [d["date"] for d in back["result"]["days"]],
+                    "trained": len(trained)}
+        first = repeat("first", None, through=None)
+        unchecked = repeat("again1", values)
+        from_repeat = {"run": "again1", "at": "2026-12-20T10:05:00+00:00"}
+        checked = repeat("again2", {**values, "dataSha256": unchecked["sha"], "dataSha256From": from_repeat})
+        cut_mark = unchecked["sha"] == pin.fingerprint(data, "2026-12-14")
+        # a draw is added to the middle of the history, below the pin
+        open(year, "wb").write(whole.replace(b"2026-12-12;3;4;5\\r\\n", b"2026-12-12;3;4;5\\r\\n2026-12-11;6;7;8\\r\\n"))
+        out["whole"] = {"first": first, "unchecked": unchecked, "checked": checked, "cutMark": cut_mark,
+                        "later": repeat("again3", {**values, "dataSha256": unchecked["sha"], "dataSha256From": from_repeat}),
+                        "laterFirst": repeat("again4", {**values, "dataSha256": unchecked["sha"]}),
+                        "laterUnchecked": repeat("again5", values), "trainedOn": sorted(set(trained)),
+                        "gone": not os.path.exists(os.path.join(root, "data", "hyperOptCache", "pinned"))}
+        os.chdir(here)
+finally:
+    os.chdir(here)
+    if real_module is None:
+        sys.modules.pop("HyperoptDeepLearning", None)
+    else:
+        sys.modules["HyperoptDeepLearning"] = real_module
 print(json.dumps(out))`;
     const o = JSON.parse(execFileSync('python3', ['-c', code], { cwd: path.join(__dirname, '..'), encoding: 'utf-8', env: { ...process.env, CUDA_VISIBLE_DEVICES: '-1', PYTHONDONTWRITEBYTECODE: '1' } }).trim().split('\n').pop());
     ok(same(o.replayed, { lstm_units: 16, dropout: 0.3, l2: 0, other: 1 }) && o.l2 === 'float' && o.served.windowSize === 30 && o.served.lstm_units === 64,
@@ -1141,6 +1593,37 @@ print(json.dumps(out))`;
     ok(same(o.mark.unchecked, [[0, 1, 3], [7, 8, 9]]) && o.mark.trained === undefined && /the training data up to 2026-12-14 is not what the first run read \(its fingerprint differs/.test(o.mark.refused) && o.mark.goneAfterRefusal,
       `a draw's numbers corrected below the pin: the count and the newest date still fit, the fingerprint does not - the repeat fails before it trains, the copy removed (${o.mark.refused})`);
     ok(o.gone && o.goneOnFailure && o.untouched && /a pin is a date as YYYY-MM-DD/.test(o.badPin), 'the copy is removed after the run, also a failed one; the training data is never touched');
+    // 20 Dec 2026: a reference taken at a repeat, and what a result says about its data
+    const FIRST_WORDS = 'the training data up to 2026-12-14 is not what the first run read (its fingerprint differs: a row was changed, added or removed since) - the same draws cannot be walked again: start a new backtest';
+    const REPEAT_WORDS = 'the training data up to 2026-12-14 is not what the repeat of 2026-12-20 read (the first run holds no fingerprint, so this one was taken at that repeat, and it differs: a row was changed, added or removed since) - the same draws cannot be walked again: start a new backtest';
+    ok(o.mark.refused === FIRST_WORDS, `a mismatch against a first run's fingerprint: its words, to the letter (${o.mark.refused})`);
+    ok(o.taken.same, 'the same data passes a check against a fingerprint taken at a repeat');
+    ok(o.taken.refused === REPEAT_WORDS, `other data fails it, and the words name the repeat and its day (${o.taken.refused})`);
+    ok(o.taken.trained === undefined && o.taken.gone, 'before it trains, the copy removed');
+    const F = 'f'.repeat(64);
+    ok(same(o.marks.first, { dataSha256: F }), 'a first run: its fingerprint, no word');
+    ok(same(o.marks.checked, { dataSha256: F }), 'a checked repeat: its fingerprint, no word');
+    ok(same(o.marks.unchecked, { dataSha256: F, dataChecked: false }), 'a repeat without a fingerprint to check against: its own fingerprint and the word that it ran unchecked');
+    ok(same(o.marks.noReplay, o.marks.unchecked) && same(o.marks.emptyOne, o.marks.unchecked), 'no replay, or an empty fingerprint: unchecked as well');
+    ok(same(o.marks.noMark, { dataChecked: false }), 'unchecked and no fingerprint could be made: the word alone');
+    ok(same(o.marks.nothing, {}), 'a first run without a fingerprint: nothing');
+    ok(same(o.marks.order, ['dataSha256', 'dataChecked']), 'the fingerprint first, as the result held it');
+    // the whole pinned run, the training left out
+    const w = o.whole;
+    const KEYS = ['score', 'tuning', 'days', 'lockboxWithheld', 'through', 'dataSha256', 'values', 'fromDefault', 'gate', 'triedUnused', 'worker'];
+    ok(w.first.status === 'done' && w.first.through === '2026-12-16' && w.first.word === 'absent', `a first run: done on the newest draws, no word about a check (${JSON.stringify(w.first)})`);
+    ok(same(w.first.keys, KEYS), `its result holds the keys it held, in their order: ${w.first.keys}`);
+    ok(w.unchecked.status === 'done' && same(w.unchecked.dates, ['2026-12-13', '2026-12-14']), 'a repeat without a fingerprint to check against still runs, on the pinned draws');
+    ok(w.unchecked.word === false, 'its result says that it ran unchecked');
+    ok(/^[0-9a-f]{64}$/.test(w.unchecked.sha) && w.cutMark && w.unchecked.sha !== w.first.sha, 'and carries the fingerprint of its own cut copy');
+    ok(same(w.unchecked.keys, [...KEYS.slice(0, 6), 'dataChecked', ...KEYS.slice(6)]), `the word sits beside the fingerprint: ${w.unchecked.keys}`);
+    ok(w.checked.status === 'done' && w.checked.word === 'absent' && w.checked.sha === w.unchecked.sha, 'a later repeat on the same data passes the check against it, without the word');
+    ok(same(w.checked.keys, KEYS), 'a checked repeat\'s result holds the keys it held');
+    ok(w.later.error === REPEAT_WORDS, `a draw added to the middle of the history: the later repeat fails in words that name the repeat (${w.later.error})`);
+    ok(w.laterFirst.error === FIRST_WORDS, 'against a first run\'s fingerprint the same data fails in the first run\'s words');
+    ok(w.later.trained === 3 && w.laterFirst.trained === 3, 'neither trained');
+    ok(w.laterUnchecked.status === 'done' && w.laterUnchecked.word === false && w.laterUnchecked.sha !== w.unchecked.sha, 'an unchecked repeat on the changed history runs, says so, and its fingerprint is another one');
+    ok(same(w.trainedOn, ['pinned', 'trainingData']) && w.gone, 'the repeats trained on the cut copy, which is gone afterwards');
   }
 }
 

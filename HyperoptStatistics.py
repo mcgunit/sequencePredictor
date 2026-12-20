@@ -32,7 +32,7 @@ from src.Lockbox import (load_or_warn as load_lockbox, split_rows as lockbox_spl
                          describe as describe_lockbox, describe_withheld as describe_lockbox_withheld)
 from src.Command import Command
 from src.Helpers import Helpers, MARKET_GAMES
-from src.DataFetcher import DataFetcher, year_files
+from src.DataFetcher import DataFetcher, tuner_fetch
 
 command = Command()
 helpers = Helpers()
@@ -1723,25 +1723,9 @@ if __name__ == "__main__":
                 print(f"\n{dataset_name.capitalize()}")
                 dataPath = os.path.join(path, "data", "trainingData", dataset_name)
 
-                try:
-                    if helpers.is_market_game(dataset_name):
-                        # the market history is cut from the bars store by
-                        # Predictor.py / MarketsDaily.py; the lottery fetcher
-                        # has nothing to add to it (an empty game name would
-                        # hit the all-games endpoint and append every
-                        # lottery's draws to the file)
-                        print(f"{dataset_name}: market history, no lottery fetch")
-                    # any year file, not the current year's: each draw goes to the file of its own year (19 Dec 2026)
-                    elif year_files(dataPath, dataset_name):
-                        print("Starting data fetcher")
-                        # A failed/stalled fetch must not abort this game's
-                        # tuning - the CSV on disk is at worst one draw behind.
-                        try:
-                            dataFetcher.update_game(dataset_name, dataPath)
-                        except Exception as e:
-                            print(f"Data fetch failed for {dataset_name} - continuing with the existing CSV: {e}")
-                except Exception as e:
-                    print("Failed to fetch data: ", e)
+                # the game's new draws, none for a market game (its history is cut from the bars store); the block is
+                # src/DataFetcher.tuner_fetch since 20 Dec 2026, under the chain's self-check
+                tuner_fetch(dataFetcher, dataset_name, dataPath, is_market_game=helpers.is_market_game)
 
                 jsonBestParamsFilePath = os.path.join(path, f"bestParams_{dataset_name}.json")
                 existingData = {}

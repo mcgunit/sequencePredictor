@@ -22,6 +22,12 @@ sha256 of the files as cut_copy writes them. Run again hands it to the repeat (r
 compares it with that of its own cut copy before it trains (check_fingerprint): other data fails in words instead
 of counting as the same draws. A first run without one (written before that day) is repeated unchecked.
 
+A REFERENCE TAKEN AT A REPEAT (20 Dec 2026). An unchecked repeat is not on proven ground: draws were added to the
+middle of a history after such first runs were made. The repeat's own result still carries the fingerprint of its
+cut copy, marked as unchecked (dataChecked false), and Run again hands that one to the later repeats of the same
+first run with where it was taken (replay.dataSha256From = {run, at}). They are checked against it like any other,
+and a mismatch says that the reference is that repeat's (check_fingerprint's `taken`), not the first run's.
+
 A file with no row left is not written: a pin in December replayed in January would otherwise leave next year's
 file with a header alone, which the readers skip (src/YearFiles.py; until 18 Dec 2026 Helpers.getLatestPrediction
 stopped reading the folder at such a file). Only the *.csv files are copied: the prize tables beside them (<game>-prizes.json) are not read by a
@@ -120,15 +126,28 @@ def fingerprint(source_dir, through):
     return digest.hexdigest()
 
 
-def check_fingerprint(found, expected, through):
+def has_fingerprint(expected):
+    """Whether `expected` is a fingerprint to check a pinned run's data against: a text that is not empty."""
+    return isinstance(expected, str) and bool(expected)
+
+
+def check_fingerprint(found, expected, through, taken=None):
     """
     ValueError when the first run's fingerprint (`expected`) is not that of the data this run reads (`found`): a
     pinned run walks the same data or none. Nothing to check without an expected one (a first run written before
     18 Dec 2026).
+    taken (20 Dec 2026): {"run", "at"} when `expected` is not the first run's but was taken at an unchecked repeat
+    of it (the first run holds none). The check is the same; the words then name that repeat and its day.
     """
-    if not isinstance(expected, str) or not expected:
+    if not has_fingerprint(expected):
         return
     if found != expected:
+        if isinstance(taken, dict):
+            at = str(taken.get("at") or "")[:10]
+            which = f"the repeat of {at}" if _DAY.match(at) else "an earlier repeat"
+            raise ValueError(f"the training data up to {through} is not what {which} read (the first run holds no fingerprint, so "
+                             "this one was taken at that repeat, and it differs: a row was changed, added or removed since) - "
+                             "the same draws cannot be walked again: start a new backtest")
         raise ValueError(f"the training data up to {through} is not what the first run read (its fingerprint differs: a row was "
                          "changed, added or removed since) - the same draws cannot be walked again: start a new backtest")
 
@@ -248,6 +267,26 @@ def _self_check():
                 raise AssertionError("another fingerprint must fail")
             except ValueError as error:
                 assert "is not what the first run read" in str(error) and "2026-12-14" in str(error)
+                first_run_words = str(error)
+            # a reference taken at a repeat (20 Dec 2026): the same check, and the words name that repeat and its day
+            assert has_fingerprint(mark) and not has_fingerprint(None) and not has_fingerprint("") and not has_fingerprint(7)
+            at_repeat = {"run": "pick3-lstm-base-model-20261220101500", "at": "2026-12-20T10:20:00+00:00"}
+            check_fingerprint(mark, mark, "2026-12-14", at_repeat)
+            check_fingerprint(mark, None, "2026-12-14", at_repeat)
+            for taken, which in ((at_repeat, "the repeat of 2026-12-20 read"), ({"run": "x"}, "an earlier repeat read"), ({"at": "20 Dec"}, "an earlier repeat read")):
+                try:
+                    check_fingerprint(mark, "0" * 64, "2026-12-14", taken)
+                    raise AssertionError("another fingerprint must fail, whoever the reference is from")
+                except ValueError as error:
+                    assert f"the training data up to 2026-12-14 is not what {which}" in str(error), error
+                    assert "the first run holds no fingerprint" in str(error) and "the first run read" not in str(error)
+                    assert str(error).endswith("the same draws cannot be walked again: start a new backtest")
+            for taken in (None, "2026-12-20", ["run"]):
+                try:
+                    check_fingerprint(mark, "0" * 64, "2026-12-14", taken)
+                    raise AssertionError("another fingerprint must fail")
+                except ValueError as error:
+                    assert str(error) == first_run_words, "without a repeat to name, the first run's words as they were"
             # what the count of draws and the newest date (check) do not see: a walked draw's numbers corrected in
             # place, a row removed from the history, a header rewritten - each is another fingerprint
             year_file = os.path.join(after, "pick3-gamedata-NL-2026.csv")

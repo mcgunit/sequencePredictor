@@ -275,6 +275,8 @@ python3 IrrelevantFeatureControl.py -g lotto,pick3 -r 3 -k 3
 - `-r` repeats (default 3) with fresh noise, on the trainer's own chronological 80/20 day split.
 - Importance is **permutation importance** on both sides of the split: the ranking power lost when one column is scrambled, measured as the drop in |AUC - 0.5|. The unsigned form is used because a Platt-scaled SVM fitted on noise can come out with inverted probabilities, where a signed drop would read a column the model leans on as ignored.
 - The table is never recollected. A cache up to `--tolerate-rows` draws (default 7) behind the data file is accepted and the shortfall recorded; a game without a cached table is skipped and says so.
+- A table stores the date of every draw of the history it was collected on. Its rows are placed in the data file by date before the lockbox days leave, so a draw inserted in the middle of the history does not move the lockbox. Inserted draws count in the tolerance like appended ones, and the log line gives both counts and the inserted dates. A table whose history holds a date the file no longer has (a removed or re-dated draw) is refused. A table without dates (collected before 20 December 2026) is dated by position, and the run says so.
+- The record's table carries `behind_file_by` (what the pages print as *N draws behind the data file*: the draws in the file after the table's newest row left outside the lockbox, plus, for a table placed by date, the draws inserted before that row since it was collected), `inserted_before` (that last count; null for a table dated by position) and `rows_dated_by` (`date` or `position`).
 
 ### Verdicts
 
@@ -313,7 +315,7 @@ The daily predictor is never subject to it. Who honours it, and how:
 |---|---|
 | `TrainMetaLearner.py` | drops the period from its table before splitting and fitting; `--lockbox-report` scores the freshly fitted artifacts once on the lockbox days and writes `data/models/<game>/lockbox_report.json` |
 | `HyperoptQuantum.py` | drops the period from its score table before the 75/25 day split, so its holdout holds none of it |
-| `IrrelevantFeatureControl.py` | drops the period from its table, as the trainer does |
+| `IrrelevantFeatureControl.py` | drops the period from its table, as the trainer does; the rows are placed in the data file by date first |
 | `MarketRows.py` | withholds the period's days from every score |
 | `HyperoptStatistics.py`, `HyperoptBoost.py`, `HyperoptEnsemble.py`, `HyperoptRLTicket.py` (ticket and position studies) | withhold the days from selection (below) |
 | `TuningControls.py` | withholds the same days as the statistical tuner |

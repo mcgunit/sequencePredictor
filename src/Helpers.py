@@ -2940,7 +2940,13 @@ class Helpers():
         # Filter data for a relative range of years
         if years_back is not None:
             most_recent_date = sorted_data[-1, 0]  # Most recent date in the array
-            cutoff_date = most_recent_date.replace(year=most_recent_date.year - years_back)
+            # The same calendar day years_back earlier; a newest draw of 29 February falls back to the 28th when
+            # that year has none - the rule of src/MarketData.years_back (20 Dec 2026: the replace alone raised
+            # ValueError there, first on the draw of 29 Feb 2028). Every other date takes the first line, as before.
+            try:
+                cutoff_date = most_recent_date.replace(year=most_recent_date.year - years_back)
+            except ValueError:
+                cutoff_date = most_recent_date.replace(year=most_recent_date.year - years_back, day=28)
             filtered_data = [entry for entry in sorted_data if entry[0] >= cutoff_date]
             sorted_data = np.array(filtered_data)
 
@@ -3805,6 +3811,47 @@ def _self_check():
     assert str(helpers.era_start("/x/data/trainingData/keno/").date()) == "2008-03-09" and helpers.era_start("data/trainingData/pick3") is None
     print("Helpers self-check passed: inclusion score is flat on a fair order-statistic table;"
           " a tilted number ranks first; top-k subsets nested and de-duplicated")
+    _leap_day_check(helpers)
+
+
+def _leap_day_check(helpers):
+    """
+    load_data's years_back window when the newest draw is dated 29 February (20 Dec 2026): the window starts on
+    the same day years_back earlier, on 28 February when that year has no 29th - what src/MarketData.years_back
+    answers - and every other newest date keeps the window it had. Nine draws in four year files, in a temporary
+    folder.
+    """
+    import tempfile
+    try:
+        from src.MarketData import years_back as market_years_back
+    except ImportError:  # run from within src/
+        from MarketData import years_back as market_years_back
+    files = {2024: ["2024-02-29", "2024-02-28"], 2025: ["2025-02-28", "2025-02-27"],
+             2027: ["2027-03-01", "2027-02-28", "2027-02-27"], 2028: ["2028-02-29", "2028-02-28"]}
+
+    def window(folder, years):
+        helpers.load_data(folder, years_back=years)
+        return [d.strftime("%Y-%m-%d") for d in helpers.last_loaded_dates]
+
+    with tempfile.TemporaryDirectory() as root:
+        for year, days in files.items():
+            # digits 1-9: inside every game's label range, whatever the temporary folder is called
+            with open(os.path.join(root, f"pick3-gamedata-NL-{year}.csv"), "w", encoding="utf-8", newline="") as handle:
+                handle.write("Datum;Nummer 1;Nummer 2;Nummer 3\r\n" + "".join(f"{day};{i + 1};{i + 2};{i + 3}\r\n" for i, day in enumerate(days)))
+        every = sorted(day for days in files.values() for day in days)
+        assert window(root, None) == every and every[-1] == "2028-02-29", every
+        # 1 and 3 years back there is no 29 February: the 28th is in the window, the 27th is not; 4 years back is
+        # 29 February 2024 itself, and its 28th stays out
+        for years, first in ((1, "2027-02-28"), (3, "2025-02-28"), (4, "2024-02-29")):
+            kept = window(root, years)
+            assert kept == [day for day in every if day >= first], f"newest draw 29 Feb 2028, {years} years back: {kept}"
+            assert market_years_back(parse(every[-1]), years) == parse(first), "the loader and src/MarketData.years_back answer the same day"
+        # another newest date is not touched: without the 2028 file the newest draw is 1 March 2027, and three
+        # years back is 1 March 2024 - 29 February 2024 stays out
+        os.remove(os.path.join(root, "pick3-gamedata-NL-2028.csv"))
+        assert window(root, 3) == ["2025-02-27", "2025-02-28", "2027-02-27", "2027-02-28", "2027-03-01"], window(root, 3)
+    print("Helpers self-check passed: a newest draw of 29 February keeps its years_back window"
+          " (28 February in a year without one, as src/MarketData.years_back)")
 
 
 if __name__ == "__main__":

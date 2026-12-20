@@ -30,7 +30,7 @@ from src.Lockbox import (load_or_warn as load_lockbox, split_rows as lockbox_spl
                          describe as describe_lockbox, describe_withheld as describe_lockbox_withheld)
 from src.Command import Command
 from src.Helpers import Helpers
-from src.DataFetcher import DataFetcher, year_files
+from src.DataFetcher import DataFetcher, tuner_fetch
 from src.HyperoptRunner import (open_study, fail_stale_running_trials, has_completed_trials, optimize_study,
                                 mark_trial_skipped, install_sigterm_handler, total_memory_gb)
 
@@ -1191,18 +1191,8 @@ if __name__ == "__main__":
                 print(f"\n{dataset_name.capitalize()}")
                 dataPath = os.path.join(path, "data", "trainingData", dataset_name)
 
-                try:
-                    # any year file, not the current year's: each draw goes to the file of its own year (19 Dec 2026)
-                    if year_files(dataPath, dataset_name):
-                        print("Starting data fetcher")
-                        # A failed/stalled fetch must not abort this game's
-                        # tuning - the CSV on disk is at worst one draw behind.
-                        try:
-                            dataFetcher.update_game(dataset_name, dataPath)
-                        except Exception as e:
-                            print(f"Data fetch failed for {dataset_name} - continuing with the existing CSV: {e}")
-                except Exception as e:
-                    print("Failed to fetch data: ", e)
+                # the game's new draws; the block is src/DataFetcher.tuner_fetch since 20 Dec 2026, under the chain's self-check
+                tuner_fetch(dataFetcher, dataset_name, dataPath)
 
                 jsonBestParamsFilePath = os.path.join(path, f"bestParams_{dataset_name}.json")
                 existingData = {}

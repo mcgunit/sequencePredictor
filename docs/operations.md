@@ -451,6 +451,7 @@ One more job, `backtest` (`RunBacktest.py`), is never scheduled and has no *Run 
 - **A missed slot is caught up** within the window in the table above. The plans have a safety net: when a plan has not started, it is started from 23:00 of its day until 09:00 two days later (Monday 09:00 for the chain, Tuesday 09:00 for the controls).
 - **A first start fires nothing it never saw.** The slots inside their catch-up window at the first ever start are recorded as already handled, and so is the pending occurrence of a plan newly added to a running installation.
 - **A running job survives a deploy.** Every job is launched with `setsid --fork`, so its parent is PID 1 and pm2's tree kill walks past it. The restarted server finds the run in `config/scheduler.json`, adopts it and reports its real duration and exit code when it ends. On SIGTERM only the timer stops.
+- **What a restart does with the run it finds.** The run is adopted when the process of its pid file is alive and its command line carries the run id; the queue behind it is kept and nothing starts beside it. A process on that PID without the run id is another process (a recycled PID): the run is not adopted. A run that ended while the server was down is closed with the code in its exit file, at that file's time. A run that is gone without an exit file is recorded with its outcome unknown (*the job disappeared without writing an exit code (killed?)*) and an error notification is raised. A run that never reported a PID is recorded as lost with the restart when it started less than 30 seconds earlier, and as a failed launch after that. In every case the queue goes on.
 - **A blocked queue stays noisy.** Waiting on the lock is logged again every half hour; after six hours the wait is recorded as a blocked entry on the Jobs & services page. The job stays queued.
 - **Every run is recorded**: job, the reason it started, duration, exit code and the git SHA it ran at, on the Jobs & services page and in `log/scheduler.log`. A job that ended without writing an exit code is recorded as that, never as a success. Each job's own log gets a start and a finish marker.
 
@@ -490,7 +491,7 @@ All are for the administrator only, POST, and checked for the form token.
 - `config/runs/`: per run a pid file while it runs and an exit file when it ends; swept after 7 days.
 - `log/scheduler.log` and the job logs: rotated at 10 MB, one older file kept.
 - The scheduler ticks every 10 seconds.
-- `test/jobs.test.js` pins `TZ=Europe/Brussels` and walks the slots, the plan triggers, the monthly rule, the mirror of `runHyperopt.sh`, the retries of a run without data and the notifications the schedule raises.
+- `test/jobs.test.js` pins `TZ=Europe/Brussels` and walks the slots, the plan triggers, the monthly rule, the mirror of `runHyperopt.sh`, the retries of a run without data, the notifications the schedule raises and what a restart does with the run it finds (adopted, or closed). It sets its own scheduler mode, whatever `SCHEDULER` the shell holds.
 
 ## Notifications
 
@@ -580,6 +581,8 @@ The CPU worker also needs the foundation libraries in `/root/.foundation-libs` (
 
 - Chronos-2 (`amazon/chronos-2`, 478 MB): its column is on by default on every game (`useChronosFeature`), so every job that collects a meta-learner score table there asks for it.
 - TimesFM-3 (`google/timesfm-3.0-pytorch`, 1.32 GB): only when a game sets `useTimesFmFeature`, which is off by default.
+
+The third install command (the `timesfm` library) and the TimesFM weights are needed on the CPU worker only for that case. While no game sets `useTimesFmFeature`, the worker runs with the first two commands and the Chronos-2 weights; both the library and the weights are added before a game switches the column on.
 
 No job downloads weights: they are fetched at 950 kB/s or copied from the main server beforehand ([models](models.md), *Fetching the weights*). A worker whose cache holds another revision than the pinned one forecasts with that one and names both in the job's log. A worker with the libraries and without the weights logs the missing cache folder once and collects that column as zeros. Which models a cached meta-learner table is expected to hold depends on whether those libraries are installed, so a worker without them refuses every table the main server cached.
 
@@ -690,17 +693,18 @@ For the latest draws of every game: `https://apim.prd.natlot.be/api/v4/draw-game
 
 ### The year files
 
-A game's draws are in `data/trainingData/<game>/<game>-gamedata-NL-<year>.csv`: a header line, then one row per draw, `YYYY-MM-DD;n;...`, newest first. One function writes them, `DataFetcher.update_game`, for the daily run and the three tuners:
+A game's draws are in `data/trainingData/<game>/<game>-gamedata-NL-<year>.csv`: a header line, then one row per draw, `YYYY-MM-DD;n;...`, newest first. One function writes them, `DataFetcher.update_game`. The daily run reaches it through `DataFetcher.daily_fetch` and the three tuners through `DataFetcher.tuner_fetch`; the entry points hold no fetch code of their own. The self-check of `src/DataFetcher.py` runs both functions with the API and the download stubbed, and fails when an entry point calls `update_game`, lists the year files or downloads the export by itself.
 
 - **The start is the newest row of the game's folder**, whatever year file holds it, at 00:00 UTC; the end is the moment of the call. That day's draw is asked again and left out by its date. A folder without a row asks for the last 30 days. Every moment is UTC, so a scheduled run (`TZ=UTC`) and a run by hand give the same result.
 - **Each draw goes to the file of its own year.** The draw of 31 December is fetched on 1 January and lands on top of the old year's file.
-- **A new year's file is made on its first draw**, with the header line of the newest year file. A file of 0 bytes beside other year files counts as missing. A folder whose only year file has 0 bytes is a failed fetch on every run (the export is not downloaded over it): remove the file by hand.
+- **A new year's file is made on its first draw**, with the header line of the newest year file. A year file without a header line (0 bytes, or white space only) beside other year files counts as missing.
+- **A folder that holds only year files without a header line recovers in the daily run.** The empty file of the current year is set aside (`<file>.empty`), the lottery's export of the current year is downloaded in its place and the new draws are fetched on top of it. When no export arrives the file is put back as it was, the fetch fails with its line and the game counts as asked and failed: a run with nothing else ends with status 74, on every run until the export arrives. An empty file of another year is left alone and named in one line. A run stopped during the download leaves `<file>.empty`: the next daily run puts it back (or removes it when a `<file>` is beside it and it holds no header line). An error while setting the file aside or downloading is one line, and the game is asked and failed as before. `<file>.empty` and `wget`'s `<file>.1` are never read as year files and are not added to git. A tuner downloads nothing: there such a folder is one *Data fetch failed* line and the tuning goes on. `update_game` never invents a header.
 - **A date is written once.** A draw whose date has a row in any year file is left out, whatever the stored row looks like (the export's `YYYY-MM-DD 00:00:00.0000000`, zero-padded numbers). When the numbers differ, one line says so and the stored row stays.
 - **A draw dated outside the days asked is left out**, with one line: an answer wider than its question writes neither an older row nor a row dated after now.
 - **A row with another number of fields than the header of its file is refused**, with one line: one short row costs the readers the whole year file.
 - **Only a file that gains a row is written**, through a temporary file that is renamed over it; its other lines stay byte for byte. When nothing is new no file is touched. The folder is read again once the answer is in, so a row written meanwhile by another run is kept.
 - **A span of more than 45 days is asked in windows of 45 days**, oldest first: the API's page is 62 draws and is not paged. An answer of 62 draws or more prints a warning.
-- **The lottery's export** (`https://prdlnboppreportsst.blob.core.windows.net/legal-reports/<game>-gamedata-NL-<year>.csv`) is downloaded only for a folder without any year file.
+- **The lottery's export** (`https://prdlnboppreportsst.blob.core.windows.net/legal-reports/<game>-gamedata-NL-<year>.csv`) is downloaded by the daily run only, and only for a folder without a year file that holds a header line. `wget` never writes over a file: beside an existing file it saves the export as `<file>.1`, which is no year file.
 
 ### Fetching by hand
 
@@ -710,9 +714,13 @@ python3 src/DataFetcher.py <game> [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--w
 
 Run from the repository root, on `data/trainingData/<game>`. It is a dry run unless `--write`: it prints what it would add and writes or creates nothing. Without a game it prints its usage. It takes no lock: run it while no lottery job runs.
 
-`--since` and `--until` (whole UTC days, both inclusive) replace the window. They are the only way to ask for a draw older than the newest row. `--since` moves the start back, never forward: a date after the newest row is asked from that row on, so that no draw in between is skipped. An older row is inserted at its place in its year file, and it changes two things:
+`--since` and `--until` (whole UTC days, both inclusive) replace the window. They are the only way to ask for a draw older than the newest row. `--since` moves the start back, never forward: a date after the newest row is asked from that row on, so that no draw in between is skipped. An older row is inserted at its place in its year file, and it changes these things:
 
 - the fingerprint of every deep-learning backtest pinned on or after its date, so *Run again* refuses those backtests (`src/BacktestPin.py`, see [Run again](tuning.md#run-again));
-- nothing in `data/database/<game>`: no day file is made for it.
+- the day files in `data/database/<game>`: the tool makes none. A draw within the last 31 draws (`daysToRebuild`) gets one on the next run with a new draw, as a hole in the rebuild window; an older one gets none;
+- nothing already made: the tickets for the next draw are not made again, and the game's models read the row from its next draw on;
+- the cached meta-learner score tables, until the next weekly chain recollects them. They are recollected, with their dates, by the next weekly chain; until then the Sunday feature control dates the rows of a table written before 20 December 2026 by position, and those of a newer one by date ([research](research.md)).
+
+The tool prints the last two as notes when it adds a row older than the newest stored draw; a dry run prints them as what would follow once written.
 
 The market data (crypto and shares) is documented in [markets](markets.md).

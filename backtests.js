@@ -229,6 +229,47 @@ const hasValues = (rec) => Boolean(rec && rec.result && rec.result.values && typ
 const groupKey = (rec) => (rec.rerunOf && ID.test(String(rec.rerunOf)) ? String(rec.rerunOf) : rec.id);
 const sameValues = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => own(a, k) && own(b, k) && sameJson(a[k], b[k]));
 const onlyTriedDiffer = (a, b, tried) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => own(tried, k) || sameJson(a[k], b[k]));
+// --- the data a repeat is checked against (decision of 20 Dec 2026) -----------------------------------------------------
+// result.dataSha256 is the fingerprint of the training data up to a run's newest draw (18 Dec 2026); Run again hands
+// the group's to every repeat (replay.dataSha256) and RunBacktest.py checks it before the repeat trains. A first run
+// from before 18 Dec 2026 holds none, so its first repeat runs unchecked - on a history that may have changed since
+// (draws were added to the middle of pick3's on 20 Dec 2026). Nothing is written to the first run's record for it:
+// - an unchecked repeat says so in its own result (dataChecked false, RunBacktest.data_marks) beside the fingerprint
+//   of its own cut copy; a repeat written by the script of 18-19 Dec has the fingerprint without the word, and is
+//   told by its record, which handed it no fingerprint (replay.dataSha256);
+// - the group's reference stays what it was, the fingerprint of its oldest counted run that holds one. When that
+//   run is an unchecked repeat, every later repeat is checked against a fingerprint taken at that repeat and not at
+//   the first run: its record says so (replay.dataSha256From = {run, at}), and so do the words of a mismatch;
+// - a repeat that was checked against such a reference hands the same {run, at} on, so the mark outlives the record
+//   of the repeat it was taken at;
+// - such a side is repeated once, and again only once that repeat has finished (rerun): repeats queued beside it would
+//   run unchecked too. A run whose own fingerprint is not the group's is left out as 'other data' (countedOf).
+// The pages read one word, noFingerprint (true or absent): on a record that can be run again, on a group and on its
+// comparison with the served values - the runs are then not known to have read the first run's data. A record that can
+// be run again also says noFingerprintServedOnly (true or absent) when its word is about the served values' side
+// alone (20 Dec 2026).
+const shaOf = (v) => (typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) ? v : null);
+// {run, at} when the fingerprint a finished run holds was not checked against a first run's; null when it was, or
+// when the run is a first run itself
+function takenAt(rec) {
+  if (!rec.rerunOf && !rec.through) return null;
+  const replay = rec.replay && typeof rec.replay === 'object' ? rec.replay : {};
+  if (rec.result.dataChecked === false || !shaOf(replay.dataSha256)) return { run: rec.id, at: rec.startedAt || rec.finishedAt || null };
+  const from = replay.dataSha256From;
+  return from && typeof from === 'object' && typeof from.run === 'string' ? { run: from.run, at: typeof from.at === 'string' ? from.at : null } : null;
+}
+// The fingerprint the repeats of these finished runs (oldest first) are checked against: {sha, from}. sha: that of
+// the oldest run that holds one (null: none, a repeat runs unchecked); from: takenAt of that run. Decision of 20 Dec
+// 2026: when the runs hold a first run (no rerunOf, no through) without a fingerprint, the one held is never a first
+// run's, whatever the holder's record says (a repeat queued by the server of 18-19 Dec looks checked).
+function dataReferenceOf(recs) {
+  const held = recs.find((r) => shaOf(r.result.dataSha256));
+  if (!held) return { sha: null, from: null };
+  const firstWithout = recs.some((r) => !r.rerunOf && !r.through && !shaOf(r.result.dataSha256));
+  const from = takenAt(held) || (firstWithout ? { run: held.id, at: held.startedAt || held.finishedAt || null } : null);
+  return { sha: held.result.dataSha256, from };
+}
+const noFirstFingerprint = (recs) => { const ref = dataReferenceOf(recs); return !ref.sha || Boolean(ref.from); };
 // The newest draw a finished run walked: what a repeat is pinned on. RunBacktest.py writes it (result.through) since
 // 18 Dec 2026; an older record tells it only when its day lines are every draw it walked - as many lines as draws,
 // each with its date - since the lockbox draws are left out of the lines. null: it cannot be told.
@@ -285,18 +326,24 @@ const figuresOf = (recs, unit) => ({
 });
 // The runs of one group that count: done, and comparable with the oldest done one (the base) - the same draw dates
 // and the same values. {members, head, base, counted, views, reasonOf}: reasonOf(record) is null for a counted run,
-// else why not - its status while it is not done, 'other draws', 'other values'.
+// else why not - its status while it is not done, 'other draws', 'other values', 'other data'.
+// 'other data' (20 Dec 2026): a run whose own fingerprint differs from the group's (dataReferenceOf of the runs that
+// would count) read another history.
 function countedOf(all, key, js) {
   const members = membersOf(all, key);
   const views = new Map(members.map((r) => [r.id, viewOf(r, js)]));
   const base = members.find((r) => views.get(r.id).status === 'done' && hasValues(r)) || null;
   const dates = base ? dayDates(base) : [];
+  const comparable = (r) => views.get(r.id).status === 'done' && hasValues(r) && sameJson(dayDates(r), dates) && sameValues(r.result.values, base.result.values);
+  const sha = base ? dataReferenceOf(members.filter(comparable)).sha : null;
   const reasonOf = (r) => {
     const status = views.get(r.id).status;
     if (status !== 'done') return status;
     if (!hasValues(r)) return 'no result';
     if (!sameJson(dayDates(r), dates)) return 'other draws';
-    return sameValues(r.result.values, base.result.values) ? null : 'other values';
+    if (!sameValues(r.result.values, base.result.values)) return 'other values';
+    const own = shaOf(r.result.dataSha256);
+    return own && own !== sha ? 'other data' : null;
   };
   return { members, head: headOf(members, key), base, counted: members.filter((r) => reasonOf(r) === null), views, reasonOf };
 }
@@ -380,7 +427,10 @@ function referenceRunsOf(all, mine, js) {
   const finished = theirs.members.filter((r) => theirs.views.get(r.id).status === 'done' && hasValues(r));
   const onDraws = finished.filter((r) => sameJson(dayDates(r), dates));
   const oldest = onDraws.find(fits) || null;
-  const usable = oldest ? onDraws.filter((r) => sameValues(r.result.values, oldest.result.values)) : [];
+  const alike = oldest ? onDraws.filter((r) => sameValues(r.result.values, oldest.result.values)) : [];
+  // 20 Dec 2026: as in countedOf, a run whose own fingerprint differs from theirs read another history
+  const sha = dataReferenceOf(alike).sha;
+  const usable = alike.filter((r) => !shaOf(r.result.dataSha256) || r.result.dataSha256 === sha);
   let why = null;
   if (!usable.length) {
     // a run that waits pinned on other draws than the try's will not be usable: it is not waited for
@@ -404,7 +454,10 @@ function comparisonOf(all, mine, js) {
   const b = figuresOf(refs.usable, unit);
   const figures = { score: pooled(a.score, b.score), tickets: pooled(a.tickets, b.tickets), matched: pooled(a.matched, b.matched) };
   if (!figures.score && !figures.tickets && !figures.matched) return { ...out, why: NO_FIGURE_IN_COMMON };
-  return { ...out, unit, figures };
+  // the served values' side (20 Dec 2026): its runs are not known to have read their first run's data - said only
+  // when that side holds a repeat, the one run that can have read another history than its first run
+  const unchecked = refs.usable.some((r) => r.rerunOf) && noFirstFingerprint(refs.usable);
+  return { ...out, unit, figures, ...(unchecked ? { noFingerprint: true } : {}) };
 }
 // A group for the pages: {first (the id every repeat names), head (the record the pages fold it under), draws,
 // through, counts: {runs, done, counted, queued, running, leftOut}, unit, figures: {score, tickets, matched} (each
@@ -421,6 +474,8 @@ function groupOf(root, key, js = null, { all = null, full = false } = {}) {
   const unit = ticketsUnit(mine.head.game, counted);
   const out = { first: key, head: mine.head.id, draws: base ? dayDates(base).length : mine.head.days, through: (base && throughOf(base)) || mine.head.through || null,
     counts, unit, figures: figuresOf(counted, unit), comparison: comparisonOf(recs, mine, js) };
+  // 20 Dec 2026: the group's first run holds no fingerprint of its data, so its repeats are not checked against it
+  if (base && noFirstFingerprint(counted)) out.noFingerprint = true;
   if (full) {
     out.runs = members.map((r) => {
       const view = views.get(r.id);
@@ -449,6 +504,20 @@ function viewOf(rec, js, { full = false, root = null, all = null } = {}) {
     const members = membersOf(recs, key);
     out.groupHead = (headOf(members, key) || rec).id;
     out.group = out.groupHead === rec.id && members.some((r) => r.rerunOf) ? groupOf(root, key, js, { all: recs, full }) : null;
+    // 20 Dec 2026: a run that can be run again says when its repeats have no first run's fingerprint to be checked
+    // against - the reference rerun() would hand them (the group's, or the run's own when it is left out of it), or
+    // the one it would hand the repeats of the served values (their usable runs')
+    if (rec.status === 'done' && onGpu(rec.row) && lane === 'gpu' && hasValues(rec) && throughOf(rec)) {
+      const mine = countedOf(recs, key, js);
+      const counts = mine.reasonOf(rec) === null;
+      const refs = counts ? referenceRunsOf(recs, mine, js) : null;
+      const own = noFirstFingerprint(counts ? mine.counted : [rec]);
+      const served = Boolean(refs && refs.usable.length && noFirstFingerprint(refs.usable));
+      if (own || served) out.noFingerprint = true;
+      // 20 Dec 2026: the word is about the served values' side alone - Run again's dialog says it only while that side
+      // is to be repeated too
+      if (!own && served) out.noFingerprintServedOnly = true;
+    }
   }
   if (!full) delete out.replay;
   if (root && rec.reference) out.reference = referenceOf(root, rec, js, full);
@@ -601,11 +670,26 @@ function rerun(root, b, user, now, workers) {
   // dataSha256 (18 Dec 2026): the fingerprint of the training data up to the pin, which RunBacktest.py writes into every
   // deep-learning result and checks before a repeat trains. The group's: that of its oldest counted run that holds
   // one (the same from whichever run was clicked); a group without one is repeated unchecked.
-  const shaIn = (recs) => { const held = recs.find((r) => typeof r.result.dataSha256 === 'string' && /^[0-9a-f]{64}$/.test(r.result.dataSha256)); return held ? held.result.dataSha256 : null; };
-  const replayOf = (rec, sha) => ({ values: rec.result.values, fromDefault: Array.isArray(rec.result.fromDefault) ? rec.result.fromDefault : [],
-    ...(Array.isArray(rec.result.kenoSubsets) ? { kenoSubsets: rec.result.kenoSubsets } : {}), ...(sha ? { dataSha256: sha } : {}) });
-  const srcSha = shaIn(leftOut === null ? mine.counted : [src]);
-  const refSha = !refSrc ? null : refElsewhere ? srcSha : shaIn(refs.usable);
+  // 20 Dec 2026 (dataReferenceOf): when that run is an unchecked repeat of a first run without a fingerprint, the
+  // new records say where theirs was taken (replay.dataSha256From), and the words of a mismatch name that repeat.
+  const replayOf = (rec, data) => ({ values: rec.result.values, fromDefault: Array.isArray(rec.result.fromDefault) ? rec.result.fromDefault : [],
+    ...(Array.isArray(rec.result.kenoSubsets) ? { kenoSubsets: rec.result.kenoSubsets } : {}),
+    ...(data && data.sha ? { dataSha256: data.sha, ...(data.from ? { dataSha256From: data.from } : {}) } : {}) });
+  const srcData = dataReferenceOf(leftOut === null ? mine.counted : [src]);
+  const refData = !refSrc ? null : refElsewhere ? srcData : dataReferenceOf(refs.usable);
+  // Decision of 20 Dec 2026: a side without a fingerprint to hand on is repeated once, and only when no unchecked repeat
+  // of it waits or runs: that repeat's own fingerprint becomes the reference of the later ones. Repeats queued beside
+  // it would all run unchecked, and nothing would compare what they read.
+  const blind = [!srcData.sha ? { whose: 'The first run', group: mine } : null,
+    refSrc && !refData.sha ? { whose: 'The served values\' first run', group: refs.theirs } : null].filter(Boolean);
+  for (const side of blind) {
+    const pending = side.group.members.some((r) => r.rerunOf && ['queued', 'running'].includes(side.group.views.get(r.id).status)
+      && !shaOf((r.replay && typeof r.replay === 'object' ? r.replay : {}).dataSha256));
+    if (pending) return { ok: false, status: 409, message: `${side.whose} has no data fingerprint and its unchecked repeat has not finished yet: ask again once it has, as that repeat's data becomes the reference.` };
+  }
+  if (blind.length && repeats > 1) {
+    return { ok: false, status: 409, message: `${blind[0].whose} has no data fingerprint: it is repeated once first, and that repeat's data becomes the reference. Ask again for more once it has finished.` };
+  }
   // what says how the replayed values came about, kept as the source's finished record holds it
   const kept = (rec) => {
     const table = triedTable(rec.tried);
@@ -625,13 +709,13 @@ function rerun(root, b, user, now, workers) {
     const common = { game, row, days, by, requestedAt: new Date(at.getTime() + 1).toISOString(), status: 'queued', worker: 'gpu' };
     if (refSrc) {
       plan.push({ id: `${id}-ref`, ...common, requestedAt: at.toISOString(), values: VALUES.includes(refSrc.values) ? refSrc.values : 'served', ...kept(refSrc), referenceFor: id,
-        rerunOf: groupKey(refSrc), through, replay: replayOf(refSrc, refSha) });
+        rerunOf: groupKey(refSrc), through, replay: replayOf(refSrc, refData) });
       references.push(`${id}-ref`);
     }
     const reference = refSrc ? `${id}-ref` : refNamed;
     plan.push({ id, ...common, values: VALUES.includes(src.values) ? src.values : 'served', ...kept(src), ...(reference ? { reference } : {}),
       ...(typeof src.note === 'string' && src.note ? { note: src.note } : {}), ...(src.guided === true ? { guided: true } : {}),
-      rerunOf: first, through, replay: replayOf(src, srcSha) });
+      rerunOf: first, through, replay: replayOf(src, srcData) });
     ids.push(id);
   }
   if (plan.some((rec) => readRecord(root, rec.id) || fs.existsSync(fileOf(root, rec.id)))) return { ok: false, status: 409, message: 'a backtest of this row was started this very second - try again' };

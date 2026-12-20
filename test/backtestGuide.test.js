@@ -117,6 +117,23 @@ ok(!/pick3-try|pick3-ref/.test(g.prompt), 'no record id in the prompt');
   ok(/or, when bar is null, why there is no bar \(one run on a side, or no spread between the runs\)/.test(gr.prompt) && !/se and bar are null/.test(gr.prompt), 'the prompt names the case without a bar by bar null, whatever se holds');
   const again = guide.check(root, { game: 'pick3', row: ROW, answer: JSON.stringify({ proposals: [{ reason: 'again', values: { unifiedLstmTcn_lstmUnits: 32 } }] }) });
   ok(again.ok && again.sets[0].tried && again.sets[0].notes.some((n) => /score 0\.0015, 3 runs\): a repeat/.test(n)), 'a proposal equal to a finished group is still a repeat, said with its runs');
+  // 20 Dec 2026: these first runs hold no fingerprint of their data, so their repeats are not known to have read the same history
+  const NOT_CHECKED = /- dataNotChecked: the runs of that line, or the runs of the served settings it is set against, are not known to have read the same history .*so its spread and differences are not retrain chance alone\./;
+  ok(grouped[0].dataNotChecked === true && grouped[1].dataNotChecked === true && NOT_CHECKED.test(gr.prompt) && !/dataNotChecked/.test(g.prompt),
+    'a group whose first run holds no fingerprint is marked, and the prompt says what that means');
+  const kept = Object.fromEntries(['pick3-ref', 'pick3-ref-b', 'pick3-try', 'pick3-try-b', 'pick3-try-c'].map((id) => [id, bt.readRecord(root, id)]));
+  Object.values(kept).forEach((r) => bt.writeRecord(root, { ...r, result: { ...r.result, dataSha256: 'c'.repeat(64) } }));
+  const fp = guide.build(root, 'pick3', ROW, 2);
+  const fpLines = fp.prompt.split('\n').filter((l) => l.startsWith('{"date"')).map((l) => JSON.parse(l));
+  ok(fpLines.length === 2 && fpLines.every((l) => l.runs > 1 && l.dataNotChecked === undefined) && !/dataNotChecked/.test(fp.prompt), 'with a first-run fingerprint on both sides: no mark and no sentence');
+  // 20 Dec 2026: a fingerprint on the try's own side only - the served values' runs set against it are not checked
+  ['pick3-ref', 'pick3-ref-b'].forEach((id) => bt.writeRecord(root, kept[id]));
+  const half = guide.build(root, 'pick3', ROW, 2);
+  const halfLines = half.prompt.split('\n').filter((l) => l.startsWith('{"date"')).map((l) => JSON.parse(l));
+  const halfGroup = bt.groupOf(root, 'pick3-try', null);
+  ok(halfGroup.noFingerprint === undefined && halfGroup.comparison.noFingerprint === true && halfLines[1].runs === 3 && halfLines[1].dataNotChecked === true
+    && halfLines[0].dataNotChecked === true && NOT_CHECKED.test(half.prompt), `the try's own runs checked, the served values' not: the line is still marked (${JSON.stringify(halfLines[1])})`);
+  Object.values(kept).forEach((r) => bt.writeRecord(root, r));
   ['pick3-ref-b', 'pick3-try-b', 'pick3-try-c', 'pick3-try-waits'].forEach((id) => fs.unlinkSync(path.join(root, 'config', 'backtests', `${id}.json`)));
   ok(guide.build(root, 'pick3', ROW, 2).prompt === g.prompt, 'without the repeats the prompt is as it was');
 }

@@ -132,6 +132,30 @@ def year_files(folder, dataset_name):
     return found
 
 
+def _holds_header(data):
+    """Whether a year file's bytes hold a header line: anything but no byte at all or white space only (20 Dec 2026)."""
+    return bool(data.strip())
+
+
+def year_files_with_header(folder, dataset_name):
+    """
+    year_files without the files that hold no header line: 0 bytes, or white space only (20 Dec 2026). Such a file
+    gives update_game no header to copy and the readers no row; a folder with nothing else is a folder without a
+    year file for the daily run's download of the export (daily_fetch). A file that cannot be read stays in the
+    answer: it is not known to be empty, and update_game says what is wrong with it.
+    """
+    found = {}
+    for year, path in year_files(folder, dataset_name).items():
+        try:
+            with open(path, "rb") as handle:
+                held = _holds_header(handle.read())
+        except OSError:
+            held = True
+        if held:
+            found[year] = path
+    return found
+
+
 def _line_ending(line):
     for ending in (b"\r\n", b"\n", b"\r"):
         if line.endswith(ending):
@@ -173,15 +197,18 @@ def read_year_files(folder, dataset_name, log=print):
     The game's folder, read as bytes: ({year: file}, {date: (file name, fields after the date)}). A file is {"path",
     "name", "lines" (bytes, line endings kept), "dates" (per line: its date; None for the header, a blank line and a
     line without a date), "ending" (the header's line ending, CRLF when it has none), "columns" (the header's number
-    of fields)}. A 0-byte file is a missing file: it is not in the answer. A line that is not blank and has no date
-    is left alone, with one line through `log`.
+    of fields)}. A file without a header line - 0 bytes, or white space only (_holds_header; white space since 20 Dec
+    2026, until then its blank first line was read as a header of one field and every fetched row was refused) - is a
+    missing file: it is not in the answer. A line that is not blank and has no date is left alone, with one line
+    through `log`.
     """
     files, stored = {}, {}
     for year, path in sorted(year_files(folder, dataset_name).items()):
         with open(path, "rb") as handle:
-            lines = handle.read().splitlines(keepends=True)
-        if not lines:
+            data = handle.read()
+        if not _holds_header(data):
             continue
+        lines = data.splitlines(keepends=True)
         name = os.path.basename(path)
         dates = [None]
         for line in lines[1:]:
@@ -559,6 +586,184 @@ class DataFetcher():
         return summary
 
 
+# The fetch blocks of the four entry points (20 Dec 2026). Until then Predictor.py and the three tuners each held a
+# block of their own around update_game, and no test in the chain ran them. They are the two functions below, which
+# the entry points call and the self-check runs with the API and the download stubbed; the self-check also reads the
+# four files and fails when one of them calls update_game or lists the year files by itself again.
+
+EXPORT_COMMAND = "wget -P {folder} https://prdlnboppreportsst.blob.core.windows.net/legal-reports/{file}"
+
+
+def _put_back_set_aside(folder, dataset_name):
+    """
+    A '<file>.empty' that daily_fetch set aside and that is still there when a run starts (20 Dec 2026): the run that
+    set it aside was ended during the download (the Stop button's SIGTERM, a SIGKILL: its finally did not run). With no
+    '<file>' beside it, it is put back, so the game is asked and fails as before. Beside a '<file>', it is removed when
+    it holds no header line; one that holds rows is never removed: both are left and a line says so.
+    """
+    pattern = re.compile(re.escape(str(dataset_name)) + r"-gamedata-NL-\d{4}\.csv\.empty")
+    try:
+        names = sorted(name for name in os.listdir(folder) if pattern.fullmatch(name))
+    except OSError:
+        return
+    for name in names:
+        aside, file = os.path.join(folder, name), name[:-len(".empty")]
+        target = os.path.join(folder, file)
+        try:
+            if not os.path.exists(target):
+                os.replace(aside, target)
+                print(f"{dataset_name}: {name} was left by a run stopped during the download - put back as {file}")
+                continue
+            with open(aside, "rb") as handle:
+                rows = _holds_header(handle.read())
+            if rows:
+                print(f"{dataset_name}: {name} holds rows beside {file} - both are left alone")
+            else:
+                os.remove(aside)
+                print(f"{dataset_name}: {name} was left by a run stopped during the download - removed, {file} is there")
+        except OSError as e:
+            print(f"{dataset_name}: {name} could not be put back or removed: {e}")
+
+
+def daily_fetch(fetcher, dataset_name, path, current_year, asked, failed, run, is_market_game, market_refresh):
+    """
+    A game's data before its prediction in the daily run (Predictor.py). `path` is the repo root; `asked` and
+    `failed` are the run's lists of the lottery games whose draws were asked for and whose fetch failed (the run's
+    status at its end: no_data_status), filled here; `run` executes a shell command (Command.run), `is_market_game`
+    and `market_refresh` are Helpers.is_market_game and MarketGame.daily_refresh. Returns False when the game is to
+    be skipped (a market game without history), else True.
+    """
+    dataPath = os.path.join(path, "data", "trainingData", dataset_name)
+    file = f"{dataset_name}-gamedata-NL-{current_year}.csv"
+
+    kwargs_wget = {
+        "folder": dataPath,
+        "file": file
+    }
+
+    if not is_market_game(dataset_name):
+        _put_back_set_aside(dataPath, dataset_name)    # a '<file>.empty' left by a stopped run (20 Dec 2026)
+    if is_market_game(dataset_name):
+        # A market game's history is cut from the bars in
+        # data/markets.sqlite3 (src/MarketGame.py): fetch the
+        # newest bars and rewrite the yearly CSV here, where a
+        # lottery game downloads its CSV. A source that does
+        # not answer leaves the CSV a day short, and the run
+        # predicts from what is on disk - as for the lottery.
+        try:
+            market_refresh(path, dataset_name)
+        except Exception as e:
+            print(f"{dataset_name}: market refresh failed - continuing with the existing history: {e}")
+        if not os.path.exists(dataPath) or not any(f.endswith(".csv") for f in os.listdir(dataPath)):
+            print(f"{dataset_name}: no market history yet - skipping")
+            return False
+    elif not year_files_with_header(dataPath, dataset_name):
+        # A lottery game without any year file (a game on its first run): the export of the current
+        # year is downloaded, the only case left for it (19 Dec 2026). Until then it was downloaded
+        # whenever the current year's file was missing, and that day nothing was asked of the API.
+        # A folder that holds only year files without a header line (0 bytes, or white space only) is such a folder
+        # too (20 Dec 2026): until then it was a failed fetch on every run - no header to copy - until the file was
+        # removed by hand. wget never writes over a file (it would save the export as '<file>.1', which is no year
+        # file), so the empty file of the current year is set aside for the download ('<file>.empty', no year file
+        # either) and put back when no export arrives: the folder is then as it was found, the fetch below fails
+        # as it did before and the run's status still says the game has no data. A file of another year is left
+        # alone. A set-aside or a download that raises OSError is one line and the fetch below (20 Dec 2026): the
+        # game is asked and fails as before, never a crash of the game's prediction.
+        headerless = sorted(os.path.basename(empty) for empty in year_files(dataPath, dataset_name).values())
+        target, aside = os.path.join(dataPath, file), None
+        others = [name for name in headerless if name != file]
+        try:
+            if file in headerless and not os.path.exists(target + ".empty"):    # never over a '.empty' with rows
+                os.replace(target, target + ".empty")
+                aside = target + ".empty"
+                print(f"{dataset_name}: {file} holds no header line (0 bytes or white space only) - it is set aside and the export of {current_year} is downloaded in its place")
+            if others:
+                print(f"{dataset_name}: {', '.join(others)} without a header line (0 bytes or white space only) - left alone, only the file of {current_year} is downloaded")
+            run(EXPORT_COMMAND.format(**kwargs_wget), verbose=False)
+        except OSError as e:
+            print(f"{dataset_name}: the export of {current_year} could not be downloaded: {e}")
+        finally:
+            try:
+                if aside and os.path.exists(target):
+                    os.remove(aside)
+                elif aside:
+                    os.replace(aside, target)
+                    print(f"{dataset_name}: the export of {current_year} did not arrive - {file} is put back as it was")
+            except OSError as e:
+                print(f"{dataset_name}: {file}.empty could not be put back or removed: {e}")
+    if not is_market_game(dataset_name) and year_files(dataPath, dataset_name):
+        print("Starting data fetcher")
+        # The draws are asked from the newest row of the game's whole folder on and each goes to the
+        # file of its own year (DataFetcher.update_game, 19 Dec 2026): the game counts as asked
+        # whether or not a file of the current year exists.
+        # A failed/stalled fetch must not cost the day's
+        # prediction for this game: the CSV on disk is at
+        # worst one draw behind (the next run catches up via
+        # the completeness-aware rebuild).
+        asked.append(dataset_name)
+        try:
+            fetcher.update_game(dataset_name, dataPath)
+        except Exception as e:
+            failed.append(dataset_name)
+            print(f"Data fetch failed for {dataset_name} - continuing with the existing CSV: {e}")
+        # The prize tables of every draw this game has scored
+        # tickets for (src/PrizeTables.py, 3 Nov 2026): the
+        # fetch above keeps the new draws' tables, this fills
+        # in the older ones once - a few requests the first
+        # time, none after. A failure costs profit, never the run.
+        prizeGame = prize_tables().game_of(dataset_name)
+        if prizeGame:
+            try:
+                ticketDays = [f for f in os.listdir(os.path.join(path, "data", "database", dataset_name))
+                              if f.endswith(".json") and f[:4].isdigit()]
+                prize_tables().backfill(dataPath, prizeGame, ticketDays)
+            except Exception as e:
+                print(f"Prize tables for {dataset_name} could not be filled in: {e}")
+    return True
+
+
+def tuner_fetch(fetcher, dataset_name, dataPath, is_market_game=None, contained=True):
+    """
+    A game's new draws before its tuning (HyperoptBoost.py, HyperoptStatistics.py, HyperoptDeepLearning.py).
+    `dataPath` is data/trainingData/<game>. `is_market_game` (Helpers.is_market_game) is given by the tuner that
+    names the market games itself (HyperoptStatistics): they are not fetched. `contained` False lets anything that
+    is not a failed fetch raise to the caller, as HyperoptDeepLearning's block did. A tuner downloads no export: a
+    folder without a year file is not fetched, and one that holds only year files without a header line is a failed
+    fetch with its line, until the daily run has downloaded the export. Returns "market", "fetched", "failed" or
+    None (nothing to fetch).
+    """
+    try:
+        if is_market_game is not None and is_market_game(dataset_name):
+            # the market history is cut from the bars store by
+            # Predictor.py / MarketsDaily.py; the lottery fetcher
+            # has nothing to add to it (an empty game name would
+            # hit the all-games endpoint and append every
+            # lottery's draws to the file)
+            print(f"{dataset_name}: market history, no lottery fetch")
+            return "market"
+        # any year file, not the current year's: each draw goes to the file of its own year (19 Dec 2026)
+        elif year_files(dataPath, dataset_name):
+            print("Starting data fetcher")
+            # A failed/stalled fetch must not abort this game's
+            # tuning - the CSV on disk is at worst one draw behind.
+            # (Observed 2026-08-30 in the deep-learning tuner: the
+            # autoencoder study for pick3 never ran because this
+            # fetch - the THIRD one of the same run, the CSV already
+            # fresh from the transformer/gnn entries seconds earlier -
+            # threw into the per-dataset except.)
+            try:
+                fetcher.update_game(dataset_name, dataPath)
+            except Exception as e:
+                print(f"Data fetch failed for {dataset_name} - continuing with the existing CSV: {e}")
+                return "failed"
+            return "fetched"
+    except Exception as e:
+        if not contained:
+            raise
+        print("Failed to fetch data: ", e)
+    return None
+
+
 
 def _self_check():
     # page_text: a page is its title and visible text, never its style sheet
@@ -613,6 +818,7 @@ def _self_check():
     assert run_status(NO_DATA_EXIT, ["keno"]) == NO_DATA_EXIT
     assert run_status(NO_DATA_EXIT, []) == NO_DATA_EXIT
     _self_check_update_game()
+    _self_check_callers()
     print("DataFetcher self-check OK")
 
 
@@ -1056,6 +1262,658 @@ def _self_check_update_game():
         assert "older than the newest stored draw" in text and "no longer match their fingerprint and cannot be run again" in text
 
 
+class _CallerScene:
+    """
+    A synthetic repo root for the self-check of daily_fetch, tuner_fetch and the hand tool's notes: year files as
+    bytes, and the API, the download of the export, the market refresh and the prize backfill stubbed. No network,
+    no real data. The clock stands at NOW (_self_check_callers), so every printed line is the same on every day.
+    """
+    BOM = b"\xef\xbb\xbf"
+    HEADERS = {"pick3": b"Datum;Nummer 1;Nummer 2;Nummer 3",
+               "lotto": b"Datum;Nummer 1;Nummer 2;Nummer 3;Nummer 4;Nummer 5;Nummer 6;Bonus",
+               "crypto": b"Datum;Nummer 1;Nummer 2;Nummer 3"}
+    YEAR = 2026
+    NOW = (2026, 12, 20, 5, 0)
+    EXPORT_ROWS = ("2026-12-17;7;7;7", "2026-12-16;6;6;6")      # the rows of the export the stubbed download brings
+    ASKING = "Asking Pick3 for the draws from {} 00:00:00 to 2026-12-20 05:00:00 UTC\n"
+
+    def __init__(self, root):
+        self.root = root
+        self.urls, self.commands, self.refreshed, self.backfilled = [], [], [], []
+
+    def folder(self, game):
+        return os.path.join(self.root, "data", "trainingData", game)
+
+    def file(self, game, year=YEAR):
+        return f"{game}-gamedata-NL-{year}.csv"
+
+    def content(self, game, rows):
+        """A year file's bytes as the real ones are: a byte-order mark, the header, CRLF, the rows as given."""
+        return b"".join(line + b"\r\n" for line in [self.BOM + self.HEADERS[game]] + [row.encode() for row in rows])
+
+    def put(self, game, year, rows=(), raw=None):
+        """One year file: the header and the rows, or the bytes of `raw` as they are (b"" for a file of 0 bytes)."""
+        os.makedirs(self.folder(game), exist_ok=True)
+        with open(os.path.join(self.folder(game), self.file(game, year)), "wb") as handle:
+            handle.write(self.content(game, rows) if raw is None else raw)
+
+    def state(self, game):
+        """{name: bytes} of the game's folder; None when it does not exist."""
+        folder, out = self.folder(game), {}
+        if not os.path.isdir(folder):
+            return None
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name), "rb") as handle:
+                out[name] = handle.read()
+        return out
+
+    @staticmethod
+    def draw(day, numbers, bonus=None):
+        """A draw as the API gives it, at 19:00 UTC; `numbers` a list, or the one string of Pick3."""
+        results = [{"drawType": "normal", "primary": [str(n) for n in numbers] if isinstance(numbers, list) else [numbers]}]
+        if bonus:
+            results.append({"drawType": "bonus", "primary": [str(n) for n in bonus]})
+        return {"drawTime": _ms(_utc_day(day, "day")) + 19 * 3600 * 1000, "results": results}
+
+    def fetcher(self, answer=()):
+        """A fetcher whose API holds the draws of `answer` and gives those inside the window asked, or raises `answer`."""
+        def fetch(url, headers, game):
+            self.urls.append(url)
+            if isinstance(answer, Exception):
+                raise answer
+            first, last = (int(re.search(key + r"=(\d+)&", url).group(1)) for key in ("date-from", "date-to"))
+            return {"draws": [d for d in answer if first <= d["drawTime"] <= last]}
+        fetcher = DataFetcher()
+        fetcher.fetch_json = fetch
+        return fetcher
+
+    def wget(self, export):
+        """
+        Command.run with wget stubbed. `export`: "arrives", "fails" (nothing is written, as for a 404 or no network)
+        or "empty" (an answer without a body: a file of 0 bytes). As wget does, it never writes over a file: the
+        export is saved as '<file>.1' beside one that exists (measured 20 Dec 2026 with GNU Wget 1.21.2).
+        """
+        def run(cmd, verbose=False):
+            self.commands.append((cmd, verbose))
+            match = re.fullmatch(r"wget -P (\S+) https://prdlnboppreportsst\.blob\.core\.windows\.net/legal-reports/(\S+)", cmd)
+            assert match, cmd
+            folder, name = match.groups()
+            if export == "fails":
+                return
+            os.makedirs(folder, exist_ok=True)
+            target = os.path.join(folder, name)
+            if os.path.exists(target):
+                target += ".1"
+            with open(target, "wb") as handle:
+                handle.write(b"" if export == "empty" else self.content(name.split("-")[0], self.EXPORT_ROWS))
+        return run
+
+    def backfill(self, dataPath, game, dates):
+        """PrizeTables.backfill, stubbed: what it was asked."""
+        self.backfilled.append((dataPath, game, sorted(dates)))
+
+    def daily(self, game, answer=(), export="arrives", refresh=None):
+        """daily_fetch as Predictor.py calls it: (its answer, the games asked, the games failed, what it printed)."""
+        import contextlib, io
+        def market_refresh(path, name):
+            self.refreshed.append((path, name))
+            if refresh is not None:
+                raise refresh
+        asked, failed, out = [], [], io.StringIO()
+        with contextlib.redirect_stdout(out):
+            go = daily_fetch(self.fetcher(answer), game, self.root, self.YEAR, asked, failed, run=self.wget(export),
+                             is_market_game=lambda name: "crypto" in name, market_refresh=market_refresh)
+        return go, asked, failed, out.getvalue()
+
+    def tuner(self, game, answer=(), **arguments):
+        """tuner_fetch as the tuners call it: (its answer or the exception it raised, what it printed)."""
+        import contextlib, io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            try:
+                result = tuner_fetch(self.fetcher(answer), game, self.folder(game), **arguments)
+            except Exception as exc:
+                result = exc
+        return result, out.getvalue()
+
+    def tool(self, *arguments, answer=()):
+        """The hand tool on this root: (its exit status, what it printed)."""
+        import contextlib, io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            status = main(list(arguments), fetcher=self.fetcher(answer), root=self.root)
+        return status, out.getvalue()
+
+
+# --- the daily run ---------------------------------------------------------------------------------------------------
+
+def _check_daily_market_game_is_refreshed_not_fetched(scene):
+    scene.put("crypto", 2026, ["2026-12-19;1;2;3"])
+    before = scene.state("crypto")
+    assert scene.daily("crypto") == (True, [], [], "")
+    assert scene.refreshed == [(scene.root, "crypto")] and scene.state("crypto") == before
+    assert scene.commands == [] and scene.urls == [] and scene.backfilled == [], "no download, no API, no prize table"
+
+
+def _check_daily_market_refresh_failure_goes_on(scene):
+    scene.put("crypto", 2026, ["2026-12-19;1;2;3"])
+    go, asked, failed, text = scene.daily("crypto", refresh=RuntimeError("no bars"))
+    assert go is True and asked == [] and failed == []
+    assert text == "crypto: market refresh failed - continuing with the existing history: no bars\n", text
+
+
+def _check_daily_market_game_without_history_is_skipped(scene):
+    # no folder; a folder without a csv
+    os.makedirs(scene.folder("cryptomonth"))
+    with open(os.path.join(scene.folder("cryptomonth"), "cryptomonth-returns.tsv"), "w") as handle:
+        handle.write("x")
+    for game in ("cryptoweek", "cryptomonth"):
+        go, asked, failed, text = scene.daily(game)
+        assert go is False and asked == [] and failed == [] and text == f"{game}: no market history yet - skipping\n", (game, go, text)
+    assert scene.commands == [] and scene.urls == [] and len(scene.refreshed) == 2
+
+
+def _check_daily_first_run_downloads_the_export(scene):
+    go, asked, failed, text = scene.daily("pick3", answer=[scene.draw("2026-12-18", "888"), scene.draw("2026-12-17", "777")])
+    assert scene.commands == [(f"wget -P {scene.folder('pick3')} https://prdlnboppreportsst.blob.core.windows.net/legal-reports/pick3-gamedata-NL-2026.csv", False)], scene.commands
+    assert (go, asked, failed) == (True, ["pick3"], []) and scene.refreshed == []
+    assert text == ("Starting data fetcher\n" + scene.ASKING.format("2026-12-17") + "2026-12-18;8;8;8\n2026-12-17;7;7;7\n"
+                    "pick3: 2026-12-18;8;8;8 added to pick3-gamedata-NL-2026.csv\n"), text
+    assert scene.state("pick3") == {"pick3-gamedata-NL-2026.csv": scene.content("pick3", ("2026-12-18;8;8;8",) + scene.EXPORT_ROWS)}
+
+
+def _check_daily_first_run_without_export_asks_nothing(scene):
+    assert scene.daily("pick3", answer=[scene.draw("2026-12-18", "888")], export="fails") == (True, [], [], "")
+    assert len(scene.commands) == 1 and scene.urls == [] and scene.state("pick3") is None
+
+
+def _check_daily_fetch_adds_the_new_draw(scene):
+    scene.put("pick3", 2026, ["2026-12-18;8;8;8"])
+    go, asked, failed, text = scene.daily("pick3", answer=[scene.draw("2026-12-19", "999"), scene.draw("2026-12-18", "888")])
+    assert (go, asked, failed) == (True, ["pick3"], []) and no_data_status(asked, failed) == 0
+    assert text == ("Starting data fetcher\n" + scene.ASKING.format("2026-12-18") + "2026-12-19;9;9;9\n2026-12-18;8;8;8\n"
+                    "pick3: 2026-12-19;9;9;9 added to pick3-gamedata-NL-2026.csv\n"), text
+    assert scene.state("pick3") == {"pick3-gamedata-NL-2026.csv": scene.content("pick3", ["2026-12-19;9;9;9", "2026-12-18;8;8;8"])}
+    assert scene.commands == [] and scene.backfilled == [], "no download beside a year file, no prize table for Pick3"
+
+
+def _check_daily_prize_tables_are_filled_in(scene):
+    scene.put("lotto", 2026, ["2026-12-16;1;2;3;4;5;6;7"])
+    days = os.path.join(scene.root, "data", "database", "lotto")
+    os.makedirs(days)
+    for name in ("2026-12-16.json", "2026-12-2.json", "notes.json", "2026-12-12.txt"):
+        open(os.path.join(days, name), "w").close()
+    go, asked, failed, text = scene.daily("lotto")
+    assert (go, asked, failed) == (True, ["lotto"], []) and text.endswith("lotto: no new draw\n"), text
+    assert scene.backfilled == [(scene.folder("lotto"), "lotto", ["2026-12-16.json", "2026-12-2.json"])], scene.backfilled
+
+
+def _check_daily_failed_fetch_is_counted_and_goes_on(scene):
+    scene.put("lotto", 2026, ["2026-12-16;1;2;3;4;5;6;7"])
+    before = scene.state("lotto")
+    go, asked, failed, text = scene.daily("lotto", answer=ConnectionError("no route"))
+    assert (go, asked, failed) == (True, ["lotto"], ["lotto"]) and no_data_status(asked, failed) == NO_DATA_EXIT
+    lines = text.splitlines()
+    assert lines[0] == "Starting data fetcher" and lines[2] == "Data fetch failed for lotto - continuing with the existing CSV: no route", lines
+    # the prize tables are tried all the same; without the game's day files that costs one line, never the run
+    assert len(lines) == 4 and lines[3].startswith("Prize tables for lotto could not be filled in: "), lines
+    assert scene.state("lotto") == before and scene.backfilled == [] and scene.commands == []
+
+
+# --- a folder that holds only year files without a header line (20 Dec 2026) ----------------------------------------
+
+def _check_daily_empty_file_is_replaced_by_the_export(scene):
+    for raw in (b"", b" \r\n\t\n"):          # 0 bytes; white space only
+        scene.put("pick3", 2026, raw=raw)
+        scene.urls.clear(), scene.commands.clear()
+        go, asked, failed, text = scene.daily("pick3", answer=[scene.draw("2026-12-18", "888")])
+        assert (go, asked, failed) == (True, ["pick3"], []) and len(scene.commands) == 1 and len(scene.urls) == 1, (raw, asked, failed)
+        assert text == ("pick3: pick3-gamedata-NL-2026.csv holds no header line (0 bytes or white space only) - it is set aside "
+                        "and the export of 2026 is downloaded in its place\n"
+                        "Starting data fetcher\n" + scene.ASKING.format("2026-12-17") + "2026-12-18;8;8;8\n"
+                        "pick3: 2026-12-18;8;8;8 added to pick3-gamedata-NL-2026.csv\n"), text
+        # the export under the year file's own name (not '<file>.1'), the fetched draw on top of it, nothing else left
+        assert scene.state("pick3") == {"pick3-gamedata-NL-2026.csv": scene.content("pick3", ("2026-12-18;8;8;8",) + scene.EXPORT_ROWS)}, raw
+        os.remove(os.path.join(scene.folder("pick3"), "pick3-gamedata-NL-2026.csv"))
+
+
+def _check_daily_empty_file_without_export_fails_as_before(scene):
+    scene.put("pick3", 2026, raw=b" \n")
+    path = os.path.join(scene.folder("pick3"), "pick3-gamedata-NL-2026.csv")
+    before = (scene.state("pick3"), os.stat(path).st_mtime_ns)
+    for run in (1, 2):
+        go, asked, failed, text = scene.daily("pick3", answer=[scene.draw("2026-12-18", "888")], export="fails")
+        # asked and failed on every run, as before 20 Dec 2026: a run with nothing but this game ends with status 74
+        assert (go, asked, failed) == (True, ["pick3"], ["pick3"]) and no_data_status(asked, failed) == NO_DATA_EXIT, (run, asked, failed)
+        assert text.splitlines() == [
+            "pick3: pick3-gamedata-NL-2026.csv holds no header line (0 bytes or white space only) - it is set aside and the export of 2026 is downloaded in its place",
+            "pick3: the export of 2026 did not arrive - pick3-gamedata-NL-2026.csv is put back as it was",
+            "Starting data fetcher",
+            f"Data fetch failed for pick3 - continuing with the existing CSV: pick3: no year file (pick3-gamedata-NL-<year>.csv) with a header line in {scene.folder('pick3')}"], text
+        # the folder is as it was found: the same file, the same bytes, nothing beside it
+        assert (scene.state("pick3"), os.stat(path).st_mtime_ns) == before and scene.urls == [] and len(scene.commands) == run
+    # a download that raises OSError puts the file back too, and the game is asked and fails as above (20 Dec 2026:
+    # until then the OSError reached Predictor, a crash with status 1 and the game not asked)
+    def raising(cmd, verbose=False):
+        raise OSError("no shell")
+    scene.wget = lambda export: raising
+    go, asked, failed, text = scene.daily("pick3")
+    assert (go, asked, failed) == (True, ["pick3"], ["pick3"]) and (scene.state("pick3"), os.stat(path).st_mtime_ns) == before, (asked, failed)
+    assert text.splitlines()[1:4] == ["pick3: the export of 2026 could not be downloaded: no shell",
+                                      "pick3: the export of 2026 did not arrive - pick3-gamedata-NL-2026.csv is put back as it was",
+                                      "Starting data fetcher"], text
+    del scene.wget
+    # a set-aside that raises OSError: nothing moved, the same line, asked and failed
+    replace = os.replace
+    def no_replace(source, target):
+        raise OSError("read-only file system")
+    os.replace = no_replace
+    try:
+        go, asked, failed, text = scene.daily("pick3")
+    finally:
+        os.replace = replace
+    assert (go, asked, failed) == (True, ["pick3"], ["pick3"]) and (scene.state("pick3"), os.stat(path).st_mtime_ns) == before, (asked, failed)
+    assert text.splitlines()[:2] == ["pick3: the export of 2026 could not be downloaded: read-only file system", "Starting data fetcher"], text
+    assert len(scene.commands) == 2, "no download without the set-aside"
+    # a put-back that raises OSError (20 Dec 2026): one line, no exception; the '.empty' stays for the next run to put back
+    calls = []
+    def put_back_fails(source, target):
+        calls.append(target)
+        if len(calls) == 2:
+            raise OSError("read-only file system")
+        replace(source, target)
+    os.replace = put_back_fails
+    try:
+        go, asked, failed, text = scene.daily("pick3", export="fails")
+    finally:
+        os.replace = replace
+    assert len(calls) == 2 and text.count("could not be put back or removed") == 1, (calls, text)
+    assert "pick3: pick3-gamedata-NL-2026.csv.empty could not be put back or removed: read-only file system" in text.splitlines(), text
+    assert scene.state("pick3") == {"pick3-gamedata-NL-2026.csv.empty": before[0]["pick3-gamedata-NL-2026.csv"]}, scene.state("pick3")
+    replace(path + ".empty", path)
+    assert (scene.state("pick3"), os.stat(path).st_mtime_ns) == before
+    # the run on which the export arrives: the game is back
+    go, asked, failed, text = scene.daily("pick3", answer=[scene.draw("2026-12-18", "888")])
+    assert (asked, failed) == (["pick3"], []) and "did not arrive" not in text
+    assert scene.state("pick3") == {"pick3-gamedata-NL-2026.csv": scene.content("pick3", ("2026-12-18;8;8;8",) + scene.EXPORT_ROWS)}
+
+
+def _check_daily_empty_file_of_another_year_is_left(scene):
+    scene.put("pick3", 2025, raw=b"\n")
+    scene.put("pick3", 2026, raw=b"")
+    scene.put("pick3", 2027, raw=b"")
+    go, asked, failed, text = scene.daily("pick3")
+    assert text.splitlines()[:2] == [
+        "pick3: pick3-gamedata-NL-2026.csv holds no header line (0 bytes or white space only) - it is set aside and the export of 2026 is downloaded in its place",
+        "pick3: pick3-gamedata-NL-2025.csv, pick3-gamedata-NL-2027.csv without a header line (0 bytes or white space only) - left alone, "
+        "only the file of 2026 is downloaded"], text
+    assert (asked, failed) == (["pick3"], []) and text.endswith("pick3: no new draw\n")
+    assert scene.state("pick3") == {"pick3-gamedata-NL-2025.csv": b"\n", "pick3-gamedata-NL-2026.csv": scene.content("pick3", scene.EXPORT_ROWS),
+                                    "pick3-gamedata-NL-2027.csv": b""}
+    # only a file of another year: nothing is set aside; without an export the fetch fails as before, with one the game is back
+    other = _CallerScene(os.path.join(scene.root, "other"))
+    other.put("pick3", 2025, raw=b"")
+    go, asked, failed, text = other.daily("pick3", export="fails")
+    assert (asked, failed) == (["pick3"], ["pick3"]) and other.state("pick3") == {"pick3-gamedata-NL-2025.csv": b""} and other.urls == []
+    assert text.count("left alone") == 1 and "set aside" not in text and "put back" not in text and "no year file" in text, text
+    go, asked, failed, text = other.daily("pick3")
+    assert (asked, failed) == (["pick3"], []) and text.count("left alone") == 1 and "set aside" not in text
+    assert other.state("pick3") == {"pick3-gamedata-NL-2025.csv": b"", "pick3-gamedata-NL-2026.csv": other.content("pick3", other.EXPORT_ROWS)}
+
+
+def _check_daily_empty_new_year_file_beside_rows_is_as_before(scene):
+    # NOT the case above: good older files and a file of 0 bytes for the current year (18-19 Dec 2026). No download,
+    # nothing removed; printed lines and files are those of update_game alone on the same folder.
+    twin = _CallerScene(os.path.join(scene.root, "twin"))
+    answer = [scene.draw("2025-12-31", "111"), scene.draw("2026-01-01", "222")]
+    for one in (scene, twin):
+        one.put("pick3", 2025, ["2025-12-30;3;3;3"])
+        one.put("pick3", 2026, raw=b"")
+    go, asked, failed, text = scene.daily("pick3", answer=answer)
+    import contextlib, io
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        twin.fetcher(answer).update_game("pick3", twin.folder("pick3"))
+    assert text == "Starting data fetcher\n" + out.getvalue() and "(a new file)" in text, text
+    assert scene.commands == [] and (go, asked, failed) == (True, ["pick3"], [])
+    assert scene.state("pick3") == twin.state("pick3") == {"pick3-gamedata-NL-2025.csv": scene.content("pick3", ["2025-12-31;1;1;1", "2025-12-30;3;3;3"]),
+                                                           "pick3-gamedata-NL-2026.csv": scene.content("pick3", ["2026-01-01;2;2;2"])}
+
+
+def _check_daily_export_without_a_body_recovers_on_the_next_run(scene):
+    # a first run whose download brings a file of 0 bytes: asked and failed, as before 20 Dec 2026
+    go, asked, failed, text = scene.daily("pick3", export="empty")
+    assert (asked, failed) == (["pick3"], ["pick3"]) and scene.state("pick3") == {"pick3-gamedata-NL-2026.csv": b""}
+    assert text.splitlines()[0] == "Starting data fetcher" and "no year file" in text and scene.urls == []
+    # until 20 Dec 2026 every later run failed the same way; now the next one downloads the export again - an export
+    # without a body once more is the same failure, one with rows brings the game back
+    go, asked, failed, text = scene.daily("pick3", export="empty")
+    assert (asked, failed) == (["pick3"], ["pick3"]) and scene.state("pick3") == {"pick3-gamedata-NL-2026.csv": b""} and "put back" not in text, text
+    go, asked, failed, text = scene.daily("pick3")
+    assert (asked, failed) == (["pick3"], []) and scene.state("pick3") == {"pick3-gamedata-NL-2026.csv": scene.content("pick3", scene.EXPORT_ROWS)}
+
+
+def _check_daily_set_aside_file_left_by_a_stopped_run(scene):
+    # a run stopped during the download (SIGTERM, SIGKILL: its finally did not run) left only '<file>.empty' (20 Dec
+    # 2026): the next run puts it back, so the game is asked and fails as before - not a silent run with status 0
+    name = "pick3-gamedata-NL-2026.csv"
+    os.makedirs(scene.folder("pick3"))
+    def leave(raw=b"", file=name):
+        with open(os.path.join(scene.folder("pick3"), file + ".empty"), "wb") as handle:
+            handle.write(raw)
+    leave()
+    go, asked, failed, text = scene.daily("pick3", export="fails")
+    assert (go, asked, failed) == (True, ["pick3"], ["pick3"]) and no_data_status(asked, failed) == NO_DATA_EXIT, (asked, failed, text)
+    assert text.splitlines()[:2] == [f"pick3: {name}.empty was left by a run stopped during the download - put back as {name}",
+                                     f"pick3: {name} holds no header line (0 bytes or white space only) - it is set aside and the export of 2026 is downloaded in its place"], text
+    assert "Data fetch failed for pick3" in text and scene.state("pick3") == {name: b""}, scene.state("pick3")
+    # with an export that arrives: the game is back, no '.empty' is left
+    os.remove(os.path.join(scene.folder("pick3"), name))
+    leave()
+    go, asked, failed, text = scene.daily("pick3")
+    assert (asked, failed) == (["pick3"], []) and scene.state("pick3") == {name: scene.content("pick3", scene.EXPORT_ROWS)}, text
+    # beside a year file: removed when it holds no header line, left with a line when it holds rows
+    leave(b" \n")
+    go, asked, failed, text = scene.daily("pick3")
+    assert (asked, failed) == (["pick3"], []) and scene.state("pick3") == {name: scene.content("pick3", scene.EXPORT_ROWS)}, text
+    assert text.splitlines()[0] == f"pick3: {name}.empty was left by a run stopped during the download - removed, {name} is there", text
+    kept = scene.content("pick3", ["2026-12-01;1;1;1"])
+    leave(kept)
+    go, asked, failed, text = scene.daily("pick3")
+    assert text.splitlines()[0] == f"pick3: {name}.empty holds rows beside {name} - both are left alone", text
+    assert scene.state("pick3") == {name: scene.content("pick3", scene.EXPORT_ROWS), name + ".empty": kept}
+    # ... and a year file without a header line is not set aside over it
+    scene.put("pick3", 2026, raw=b"")
+    go, asked, failed, text = scene.daily("pick3", export="fails")
+    assert (asked, failed) == (["pick3"], ["pick3"]) and scene.state("pick3") == {name: b"", name + ".empty": kept}, text
+    # one of another year (a run stopped on 31 Dec) is put back too
+    os.remove(os.path.join(scene.folder("pick3"), name + ".empty"))
+    leave(file="pick3-gamedata-NL-2025.csv")
+    go, asked, failed, text = scene.daily("pick3", export="fails")
+    assert sorted(os.listdir(scene.folder("pick3"))) == ["pick3-gamedata-NL-2025.csv", name] and "put back as pick3-gamedata-NL-2025.csv" in text, text
+    # a '<file>.1' (wget's name beside an existing file) is no year file: never read as one
+    with open(os.path.join(scene.folder("pick3"), name + ".1"), "wb") as handle:
+        handle.write(scene.content("pick3", ["2026-12-05;5;5;5"]))
+    assert sorted(year_files(scene.folder("pick3"), "pick3").values()) == [os.path.join(scene.folder("pick3"), n) for n in ("pick3-gamedata-NL-2025.csv", name)]
+    # nor is a '<file>.empty.1' a set-aside file: left alone, without a line (20 Dec 2026)
+    import contextlib, io
+    with open(os.path.join(scene.folder("pick3"), name + ".empty.1"), "wb") as handle:
+        handle.write(b"")
+    before, said = scene.state("pick3"), io.StringIO()
+    with contextlib.redirect_stdout(said):
+        _put_back_set_aside(scene.folder("pick3"), "pick3")
+    assert scene.state("pick3") == before and name + ".empty.1" in before and said.getvalue() == "", (sorted(scene.state("pick3")), said.getvalue())
+
+
+def _check_a_file_without_a_header_line_is_a_missing_file(scene):
+    folder = scene.folder("pick3")
+    assert year_files_with_header(folder, "pick3") == {}, "a missing folder"
+    scene.put("pick3", 2023, raw=b"")
+    scene.put("pick3", 2024, raw=b" \r\n\t\n")
+    assert sorted(year_files(folder, "pick3")) == [2023, 2024] and year_files_with_header(folder, "pick3") == {}
+    assert read_year_files(folder, "pick3") == ({}, {})
+    # update_game refuses to invent a header, and asks nothing
+    before = scene.state("pick3")
+    try:
+        scene.fetcher([scene.draw("2026-12-18", "888")]).update_game("pick3", folder)
+        raise AssertionError("a folder without a header line must not be fetched")
+    except ValueError as refused:
+        assert "no year file" in str(refused) and scene.urls == [] and scene.state("pick3") == before
+    # a header alone is a header; a file that cannot be read is not known to be empty
+    scene.put("pick3", 2025)
+    scene.put("pick3", 2026, ["2026-12-18;8;8;8"])
+    assert sorted(year_files_with_header(folder, "pick3")) == [2025, 2026]
+    def denied(path, *arguments):
+        raise PermissionError(13, "Permission denied", path)
+    globals()["open"] = denied
+    try:
+        assert sorted(year_files_with_header(folder, "pick3")) == [2023, 2024, 2025, 2026]
+    finally:
+        del globals()["open"]
+    # beside a file with rows, a file of white space only is a missing file as one of 0 bytes is: the first draw of
+    # its year makes it, with the header of the newest file (until 20 Dec 2026 that draw was refused: 1 field)
+    scene.put("pick3", 2027, raw=b"\r\n")
+    import contextlib, io
+    with contextlib.redirect_stdout(io.StringIO()):
+        summary = scene.fetcher([scene.draw("2027-01-01", "555")]).update_game("pick3", folder, now=datetime(2027, 1, 2, 5, 0, tzinfo=timezone.utc))
+    assert summary["added"] == [("2027-01-01", "pick3-gamedata-NL-2027.csv")] and summary["created"] == ["pick3-gamedata-NL-2027.csv"], summary
+    assert scene.state("pick3")["pick3-gamedata-NL-2027.csv"] == scene.content("pick3", ["2027-01-01;5;5;5"])
+
+
+# --- the tuners ------------------------------------------------------------------------------------------------------
+
+def _check_tuner_fetch_adds_the_new_draw(scene):
+    scene.put("pick3", 2026, ["2026-12-18;8;8;8"])
+    result, text = scene.tuner("pick3", answer=[scene.draw("2026-12-19", "999")])
+    assert result == "fetched" and text == ("Starting data fetcher\n" + scene.ASKING.format("2026-12-18") + "2026-12-19;9;9;9\n"
+                                            "pick3: 2026-12-19;9;9;9 added to pick3-gamedata-NL-2026.csv\n"), text
+    assert scene.state("pick3") == {"pick3-gamedata-NL-2026.csv": scene.content("pick3", ["2026-12-19;9;9;9", "2026-12-18;8;8;8"])}
+    assert scene.backfilled == [], "a tuner fills in no prize table"
+
+
+def _check_tuner_without_a_year_file_fetches_nothing(scene):
+    assert scene.tuner("pick3", answer=[scene.draw("2026-12-19", "999")]) == (None, "")
+    os.makedirs(scene.folder("lotto"))
+    with open(os.path.join(scene.folder("lotto"), "lotto-prizes.json"), "w") as handle:
+        handle.write("{}")
+    assert scene.tuner("lotto") == (None, "") and scene.urls == []
+    assert scene.state("pick3") is None and scene.state("lotto") == {"lotto-prizes.json": b"{}"}, "a tuner downloads nothing"
+
+
+def _check_tuner_failed_fetch_goes_on(scene):
+    scene.put("pick3", 2026, ["2026-12-18;8;8;8"])
+    before = scene.state("pick3")
+    for contained in (True, False):
+        result, text = scene.tuner("pick3", answer=ConnectionError("no route"), contained=contained)
+        assert result == "failed" and scene.state("pick3") == before, result
+        assert text == ("Starting data fetcher\n" + scene.ASKING.format("2026-12-18")
+                        + "Data fetch failed for pick3 - continuing with the existing CSV: no route\n"), text
+
+
+def _check_tuner_market_game(scene):
+    scene.put("crypto", 2026, ["2026-12-19;1;2;3"])
+    before = scene.state("crypto")
+    # the tuner that names the market games (HyperoptStatistics): one line, no fetch
+    result, text = scene.tuner("crypto", is_market_game=lambda name: "crypto" in name)
+    assert (result, text) == ("market", "crypto: market history, no lottery fetch\n")
+    result, text = scene.tuner("pick3", is_market_game=lambda name: "crypto" in name)
+    assert (result, text) == (None, ""), "a lottery game goes on to its year files"
+    # the two that do not: the fetcher refuses the name before anything is asked, as it did in their blocks
+    result, text = scene.tuner("crypto")
+    assert result == "failed" and text == ("Starting data fetcher\nData fetch failed for crypto - continuing with the existing CSV: 'crypto' is "
+                                           f"not a lottery game of the draw API ({', '.join(GAME_NAMES)})\n"), text
+    assert scene.urls == [] and scene.state("crypto") == before
+
+
+def _check_tuner_empty_file_is_a_failed_fetch(scene):
+    # a tuner has no download: a folder with only a year file without a header line fails with its line, as before
+    for year, raw in ((2026, b""), (2025, b" \n")):
+        one = _CallerScene(os.path.join(scene.root, str(year)))
+        one.put("pick3", year, raw=raw)
+        result, text = one.tuner("pick3", answer=[scene.draw("2026-12-19", "999")])
+        assert result == "failed" and text == ("Starting data fetcher\nData fetch failed for pick3 - continuing with the existing CSV: pick3: no year file "
+                                               f"(pick3-gamedata-NL-<year>.csv) with a header line in {one.folder('pick3')}\n"), text
+        assert one.urls == [] and one.state("pick3") == {one.file("pick3", year): raw}, "nothing asked, removed or downloaded"
+
+
+def _check_tuner_contains_what_is_not_a_failed_fetch(scene):
+    def broken(name):
+        raise RuntimeError("boom")
+    result, text = scene.tuner("pick3", is_market_game=broken)
+    assert (result, text) == (None, "Failed to fetch data:  boom\n"), (result, text)
+    # HyperoptDeepLearning's block had no such line: it raises into the tuner's per-dataset except
+    result, text = scene.tuner("pick3", is_market_game=broken, contained=False)
+    assert isinstance(result, RuntimeError) and text == "", (result, text)
+
+
+# --- the four entry points call these functions and hold no block of their own ---------------------------------------
+
+ENTRY_POINTS = {
+    # file: (the function it calls once, the statement that calls it - as ast.unparse writes it)
+    "Predictor.py": ("daily_fetch", "if not daily_fetch(dataFetcher, dataset_name, path, current_year, fetchAsked, fetchFailed, run=command.run, "
+                                    "is_market_game=Helpers.is_market_game, market_refresh=market_refresh):\n    continue"),
+    "HyperoptBoost.py": ("tuner_fetch", "tuner_fetch(dataFetcher, dataset_name, dataPath)"),
+    "HyperoptStatistics.py": ("tuner_fetch", "tuner_fetch(dataFetcher, dataset_name, dataPath, is_market_game=helpers.is_market_game)"),
+    "HyperoptDeepLearning.py": ("tuner_fetch", "tuner_fetch(dataFetcher, dataset_name, dataPath, contained=False)"),
+}
+
+
+def _entry_point_problems(source, function, statement):
+    """
+    What is wrong with an entry point's source: [] when it calls `function` once, in the statement expected - the
+    arguments, their order, and for the daily run what is done with the answer - and fetches nothing by itself.
+    """
+    import ast
+    problems, calls, statements = [], 0, 0
+    for node in ast.walk(ast.parse(source)):
+        used = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else node.name if isinstance(node, ast.alias) else None
+        if used in ("update_game", "year_files", "year_files_with_header", "read_year_files", "fetch_json", "rows_of"):
+            problems.append(f"line {getattr(node, 'lineno', '?')} uses {used} itself")
+        if used in ("daily_fetch", "tuner_fetch") and used != function:
+            problems.append(f"line {getattr(node, 'lineno', '?')} uses {used}, not {function}")
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and "legal-reports" in node.value:
+            problems.append(f"line {node.lineno} holds the address of the export itself")
+        if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute)):
+            calls += (node.func.id if isinstance(node.func, ast.Name) else node.func.attr) == function
+        if isinstance(node, ast.stmt) and not isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.For, ast.While, ast.Try, ast.With)):
+            statements += ast.unparse(node) == statement
+    if calls != 1:
+        problems.append(f"calls {function} {calls} times, not once")
+    if statements != 1:
+        problems.append(f"does not call it as expected ({statement!r})")
+    return problems
+
+
+def _check_entry_points_call_these_functions(scene):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for name, expected in ENTRY_POINTS.items():
+        with open(os.path.join(root, name), encoding="utf-8") as handle:
+            problems = _entry_point_problems(handle.read(), *expected)
+        assert not problems, f"{name}: {'; '.join(problems)}"
+    # the reading itself: a call as expected passes; a block of its own, a second call, another call fail
+    good = "from src.DataFetcher import DataFetcher, tuner_fetch\nfor dataset_name in games:\n    tuner_fetch(dataFetcher, dataset_name, dataPath,\n                contained=False)\n"
+    assert _entry_point_problems(good, *ENTRY_POINTS["HyperoptDeepLearning.py"]) == []
+    for bad in (good + "dataFetcher.update_game(dataset_name, dataPath)\n",
+                good + "if year_files(dataPath, dataset_name):\n    pass\n",
+                good + "from src.DataFetcher import update_game as fetch\n",
+                good + "tuner_fetch(dataFetcher, dataset_name, dataPath, contained=False)\n",
+                good + "tuner_fetch(dataFetcher, 'keno', dataPath)\n",
+                good + "command.run('wget -P x https://prdlnboppreportsst.blob.core.windows.net/legal-reports/y')\n",
+                good + "daily_fetch()\n",
+                good.replace("contained=False", "contained=True"), good.replace(",\n                contained=False", ""),
+                good.replace("dataset_name, dataPath", "dataPath, dataset_name"), "from src.DataFetcher import DataFetcher, tuner_fetch\n"):
+        assert _entry_point_problems(bad, *ENTRY_POINTS["HyperoptDeepLearning.py"]), bad
+    # the daily run: the two lists in their order, and the answer skips the game
+    daily = "for dataset_name in games:\n    " + ENTRY_POINTS["Predictor.py"][1].replace("\n", "\n    ") + "\n    predict(dataset_name)\n"
+    assert _entry_point_problems(daily, *ENTRY_POINTS["Predictor.py"]) == [], _entry_point_problems(daily, *ENTRY_POINTS["Predictor.py"])
+    for bad in (daily.replace("fetchAsked, fetchFailed", "fetchFailed, fetchAsked"), daily.replace("if not daily_fetch", "if daily_fetch"),
+                daily.replace("continue", "pass"), daily.replace("run=command.run, ", "")):
+        assert bad != daily and _entry_point_problems(bad, *ENTRY_POINTS["Predictor.py"]), bad
+
+
+# --- the hand tool's notes for a row older than the newest stored draw (20 Dec 2026) ---------------------------------
+
+def _check_hand_tool_notes_for_an_older_row(scene):
+    scene.put("pick3", 2026, ["2026-12-18;8;8;8", "2026-12-16;6;6;6"])
+    before = scene.state("pick3")
+    older = ("pick3", "--since", "2026-12-17", "--until", "2026-12-17")
+    # a dry run: what would follow, once written
+    status, text = scene.tool(*older, answer=[scene.draw("2026-12-17", "777")])
+    assert status == 0 and scene.state("pick3") == before and text.splitlines()[-3:] == [
+        "Note: 2026-12-17 older than the newest stored draw - once written, deep-learning backtests pinned on or after such a date would no longer "
+        "match their fingerprint and could not be run again (src/BacktestPin.py)",
+        "Note: once written, tickets already made for the next draw would not be made again - the game's models would read the row from its next draw on",
+        "Note: once written, cached meta-learner score tables would be recollected, with their dates, by the next weekly chain; until then the "
+        "Sunday feature control dates the rows of a table without dates (written before 20 Dec 2026) by position",
+    ], text
+    # written: what follows
+    status, text = scene.tool(*older, "--write", answer=[scene.draw("2026-12-17", "777")])
+    assert status == 0 and scene.state("pick3") != before and text.splitlines()[-3:] == [
+        "Note: 2026-12-17 older than the newest stored draw - deep-learning backtests pinned on or after such a date no longer match their "
+        "fingerprint and cannot be run again (src/BacktestPin.py)",
+        "Note: tickets already made for the next draw are not made again - the game's models read the row from its next draw on",
+        "Note: cached meta-learner score tables are recollected, with their dates, by the next weekly chain; until then the Sunday feature "
+        "control dates the rows of a table without dates (written before 20 Dec 2026) by position",
+    ], text
+    assert "once written" not in text and "reads them by date" not in text
+    # a row newer than every stored one, dry and written: no note
+    for write in ((), ("--write",)):
+        status, text = scene.tool("pick3", *write, answer=[scene.draw("2026-12-19", "999")])
+        assert status == 0 and "2026-12-19;9;9;9 " + ("added" if write else "would be added") in text and "Note" not in text, text
+    assert scene.state("pick3") == {"pick3-gamedata-NL-2026.csv": scene.content("pick3", ["2026-12-19;9;9;9", "2026-12-18;8;8;8", "2026-12-17;7;7;7", "2026-12-16;6;6;6"])}
+    # --since the newest stored draw, the answer holding only a newer draw beside it, dry and written: no note either
+    for write in ((), ("--write",)):
+        status, text = scene.tool("pick3", "--since", "2026-12-19", "--until", "2026-12-20", *write,
+                                  answer=[scene.draw("2026-12-20", "000"), scene.draw("2026-12-19", "999")])
+        assert status == 0 and "2026-12-20;0;0;0 " + ("added" if write else "would be added") in text and "Note" not in text, text
+    assert scene.state("pick3") == {"pick3-gamedata-NL-2026.csv": scene.content("pick3", ["2026-12-20;0;0;0", "2026-12-19;9;9;9", "2026-12-18;8;8;8", "2026-12-17;7;7;7", "2026-12-16;6;6;6"])}
+
+
+_CALLER_CHECKS = (
+    _check_daily_market_game_is_refreshed_not_fetched,
+    _check_daily_market_refresh_failure_goes_on,
+    _check_daily_market_game_without_history_is_skipped,
+    _check_daily_first_run_downloads_the_export,
+    _check_daily_first_run_without_export_asks_nothing,
+    _check_daily_fetch_adds_the_new_draw,
+    _check_daily_prize_tables_are_filled_in,
+    _check_daily_failed_fetch_is_counted_and_goes_on,
+    _check_daily_empty_file_is_replaced_by_the_export,
+    _check_daily_empty_file_without_export_fails_as_before,
+    _check_daily_empty_file_of_another_year_is_left,
+    _check_daily_empty_new_year_file_beside_rows_is_as_before,
+    _check_daily_export_without_a_body_recovers_on_the_next_run,
+    _check_daily_set_aside_file_left_by_a_stopped_run,
+    _check_a_file_without_a_header_line_is_a_missing_file,
+    _check_tuner_fetch_adds_the_new_draw,
+    _check_tuner_without_a_year_file_fetches_nothing,
+    _check_tuner_failed_fetch_goes_on,
+    _check_tuner_market_game,
+    _check_tuner_empty_file_is_a_failed_fetch,
+    _check_tuner_contains_what_is_not_a_failed_fetch,
+    _check_entry_points_call_these_functions,
+    _check_hand_tool_notes_for_an_older_row,
+)
+
+
+def _self_check_callers(only=None):
+    """
+    daily_fetch, tuner_fetch and the hand tool's notes (20 Dec 2026): one small check per rule, each on a synthetic
+    root of its own (_CallerScene), the clock standing at _CallerScene.NOW and the prize backfill stubbed. A check
+    that fails is named in the error. `only`: the name of one check, to run it alone.
+    """
+    real, tables = globals()["datetime"], prize_tables()
+    backfill = tables.backfill
+
+    class Clock(real):
+        @classmethod
+        def now(cls, tz=None):
+            moment = real(*_CallerScene.NOW, tzinfo=timezone.utc)
+            return moment.astimezone(tz) if tz else moment.replace(tzinfo=None)
+
+    listed = {check.__name__ for check in _CALLER_CHECKS}
+    written = {name for name, value in globals().items() if name.startswith("_check_") and callable(value)}
+    assert listed == written and len(listed) == len(_CALLER_CHECKS), f"not run, or run twice: {sorted(listed ^ written)}"
+    ran = 0
+    globals()["datetime"] = Clock
+    try:
+        for check in _CALLER_CHECKS:
+            if only and check.__name__ != only:
+                continue
+            with tempfile.TemporaryDirectory() as root:
+                scene = _CallerScene(root)
+                tables.backfill = scene.backfill
+                try:
+                    check(scene)
+                except AssertionError as failure:
+                    raise AssertionError(f"{check.__name__}: {failure}") from failure
+            ran += 1
+    finally:
+        globals()["datetime"] = real
+        tables.backfill = backfill
+    assert ran == (1 if only else len(_CALLER_CHECKS)), f"{ran} check(s) ran"
+
+
 def main(argv=None, fetcher=None, root=None):
     """
     The hand tool (19 Dec 2026), run from the repo root on data/trainingData/<game>:
@@ -1099,6 +1957,19 @@ def main(argv=None, fetcher=None, root=None):
                  "and could not be run again (src/BacktestPin.py)" if not args.write else
                  "deep-learning backtests pinned on or after such a date no longer match their fingerprint and cannot be "
                  "run again (src/BacktestPin.py)"))
+        # What the eight rows added on 20 Dec 2026 showed, said with the same note and only for such a row.
+        if not args.write:
+            print("Note: once written, tickets already made for the next draw would not be made again - the game's models "
+                  "would read the row from its next draw on")
+            print("Note: once written, cached meta-learner score tables would be recollected, with their dates, by the next "
+                  "weekly chain; until then the Sunday feature control dates the rows of a table without dates "
+                  "(written before 20 Dec 2026) by position")
+        else:
+            print("Note: tickets already made for the next draw are not made again - the game's models read the row "
+                  "from its next draw on")
+            print("Note: cached meta-learner score tables are recollected, with their dates, by the next weekly chain; "
+                  "until then the Sunday feature control dates the rows of a table without dates (written before "
+                  "20 Dec 2026) by position")
     return 0
 
 

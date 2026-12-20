@@ -35,7 +35,9 @@ values. A run that cannot walk those draws, or cannot be given those values, fai
 A value the first run took from a default that has moved since is replayed as recorded, not refused. Every
 deep-learning result carries `dataSha256`, the fingerprint of the training data up to its newest draw; a repeat
 whose `replay` holds one reads data with that fingerprint or fails before it trains (other data is not the same
-draws); a first run without one is repeated unchecked.
+draws); a first run without one is repeated unchecked. Such a repeat says so in its own result (`dataChecked`
+false, 20 Dec 2026) beside the fingerprint of its cut copy, which the later repeats of the same first run are
+checked against (`replay.dataSha256From`: the run and the time it was taken at).
 
     python3 RunBacktest.py --id <id> [--budget SECONDS]
     python3 RunBacktest.py --rows        (the rows and games it covers, as JSON - backtests.js is checked against it)
@@ -400,13 +402,15 @@ PINNED_ROOT = None
 
 
 @contextlib.contextmanager
-def pinned_data(root, game, through, fingerprint=None):
+def pinned_data(root, game, through, fingerprint=None, taken=None):
     """
     The folder a deep-learning backtest reads its draws from: the game's training data, or - for a record with
     `through` (Run again, 18 Dec 2026) - a copy of it cut at that date (src/BacktestPin.py), removed when the run
     ends, however it ends. fingerprint: the first run's (replay["dataSha256"]); the cut copy has to carry the same
     one, or the run fails here, before it trains (ValueError). None: a first run from before the fingerprint, so
     the data is not checked.
+    taken (20 Dec 2026): replay["dataSha256From"], when the fingerprint was taken at an unchecked repeat of a first
+    run that holds none - the check is the same, its words name that repeat.
     """
     data_path = os.path.join(root, "data", "trainingData", game)
     if not through:
@@ -418,7 +422,7 @@ def pinned_data(root, game, through, fingerprint=None):
     try:
         pinned = backtestPin.pinned_path(root, game)
         cut = backtestPin.cut_copy(data_path, pinned, through)
-        backtestPin.check_fingerprint(cut["sha256"], fingerprint, through)
+        backtestPin.check_fingerprint(cut["sha256"], fingerprint, through, taken)
         yield pinned
     finally:
         backtestPin.remove(root)
@@ -440,6 +444,20 @@ def data_fingerprint(data_path, newest):
     except Exception as error:   # noqa: BLE001 - the record matters more than its fingerprint
         print(f"The fingerprint of the training data could not be made: {error}", file=sys.stderr)
         return None
+
+
+def data_marks(fingerprint, through, replay):
+    """
+    What a deep-learning result says about its training data: {"dataSha256"} - its fingerprint, when one could be
+    made - and, decision of 20 Dec 2026, {"dataChecked": False} for a pinned run (`through`) whose record handed it
+    no fingerprint to be checked against (replay["dataSha256"]): a repeat of a first run from before 18 Dec 2026.
+    Its data may differ from the first run's, so the result says that it ran unchecked, and its own fingerprint is
+    what the later repeats are checked against (backtests.js). A checked repeat and a first run carry no such key.
+    """
+    from src import BacktestPin as backtestPin
+    expected = replay.get("dataSha256") if isinstance(replay, dict) else None
+    unchecked = bool(through) and not backtestPin.has_fingerprint(expected)
+    return {**({"dataSha256": fingerprint} if fingerprint else {}), **({"dataChecked": False} if unchecked else {})}
 
 
 def gate_of(tuned, row):
@@ -584,7 +602,8 @@ def run_deep_learning(record, budget, game, row, days, values):
     through = record.data.get("through") or None
     replay = record.data.get("replay")
     fingerprint = replay.get("dataSha256") if isinstance(replay, dict) else None
-    with pinned_data(os.getcwd(), game, through, fingerprint) as data_path:
+    taken = replay.get("dataSha256From") if isinstance(replay, dict) else None
+    with pinned_data(os.getcwd(), game, through, fingerprint, taken) as data_path:
         return walk_deep_learning(record, budget, game, row, days, values, data_path, through)
 
 
@@ -646,7 +665,8 @@ def walk_deep_learning(record, budget, game, row, days, values, data_path, throu
         from src import BacktestPin as backtestPin
         backtestPin.check(history, days, through)
     # The data's fingerprint up to the newest draw (18 Dec 2026), taken before the training reads it: a repeat is
-    # checked against it. A pinned run's is that of its cut copy, which pinned_data has checked against the first run's.
+    # checked against it. A pinned run's is that of its cut copy, which pinned_data has checked against the first run's
+    # - or, without one to check against, has not: the result then says so (data_marks, 20 Dec 2026).
     newest = str(history[-1][0])[:10] if history else None
     fingerprint = data_fingerprint(data_path, newest)
 
@@ -710,7 +730,7 @@ def walk_deep_learning(record, budget, game, row, days, values, data_path, throu
         status="done", finishedAt=now_iso(), seconds=round(time.time() - started),
         progress={"done": rebuilt, "total": days, "seconds": round(time.time() - started), "eta": 0},
         result={"score": float(score) if finite else None, "tuning": tuning, "days": lines, "lockboxWithheld": withheld,
-                "through": walked, **({"dataSha256": fingerprint} if fingerprint else {}),
+                "through": walked, **data_marks(fingerprint, through, record.data.get("replay")),
                 "values": trial.used, "fromDefault": sorted(set(trial.from_default)), "gate": gate_of(tuned, row),
                 "triedUnused": sorted(line["key"] for line in tried if line["key"] not in trial.used),
                 **({"kenoSubsets": keno_subsets} if keno_subsets is not None else {}),
