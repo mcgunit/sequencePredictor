@@ -1,8 +1,8 @@
 {
   "game": "cryptoweek",
-  "trained_at": "2026-12-13T03:32:03.928595+00:00",
+  "trained_at": "2026-12-20T03:10:02.030282+00:00",
   "days": 300,
-  "table_days": 118,
+  "table_days": 119,
   "lockbox": {
     "from": "2025-12-01",
     "to": "2026-02-28",
@@ -23,16 +23,16 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.1667,
+          0.125,
           0.0833,
           0.1667,
           0.125,
           0.1667
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1417,
-        "argmax_profit_per_day": -0.6667,
-        "train_days": 94,
+        "mean_top1": 0.1333,
+        "argmax_profit_per_day": -0.5833,
+        "train_days": 95,
         "test_days": 24
       }
     },
@@ -41,16 +41,16 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.0417,
+          0.125,
+          0.125,
           0.1667,
-          0.1667,
-          0.0833,
-          0.25
+          0.2083,
+          0.3333
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1417,
-        "argmax_profit_per_day": -0.775,
-        "train_days": 94,
+        "mean_top1": 0.1917,
+        "argmax_profit_per_day": -0.3542,
+        "train_days": 95,
         "test_days": 24
       }
     },
@@ -59,16 +59,16 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.0833,
-          0.0833,
           0.125,
           0.0833,
-          0.0417
+          0.125,
+          0.0417,
+          0.0833
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.0833,
-        "argmax_profit_per_day": -0.6083,
-        "train_days": 94,
+        "mean_top1": 0.0917,
+        "argmax_profit_per_day": -0.5292,
+        "train_days": 95,
         "test_days": 24
       }
     },
@@ -77,16 +77,16 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.1667,
+          0.0,
           0.2083,
-          0.0833,
-          0.125,
-          0.1667
+          0.0417,
+          0.0417,
+          0.125
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.15,
+        "mean_top1": 0.0833,
         "argmax_profit_per_day": -0.5,
-        "train_days": 94,
+        "train_days": 95,
         "test_days": 24
       }
     },
@@ -95,16 +95,16 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.0833,
-          0.1667,
-          0.2083,
+          0.25,
           0.125,
-          0.1667
+          0.0833,
+          0.0833,
+          0.0417
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.15,
-        "argmax_profit_per_day": -0.6875,
-        "train_days": 94,
+        "mean_top1": 0.1167,
+        "argmax_profit_per_day": -0.6292,
+        "train_days": 95,
         "test_days": 24
       }
     }
