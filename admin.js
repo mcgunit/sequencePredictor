@@ -653,16 +653,46 @@ function chanceForModels(game, info) {
 // the input-blind fact and the date of the day file that carries it (the newest draw its data runs to; the run came
 // after it), so the page can say why; a label only, nothing here ranks, hides or reweights on it (decided
 // 25 Oct 2026).
+// basis (20 Dec 2026): 'validation' for the check above, 'training' for a row with validation share 0 read on all its
+// training windows (src/LearningCheck.check_training) - 'counts-only' (its loss there not below the training
+// frequencies') or 'unchecked', never 'learns', with its numbers under training (trainingCheckOf); null training for
+// every other check.
 function learningOf(m) {
   const c = m && m.learning_check;
+  if (!c || typeof c !== 'object') return null;
+  const basis = c.basis === 'training' ? 'training' : 'validation';
+  const training = basis === 'training' ? trainingCheckOf(c.training) : null;
+  const date = typeof c.date === 'string' ? c.date : null;
   // 'unchecked' (15 Dec 2026, src/ValidationSplit.py): the row holds no draw back (validation share 0), so it has no
-  // validation loss to check - said as such, so that the row's older verdict does not stay on the page
-  if (c && typeof c === 'object' && c.verdict === 'unchecked') {
-    return { verdict: 'unchecked', valLoss: null, baselineLoss: null, margin: null, sameTicket: null, inputBlind: false, windows: 0, date: typeof c.date === 'string' ? c.date : null };
+  // validation loss to check - said as such, so that the row's older verdict does not stay on the page; since
+  // 20 Dec 2026 with what its training draws show, when that check could be made
+  if (c.verdict === 'unchecked') {
+    return { verdict: 'unchecked', valLoss: null, baselineLoss: null, margin: null, sameTicket: null, inputBlind: false, windows: 0, date, basis, training };
   }
-  if (!c || typeof c !== 'object' || (c.verdict !== 'learns' && c.verdict !== 'counts-only')) return null;
+  if (c.verdict !== 'learns' && c.verdict !== 'counts-only') return null;
+  // in-sample evidence never shows learning: a 'learns' on the training draws is no check LearningCheck.py writes
+  if (basis === 'training' && (c.verdict === 'learns' || !training)) return null;
   return { verdict: c.verdict, valLoss: r4(c.valLoss), baselineLoss: r4(c.baselineLoss), margin: r4(c.margin), sameTicket: r3(c.sameTicket),
-    inputBlind: c.inputBlind === true, windows: num(c.windows), date: typeof c.date === 'string' ? c.date : null };
+    inputBlind: basis === 'validation' && c.inputBlind === true, windows: num(c.windows), date, basis, training };
+}
+// The numbers of a check on the training draws (src/LearningCheck.check_training, 20 Dec 2026), passed small: a few
+// numbers, the two facts beside the verdict (inputBlind: one ticket whatever its input; near: within two standard
+// errors of the frequencies) and per-position lists, at most 32 positions (keno has 20); servedTicket and servedGap
+// stay null when the served output was not known.
+const TRAINING_POSITIONS = 32;
+function trainingCheckOf(t) {
+  if (!t || typeof t !== 'object') return null;
+  const list = (a, f) => (Array.isArray(a) ? a.slice(0, TRAINING_POSITIONS).map((v) => f(v)) : []);
+  const served = Array.isArray(t.servedTicket);
+  return {
+    windows: num(t.windows), draws: num(t.draws), loss: r4(t.loss), baselineLoss: r4(t.baselineLoss), margin: r4(t.margin),
+    sameTicket: r3(t.sameTicket), inputBlind: t.inputBlind === true, near: t.near === true,
+    countsTicket: list(t.countsTicket, num), servedTicket: served ? list(t.servedTicket, num) : null,
+    servedIsCounts: served && typeof t.servedIsCounts === 'boolean' ? t.servedIsCounts : null,
+    servedGap: served && Array.isArray(t.servedGap) ? list(t.servedGap, num) : null,
+    countsAgree: list(t.countsAgree, r3), topGap: list(t.topGap, num),
+    meanKl: round(5)(t.meanKl), maxDiff: r4(t.maxDiff), maxSe: r2(t.maxSe),
+  };
 }
 // users: {today: {game: the names in its newest day file} (ranking.namesToday), so the top five are the users' five;
 // follows: {market game: the row its users' page follows} (followsOf)}. inputs (the control records) is read by nothing

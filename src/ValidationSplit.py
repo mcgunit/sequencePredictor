@@ -13,7 +13,9 @@ from 0 to 0.5, 0.2 when not set:
             epochs or the time budget do
           - the warm-start guard has nothing to compare on and is off (Helpers.fit_with_warm_start_guard)
           - the learning check cannot be made: the row carries UNCHECKED instead of a verdict, so that an older
-            'counts-only' or 'learns' label does not stay on the pages as if it were still measured
+            'counts-only' or 'learns' label does not stay on the pages as if it were still measured. Since
+            20 Dec 2026 the row is read on its training draws instead (src/LearningCheck.check_training): that
+            can say 'counts-only' (on its training draws), never 'learns'; else it stays 'unchecked' with the numbers
         This is asked for knowingly (flexibility over the overfitting risk). A backtest still measures such a row
         honestly: it predicts draws that came after everything it trained on.
 

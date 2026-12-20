@@ -637,7 +637,9 @@ def walk_deep_learning(record, budget, game, row, days, values, data_path, throu
     model_params = hdl.suggest_model_params(trial, model_type)
     # The row's validation share (src/ValidationSplit.py, 15 Dec 2026): not a setting the tuner searches, so it is
     # read here - a backtest trains as the row is served (or tried). With 0 no draw is held back, so no day has a
-    # learning check and the backtest has no score: its hits and its tickets are what there is to read.
+    # validation check and the backtest has no score: its hits and its tickets are what there is to read. Each day's
+    # verdict on its training draws (src/LearningCheck.check_training, 20 Dec 2026) is on its line, marked as such,
+    # never in the score (DeepLearningTuning.day_excess / day_verdict).
     from src import ValidationSplit as validationSplit
     share = validationSplit.clamp_share(params.get(share_key, validationSplit.DEFAULT_SHARE))
     if share_key in params:

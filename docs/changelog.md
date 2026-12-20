@@ -4,6 +4,45 @@ What was decided, built, fixed, measured and found in this project, by date, new
 
 ## 20 December 2026
 
+### Deep-learning rows without validation draws are checked on their training draws
+
+*Page: [models](models.md)*
+
+**Found.** Since 15 December a row with validation share 0 carried a bare `unchecked`, so nothing said whether it reads its input. Pick3's UnifiedLstmTcn row runs at 0 (window 60), and its tickets since then are 672, 754, 192, 603 and 504. Its training targets are the 3,547 draws of the ten years to 19 December 2026, after the first window. Their per-position most frequent digits are 5, 0 and 4, with top-two gaps of 8, 4 and 19 draws. The served digits trail the counts digits by:
+
+- 8/25/37 draws (672);
+- 53/32/0 (754);
+- 30/4/37 (192);
+- 8/0/28 (603);
+- 0/0/0 (504).
+
+At this size the difference between two digits' counts has a standard error of about 27 draws.
+
+**Decided.** Such a row is read on all its training windows. In-sample evidence can never show learning, so the verdict there is `counts-only` (on its training draws) or `unchecked`, never `learns`. It comes from the loss alone: `counts-only` when the row's loss on those windows is not below the training frequencies' loss on them.
+
+A first version read the newest 1,000 windows. It also called a row `counts-only` for the same ticket on 95% of the windows, or for an output within two standard errors of the frequencies. Review showed that all three called rows with a real signal counts-only. The bar of 1,000 windows' own frequencies sat (K − 1)/2,000 nats per position below the training frequencies. A skewed game's argmax need not move while its probabilities do. So the ticket and the distance are now facts beside the verdict (`inputBlind`, `near`).
+
+A `counts-only` here is no proof that the row has nothing to read: a weak signal below about (K − 1)/2n nats per position can still read so (see the page). The label keeps its three verdicts and gains `basis` and a small `training` block. A check that fails gives `unchecked`, so no older verdict stays on the row. The deep-learning tuner does not read these numbers.
+
+**Built.**
+
+- `check_training` in `src/LearningCheck.py`, read in blocks of 1,024 windows. All seven deep-learning row classes call it with their training windows, the served output and the value of class 0.
+- `day_excess` refuses a training label and `day_verdict` marks it, both in `src/DeepLearningTuning.py`.
+- `admin.js` passes the basis, the two facts and per-position lists of up to 32 positions.
+- The Models page tags such a row *no better than the frequencies on its training draws*, or *not checked: trains on every draw*. It marks the row *(training draws)* in the compact top-5 line and counts it apart from the validation-checked rows in the drawer.
+- The tag's title gives the loss rule and the facts, the counts ticket, the served ticket with its gap in draws (the *per-position argmax* on the number games), the agreement and the distance.
+
+**Checked.**
+
+- Simulation with a real signal of known strength, newest 1,000 windows against all windows. Pick3 sizes: `counts-only` in 58 of 60 runs → 15 of 60 at ρ 0.02, and 35 → 1 at ρ 0.03. Keno-like sizes: 20 of 20 → 9 of 20 at ρ 0.02, and 20 → 0 at ρ 0.03.
+- A skewed five-value game with a real signal and a constant argmax read `counts-only` and now reads `unchecked`.
+- On Pick3's production history at window 60, an output equal to the frequencies reads `counts-only` with both facts, top-two gaps 8, 4 and 19 of 3,547 draws.
+- A small LSTM on CPU at Keno's whole-history size (6,334 windows, 20 positions, 70 values) took 0.9 s and 25 to 50 MB for the check. In one piece the check alone held about 400 MB.
+- Self-checks cover the edges: 5·10⁻⁴ nats below the bar, the same ticket on exactly 95% of the windows, the direction of the KL divergence, and the agreement worked out by hand.
+- Each piece of the check was broken in a copy, 33 times: 32 broke a self-check, and the one left changes nothing. Of 15 such changes to `admin.js`, the tests caught all 15.
+
+**Not done.** The production row's own label waits for its next run on the deployed code. The Backtests page still hides the verdict column for a backtest without scored draws, which includes every backtest at share 0. The Models page was not looked at in a browser.
+
 ### The eight missing draws of 31 December are added
 
 *Page: [operations](operations.md)*

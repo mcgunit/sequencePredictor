@@ -508,7 +508,7 @@ LSTM, TCN, the two Unified rows, Transformer, GNN and Autoencoder are backtested
 
 The retrain of a draw is fitted on the draws before it, so its ticket is set against that draw: as many tickets as draws. The tuner totals a trial's tickets the same way (`BacktestBook.unit_total`), and a record or trial on this pairing says so (`hits_pairing`: `same draw`). One without it holds an older total, each ticket against the draw after its own; the two kinds are not compared. Lockbox draws are left out of the lines and of the totals.
 
-A backtest trains with the row's own validation share ([models](models.md), Validation share), served or tried. At 0 no draw is held back, so no draw has an excess loss and the backtest has no loss score: the page shows the tickets' profit, or the numbers matched on a game without payouts, in its place. A run at another share than 0.2 reads its loss on other draws, so its loss does not compare with a run at another share.
+A backtest trains with the row's own validation share ([models](models.md), Validation share), served or tried. At 0 no draw is held back, so no draw has an excess loss and the backtest has no loss score: the page shows the tickets' profit, or the numbers matched on a game without payouts, in its place. Each draw's line still carries the row's verdict on its training draws, marked `(training draws)`, and that verdict is never part of the score. A run at another share than 0.2 reads its loss on other draws, so its loss does not compare with a run at another share.
 
 A deep-learning backtest has no draw limit of its own (the limit of every row, 1000). A draw takes about four minutes, and the GPU worker runs one backtest at a time.
 

@@ -152,7 +152,7 @@ With a share of 0 the row trains on every draw up to the newest one. Nothing is 
 
 - training follows the loss on the training draws. That loss keeps falling while the row fits those draws more closely, so training usually ends at the time budget or the epochs rather than at the patience rules;
 - the warm-start guard is off, since there is nothing to score the loaded weights on;
-- the learning check cannot be made. The row carries `unchecked` in its place, and the Models page says *not checked: trains on every draw*;
+- the learning check cannot be made on held-out draws. The row is read on its training draws instead (see Learning check). That can show it is no better than the frequencies on the draws it was fitted on, never that it learns, and the Models page says on which draws the verdict was made;
 - the row fits the past more closely than a row with validation draws (overfitting). Its tickets on later draws are the only measure of it.
 
 A share too small to give one validation window counts as 0. The memorise rows follow the share of their row. The deep-learning tuner always holds 0.2 back, because its score is read on the validation windows.
@@ -187,7 +187,38 @@ After training, the row is read on its validation windows:
 - `verdict`: `learns` when `valLoss < baselineLoss - margin`, otherwise `counts-only` (a row worse than the frequencies included).
 - `sameTicket` / `inputBlind`: the share of validation windows that give the most common argmax ticket; `inputBlind` is true at 95% or more.
 
-A row with a validation share of 0 has no validation windows: its check reads `unchecked`, with no losses.
+A row with a validation share of 0 has no validation windows. It is read on all its training windows instead (`check_training`), with `basis: "training"` on the label and its numbers under `training`. A network can fit or memorise the draws it was trained on, so this evidence can never show that a row learns. The verdict comes from the loss alone:
+
+- `counts-only` (on its training draws): its loss on its training windows is not below that of the training frequencies on them, with a float tolerance of 10⁻⁹ nats. On all the windows those frequencies are the lowest loss an output that ignores its input can reach there, so `margin` is 0;
+- `unchecked`: its loss is below them. The row reads its input, by a signal or by memorising those draws, and its training draws cannot tell the two apart. Under 20 windows nothing is read, and the row is `unchecked` as well.
+
+A `counts-only` here does not mean that the row is no better than counting on new draws. The frequencies are fitted to the draws they are scored on, which puts their loss there about (K − 1)/2n nats per position below that of the true frequencies (K values, n training windows). A row with a weak real signal that it does not fit to those draws, such as a regularised row, has to gain more than that to get below them. A simulation of 20 December 2026 gave the row the true probabilities of a signal "next = previous + 1" of strength ρ. In every case below, a plain test on the same draws found the signal in every run. The label still read `counts-only` this often:
+
+| Sizes | Floor (K − 1)/2n | Signal | Gain per position | Read `counts-only` |
+|---|---|---|---|---|
+| Pick3: 10 values, 3 positions, 3,547 windows | 0.0013 nats | ρ 0.02 | 0.0017 nats | 15 of 60 |
+| | | ρ 0.03 | 0.0038 nats | 1 of 60 |
+| EuroDreams-like: 50 values, 6 positions, 320 windows | 0.077 nats | ρ 0.05 | 0.038 nats | 60 of 60 |
+| | | ρ 0.08 | 0.082 nats | 22 of 60 |
+| Keno-like: 70 values, 20 positions, 3,600 windows | 0.0096 nats | ρ 0.02 | 0.010 nats | 9 of 20 |
+| | | ρ 0.03 | 0.020 nats | 0 of 20 |
+
+The counts are of one set of seeds; another set gave 10 of 60, 26 of 60 and 8 of 20 in the first, fourth and fifth rows.
+
+Two facts stand beside the verdict and never decide it:
+
+- `inputBlind`: the same argmax ticket on 95% of the windows or more, so the row serves one ticket whatever its input. Its probabilities can still read the input: on a skewed game the argmax need not move;
+- `near`: on every window and value, its output stays within two standard errors of the training frequencies (the counts' own sampling error). An output that close can still be below them.
+
+The label also gives:
+
+- the counts ticket (each position's most frequent value) and the per-position argmax of the served output;
+- whether the two are equal and, per position, by how many draws the served value trails the counts value (`servedGap`). On Lotto, EuroMillions, EuroDreams, Vikinglotto and Keno the ticket is decoded from the output (its numbers in the row's score order), so there the page calls this the *per-position argmax* rather than the served ticket;
+- per position, the share of windows whose argmax is the counts value;
+- the gap in draws between the two most frequent values per position;
+- the mean KL divergence of the output from the frequencies, and the largest probability difference, also in standard errors.
+
+When two values are only a few draws apart, an output that is the frequencies plus noise can serve either of them. The windows are read in blocks of 1,024, so the check adds about 25 to 50 MB on Keno's whole history (about 6,300 windows). The Models page tags such a row *no better than the frequencies on its training draws* and marks it *(training draws)* in the compact top-5 line. The deep-learning tuner never reads these numbers. In a backtest at share 0, each draw's line carries the verdict as `counts-only (training draws)` or `unchecked (training draws)`, outside the score. Before 20 December 2026 such a row carried a bare `unchecked`.
 
 The check is stored on the row as `learningCheck` and carried into `modelPerformance.json` as `learning_check`, dated by the day file it was checked on. Past days cannot be labelled, because the day files do not keep the probabilities.
 

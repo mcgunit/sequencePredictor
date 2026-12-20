@@ -429,11 +429,13 @@ class TransformerModel:
                 f"{name}: training produced non-finite weights and no healthy "
                 f"checkpoint exists - skipping this model's prediction")
 
+        latest_raw_predictions = helpers.predict_numbers(model, numbers, window_size=self.predictionWindowSize)
+
         # The 'no better than the frequencies' label (src/LearningCheck.py,
         # 25 Oct 2026) - Predictor.py stores it on the row, nothing drops it.
-        self.last_learning_check = learning_check(model, X_val, y, y_val, mainDigits, label=f"Transformer {name}")
-
-        latest_raw_predictions = helpers.predict_numbers(model, numbers, window_size=self.predictionWindowSize)
+        # Without validation windows it reads the training windows X and the served output (20 Dec 2026).
+        self.last_learning_check = learning_check(model, X_val, y, y_val, mainDigits, label=f"Transformer {name}",
+                                                  X_train=X, served=latest_raw_predictions, offset=int(min_label))
 
         if specialColumnCount > 0:
             main_prediction, special_prediction = latest_raw_predictions

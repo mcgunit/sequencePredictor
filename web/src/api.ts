@@ -1022,6 +1022,32 @@ export interface LearningCheck {
   inputBlind: boolean; // sameTicket 95% or more
   windows: number | null;
   date: string | null; // the day file that carries it: the newest draw the check's data runs to
+  // 'training' (20 Dec 2026): a row with validation share 0 read on all its training windows - 'counts-only' (its
+  // loss there not below the training frequencies') or 'unchecked', never 'learns'; its numbers are in training (null
+  // for the validation check)
+  basis: 'validation' | 'training';
+  training: TrainingCheck | null;
+}
+// The check on the training draws (src/LearningCheck.check_training, 20 Dec 2026); in-sample, so it can only say
+// counts-only, by the loss alone. Tickets are drawn values; the lists are per position.
+export interface TrainingCheck {
+  windows: number | null; // the training windows read (all of them)
+  draws: number | null; // the training draws the counts are on
+  loss: number | null;
+  baselineLoss: number | null; // the training frequencies' loss on those windows
+  margin: number | null; // how far below it an output that ignores its input gets on them (0 on all the windows)
+  sameTicket: number | null;
+  inputBlind: boolean; // a fact, not the verdict: the same ticket on 95% of the windows or more
+  near: boolean; // a fact, not the verdict: within two standard errors of the frequencies on every window and class
+  countsTicket: (number | null)[]; // the per-position argmax of the training frequencies
+  servedTicket: (number | null)[] | null; // the per-position argmax of the served output (the ticket on pick3/jokerplus)
+  servedIsCounts: boolean | null;
+  servedGap: (number | null)[] | null; // draws by which the served value trails the counts value, per position
+  countsAgree: (number | null)[]; // share of the windows whose argmax is the counts value
+  topGap: (number | null)[]; // draws between the two most frequent values
+  meanKl: number | null; // nats per position
+  maxDiff: number | null; // largest probability difference from the frequencies
+  maxSe: number | null; // the same in the counts' standard errors
 }
 export interface ModelsView {
   builtAt: string | null;
@@ -1931,9 +1957,26 @@ function sinceSummaryOf(v: unknown): SinceSummary | null {
 function learningCheckOf(v: unknown): LearningCheck | null {
   const l = o(v);
   if (l.verdict !== 'learns' && l.verdict !== 'counts-only' && l.verdict !== 'unchecked') return null;
+  const basis = l.basis === 'training' ? 'training' : 'validation';
+  // in-sample evidence never shows learning: a 'learns' on the training draws reads as no check (20 Dec 2026)
+  if (basis === 'training' && l.verdict === 'learns') return null;
   return {
     verdict: l.verdict, valLoss: opt(l.valLoss), baselineLoss: opt(l.baselineLoss), margin: opt(l.margin), sameTicket: opt(l.sameTicket),
     inputBlind: bool(l.inputBlind), windows: opt(l.windows), date: ostr(l.date),
+    basis, training: basis === 'training' && l.training ? trainingCheckOf(l.training) : null,
+  };
+}
+function trainingCheckOf(v: unknown): TrainingCheck {
+  const t = o(v);
+  const list = (x: unknown) => arr(x as unknown[]).map(opt);
+  const served = Array.isArray(t.servedTicket);
+  return {
+    windows: opt(t.windows), draws: opt(t.draws), loss: opt(t.loss), baselineLoss: opt(t.baselineLoss), margin: opt(t.margin),
+    sameTicket: opt(t.sameTicket), inputBlind: bool(t.inputBlind), near: bool(t.near),
+    countsTicket: list(t.countsTicket), servedTicket: served ? list(t.servedTicket) : null,
+    servedIsCounts: served && typeof t.servedIsCounts === 'boolean' ? t.servedIsCounts : null,
+    servedGap: served && Array.isArray(t.servedGap) ? list(t.servedGap) : null,
+    countsAgree: list(t.countsAgree), topGap: list(t.topGap), meanKl: opt(t.meanKl), maxDiff: opt(t.maxDiff), maxSe: opt(t.maxSe),
   };
 }
 

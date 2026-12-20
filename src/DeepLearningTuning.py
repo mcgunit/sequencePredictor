@@ -161,9 +161,21 @@ def day_value(excess, same_ticket, aim="skill", tolerance=None):
 
 def day_excess(check):
     """One rebuilt day's value from the row's learning check (src/LearningCheck.py): its excessLoss, None when the
-    check was skipped or is not finite."""
-    value = (check or {}).get("excessLoss") if isinstance(check, dict) else None
+    check was skipped or is not finite. A check on the training draws (basis 'training', 20 Dec 2026: a row with
+    validation share 0) is in-sample and never a value: it carries no excessLoss, and it is refused here as well."""
+    if not isinstance(check, dict) or check.get("basis") == "training":
+        return None
+    value = check.get("excessLoss")
     return float(value) if isinstance(value, (int, float)) and math.isfinite(value) else None
+
+
+def day_verdict(check):
+    """One rebuilt day's learning-check verdict for the record (None without a check); a verdict made on the
+    training draws says so (20 Dec 2026), so that it never reads as one made on held-out draws."""
+    if not isinstance(check, dict):
+        return None
+    verdict = check.get("verdict")
+    return f"{verdict} (training draws)" if check.get("basis") == "training" and verdict else verdict
 
 
 def day_score(excess_losses, hits=None, val_losses=None, verdicts=None, same_tickets=None, tickets=None,
@@ -423,6 +435,13 @@ def _self_check():
     ae = predictor_defaults("autoencoder", {"yearsOfHistory": 10})
     assert ae["autoencoder_labelSmoothing"] == 0.0 and ae["autoencoder_dropout"] == 0.2 and ae["autoencoder_yearsOfHistory"] == 10
 
+    # the check on the training draws (20 Dec 2026) is never a day's value, and its verdict says on which draws
+    trained = {"verdict": "counts-only", "basis": "training", "windows": 0, "excessLoss": -0.5, "sameTicket": 0.1,
+               "training": {"loss": 0.1, "sameTicket": 1.0}}
+    assert day_excess(trained) is None and day_excess({"excessLoss": 0.01}) == 0.01 and day_excess(None) is None
+    assert day_verdict(trained) == "counts-only (training draws)" and day_verdict({"verdict": "learns"}) == "learns"
+    assert day_verdict({"verdict": "unchecked"}) == "unchecked" and day_verdict(None) is None
+    assert day_score([day_excess(trained)] * 3, verdicts=[day_verdict(trained)] * 3)["score"] == float("-inf")
     s = day_score([0.02, -0.01, None, float("nan")], hits=4, val_losses=[3.2, 3.3, None],
                   verdicts=["counts-only", "learns", None])
     assert s["kind"] == SCORE_KIND and s["days"] == 2 and abs(s["excess_mean"] - 0.005) < 1e-12

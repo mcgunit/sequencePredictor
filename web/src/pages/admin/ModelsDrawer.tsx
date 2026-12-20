@@ -45,7 +45,13 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
   const live = d.rankedOn === 'live';
   const since = d.since && !d.since.none ? d.since : null;
   const checked = d.rows.filter((r) => r.learning);
-  const flagged = checked.filter((r) => r.learning?.verdict === 'counts-only').length;
+  // the rows read on their training draws (validation share 0, 20 Dec 2026) are named apart: no validation loss
+  // explains their tag
+  // a bare 'unchecked' label (no check on either basis) is counted in neither sentence (20 Dec 2026)
+  const onValidation = checked.filter((r) => r.learning?.basis !== 'training' && r.learning?.verdict !== 'unchecked');
+  const onTraining = checked.filter((r) => r.learning?.basis === 'training');
+  const flagged = onValidation.filter((r) => r.learning?.verdict === 'counts-only').length;
+  const flaggedTraining = onTraining.filter((r) => r.learning?.verdict === 'counts-only').length;
   return (
     <Section
       title="Ranking"
@@ -103,10 +109,24 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
       </p>
       {checked.length ? (
         <p className="line">
-          Learning check of the deep-learning rows (from 25 Oct 2026): {flagged} of {plural(checked.length, 'checked row')} shown {flagged === 1 ? 'is' : 'are'}{' '}
-          tagged &ldquo;no better than the frequencies&rdquo;: on the newest day a tagged row ran, its validation loss did not get below that of the training
-          split&apos;s frequencies per position by more than an output that ignores its input gets on the same windows; the tag&apos;s title gives the losses
-          and whether the row ignores its input. A label only: the ranking does not read it, and the users&apos; pages do not show it.
+          Learning check of the deep-learning rows (from 25 Oct 2026):{' '}
+          {onValidation.length ? (
+            <>
+              {flagged} of {plural(onValidation.length, 'checked row')} shown {flagged === 1 ? 'is' : 'are'} tagged &ldquo;no better than the
+              frequencies&rdquo;: on the newest day a tagged row ran, its validation loss did not get below that of the training split&apos;s frequencies per
+              position by more than an output that ignores its input gets on the same windows; the tag&apos;s title gives the losses and whether the row
+              ignores its input.{' '}
+            </>
+          ) : null}
+          {onTraining.length ? (
+            <>
+              {flaggedTraining} of {plural(onTraining.length, 'row')} that {onTraining.length === 1 ? 'trains' : 'train'} on every draw (validation share 0) {flaggedTraining === 1 ? 'is' : 'are'} tagged
+              &ldquo;no better than the frequencies on its training draws&rdquo;: read on all its training draws, its loss there is not below the
+              frequencies&apos;. In-sample, that can never show that a row learns, and a weak signal that a regularised row does not fit can still read
+              so; the others read &ldquo;not checked: trains on every draw&rdquo;.{' '}
+            </>
+          ) : null}
+          A label only: the ranking does not read it, and the users&apos; pages do not show it.
         </p>
       ) : null}
       <Scroll>
@@ -191,7 +211,7 @@ function RankLine({ d, r, liveSince, sizesOpen, onSizes }: { d: ModelsGameView; 
       <td className="w-name">
         {short(r.row)}
         {r.top && d.scope === 'all' ? <span className="tag">top 5</span> : null}
-        <LearningTag l={r.learning} />
+        <LearningTag l={r.learning} game={d.game} />
         <ManualChip keys={r.manual} now />
         {r.young ? (
           <>
@@ -243,17 +263,27 @@ function RankLine({ d, r, liveSince, sizesOpen, onSizes }: { d: ModelsGameView; 
 // The "no better than the frequencies" tag of a deep-learning row (25 Oct 2026, src/LearningCheck.py): on a
 // counts-only verdict only, its title giving the row's validation loss against the frequencies' loss, the bar it had
 // to clear, whether it ignores its input and the date its data runs to. A row that learns gets no tag, nor does a row
-// without a check (every other row). The Models page tags its best row and top five with it too.
-export function LearningTag({ l }: { l: LearningCheck | null | undefined }) {
-  // a row that trains on every draw (validation share 0, 15 Dec 2026) cannot be checked: said, not left blank
+// without a check (every other row). The Models page tags its best row and top five with it too. Since 20 Dec 2026 a
+// row with validation share 0 is read on its training draws: its tag says so and its title (trainingTitle) gives
+// those numbers; the unchecked text is chosen on the window count, not on the rounded losses.
+export function LearningTag({ l, game }: { l: LearningCheck | null | undefined; game?: string }) {
+  // a row that trains on every draw (validation share 0, 15 Dec 2026) cannot be checked: said, not left blank; since
+  // 20 Dec 2026 its title gives what its training draws show
   if (l && l.verdict === 'unchecked') {
     return (
-      <span className="tag" title={`This row holds no draw back from training (validation share 0), so there is no validation loss to check it on${l.date ? `. Data up to ${l.date}` : ''}.`}>
+      <span className="tag" title={l.training ? trainingTitle(l, game) : `This row holds no draw back from training (validation share 0), so there is no validation loss to check it on${l.date ? `. Data up to ${l.date}` : ''}.`}>
         not checked: trains on every draw
       </span>
     );
   }
   if (!l || l.verdict !== 'counts-only') return null;
+  if (l.basis === 'training' && l.training) {
+    return (
+      <span className="tag" title={trainingTitle(l, game)}>
+        no better than the frequencies on its training draws
+      </span>
+    );
+  }
   return (
     <span className="tag" title={learningTitle(l)}>
       no better than the frequencies
@@ -272,6 +302,42 @@ function learningTitle(l: LearningCheck): string {
     l.inputBlind ? `Input-blind: ${ticket}.` : `Not input-blind: ${ticket}${worse ? ', so its ticket follows its input but does worse on held-out draws (memorising)' : ''}.`,
     `Checked on the data up to ${day(l.date)}; a label only, the ranking does not read it.`,
   ].join(' ');
+}
+
+// A row read on its training draws (validation share 0, 20 Dec 2026, src/LearningCheck.check_training): in-sample,
+// so it can say counts-only - by its loss alone - but never that the row learns; the ticket and the distance are
+// facts beside the verdict
+const TRAINING_RULE = "its loss on its training draws is not below the frequencies'";
+const TRAINING_FACTS = { inputBlind: 'serves one ticket whatever its input', near: 'output within two standard errors of the frequencies' };
+// the number games decode their ticket from the output (deduplicated, ordered): there the per-position argmax is not
+// the ticket served, so the title names it as what it is (20 Dec 2026)
+const DECODED_GAMES = ['lotto', 'euromillions', 'eurodreams', 'vikinglotto', 'keno'];
+function trainingTitle(l: LearningCheck, game?: string): string {
+  const t = l.training;
+  if (!t) return '';
+  const ticket = (v: (number | null)[] | null) => (v && v.length ? v.map((x) => (isNum(x) ? String(x) : DASH)).join('-') : DASH);
+  const per = (v: (number | null)[], f: (x: number | null) => string) => v.map(f).join(' / ');
+  const draws = (x: number | null) => (isNum(x) ? String(x) : DASH);
+  const bar = isNum(t.baselineLoss) && isNum(t.margin) ? t.baselineLoss - t.margin : null;
+  const facts = [t.inputBlind ? `${TRAINING_FACTS.inputBlind} (the same ticket on ${share(t.sameTicket)} of the windows)` : '', t.near ? TRAINING_FACTS.near : ''].filter(Boolean);
+  const served = game && DECODED_GAMES.includes(game) ? 'per-position argmax of the served output (the ticket is decoded from it)' : 'served';
+  const same = t.servedIsCounts === null ? '' : t.servedIsCounts ? ' (the same)' : ` (different; ${per(t.servedGap ?? [], draws)} draws behind the counts value)`;
+  return [
+    l.verdict === 'counts-only'
+      ? `Counts-only on its training draws: ${TRAINING_RULE}.`
+      : isNum(t.windows) && t.windows < 20
+        ? 'Unchecked: trains on every draw, with too few training windows to read (under 20).'
+        : "Unchecked: trains on every draw, and its loss on its training draws is below the frequencies' - by reading its input or by memorising those draws, which they cannot tell apart.",
+    `Read on all ${t.windows ?? DASH} of its training windows (validation share 0): in-sample, so this can never show that the row learns, and a weak signal that a regularised row does not fit can still read counts-only here.`,
+    `Loss ${fixed(t.loss, 4)} against ${fixed(t.baselineLoss, 4)} for the training frequencies${isNum(t.margin) && t.margin > 0 ? `; an output that ignores its input gets to ${fixed(bar, 4)}` : ''}.`,
+    facts.length ? `Beside the verdict, not deciding it: ${facts.join('; ')}.` : '',
+    `Counts ticket ${ticket(t.countsTicket)}, ${served} ${ticket(t.servedTicket)}${same}; gap between the two most frequent values ${per(t.topGap, draws)} of ${t.draws ?? DASH} draws.`,
+    `Argmax on the counts value per position: ${per(t.countsAgree, share)} of the windows; the same ticket on ${share(t.sameTicket)}.`,
+    `Distance from the frequencies: mean KL ${fixed(t.meanKl, 5)} nats, at most ${fixed(t.maxDiff, 4)} (${fixed(t.maxSe, 1)} standard errors).`,
+    `Data up to ${day(l.date)}; a label only, the ranking does not read it.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 // keno: the row's profit per bet at each playable ticket size, in place of the old one-line string

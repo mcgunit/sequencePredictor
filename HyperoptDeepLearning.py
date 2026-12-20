@@ -922,7 +922,9 @@ def predict(name, model_type ,dataPath, modelPath, file, skipLastColumns=0, maxR
                     val_losses.append(val_loss)
                 dayLosses.append(float(val_loss) if np.isfinite(val_loss) else None)
                 dayExcess.append(dlt.day_excess(check))
-                verdicts.append(check.get("verdict") if isinstance(check, dict) else None)
+                verdicts.append(dlt.day_verdict(check))
+                # the validation sameTicket only: a check on the training draws (validation share 0, 20 Dec 2026)
+                # keeps its in-sample numbers under "training", out of the variety score
                 sameTickets.append(check.get("sameTicket") if isinstance(check, dict) else None)
                 try:
                     with open(dayFile) as dayHandle:

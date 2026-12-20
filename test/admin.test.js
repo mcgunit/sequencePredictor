@@ -379,7 +379,7 @@ ok(kg.rows[0].bySize.length === 2 && kg.rows[0].bySize[0].size === 5 && kg.combi
 // newest one with the losses, the input-blind fact and its day, or null; the summary names those of the best row
 // and the top five; a label only - no row moves, leaves the top five or changes its value on it
 const lr = (name) => all.rows.find((r) => r.row === name).learning;
-ok(JSON.stringify(lr('A Model')) === JSON.stringify({ verdict: 'counts-only', valLoss: 2.3033, baselineLoss: 2.3034, margin: 0.004, sameTicket: 1, inputBlind: true, windows: 699, date: '2026-10-25' }),
+ok(JSON.stringify(lr('A Model')) === JSON.stringify({ verdict: 'counts-only', valLoss: 2.3033, baselineLoss: 2.3034, margin: 0.004, sameTicket: 1, inputBlind: true, windows: 699, date: '2026-10-25', basis: 'validation', training: null }),
   `the drawer: a collapsed row's check with its losses, input-blind and its day: ${JSON.stringify(lr('A Model'))}`);
 ok(lr('Young Model').verdict === 'counts-only' && lr('Young Model').inputBlind === false && lr('Young Model').valLoss > lr('Young Model').baselineLoss && lr('Young Model').date === '2026-10-24'
   && lr('C Model').verdict === 'learns', 'the drawer: a memorising row reads counts-only without being input-blind; a row that learns says so');
@@ -397,6 +397,54 @@ const plainLotto = admin.modelsSummary(unlabelled).games.find((g) => g.game === 
 ok(JSON.stringify(plain.rows.map((r) => [r.rank, r.row, r.value, r.top, r.chance])) === JSON.stringify(labelled.rows.map((r) => [r.rank, r.row, r.value, r.top, r.chance]))
   && plain.top.join() === labelled.top.join() && plainLotto.best.row === ml.best.row && plainLotto.top.join() === ml.top.join() && Object.keys(plainLotto.learning).length === 0
   && plain.rows.every((r) => r.learning === null), 'the label moves no row: the same ranking, values, best row and top five without it');
+// the check on the training draws (20 Dec 2026, src/LearningCheck.check_training): a row with validation share 0 is
+// read on all its training windows - 'counts-only' on them (by the loss alone) or 'unchecked', never 'learns' - and
+// its numbers pass through under training, with the two facts (inputBlind, near) beside the verdict; the old bare
+// 'unchecked' keeps a null training; the ranking does not move on it
+{
+  const numbers = (extra = {}) => ({ windows: 3547, draws: 3607, loss: 2.30261, baselineLoss: 2.30262, margin: 0, sameTicket: 0.4234,
+    inputBlind: false, near: true, countsTicket: [5, 0, 4], servedTicket: [6, 0, 4], servedIsCounts: false, servedGap: [8, 0, 0],
+    countsAgree: [0.4123, 0.97, 0.99], topGap: [8, 4, 19], meanKl: 0.000031, maxDiff: 0.00213, maxSe: 0.431, ...extra });
+  const keno = (k) => Array.from({ length: k }, (_, i) => i + 1);
+  const trained = JSON.parse(JSON.stringify(report));
+  const byName = (n) => trained.games.lotto.models.find((x) => x.name === n);
+  const reason = 'no validation draws: the row trains on every draw';
+  // a stray top-level inputBlind on a training label stays false: the in-sample fact lives under training only
+  byName('B Model').learning_check = { verdict: 'counts-only', basis: 'training', reason, windows: 0, inputBlind: true, training: numbers(), date: '2026-12-20' };
+  byName('D Model').learning_check = { verdict: 'unchecked', basis: 'training', reason, windows: 0,
+    training: numbers({ loss: 1.2, inputBlind: true, near: 'yes', bogus: 'x' }), date: '2026-12-20' };
+  byName('E Model').learning_check = { verdict: 'learns', basis: 'training', reason, windows: 0, training: numbers(), date: '2026-12-20' };
+  byName('F Model').learning_check = { verdict: 'unchecked', reason, windows: 0, date: '2026-12-16' };
+  byName('A Model').learning_check = { verdict: 'counts-only', basis: 'training', reason, windows: 0, date: '2026-12-20' };
+  byName('C Model').learning_check = { verdict: 'counts-only', basis: 'training', reason, windows: 0, date: '2026-12-20',
+    training: numbers({ servedTicket: null, servedIsCounts: false, servedGap: [1, 2, 3] }) };
+  byName('Young Model').learning_check = { verdict: 'unchecked', basis: 'training', reason, windows: 0, date: '2026-12-20',
+    training: numbers({ countsTicket: keno(20), servedTicket: keno(20), servedGap: Array(20).fill(0), countsAgree: Array(20).fill(1), topGap: keno(20) }) };
+  const tg = admin.modelsGame(trained, 'lotto');
+  const tl = (name) => tg.rows.find((r) => r.row === name).learning;
+  ok(JSON.stringify(tl('B Model')) === JSON.stringify({ verdict: 'counts-only', valLoss: null, baselineLoss: null, margin: null, sameTicket: null, inputBlind: false,
+    windows: 0, date: '2026-12-20', basis: 'training', training: { windows: 3547, draws: 3607, loss: 2.3026, baselineLoss: 2.3026, margin: 0, sameTicket: 0.423,
+      inputBlind: false, near: true, countsTicket: [5, 0, 4], servedTicket: [6, 0, 4], servedIsCounts: false, servedGap: [8, 0, 0], countsAgree: [0.412, 0.97, 0.99],
+      topGap: [8, 4, 19], meanKl: 0.00003, maxDiff: 0.0021, maxSe: 0.43 } }),
+  `counts-only on the training draws: the basis and its numbers pass through, no validation number: ${JSON.stringify(tl('B Model'))}`);
+  ok(tl('D Model').verdict === 'unchecked' && tl('D Model').basis === 'training' && tl('D Model').training.loss === 1.2 && tl('D Model').training.inputBlind === true
+    && tl('D Model').training.near === false && !('bogus' in tl('D Model').training) && !('countsBy' in tl('D Model').training),
+  'unchecked on the training draws keeps its numbers (only the known ones; a fact is true only when it is true)');
+  ok(tl('E Model') === null, "a 'learns' on the training draws is no check: in-sample evidence never shows learning");
+  ok(tl('F Model').verdict === 'unchecked' && tl('F Model').basis === 'validation' && tl('F Model').training === null && tl('F Model').date === '2026-12-16',
+    'the bare unchecked label of before 20 Dec 2026: no training numbers');
+  ok(tl('A Model') === null, 'counts-only on the training draws without its numbers is no label (never the validation tag with null losses)');
+  ok(tl('C Model').training.servedTicket === null && tl('C Model').training.servedIsCounts === null && tl('C Model').training.servedGap === null,
+    `an unknown served ticket: no served ticket, no 'same/different', no gap: ${JSON.stringify(tl('C Model').training)}`);
+  const k20 = tl('Young Model').training;
+  ok(k20.countsTicket.length === 20 && k20.servedTicket.length === 20 && k20.servedGap.length === 20 && k20.countsAgree.length === 20 && k20.topGap.length === 20
+    && k20.countsTicket[19] === 20, `keno's 20 positions pass whole: ${JSON.stringify(k20)}`);
+  byName('B Model').learning_check.training = numbers({ countsTicket: keno(40), topGap: keno(40) });
+  const t40 = admin.modelsGame(trained, 'lotto').rows.find((r) => r.row === 'B Model').learning.training;
+  ok(t40.countsTicket.length === 32 && t40.topGap.length === 32, 'the lists stop at 32 positions');
+  ok(JSON.stringify(tg.rows.map((r) => [r.rank, r.row, r.value, r.top])) === JSON.stringify(labelled.rows.map((r) => [r.rank, r.row, r.value, r.top])),
+    'the training-draws label moves no row either');
+}
 // the "manual" label (Admin > Parameters, 8 Nov 2026): the rows on a manual setting now, from config/paramOverrides.json; a
 // variant row is looked up by its parent; nothing is labelled without the file, and the ranking does not move
 {
