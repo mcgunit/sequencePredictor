@@ -14519,15 +14519,6 @@
   "keno": {
     "Markov Model": [
       {
-        "run": "2026-10-20",
-        "lag": 18,
-        "avg_hits": 5.759,
-        "n": 328,
-        "z": 1.48,
-        "profile_mean": 5.644,
-        "metric": "main_hits"
-      },
-      {
         "run": "2026-10-21",
         "lag": 18,
         "avg_hits": 5.763,
@@ -15057,18 +15048,18 @@
         "z": 1.54,
         "profile_mean": 5.657,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 14,
+        "avg_hits": 5.763,
+        "n": 392,
+        "z": 1.49,
+        "profile_mean": 5.658,
+        "metric": "main_hits"
       }
     ],
     "MarkovBayesian Model": [
-      {
-        "run": "2026-10-20",
-        "lag": 18,
-        "avg_hits": 6.024,
-        "n": 328,
-        "z": 2.35,
-        "profile_mean": 5.852,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 18,
@@ -15599,18 +15590,18 @@
         "z": 2.39,
         "profile_mean": 5.802,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 18,
+        "avg_hits": 5.959,
+        "n": 389,
+        "z": 2.35,
+        "profile_mean": 5.801,
+        "metric": "main_hits"
       }
     ],
     "MarkovBayesianEnhanched Model": [
-      {
-        "run": "2026-10-20",
-        "lag": 21,
-        "avg_hits": 5.757,
-        "n": 325,
-        "z": 2.48,
-        "profile_mean": 5.563,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 21,
@@ -16141,18 +16132,18 @@
         "z": 2.04,
         "profile_mean": 5.568,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 21,
+        "avg_hits": 5.676,
+        "n": 386,
+        "z": 1.97,
+        "profile_mean": 5.567,
+        "metric": "main_hits"
       }
     ],
     "PoissonMonteCarlo Model": [
-      {
-        "run": "2026-10-20",
-        "lag": 29,
-        "avg_hits": 5.823,
-        "n": 317,
-        "z": 1.56,
-        "profile_mean": 5.699,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 25,
@@ -16683,18 +16674,18 @@
         "z": 1.84,
         "profile_mean": 5.707,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 29,
+        "avg_hits": 5.836,
+        "n": 378,
+        "z": 1.82,
+        "profile_mean": 5.707,
+        "metric": "main_hits"
       }
     ],
     "PoissonMarkov Model": [
-      {
-        "run": "2026-10-17",
-        "lag": 18,
-        "avg_hits": 5.791,
-        "n": 325,
-        "z": 2.01,
-        "profile_mean": 5.672,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-18",
         "lag": 18,
@@ -17225,18 +17216,18 @@
         "z": 1.87,
         "profile_mean": 5.693,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 18,
+        "avg_hits": 5.82,
+        "n": 389,
+        "z": 1.88,
+        "profile_mean": 5.694,
+        "metric": "main_hits"
       }
     ],
     "LaplaceMonteCarlo Model": [
-      {
-        "run": "2026-10-20",
-        "lag": 24,
-        "avg_hits": 5.882,
-        "n": 322,
-        "z": 1.99,
-        "profile_mean": 5.692,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 24,
@@ -17767,18 +17758,18 @@
         "z": 2.53,
         "profile_mean": 5.698,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 24,
+        "avg_hits": 5.932,
+        "n": 383,
+        "z": 2.55,
+        "profile_mean": 5.697,
+        "metric": "main_hits"
       }
     ],
     "HybridStatisticalModel": [
-      {
-        "run": "2026-10-19",
-        "lag": 12,
-        "avg_hits": 5.94,
-        "n": 333,
-        "z": 2.0,
-        "profile_mean": 5.763,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-20",
         "lag": 12,
@@ -18309,18 +18300,18 @@
         "z": 2.6,
         "profile_mean": 5.729,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 12,
+        "avg_hits": 5.944,
+        "n": 394,
+        "z": 2.64,
+        "profile_mean": 5.726,
+        "metric": "main_hits"
       }
     ],
     "MetaLearner Model": [
-      {
-        "run": "2026-10-20",
-        "lag": 28,
-        "avg_hits": 6.0,
-        "n": 57,
-        "z": 2.06,
-        "profile_mean": 5.626,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 28,
@@ -18851,18 +18842,18 @@
         "z": 3.08,
         "profile_mean": 5.627,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 28,
+        "avg_hits": 6.11,
+        "n": 118,
+        "z": 3.1,
+        "profile_mean": 5.616,
+        "metric": "main_hits"
       }
     ],
     "WeightedEnsemble Model": [
-      {
-        "run": "2026-10-19",
-        "lag": 9,
-        "avg_hits": 6.05,
-        "n": 100,
-        "z": 1.93,
-        "profile_mean": 5.731,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-20",
         "lag": 9,
@@ -19393,18 +19384,18 @@
         "z": 1.83,
         "profile_mean": 5.826,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 4,
+        "avg_hits": 5.994,
+        "n": 166,
+        "z": 1.85,
+        "profile_mean": 5.816,
+        "metric": "main_hits"
       }
     ],
     "XGBoost Model": [
-      {
-        "run": "2026-10-19",
-        "lag": 15,
-        "avg_hits": 6.103,
-        "n": 58,
-        "z": 1.81,
-        "profile_mean": 5.658,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-20",
         "lag": 15,
@@ -19935,18 +19926,18 @@
         "z": 2.56,
         "profile_mean": 5.716,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 15,
+        "avg_hits": 6.134,
+        "n": 119,
+        "z": 2.59,
+        "profile_mean": 5.717,
+        "metric": "main_hits"
       }
     ],
     "XGBoostMultiLabel Model": [
-      {
-        "run": "2026-10-19",
-        "lag": 23,
-        "avg_hits": 6.286,
-        "n": 49,
-        "z": 2.58,
-        "profile_mean": 5.607,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-20",
         "lag": 23,
@@ -20477,18 +20468,18 @@
         "z": 2.64,
         "profile_mean": 5.658,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 14,
+        "avg_hits": 6.092,
+        "n": 119,
+        "z": 2.71,
+        "profile_mean": 5.661,
+        "metric": "main_hits"
       }
     ],
     "LightGBM Model": [
-      {
-        "run": "2026-10-20",
-        "lag": 15,
-        "avg_hits": 5.931,
-        "n": 58,
-        "z": 2.07,
-        "profile_mean": 5.593,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 15,
@@ -21019,18 +21010,18 @@
         "z": 1.99,
         "profile_mean": 5.74,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 28,
+        "avg_hits": 6.009,
+        "n": 106,
+        "z": 2.05,
+        "profile_mean": 5.735,
+        "metric": "main_hits"
       }
     ],
     "LightGBMMultiLabel Model": [
-      {
-        "run": "2026-10-19",
-        "lag": 19,
-        "avg_hits": 6.151,
-        "n": 53,
-        "z": 2.58,
-        "profile_mean": 5.643,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-20",
         "lag": 19,
@@ -21561,18 +21552,18 @@
         "z": 2.09,
         "profile_mean": 5.699,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 26,
+        "avg_hits": 6.019,
+        "n": 108,
+        "z": 2.19,
+        "profile_mean": 5.7,
+        "metric": "main_hits"
       }
     ],
     "CatBoost Model": [
-      {
-        "run": "2026-10-20",
-        "lag": 6,
-        "avg_hits": 6.0,
-        "n": 67,
-        "z": 1.73,
-        "profile_mean": 5.689,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 6,
@@ -22103,18 +22094,18 @@
         "z": 2.12,
         "profile_mean": 5.801,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 28,
+        "avg_hits": 6.038,
+        "n": 106,
+        "z": 2.02,
+        "profile_mean": 5.789,
+        "metric": "main_hits"
       }
     ],
     "CatBoostMultiLabel Model": [
-      {
-        "run": "2026-10-19",
-        "lag": 7,
-        "avg_hits": 6.138,
-        "n": 65,
-        "z": 2.68,
-        "profile_mean": 5.595,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-20",
         "lag": 7,
@@ -22645,18 +22636,18 @@
         "z": 2.13,
         "profile_mean": 5.661,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 7,
+        "avg_hits": 5.952,
+        "n": 126,
+        "z": 1.99,
+        "profile_mean": 5.663,
+        "metric": "main_hits"
       }
     ],
     "MetaLearnerV2 Model": [
-      {
-        "run": "2026-10-19",
-        "lag": 10,
-        "avg_hits": 6.463,
-        "n": 41,
-        "z": 2.38,
-        "profile_mean": 5.772,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-20",
         "lag": 10,
@@ -23187,18 +23178,18 @@
         "z": 2.38,
         "profile_mean": 5.736,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 10,
+        "avg_hits": 6.216,
+        "n": 102,
+        "z": 2.4,
+        "profile_mean": 5.731,
+        "metric": "main_hits"
       }
     ],
     "Transformer Model": [
-      {
-        "run": "2026-10-20",
-        "lag": 29,
-        "avg_hits": 6.304,
-        "n": 23,
-        "z": 2.18,
-        "profile_mean": 5.928,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 29,
@@ -23729,18 +23720,18 @@
         "z": 1.79,
         "profile_mean": 5.968,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 27,
+        "avg_hits": 6.058,
+        "n": 86,
+        "z": 1.74,
+        "profile_mean": 5.939,
+        "metric": "main_hits"
       }
     ],
     "GNN Model": [
-      {
-        "run": "2026-10-20",
-        "lag": 23,
-        "avg_hits": 6.276,
-        "n": 29,
-        "z": 2.08,
-        "profile_mean": 5.946,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 23,
@@ -24271,18 +24262,18 @@
         "z": 1.85,
         "profile_mean": 6.011,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 23,
+        "avg_hits": 6.133,
+        "n": 90,
+        "z": 1.85,
+        "profile_mean": 5.991,
+        "metric": "main_hits"
       }
     ],
     "Autoencoder Model": [
-      {
-        "run": "2026-10-20",
-        "lag": 30,
-        "avg_hits": 6.364,
-        "n": 22,
-        "z": 2.44,
-        "profile_mean": 5.573,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 30,
@@ -24813,18 +24804,18 @@
         "z": 2.22,
         "profile_mean": 5.786,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 30,
+        "avg_hits": 6.06,
+        "n": 83,
+        "z": 2.2,
+        "profile_mean": 5.766,
+        "metric": "main_hits"
       }
     ],
     "RL Ticket Model": [
-      {
-        "run": "2026-10-19",
-        "lag": 4,
-        "avg_hits": 5.851,
-        "n": 47,
-        "z": 2.2,
-        "profile_mean": 5.466,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-20",
         "lag": 4,
@@ -25355,18 +25346,18 @@
         "z": 1.83,
         "profile_mean": 5.539,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 27,
+        "avg_hits": 5.709,
+        "n": 86,
+        "z": 1.76,
+        "profile_mean": 5.531,
+        "metric": "main_hits"
       }
     ],
     "QuantumMetaLearner Model": [
-      {
-        "run": "2026-10-20",
-        "lag": 30,
-        "avg_hits": 6.222,
-        "n": 18,
-        "z": 1.86,
-        "profile_mean": 5.674,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 30,
@@ -25897,18 +25888,18 @@
         "z": 1.88,
         "profile_mean": 5.72,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 30,
+        "avg_hits": 6.076,
+        "n": 79,
+        "z": 1.79,
+        "profile_mean": 5.718,
+        "metric": "main_hits"
       }
     ],
     "QuantumVQC Model": [
-      {
-        "run": "2026-10-19",
-        "lag": 16,
-        "avg_hits": 6.258,
-        "n": 31,
-        "z": 2.16,
-        "profile_mean": 5.733,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-20",
         "lag": 16,
@@ -26439,18 +26430,18 @@
         "z": 2.26,
         "profile_mean": 5.742,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 14,
+        "avg_hits": 6.17,
+        "n": 94,
+        "z": 2.37,
+        "profile_mean": 5.742,
+        "metric": "main_hits"
       }
     ],
     "LSTM Base Model": [
-      {
-        "run": "2026-10-20",
-        "lag": 7,
-        "avg_hits": 6.194,
-        "n": 31,
-        "z": 1.53,
-        "profile_mean": 5.636,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 7,
@@ -26981,18 +26972,18 @@
         "z": 1.73,
         "profile_mean": 5.75,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 4,
+        "avg_hits": 6.032,
+        "n": 94,
+        "z": 1.73,
+        "profile_mean": 5.73,
+        "metric": "main_hits"
       }
     ],
     "UnifiedLstmTcn Model": [
-      {
-        "run": "2026-10-19",
-        "lag": 21,
-        "avg_hits": 6.25,
-        "n": 16,
-        "z": 2.04,
-        "profile_mean": 5.706,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-20",
         "lag": 21,
@@ -27523,18 +27514,18 @@
         "z": 2.29,
         "profile_mean": 5.757,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 21,
+        "avg_hits": 6.064,
+        "n": 78,
+        "z": 2.29,
+        "profile_mean": 5.73,
+        "metric": "main_hits"
       }
     ],
     "UnifiedLstmGruTcn Model": [
-      {
-        "run": "2026-10-20",
-        "lag": 3,
-        "avg_hits": 6.029,
-        "n": 35,
-        "z": 1.29,
-        "profile_mean": 5.584,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 3,
@@ -28065,18 +28056,18 @@
         "z": 2.15,
         "profile_mean": 5.832,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 19,
+        "avg_hits": 6.037,
+        "n": 80,
+        "z": 2.16,
+        "profile_mean": 5.812,
+        "metric": "main_hits"
       }
     ],
     "TCN Base Model": [
-      {
-        "run": "2026-10-19",
-        "lag": 5,
-        "avg_hits": 6.2,
-        "n": 30,
-        "z": 1.53,
-        "profile_mean": 5.917,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 6,
@@ -28607,18 +28598,18 @@
         "z": 2.03,
         "profile_mean": 5.992,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 28,
+        "avg_hits": 6.029,
+        "n": 69,
+        "z": 1.83,
+        "profile_mean": 5.968,
+        "metric": "main_hits"
       }
     ],
     "SubsetEnsemble Model": [
-      {
-        "run": "2026-10-20",
-        "lag": 10,
-        "avg_hits": 6.231,
-        "n": 26,
-        "z": 1.75,
-        "profile_mean": 5.657,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 26,
@@ -29149,18 +29140,18 @@
         "z": 2.3,
         "profile_mean": 5.613,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 17,
+        "avg_hits": 5.912,
+        "n": 80,
+        "z": 2.33,
+        "profile_mean": 5.599,
+        "metric": "main_hits"
       }
     ],
     "Chronos Model": [
-      {
-        "run": "2026-10-15",
-        "lag": 13,
-        "avg_hits": 6.583,
-        "n": 12,
-        "z": 1.85,
-        "profile_mean": 6.14,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-16",
         "lag": 16,
@@ -29691,18 +29682,18 @@
         "z": 2.92,
         "profile_mean": 5.775,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 26,
+        "avg_hits": 6.111,
+        "n": 63,
+        "z": 2.75,
+        "profile_mean": 5.765,
+        "metric": "main_hits"
       }
     ],
     "OrderStatistics Baseline": [
-      {
-        "run": "2026-10-20",
-        "lag": 9,
-        "avg_hits": 6.286,
-        "n": 21,
-        "z": 1.87,
-        "profile_mean": 6.007,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 9,
@@ -30233,18 +30224,18 @@
         "z": 1.87,
         "profile_mean": 6.078,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 8,
+        "avg_hits": 6.171,
+        "n": 82,
+        "z": 1.92,
+        "profile_mean": 6.051,
+        "metric": "main_hits"
       }
     ],
     "TimesFM Model": [
-      {
-        "run": "2026-10-14",
-        "lag": 12,
-        "avg_hits": 6.545,
-        "n": 11,
-        "z": 2.74,
-        "profile_mean": 5.538,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-15",
         "lag": 12,
@@ -30775,18 +30766,18 @@
         "z": 2.0,
         "profile_mean": 5.706,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 29,
+        "avg_hits": 6.017,
+        "n": 59,
+        "z": 2.07,
+        "profile_mean": 5.713,
+        "metric": "main_hits"
       }
     ],
     "ClassicalSVM Model": [
-      {
-        "run": "2026-10-20",
-        "lag": 2,
-        "avg_hits": 7.0,
-        "n": 15,
-        "z": 1.96,
-        "profile_mean": 5.806,
-        "metric": "main_hits"
-      },
       {
         "run": "2026-10-21",
         "lag": 8,
@@ -31317,6 +31308,15 @@
         "z": 1.83,
         "profile_mean": 5.818,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 22,
+        "avg_hits": 6.25,
+        "n": 56,
+        "z": 1.85,
+        "profile_mean": 5.818,
+        "metric": "main_hits"
       }
     ],
     "LSTM Smoothed Model": [
@@ -31706,6 +31706,15 @@
         "z": 2.47,
         "profile_mean": 5.978,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 29,
+        "avg_hits": 6.296,
+        "n": 27,
+        "z": 2.57,
+        "profile_mean": 5.924,
+        "metric": "main_hits"
       }
     ],
     "LSTM Base Model \u00b7 Memorise": [
@@ -31969,6 +31978,15 @@
         "z": 2.36,
         "profile_mean": 5.718,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 30,
+        "avg_hits": 6.25,
+        "n": 12,
+        "z": 1.98,
+        "profile_mean": 5.684,
+        "metric": "main_hits"
       }
     ],
     "TCN Base Model \u00b7 Memorise": [
@@ -32231,6 +32249,15 @@
         "n": 11,
         "z": 3.03,
         "profile_mean": 5.846,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 30,
+        "avg_hits": 6.583,
+        "n": 12,
+        "z": 3.35,
+        "profile_mean": 5.76,
         "metric": "main_hits"
       }
     ],
@@ -32504,6 +32531,15 @@
         "z": 3.02,
         "profile_mean": 5.951,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 29,
+        "avg_hits": 6.462,
+        "n": 13,
+        "z": 2.68,
+        "profile_mean": 5.871,
+        "metric": "main_hits"
       }
     ],
     "UnifiedLstmGruTcn Model \u00b7 Memorise": [
@@ -32775,6 +32811,15 @@
         "n": 17,
         "z": 2.01,
         "profile_mean": 5.809,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 24,
+        "avg_hits": 6.222,
+        "n": 18,
+        "z": 1.84,
+        "profile_mean": 5.741,
         "metric": "main_hits"
       }
     ],
@@ -33048,6 +33093,15 @@
         "z": 1.81,
         "profile_mean": 5.566,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 6,
+        "avg_hits": 6.229,
+        "n": 35,
+        "z": 1.86,
+        "profile_mean": 5.543,
+        "metric": "main_hits"
       }
     ],
     "GNN Model \u00b7 Memorise": [
@@ -33283,6 +33337,15 @@
         "n": 11,
         "z": 3.36,
         "profile_mean": 5.955,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 30,
+        "avg_hits": 6.917,
+        "n": 12,
+        "z": 3.38,
+        "profile_mean": 5.879,
         "metric": "main_hits"
       }
     ],
@@ -33556,6 +33619,15 @@
         "z": 1.87,
         "profile_mean": 5.439,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 27,
+        "avg_hits": 6.133,
+        "n": 15,
+        "z": 1.89,
+        "profile_mean": 5.425,
+        "metric": "main_hits"
       }
     ],
     "Markov Model \u00b7 Memorise": [
@@ -33828,6 +33900,15 @@
         "z": 2.75,
         "profile_mean": 5.827,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 29,
+        "avg_hits": 6.615,
+        "n": 13,
+        "z": 2.5,
+        "profile_mean": 5.854,
+        "metric": "main_hits"
       }
     ],
     "MarkovBayesian Model \u00b7 Memorise": [
@@ -34099,6 +34180,15 @@
         "n": 11,
         "z": 2.4,
         "profile_mean": 5.337,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 30,
+        "avg_hits": 6.083,
+        "n": 12,
+        "z": 2.27,
+        "profile_mean": 5.332,
         "metric": "main_hits"
       }
     ],
@@ -34635,6 +34725,15 @@
         "z": 2.23,
         "profile_mean": 5.714,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 30,
+        "avg_hits": 6.667,
+        "n": 12,
+        "z": 2.84,
+        "profile_mean": 5.771,
+        "metric": "main_hits"
       }
     ],
     "PoissonMarkov Model \u00b7 Memorise": [
@@ -34916,6 +35015,15 @@
         "z": 1.61,
         "profile_mean": 5.803,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 19,
+        "avg_hits": 6.348,
+        "n": 23,
+        "z": 1.57,
+        "profile_mean": 5.817,
+        "metric": "main_hits"
       }
     ],
     "LaplaceMonteCarlo Model \u00b7 Memorise": [
@@ -35169,6 +35277,15 @@
         "n": 21,
         "z": 2.84,
         "profile_mean": 5.687,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 20,
+        "avg_hits": 6.636,
+        "n": 22,
+        "z": 2.59,
+        "profile_mean": 5.651,
         "metric": "main_hits"
       }
     ],
@@ -35451,6 +35568,15 @@
         "z": 1.79,
         "profile_mean": 5.786,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 29,
+        "avg_hits": 6.231,
+        "n": 13,
+        "z": 1.64,
+        "profile_mean": 5.754,
+        "metric": "main_hits"
       }
     ],
     "XGBoostMultiLabel Model \u00b7 Memorise": [
@@ -35704,6 +35830,15 @@
         "n": 13,
         "z": 2.74,
         "profile_mean": 5.738,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 28,
+        "avg_hits": 6.786,
+        "n": 14,
+        "z": 2.67,
+        "profile_mean": 5.727,
         "metric": "main_hits"
       }
     ],
@@ -35967,6 +36102,15 @@
         "n": 22,
         "z": 2.16,
         "profile_mean": 5.659,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 19,
+        "avg_hits": 6.304,
+        "n": 23,
+        "z": 2.16,
+        "profile_mean": 5.656,
         "metric": "main_hits"
       }
     ],
@@ -36240,6 +36384,15 @@
         "z": 2.04,
         "profile_mean": 5.886,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 22,
+        "avg_hits": 6.6,
+        "n": 20,
+        "z": 2.3,
+        "profile_mean": 5.859,
+        "metric": "main_hits"
       }
     ],
     "Transformer Model \u00b7 Sampled": [
@@ -36493,6 +36646,15 @@
         "n": 16,
         "z": 1.71,
         "profile_mean": 5.719,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 3,
+        "avg_hits": 6.263,
+        "n": 38,
+        "z": 1.56,
+        "profile_mean": 5.733,
         "metric": "main_hits"
       }
     ],
@@ -36756,6 +36918,15 @@
         "n": 22,
         "z": 2.75,
         "profile_mean": 5.669,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 19,
+        "avg_hits": 6.87,
+        "n": 23,
+        "z": 3.21,
+        "profile_mean": 5.686,
         "metric": "main_hits"
       }
     ],
@@ -37038,6 +37209,15 @@
         "z": 1.78,
         "profile_mean": 5.683,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 19,
+        "avg_hits": 6.304,
+        "n": 23,
+        "z": 1.99,
+        "profile_mean": 5.694,
+        "metric": "main_hits"
       }
     ],
     "LSTM Base Model \u00b7 Sampled": [
@@ -37291,6 +37471,15 @@
         "n": 11,
         "z": 2.32,
         "profile_mean": 5.821,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 30,
+        "avg_hits": 6.917,
+        "n": 12,
+        "z": 2.6,
+        "profile_mean": 5.84,
         "metric": "main_hits"
       }
     ],
@@ -37546,6 +37735,15 @@
         "z": 2.27,
         "profile_mean": 5.817,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 22,
+        "avg_hits": 6.6,
+        "n": 20,
+        "z": 2.22,
+        "profile_mean": 5.828,
+        "metric": "main_hits"
       }
     ],
     "TCN Base Model \u00b7 Sampled": [
@@ -37791,6 +37989,15 @@
         "z": 1.9,
         "profile_mean": 5.756,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 26,
+        "avg_hits": 6.5,
+        "n": 16,
+        "z": 2.15,
+        "profile_mean": 5.761,
+        "metric": "main_hits"
       }
     ],
     "UnifiedLstmTcn Model \u00b7 Sampled": [
@@ -38035,6 +38242,15 @@
         "n": 12,
         "z": 2.12,
         "profile_mean": 5.745,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 21,
+        "avg_hits": 6.381,
+        "n": 21,
+        "z": 2.39,
+        "profile_mean": 5.739,
         "metric": "main_hits"
       }
     ],
@@ -38299,6 +38515,15 @@
         "z": 2.06,
         "profile_mean": 5.629,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 28,
+        "avg_hits": 6.143,
+        "n": 14,
+        "z": 1.82,
+        "profile_mean": 5.62,
+        "metric": "main_hits"
       }
     ],
     "Markov Model \u00b7 Sampled": [
@@ -38534,6 +38759,15 @@
         "n": 27,
         "z": 1.9,
         "profile_mean": 5.778,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 13,
+        "avg_hits": 6.464,
+        "n": 28,
+        "z": 2.46,
+        "profile_mean": 5.801,
         "metric": "main_hits"
       }
     ],
@@ -38789,6 +39023,15 @@
         "z": 1.85,
         "profile_mean": 5.822,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 11,
+        "avg_hits": 6.567,
+        "n": 30,
+        "z": 2.17,
+        "profile_mean": 5.829,
+        "metric": "main_hits"
       }
     ],
     "MarkovBayesianEnhanched Model \u00b7 Sampled": [
@@ -39033,6 +39276,15 @@
         "n": 11,
         "z": 2.38,
         "profile_mean": 5.417,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 30,
+        "avg_hits": 6.417,
+        "n": 12,
+        "z": 2.6,
+        "profile_mean": 5.43,
         "metric": "main_hits"
       }
     ],
@@ -39305,6 +39557,15 @@
         "n": 16,
         "z": 1.86,
         "profile_mean": 5.66,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 25,
+        "avg_hits": 6.176,
+        "n": 17,
+        "z": 1.48,
+        "profile_mean": 5.681,
         "metric": "main_hits"
       }
     ],
@@ -39587,6 +39848,15 @@
         "z": 1.59,
         "profile_mean": 5.632,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 23,
+        "avg_hits": 6.316,
+        "n": 19,
+        "z": 1.92,
+        "profile_mean": 5.632,
+        "metric": "main_hits"
       }
     ],
     "LaplaceMonteCarlo Model \u00b7 Sampled": [
@@ -39822,6 +40092,15 @@
         "n": 25,
         "z": 1.45,
         "profile_mean": 5.69,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 14,
+        "avg_hits": 6.148,
+        "n": 27,
+        "z": 1.95,
+        "profile_mean": 5.689,
         "metric": "main_hits"
       }
     ],
@@ -40095,6 +40374,15 @@
         "z": 2.46,
         "profile_mean": 5.702,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 20,
+        "avg_hits": 6.273,
+        "n": 22,
+        "z": 2.35,
+        "profile_mean": 5.721,
+        "metric": "main_hits"
       }
     ],
     "TimesFM Model \u00b7 Sampled": [
@@ -40339,6 +40627,15 @@
         "n": 26,
         "z": 2.1,
         "profile_mean": 5.688,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 14,
+        "avg_hits": 6.37,
+        "n": 27,
+        "z": 1.92,
+        "profile_mean": 5.698,
         "metric": "main_hits"
       }
     ],
@@ -40603,6 +40900,15 @@
         "z": 2.09,
         "profile_mean": 5.691,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 26,
+        "avg_hits": 6.562,
+        "n": 16,
+        "z": 2.18,
+        "profile_mean": 5.698,
+        "metric": "main_hits"
       }
     ],
     "MetaLearner Model \u00b7 Sampled": [
@@ -40856,6 +41162,15 @@
         "n": 29,
         "z": 2.48,
         "profile_mean": 5.682,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 11,
+        "avg_hits": 6.433,
+        "n": 30,
+        "z": 2.7,
+        "profile_mean": 5.679,
         "metric": "main_hits"
       }
     ],
@@ -41120,6 +41435,15 @@
         "z": 2.58,
         "profile_mean": 5.699,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 24,
+        "avg_hits": 6.444,
+        "n": 18,
+        "z": 2.53,
+        "profile_mean": 5.695,
+        "metric": "main_hits"
       }
     ],
     "QuantumMetaLearner Model \u00b7 Sampled": [
@@ -41383,6 +41707,15 @@
         "z": 2.94,
         "profile_mean": 5.678,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 30,
+        "avg_hits": 6.75,
+        "n": 12,
+        "z": 3.19,
+        "profile_mean": 5.681,
+        "metric": "main_hits"
       }
     ],
     "QuantumVQC Model \u00b7 Sampled": [
@@ -41618,6 +41951,15 @@
         "n": 12,
         "z": 2.06,
         "profile_mean": 5.673,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 29,
+        "avg_hits": 6.615,
+        "n": 13,
+        "z": 2.74,
+        "profile_mean": 5.693,
         "metric": "main_hits"
       }
     ],
@@ -41900,6 +42242,15 @@
         "z": 2.43,
         "profile_mean": 5.671,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 21,
+        "avg_hits": 6.333,
+        "n": 21,
+        "z": 2.26,
+        "profile_mean": 5.685,
+        "metric": "main_hits"
       }
     ],
     "XGBoost Model \u00b7 Sampled": [
@@ -42163,6 +42514,15 @@
         "z": 2.49,
         "profile_mean": 5.632,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 28,
+        "avg_hits": 6.5,
+        "n": 14,
+        "z": 2.18,
+        "profile_mean": 5.613,
+        "metric": "main_hits"
       }
     ],
     "XGBoostMultiLabel Model \u00b7 Sampled": [
@@ -42425,6 +42785,15 @@
         "n": 15,
         "z": 2.81,
         "profile_mean": 5.601,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 26,
+        "avg_hits": 6.75,
+        "n": 16,
+        "z": 2.91,
+        "profile_mean": 5.62,
         "metric": "main_hits"
       }
     ],
@@ -42707,6 +43076,15 @@
         "z": 2.82,
         "profile_mean": 5.793,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 25,
+        "avg_hits": 6.588,
+        "n": 17,
+        "z": 2.46,
+        "profile_mean": 5.773,
+        "metric": "main_hits"
       }
     ],
     "LightGBMMultiLabel Model \u00b7 Sampled": [
@@ -42979,6 +43357,15 @@
         "z": 2.0,
         "profile_mean": 5.669,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 10,
+        "avg_hits": 6.452,
+        "n": 31,
+        "z": 1.96,
+        "profile_mean": 5.671,
+        "metric": "main_hits"
       }
     ],
     "CatBoost Model \u00b7 Sampled": [
@@ -43240,6 +43627,15 @@
         "avg_hits": 6.423,
         "n": 26,
         "z": 1.96,
+        "profile_mean": 5.703,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 14,
+        "avg_hits": 6.444,
+        "n": 27,
+        "z": 2.08,
         "profile_mean": 5.703,
         "metric": "main_hits"
       }
@@ -43523,6 +43919,15 @@
         "z": 1.75,
         "profile_mean": 5.7,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 22,
+        "avg_hits": 6.3,
+        "n": 20,
+        "z": 2.02,
+        "profile_mean": 5.684,
+        "metric": "main_hits"
       }
     ],
     "WeightedEnsemble Model \u00b7 Sampled": [
@@ -43785,6 +44190,15 @@
         "n": 12,
         "z": 3.17,
         "profile_mean": 5.735,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 29,
+        "avg_hits": 6.615,
+        "n": 13,
+        "z": 2.84,
+        "profile_mean": 5.698,
         "metric": "main_hits"
       }
     ],
@@ -44058,6 +44472,15 @@
         "z": 1.37,
         "profile_mean": 5.565,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 1,
+        "avg_hits": 6.175,
+        "n": 40,
+        "z": 1.54,
+        "profile_mean": 5.564,
+        "metric": "main_hits"
       }
     ],
     "RL Ticket Model \u00b7 Sampled": [
@@ -44303,6 +44726,15 @@
         "z": 1.89,
         "profile_mean": 5.791,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 25,
+        "avg_hits": 6.353,
+        "n": 17,
+        "z": 2.05,
+        "profile_mean": 5.802,
+        "metric": "main_hits"
       }
     ],
     "Council (draws): combined": [
@@ -44430,6 +44862,15 @@
         "n": 20,
         "z": 1.42,
         "profile_mean": 5.603,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 12,
+        "avg_hits": 6.0,
+        "n": 16,
+        "z": 1.28,
+        "profile_mean": 5.484,
         "metric": "main_hits"
       }
     ],
@@ -44559,6 +45000,15 @@
         "z": 1.69,
         "profile_mean": 5.726,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 7,
+        "avg_hits": 6.286,
+        "n": 21,
+        "z": 1.64,
+        "profile_mean": 5.614,
+        "metric": "main_hits"
       }
     ],
     "Council (draws): Nemotron-3.5-Bolt": [
@@ -44677,6 +45127,15 @@
         "n": 13,
         "z": 2.66,
         "profile_mean": 5.607,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 14,
+        "avg_hits": 6.643,
+        "n": 14,
+        "z": 2.65,
+        "profile_mean": 5.552,
         "metric": "main_hits"
       }
     ],
@@ -44806,6 +45265,15 @@
         "z": 2.48,
         "profile_mean": 5.558,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 13,
+        "avg_hits": 6.533,
+        "n": 15,
+        "z": 2.6,
+        "profile_mean": 5.526,
+        "metric": "main_hits"
       }
     ],
     "Council (record): Gemma-4-26B": [
@@ -44933,6 +45401,15 @@
         "n": 19,
         "z": 2.07,
         "profile_mean": 5.608,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 8,
+        "avg_hits": 6.2,
+        "n": 20,
+        "z": 2.32,
+        "profile_mean": 5.55,
         "metric": "main_hits"
       }
     ],
@@ -45070,6 +45547,15 @@
         "n": 16,
         "z": 1.56,
         "profile_mean": 5.82,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 11,
+        "avg_hits": 6.353,
+        "n": 17,
+        "z": 1.63,
+        "profile_mean": 5.789,
         "metric": "main_hits"
       }
     ],
@@ -45216,6 +45702,15 @@
         "n": 25,
         "z": 1.81,
         "profile_mean": 5.628,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-20",
+        "lag": 2,
+        "avg_hits": 6.308,
+        "n": 26,
+        "z": 1.79,
+        "profile_mean": 5.579,
         "metric": "main_hits"
       }
     ]
