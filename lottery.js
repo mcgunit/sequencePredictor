@@ -385,7 +385,10 @@ function summaryOf(report, game, bt = null, st = null) {
   const combo = info.combinations && info.combinations.best ? info.combinations.best : null;
   const comboMoney = info.combinations && info.combinations.metric === 'profit_per_draw';
   const comboValue = combo ? num(comboMoney ? combo.profit_total : combo.avg_best_hits) : null;
-  const control = info.combinations && info.combinations.control ? num(info.combinations.control.p_value) : null;
+  // the p-value against fair draws only (21 Dec 2026): a report's older lottery control shuffled the real draws across
+  // days, which sees timing alone and cannot tell an edge from luck - no p for it
+  const control = info.combinations && info.combinations.control && info.combinations.control.null === 'fair'
+    ? num(info.combinations.control.p_value) : null;
   return {
     unit: money ? 'EUR' : 'hits per draw', minDraws, best,
     combination: combo && comboValue !== null ? { members: list(combo.members).map(String), value: round2(comboValue), draws: num(combo.draws),

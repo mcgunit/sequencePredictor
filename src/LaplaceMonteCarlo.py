@@ -18,6 +18,65 @@ from Helpers import Helpers
 
 helpers = Helpers()
 
+
+def fit_laplace(values, min_scale=0.1):
+    """
+    Maximum-likelihood Laplace fit of one position's history (21 Dec 2026):
+    loc = the median, scale = the mean absolute deviation from it, floored
+    at min_scale. Until 21 Dec 2026 loc was the mean and scale the median
+    absolute deviation / sqrt(2): for a Laplace distribution the median
+    absolute deviation is scale * ln 2, so that put the scale at about half
+    its value (1.47 for Laplace(5, 3)) and every fitted pmf was twice as
+    sharp as the history.
+    """
+    arr = np.asarray(values, dtype=float)
+    loc = float(np.median(arr))
+    scale = max(float(min_scale), float(np.mean(np.abs(arr - loc))))
+    return loc, scale
+
+
+# Below this share of a fit's mass inside [low - 0.5, high + 0.5] (the whole
+# fit far outside the range) redrawing would take too long, and the samples
+# are clipped to the nearest edge instead.
+_MIN_INSIDE_MASS = 1e-3
+
+
+def _inside_mass(loc, scale, low, high):
+    return float(laplace.cdf(high + 0.5, loc=loc, scale=scale) - laplace.cdf(low - 0.5, loc=loc, scale=scale))
+
+
+def discretised_pmf(loc, scale, digits, low, high):
+    """
+    {digit: probability} of a Laplace(loc, scale) sample rounded to the
+    nearest integer and truncated to [low, high] - the exact distribution of
+    LaplaceMonteCarlo._sample_values (21 Dec 2026). Each digit owns
+    [digit - 0.5, digit + 0.5], renormalised by the mass inside
+    [low - 0.5, high + 0.5]; digits outside [low, high] get 0.0.
+    Until 21 Dec 2026 the sample was truncated toward zero with int() (each
+    digit owned [digit, digit + 1), half a unit low) and clipped, so all the
+    mass beyond the range piled onto the two edge digits; with the correct
+    (wider) scale that pile made 9 the second digit of a pick3 slot fitted
+    at 6. Numerically empty truncations (the whole fit far outside the
+    range) keep the clip: everything on the nearest edge.
+    """
+    scores = {digit: 0.0 for digit in digits}
+    if low == high:
+        if low in scores:
+            scores[low] = 1.0
+        return scores
+    inside = _inside_mass(loc, scale, low, high)
+    for digit in digits:
+        if digit < low or digit > high:
+            continue
+        if inside > _MIN_INSIDE_MASS:
+            mass = (laplace.cdf(digit + 0.5, loc=loc, scale=scale) - laplace.cdf(digit - 0.5, loc=loc, scale=scale)) / inside
+        else:
+            mass = 1.0 if digit == (low if loc < low else high) else 0.0
+        # Floating-point cdf differences can dip a hair below zero.
+        scores[digit] = float(max(0.0, mass))
+    return scores
+
+
 class LaplaceMonteCarlo():
     def __init__(self):
         self.dataPath = ""
@@ -88,16 +147,33 @@ class LaplaceMonteCarlo():
         self.laplace_params = {}
 
         for pos, nums in self.position_stats.items():
-            arr = np.array(nums, dtype=float)
-
-            loc = np.mean(arr)
-            scale = max(
-                0.1,
-                np.median(np.abs(arr - np.median(arr))) / np.sqrt(2)
-            )
-
-            self.laplace_params[pos] = (loc, scale)
+            self.laplace_params[pos] = fit_laplace(nums)
     
+    def _sample_values(self, loc, scale):
+        """
+        num_simulations Laplace samples for one position, rounded to the
+        nearest integer and truncated to the history's range: a sample
+        outside [min_number - 0.5, max_number + 0.5] is drawn again (int()
+        truncation and a clip onto the edge digits until 21 Dec 2026, see
+        discretised_pmf).
+        """
+        n = int(self.num_simulations)
+        low, high = self.min_number, self.max_number
+        if n <= 0:
+            return np.zeros(0, dtype=int)
+        inside = _inside_mass(loc, scale, low, high)
+        if inside <= _MIN_INSIDE_MASS:
+            samples = laplace.rvs(loc=loc, scale=scale, size=n)
+            return np.clip(np.rint(np.atleast_1d(samples)), low, high).astype(int)
+        kept = []
+        missing = n
+        while missing > 0:
+            batch = np.atleast_1d(laplace.rvs(loc=loc, scale=scale, size=int(np.ceil(1.2 * missing / inside)) + 16))
+            batch = batch[(batch >= low - 0.5) & (batch <= high + 0.5)][:missing]
+            kept.append(batch)
+            missing -= len(batch)
+        return np.clip(np.rint(np.concatenate(kept)), low, high).astype(int)
+
     def monte_carlo_simulation(self, n_predictions=20):
         """Runs Monte Carlo simulations using Laplace distribution for each position."""
         predicted_numbers = []
@@ -105,12 +181,10 @@ class LaplaceMonteCarlo():
         for pos in range(n_predictions):
             simulated_counts = defaultdict(int)
             
-            for _ in range(self.num_simulations):
-                if pos in self.laplace_params:
-                    loc, scale = self.laplace_params[pos]
-                    sampled_value = int(laplace.rvs(loc=loc, scale=scale))
-                    sampled_value = max(self.min_number, min(self.max_number, sampled_value))
-                    simulated_counts[sampled_value] += 1
+            if pos in self.laplace_params:
+                loc, scale = self.laplace_params[pos]
+                for sampled_value in self._sample_values(loc, scale):
+                    simulated_counts[int(sampled_value)] += 1
             
             for num, count in simulated_counts.items():
                 self._last_number_scores[int(num)] += count
@@ -170,10 +244,8 @@ class LaplaceMonteCarlo():
 
         merged_counts = defaultdict(int)
         for pos, (loc, scale) in self.laplace_params.items():
-            for _ in range(self.num_simulations):
-                sampled_value = int(laplace.rvs(loc=loc, scale=scale))
-                sampled_value = max(self.min_number, min(self.max_number, sampled_value))
-                merged_counts[sampled_value] += 1
+            for sampled_value in self._sample_values(loc, scale):
+                merged_counts[int(sampled_value)] += 1
 
         return dict(merged_counts)
 
@@ -183,12 +255,12 @@ class LaplaceMonteCarlo():
         {digit: probability} dict per drawn position, in drawn order, from the
         same build_laplace_model fit run() uses. Instead of drawing
         num_simulations Laplace samples per position and counting, this is
-        the exact discretised pmf of that sampling step - int() truncation of
-        the continuous sample followed by clipping to [min_number,
-        max_number]: every sample below min_number+1 lands on min_number
-        (truncation toward zero and the clip both push it there), every
-        sample at or above max_number lands on max_number, and each digit in
-        between owns the unit interval [digit, digit+1). Deterministic, so the
+        the exact discretised pmf of that sampling step (discretised_pmf) -
+        rounding to the nearest integer, each digit owning [digit-0.5,
+        digit+0.5], truncated to [min_number, max_number] (the mass outside
+        is redrawn, i.e. renormalised away; int() truncation, [digit,
+        digit+1), and a clip that piled the outside mass onto the two edge
+        digits until 21 Dec 2026). Deterministic, so the
         feature carries the model's signal without sampling noise on top.
         Every digit of the game's label range is present (outside the fitted
         [min_number, max_number] -> 0.0) so the consumer can build fixed-width
@@ -216,40 +288,66 @@ class LaplaceMonteCarlo():
                 continue
 
             loc, scale = self.laplace_params[pos]
-            scores = {}
-            for digit in digits:
-                if digit < low or digit > high:
-                    mass = 0.0
-                elif low == high:
-                    mass = 1.0
-                elif digit == low:
-                    mass = laplace.cdf(low + 1, loc=loc, scale=scale)
-                elif digit == high:
-                    mass = 1.0 - laplace.cdf(high, loc=loc, scale=scale)
-                else:
-                    mass = laplace.cdf(digit + 1, loc=loc, scale=scale) - laplace.cdf(digit, loc=loc, scale=scale)
-                # Floating-point cdf differences can dip a hair below zero.
-                scores[digit] = float(max(0.0, mass))
-            position_scores.append(scores)
+            position_scores.append(discretised_pmf(loc, scale, digits, low, high))
 
         return position_scores
 
-if __name__ == "__main__":
-    print("Running Laplace Monte Carlo Simulation")
-    
-    model = LaplaceMonteCarlo()
-    
-    name = 'keno'
-    generateSubsets = []
-    path = os.getcwd()
-    dataPath = os.path.join(os.path.abspath(os.path.join(path, os.pardir)), "test", "trainingData", name)
-    
-    model.setDataPath(dataPath)
-    model.setNumOfSimulations(5000)
-    model.setRecentDraws(2000)
-    
-    if "keno" in name:
-        generateSubsets = [6, 7]
-    
-    print("Predicted Numbers: ", model.run(generateSubsets=generateSubsets))
+def _self_check():
+    """
+    The Laplace fit and its discretisation (21 Dec 2026), on synthetic samples - no files touched
+    (python3 -m src.LaplaceMonteCarlo).
+    """
+    rng = np.random.default_rng(7)
+    sample = rng.laplace(loc=5.0, scale=3.0, size=100_000)
+    loc, scale = fit_laplace(sample)
+    # the maximum-likelihood fit recovers Laplace(5, 3); the median absolute deviation / sqrt(2) gave about 1.47
+    assert abs(scale - 3.0) <= 0.05 * 3.0 and abs(loc - 5.0) <= 0.1, (loc, scale)
+    assert fit_laplace([4, 4, 4, 4]) == (4.0, 0.1), "a constant history keeps the scale floor"
 
+    # build_laplace_model fits each position on its integer history the same way
+    model = LaplaceMonteCarlo()
+    model.setRecentDraws(100_000)
+    model.build_laplace_model([[int(v)] for v in np.rint(sample)])
+    fitted_loc, fitted_scale = model.laplace_params[0]
+    assert abs(fitted_scale - 3.0) <= 0.05 * 3.0 and abs(fitted_loc - 5.0) <= 0.1, model.laplace_params[0]
+
+    # a symmetric history (every digit 0-9 equally often) gives a symmetric pmf around 4.5; int() truncation put
+    # [4, 5) on 4 and [5, 6) on 5, so 4 outweighed 5
+    symmetric = LaplaceMonteCarlo()
+    symmetric.setRecentDraws(1000)
+    symmetric.build_laplace_model([[d] for d in range(10)] * 100)
+    s_loc, s_scale = symmetric.laplace_params[0]
+    assert s_loc == 4.5 and abs(s_scale - 2.5) < 1e-12, symmetric.laplace_params[0]
+    pmf = discretised_pmf(s_loc, s_scale, list(range(10)), 0, 9)
+    assert abs(sum(pmf.values()) - 1.0) < 1e-12, pmf
+    assert all(abs(pmf[d] - pmf[9 - d]) < 1e-12 for d in range(10)), pmf
+    assert pmf[4] > pmf[3] > pmf[0] > 0.02, pmf      # not the sharp fit: the edge digits keep real mass
+
+    # truncated, not clipped: a slot fitted at 6 (the pick3 history's first slot) no longer piles every sample
+    # above 8.5 onto 9, and the edge digits stay below their inner neighbours
+    edge = discretised_pmf(6.0, 2.44, list(range(10)), 0, 9)
+    assert abs(sum(edge.values()) - 1.0) < 1e-12 and edge[9] < edge[8] < edge[7] and edge[0] < edge[1], edge
+    far = discretised_pmf(30.0, 0.5, list(range(10)), 0, 9)
+    assert far[9] == 1.0 and sum(far.values()) == 1.0, far     # a fit far outside the range keeps the clip
+    shifted = LaplaceMonteCarlo()
+    shifted.min_number, shifted.max_number, shifted.num_simulations = 0, 9, 40_000
+    np.random.seed(5)
+    edge_draws = shifted._sample_values(6.0, 2.44)
+    assert len(edge_draws) == 40_000 and edge_draws.min() >= 0 and edge_draws.max() <= 9
+    assert all(abs(np.mean(edge_draws == d) - edge[d]) < 0.01 for d in range(10)), np.bincount(edge_draws) / 40_000
+    assert len(shifted._sample_values(30.0, 0.5)) == 40_000 and set(shifted._sample_values(30.0, 0.5)) == {9}
+
+    # the Monte Carlo counts follow the same discretisation as the pmf
+    symmetric.num_simulations = 40_000
+    symmetric.setSortedPrediction(False)
+    np.random.seed(11)
+    symmetric.monte_carlo_simulation(n_predictions=1)
+    counts = symmetric._last_number_scores
+    assert all(abs(counts.get(d, 0) / 40_000 - pmf[d]) < 0.01 for d in range(10)), (dict(counts), pmf)
+    assert abs(counts[4] - counts[5]) / 40_000 < 0.01, (counts[4], counts[5])
+    print(f"LaplaceMonteCarlo self-check OK: Laplace(5, 3) fitted as ({loc:.2f}, {scale:.2f}), symmetric history -> "
+          f"symmetric pmf (p(4) = p(5) = {pmf[4]:.3f}, p(0) = p(9) = {pmf[0]:.3f}), Monte Carlo counts match the pmf")
+
+
+if __name__ == "__main__":
+    _self_check()

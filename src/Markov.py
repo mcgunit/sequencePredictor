@@ -70,8 +70,22 @@ class Markov():
         self._last_number_scores = None
         
         # Data Structures
-        self.transition_matrices = [] 
+        self.transition_matrices = []
+        # Smoothed column tables (21 Dec 2026): transition_matrices[col][ctx]
+        # holds count / denominator of every successor seen after ctx, and
+        # transition_floors[col][ctx] the weight of the prior, the column's
+        # frequency share (column_bases[col], over the values ever drawn in
+        # that column) - see _column_rows. _transition_row adds the two into
+        # one distribution on demand.
+        self.transition_floors = []
+        self.column_bases = []
+        self._row_cache = {}
+        # {"states", "withContext", "fallbackShare"} of the last run(): how many
+        # of the next draw's columns (within mode: states) had a kept table.
+        self.last_context_coverage = None
         self.pair_counts = defaultdict(lambda: defaultdict(int))
+        self._pair_total = 0.0
+        self._pair_cells = 1
         
         # NEW: Column-Specific Frequencies (Critical for Keno Ranges)
         # col_frequencies[0] stores freq for Col 1 (1-5 range)
@@ -92,6 +106,11 @@ class Markov():
     
     def clear(self):
         self.transition_matrices = []
+        self.transition_floors = []
+        self.column_bases = []
+        self._row_cache = {}
+        self._pair_total = 0.0
+        self._pair_cells = 1
         self.within_matrix = {}
         self._last_number_scores = None
         self.col_frequencies = []
@@ -250,31 +269,205 @@ class Markov():
                 within_raw[WITHIN_START][int(draw[0])] += weight
             for i in range(len(draw) - 1):
                 within_raw[int(draw[i])][int(draw[i + 1])] += weight
-        self.within_matrix = self._normalize_table(within_raw)
+        self.within_matrix = self._normalize_table(within_raw, support_for=self._within_support)
 
         self._normalize_matrices()
 
-    def _normalize_table(self, raw):
-        """Prune transitions seen fewer than min_occurrences times, smooth, normalise - one table."""
-        cleaned = {}
+    def _within_support(self, ctx):
+        """
+        The successors a within-draw state can have: every number of the game's
+        range above it (a sorted draw only climbs; the start state reaches the
+        whole range). Observed successors outside it (an unsorted history) are
+        added by _smoothed_rows.
+        """
+        low = self.min_number if ctx == WITHIN_START else max(self.min_number, int(ctx) + 1)
+        return range(int(low), int(self.max_number) + 1)
+
+    def _smoothed_rows(self, raw, support_for):
+        """
+        The within-draw table's kept contexts and their smoothing floor (21 Dec
+        2026; the column tables use _column_rows, the same rule with the
+        column frequency as the prior).
+
+        Until 21 Dec 2026 every (context, successor) cell seen fewer than
+        min_occurrences times was dropped, and a context left without cells
+        with it. With the tuned settings that emptied most tables (pick3,
+        order 2, min 15: 23-34 of 100 contexts kept per column, the next
+        draw's context absent in every column), and where a context survived
+        it kept about one successor - a digit that crossed the threshold by
+        chance. Now min_occurrences applies to the context's total (weighted)
+        count: a context seen fewer times is not kept, and the caller falls
+        back to the column frequencies. Inside a kept context nothing is
+        dropped: the successor distribution is additively (Dirichlet)
+        smoothed over the context's whole support,
+            p(k | ctx) = (count(ctx, k) + a) / (count(ctx) + a * |support|),
+        a = smoothing_factor. Returns ({ctx: {seen successor: p}}, {ctx: the
+        p of an unseen successor}). With a = 0 only the seen successors carry
+        mass - the memorise variant (min 1, no smoothing) keeps its exact
+        old table.
+        """
+        a = max(0.0, float(self.smoothing_factor or 0.0))
+        rows, floors = {}, {}
         for ctx, transitions in raw.items():
-            filtered = {k: v for k, v in transitions.items() if v >= self.min_occurrences}
-            if not filtered: continue
-            total = sum(filtered.values()) + self.smoothing_factor * len(filtered)
-            cleaned[ctx] = {
-                int(k): (v + self.smoothing_factor) / total
-                for k, v in filtered.items()
-            }
-        return cleaned
+            seen = float(sum(transitions.values()))
+            if seen <= 0 or seen < self.min_occurrences:
+                continue
+            support = set(int(v) for v in support_for(ctx)) | {int(k) for k in transitions}
+            denominator = seen + a * len(support)
+            rows[ctx] = {int(k): (v + a) / denominator for k, v in transitions.items()}
+            floors[ctx] = a / denominator
+        return rows, floors
+
+    def _normalize_table(self, raw, support_for=None):
+        """
+        One dense table (the within-draw chain): _smoothed_rows, with every
+        unseen successor of a kept context's support written out at its floor
+        so each row sums to 1. support_for(ctx) -> the context's possible
+        successors; None = the seen successors only.
+        """
+        rows, floors = self._smoothed_rows(raw, support_for or (lambda ctx: ()))
+        if support_for is not None:
+            for ctx, row in rows.items():
+                if floors[ctx] > 0:
+                    for value in support_for(ctx):
+                        row.setdefault(int(value), floors[ctx])
+        return rows
+
+    def _column_rows(self, raw, base):
+        """
+        One column's kept contexts (21 Dec 2026): min_occurrences on the
+        context's total (weighted) count, as _smoothed_rows, and inside a kept
+        context a Dirichlet smoothing whose prior is the column's own
+        frequency share f (base), with the same total pseudo-count a * |support|:
+            p(k | ctx) = (count(ctx, k) + a * |support| * f(k)) / (count(ctx) + a * |support|).
+        Returns ({ctx: {seen successor: count / denominator}}, {ctx: the
+        prior's weight a * |support| / denominator}); _transition_row adds
+        weight * f(k) to every value of the column.
+        Why the column frequency and not a flat prior (review, 21 Dec 2026): on
+        a sorted set game a column's support spans far more values than it
+        usually draws (keno column 1 has drawn values up to about 40, nearly
+        always below 8), so a flat prior moved up to a third of each kept row's
+        mass onto the column's rare tail values - every column pulled toward
+        the middle of the range and the keno ticket's mean rose from 41.0 to
+        44.5 on the real history (the draws' mean is 35.5). Under independent
+        draws count(ctx, k) is about count(ctx) * f(k), so this prior leaves
+        the expected row on the column frequencies: no tilt. On the positional
+        games f is close to flat, so the two priors nearly agree. With a = 0
+        only the seen successors carry mass (the memorise variant's old table).
+        """
+        a = max(0.0, float(self.smoothing_factor or 0.0))
+        pseudo = a * len(base)
+        rows, weights = {}, {}
+        for ctx, transitions in raw.items():
+            seen = float(sum(transitions.values()))
+            if seen <= 0 or seen < self.min_occurrences:
+                continue
+            denominator = seen + pseudo
+            rows[ctx] = {int(k): v / denominator for k, v in transitions.items()}
+            weights[ctx] = pseudo / denominator
+        return rows, weights
 
     def _normalize_matrices(self):
+        # Column tables stay sparse (a keno column at order 3 can keep tens of
+        # thousands of contexts): seen successors plus one prior weight per
+        # context, over the values ever drawn in that column (its frequency
+        # share, column_bases).
+        self.column_bases = []
+        for freqs in self.col_frequencies:
+            total = float(sum(freqs.values()))
+            self.column_bases.append({int(k): float(v) / total for k, v in freqs.items() if v > 0} if total > 0 else {})
+        self.transition_floors = []
+        self._row_cache = {}
         for col_idx in range(len(self.transition_matrices)):
-            self.transition_matrices[col_idx] = self._normalize_table(self.transition_matrices[col_idx])
-            
+            base = self.column_bases[col_idx] if col_idx < len(self.column_bases) else {}
+            rows, weights = self._column_rows(self.transition_matrices[col_idx], base)
+            self.transition_matrices[col_idx] = rows
+            self.transition_floors.append(weights)
+
         total_pair_weight = sum(sum(d.values()) for d in self.pair_counts.values()) or 1
         for n1, d in self.pair_counts.items():
             for n2, w in d.items():
                 self.normalized_pairs[n1][n2] = w / total_pair_weight
+        # The pair term's smoothing (21 Dec 2026): every unordered pair of the
+        # range (a digit paired with itself included - positional draws repeat
+        # digits) is a cell of the pair table.
+        span = max(1, int(self.max_number) - int(self.min_number) + 1)
+        self._pair_total = float(sum(sum(d.values()) for d in self.pair_counts.values()))
+        self._pair_cells = span * (span + 1) // 2
+
+    def pair_probability(self, n1, n2):
+        """
+        The smoothed probability of the digit pair (n1, n2) in the pair table
+        (21 Dec 2026): (w + a) / (W + a * pairs), w the pair's recency-decayed
+        weight, W the table's total, a = smoothing_factor, pairs every
+        unordered pair of the range. Until 21 Dec 2026 the pair term read
+        w / W + 1e-9, so a pair absent from the decayed table (in effect: not
+        in the last two or three draws) cost log(1e-9) = -20.7 per pair and
+        pushed the tickets onto the digit pairs of the last few draws. With
+        a = 0 it is w / W, the old value.
+        """
+        k1, k2 = sorted((int(n1), int(n2)))
+        partners = self.pair_counts.get(k1)
+        w = float(partners.get(k2, 0.0)) if partners else 0.0
+        a = max(0.0, float(self.smoothing_factor or 0.0))
+        denominator = self._pair_total + a * self._pair_cells
+        if denominator <= 0:
+            return 0.0
+        return (w + a) / denominator
+
+    def _transition_row(self, col_idx, context):
+        """
+        Column col_idx's smoothed successor distribution after context, over
+        the column's support, or None when the context was not kept (seen
+        fewer than min_occurrences times) - the caller then uses the column
+        frequencies.
+        """
+        if col_idx >= len(self.transition_matrices):
+            return None
+        row = self.transition_matrices[col_idx].get(context)
+        if row is None:
+            return None
+        key = (col_idx, context)
+        cached = self._row_cache.get(key)
+        if cached is not None:
+            return cached
+        weights = self.transition_floors[col_idx] if col_idx < len(self.transition_floors) else {}
+        weight = weights.get(context, 0.0)
+        if weight > 0:
+            base = self.column_bases[col_idx] if col_idx < len(self.column_bases) else {}
+            dense = {k: row.get(k, 0.0) + weight * f for k, f in base.items()}
+            for k, p in row.items():
+                dense.setdefault(int(k), p)
+        else:
+            dense = dict(row)
+        self._row_cache[key] = dense
+        return dense
+
+    def context_coverage(self, history_draws):
+        """
+        How many of the next draw's lookups find a kept table (21 Dec 2026):
+        column mode - one per column, its context in the last markov_order
+        draws; within mode - the start state and every number of the last
+        draw. Returns {"states", "withContext", "fallbackShare"}; a state
+        without a table is served from the frequencies.
+        """
+        if history_draws is None or len(history_draws) == 0 or len(history_draws[0]) == 0:
+            return {"states": 0, "withContext": 0, "fallbackShare": None}
+        if self.transition_mode == "within" and not self.use_pair_scoring:
+            states = [WITHIN_START] + [int(v) for v in history_draws[-1]]
+            found = sum(1 for s in states if self.within_matrix.get(s))
+        else:
+            relevant = history_draws[-self.markov_order:]
+            states = list(range(len(relevant[0])))
+            found = 0
+            if len(relevant) >= self.markov_order:
+                for col in states:
+                    context = tuple(int(draw[col]) for draw in relevant)
+                    if self._transition_row(col, context) is not None:
+                        found += 1
+        total = len(states)
+        return {"states": total, "withContext": found,
+                "fallbackShare": (total - found) / total if total else None}
 
     def _column_distribution(self, relevant_history, col_idx, temperature, min_val_constraint=None):
         """
@@ -290,13 +483,12 @@ class Markov():
         (reads it out whole), so all three see the exact same distribution.
         """
         context = tuple(int(draw[col_idx]) for draw in relevant_history)
-        matrix = self.transition_matrices[col_idx] if col_idx < len(self.transition_matrices) else {}
+        markov_dist = self._transition_row(col_idx, context)
 
         # Use Column-Specific Frequencies for blending
         col_freqs = self.col_frequencies[col_idx] if col_idx < len(self.col_frequencies) else defaultdict(int)
 
-        if context in matrix:
-            markov_dist = matrix[context]
+        if markov_dist is not None:
             blended = self.blended_probability(markov_dist, col_freqs)
         else:
             # Fallback to column frequencies
@@ -369,8 +561,9 @@ class Markov():
             sorted_combo = sorted(combo)
             pairs = itertools.combinations(sorted_combo, 2)
             for p1, p2 in pairs:
-                w = self.normalized_pairs[p1].get(p2, 0)
-                pair_score += np.log(w + 1e-9)
+                # smoothed pair probability (21 Dec 2026, see pair_probability);
+                # the 1e-9 only guards log(0) when smoothing is off
+                pair_score += np.log(self.pair_probability(p1, p2) + 1e-9)
 
             total = base_prob_score + (self.pair_scoring_weight * pair_score)
             final_scores.append(total)
@@ -664,6 +857,19 @@ class Markov():
         self.build_markov_chain(numbers)
 
         history_context = numbers[-self.markov_order:]
+        # The share of the next draw's lookups served from the frequencies
+        # instead of a transition table, once per run (21 Dec 2026): a day
+        # where every column falls back is a frequency row under this name.
+        self.last_context_coverage = self.context_coverage(history_context)
+        coverage = self.last_context_coverage
+        # Printed for the served day only (skipRows 0; review, 21 Dec 2026): the
+        # backtests, tuner trials and history rebuilds run every past day with
+        # skipRows > 0 and would print a line per day per trial; they keep the
+        # numbers in last_context_coverage.
+        if coverage["states"] and int(skipRows or 0) == 0:
+            unit = "states" if (self.transition_mode == "within" and not self.use_pair_scoring) else "columns"
+            print(f"Markov: transition table found for {coverage['withContext']} of {coverage['states']} {unit}, "
+                  f"{coverage['fallbackShare']:.0%} fall back to the frequencies")
         self._last_number_scores = self.number_scores_from_chain(history_context, self.softMaxTemperature)
         predicted_numbers = self.predict_next_numbers(
             history_context,
@@ -847,6 +1053,133 @@ if __name__ == "__main__":
         raise AssertionError("an unknown mode must be refused")
     except ValueError:
         pass
+
+    # --- min_occurrences on the context's total, Dirichlet smoothing inside (21 Dec 2026) ---
+    # hand count, one column, constant weights, order 1: transitions 1->2, 2->1, 1->2, 2->1, 1->3;
+    # context 1 seen 3 times {2: 2, 3: 1}, context 2 seen twice {1: 2}; the column's support is {1, 2, 3}, its
+    # frequency share f = {1: 2/5, 2: 2/5, 3: 1/5} (targets 2, 1, 2, 1, 3); the prior is a * |support| = 1.5
+    # pseudo-counts spread by f (review, 21 Dec 2026: a flat 0.5 each until then)
+    h = Markov(); h.setRecencyMode("constant"); h.setMinOccurrences(2); h.setSmoothingFactor(0.5)
+    h.build_markov_chain([[1], [2], [1], [2], [1], [3]])
+    row1, row2 = h._transition_row(0, (1,)), h._transition_row(0, (2,))
+    expect1 = {1: 0.6 / 4.5, 2: 2.6 / 4.5, 3: 1.3 / 4.5}
+    expect2 = {1: 2.6 / 3.5, 2: 0.6 / 3.5, 3: 0.3 / 3.5}
+    assert row1 is not None and set(row1) == {1, 2, 3} and all(abs(row1[k] - expect1[k]) < 1e-12 for k in expect1), row1
+    assert row2 is not None and all(abs(row2[k] - expect2[k]) < 1e-12 for k in expect2), row2
+    # until 21 Dec 2026 the cell 1->3 (seen once) was dropped and context 1 kept a single successor
+    h3 = Markov(); h3.setRecencyMode("constant"); h3.setMinOccurrences(3); h3.setSmoothingFactor(0.5)
+    h3.build_markov_chain([[1], [2], [1], [2], [1], [3]])
+    assert h3._transition_row(0, (2,)) is None, "a context seen fewer than min_occurrences times falls back"
+    assert h3._transition_row(0, (1,))[3] > h3._transition_row(0, (1,))[1] > 0, h3._transition_row(0, (1,))
+    cov_miss, cov_hit = h3.context_coverage([[2]]), h3.context_coverage([[1]])
+    assert cov_miss == {"states": 1, "withContext": 0, "fallbackShare": 1.0}, cov_miss
+    assert cov_hit == {"states": 1, "withContext": 1, "fallbackShare": 0.0}, cov_hit
+    col_cands, col_probs = h3._column_distribution([[2]], 0, 1.0)      # the fallback is the column frequency
+    freq = {1: 2 / 5, 2: 2 / 5, 3: 1 / 5}
+    assert all(abs(p - freq[c]) < 1e-9 for c, p in zip(col_cands, col_probs)), (col_cands, col_probs)
+
+    # no tilt on a sorted set game (review, 21 Dec 2026): independent keno-like draws (20 of 70, sorted), the keno
+    # settings (min 8, a 0.65). The kept rows' mean, weighted by each context's count, stays on the column's
+    # frequency mean. The flat prior of the first build moved it toward the middle of the range - computed here from
+    # the raw counts: +0.22 on column 1 and -0.48 on column 20 (on the real keno history the ticket mean rose from
+    # 41.0 to 44.5)
+    k_rng = np.random.default_rng(4)
+    kd = [sorted(int(v) for v in k_rng.choice(np.arange(1, 71), size=20, replace=False)) for _ in range(3000)]
+    kk = Markov(); kk.setRecencyMode("constant"); kk.setMinOccurrences(8); kk.setSmoothingFactor(0.65); kk.build_markov_chain(kd)
+    for col, flat_sign in ((0, 1), (19, -1)):
+        base = {int(k): float(v) for k, v in kk.col_frequencies[col].items() if v > 0}
+        f_mean = sum(k * v for k, v in base.items()) / sum(base.values())
+        raw = defaultdict(lambda: defaultdict(float))
+        for t_i in range(1, len(kd)):
+            raw[(kd[t_i - 1][col],)][kd[t_i][col]] += 1.0
+        shift, flat_shift, seen_total = 0.0, 0.0, 0.0
+        for ctx in kk.transition_matrices[col]:
+            seen = sum(raw[ctx].values())
+            dense = kk._transition_row(col, ctx)
+            assert set(dense) == set(base) and abs(sum(dense.values()) - 1.0) < 1e-9, dense
+            flat = {k: (raw[ctx].get(k, 0.0) + 0.65) / (seen + 0.65 * len(base)) for k in base}
+            shift += seen * (sum(k * p for k, p in dense.items()) - f_mean)
+            flat_shift += seen * (sum(k * p for k, p in flat.items()) - f_mean)
+            seen_total += seen
+        assert seen_total > 0 and abs(shift / seen_total) < 0.05, (col, shift / seen_total)
+        assert flat_sign * flat_shift / seen_total > 0.15, (col, flat_shift / seen_total)
+
+    # pick3-like digits, the production pick3 settings (order 2, min 15): every one of the 100 contexts (about 80
+    # draws each) is kept and the next draw's context is found in every column. Under the cell rule (until 21 Dec
+    # 2026) a context needed one successor seen 15 times - 23-34 of 100 were kept on the real history.
+    digits = [[int(v) for v in rng.integers(0, 10, size=3)] for _ in range(8000)]
+    d = Markov(); d.setRecencyMode("constant"); d.setMarkovOrder(2); d.setMinOccurrences(15); d.setSmoothingFactor(0.49)
+    d.setUsePairScoring(True); d.setPairDecayFactor(0.443); d.build_markov_chain(digits)
+    assert [len(t) for t in d.transition_matrices] == [100, 100, 100], [len(t) for t in d.transition_matrices]
+    assert d.context_coverage(digits[-2:])["withContext"] == 3
+    for col in range(3):
+        row = d._transition_row(col, tuple(draw[col] for draw in digits[-2:]))
+        assert set(row) == set(range(10)) and abs(sum(row.values()) - 1.0) < 1e-9, row
+
+    # the pair term: a pair absent from the decayed table costs log(a / (W + a * pairs)), not log(1e-9) = -20.7
+    ps = Markov(); ps.setGameRange(0, 9); ps.setRecencyMode("constant"); ps.setMinOccurrences(1); ps.setSmoothingFactor(0.49)
+    ps.setUsePairScoring(True); ps.setPairDecayFactor(0.443); ps.build_markov_chain([[0, 1, 2], [0, 1, 2], [3, 4, 5]])
+    # pairs of draw 2 (factor 0.443^2) and draw 3 (0.443): W = 3 * 0.443^2 + 3 * 0.443
+    assert abs(ps._pair_total - 3 * (0.443 ** 2 + 0.443)) < 1e-12 and ps._pair_cells == 55, (ps._pair_total, ps._pair_cells)
+    expect_unseen = 0.49 / (ps._pair_total + 0.49 * 55)
+    assert abs(ps.pair_probability(7, 8) - expect_unseen) < 1e-12 and np.log(expect_unseen) > -6, expect_unseen
+    assert abs(ps.pair_probability(4, 3) - (0.443 + 0.49) / (ps._pair_total + 0.49 * 55)) < 1e-12, "pairs are unordered"
+    assert ps.pair_probability(3, 4) > ps.pair_probability(0, 1) > ps.pair_probability(7, 8)
+    total_pairs = sum(ps.pair_probability(x, y) for x in range(10) for y in range(x, 10))
+    assert abs(total_pairs - 1.0) < 1e-9, total_pairs
+    combos, combo_probs = d._pair_scored_joint(digits[-2:], 0.5)
+    assert len(combos) == 64 and abs(float(np.sum(combo_probs)) - 1.0) < 1e-9
+
+    # the coverage line is printed for the served day only (skipRows 0); a backtested day keeps it on the instance
+    import io, contextlib
+    cv = Markov(); cv.setRecencyMode("constant"); cv.setMinOccurrences(1); cv.setSmoothingFactor(0.5)
+    cv.load_numbers = lambda skipRows=0, skipLastColumns=0, specialColumnCount=0: (
+        np.asarray(lot[:len(lot) - skipRows]), 45, list(range(1, 46)))
+    for skip, expect_line in ((5, False), (0, True)):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            cv.run(skipRows=skip)
+        assert ("transition table found" in said.getvalue()) == expect_line, (skip, said.getvalue())
+        assert cv.last_context_coverage["states"] == 6, cv.last_context_coverage
+
+    # smoothing off = the old values: pairs read w / W, and the memorise settings (min 1, no smoothing) keep the
+    # exact tables of the cell rule
+    def old_normalize_table(raw, min_occurrences, smoothing):
+        cleaned = {}
+        for ctx, transitions in raw.items():
+            filtered = {k: v for k, v in transitions.items() if v >= min_occurrences}
+            if not filtered:
+                continue
+            total = sum(filtered.values()) + smoothing * len(filtered)
+            cleaned[ctx] = {int(k): (v + smoothing) / total for k, v in filtered.items()}
+        return cleaned
+    mem_draws = lot[-30:]
+    mem = Markov(); mem.setMinOccurrences(1); mem.setSmoothingFactor(0.0); mem.setSortedPrediction(True); mem.build_markov_chain(mem_draws)
+    raw_cols = [defaultdict(lambda: defaultdict(float)) for _ in range(6)]
+    raw_within = defaultdict(lambda: defaultdict(float))
+    for t_i, draw in enumerate(mem_draws):
+        wt = 1 + (mem.recency_weight * t_i / len(mem_draws))
+        if t_i >= 1:
+            for col in range(6):
+                raw_cols[col][(int(mem_draws[t_i - 1][col]),)][int(draw[col])] += wt
+        raw_within[WITHIN_START][int(draw[0])] += wt
+        for i in range(len(draw) - 1):
+            raw_within[int(draw[i])][int(draw[i + 1])] += wt
+    assert mem.within_matrix == old_normalize_table(raw_within, 1, 0.0)
+    for col in range(6):
+        old_table = old_normalize_table(raw_cols[col], 1, 0.0)
+        assert set(mem.transition_matrices[col]) == set(old_table)
+        for ctx, old_row in old_table.items():
+            assert mem._transition_row(col, ctx) == old_row, (col, ctx)
+    d0 = Markov(); d0.setRecencyMode("constant"); d0.setMinOccurrences(1); d0.setSmoothingFactor(0.0); d0.setUsePairScoring(True)
+    d0.setPairDecayFactor(0.5); d0.build_markov_chain(digits[:50])
+    for x in d0.pair_counts:
+        for y in d0.pair_counts[x]:
+            assert abs(d0.pair_probability(x, y) - d0.normalized_pairs[x][y]) < 1e-15
+
     print(f"Markov self-check OK: within-draw chain learns 7 -> 8 (ticket carries 8 in {with_eight} of 50 draws, "
           f"{votes.get(8)} of 200 votes), hand-counted table matches, number 1 reachable ({lot_votes.get(1, 0)} of 400 within tickets), "
-          f"column path unchanged, positional games keep the column path")
+          f"column path unchanged, positional games keep the column path; contexts kept on their total with Dirichlet "
+          f"smoothing toward the column frequency (hand count, 100 of 100 pick3 contexts at min 15, no tilt on sorted "
+          f"keno-like columns), coverage line on the served day only, smoothed pair term (unseen pair "
+          f"{np.log(expect_unseen):.1f} nats, was -20.7), memorise settings keep the old tables")

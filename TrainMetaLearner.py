@@ -6,6 +6,8 @@ import joblib
 from datetime import datetime, timezone
 
 from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline, make_pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.ensemble import GradientBoostingClassifier
 from sklearn.utils.class_weight import compute_sample_weight
 from sklearn.metrics import accuracy_score
@@ -18,9 +20,9 @@ from src.QuantumModels import fit_quantum_kernel, fit_quantum_vqc, fit_classical
 from src.Calibration import calibration_report, describe as describe_calibration
 from src import ParamOverrides as paramOverrides
 from src.Lockbox import load as load_lockbox, split_rows as lockbox_split, describe as describe_lockbox, as_json as lockbox_json
-from src.Lockbox import iso_days, place_history
+from src.Lockbox import iso_day, iso_days, place_history
 
-from HyperoptStatistics import GAME_CONFIG
+from HyperoptStatistics import GAME_CONFIG, DEFAULT_DAYS as KENO_SUBSET_TUNING_DAYS, KENO_SUBSET_TUNING_GAMES, keno_subset_tuning_artifact_path
 
 helpers = Helpers()
 
@@ -263,9 +265,34 @@ def determine_special_range(dataPath, special_column_count):
 
 
 def fit_logistic_regression(X, y):
-    model = LogisticRegression(class_weight="balanced", max_iter=1000)
+    """
+    The logistic meta-learner, standardized (21 Dec 2026): a StandardScaler fitted on the given (training) rows,
+    then LogisticRegression(class_weight="balanced"). The base models' scores differ in scale by five orders of
+    magnitude (PoissonMarkov's column std about 250, Chronos' 0.0026), and the default L2 penalty kept a column at
+    Chronos' scale near zero whatever it carried: the served lotto artifact gave Chronos an effective weight of 0.0001
+    against Markov's 0.05. The scaler travels inside the pickled model, so serving (predict_proba) is unchanged, and
+    an older artifact - a bare LogisticRegression - still loads and serves as it is.
+    """
+    model = make_pipeline(StandardScaler(), LogisticRegression(class_weight="balanced", max_iter=1000))
     model.fit(X, y)
     return model
+
+
+def logistic_step(model):
+    """The LogisticRegression of a logistic meta-learner: the pipeline's last step (21 Dec 2026), or the bare model of an older artifact."""
+    return model.steps[-1][1] if isinstance(model, Pipeline) else model
+
+
+def standardized_weights(model, X):
+    """
+    A logistic meta-learner's coefficients per standard deviation of its features - what a column contributes,
+    comparable across columns of any scale. The pipeline's coefficients already are (its scaler is fitted on the
+    training rows); a bare older model's are multiplied by the column std of X.
+    """
+    coef = np.asarray(logistic_step(model).coef_, dtype=float).ravel()
+    if isinstance(model, Pipeline):
+        return coef
+    return coef * np.asarray(X, dtype=float).std(axis=0)
 
 
 def fit_gradient_boosting(X, y):
@@ -404,7 +431,13 @@ BASE_PARAM_PREFIXES = ("markov", "poisson", "laplace", "xgBoost", "foundation", 
 # 2026): HyperoptQuantum's builder gained the history floor below (it started at row 6 of eurodreams' and
 # vikinglotto's 306 draws, where the XGBoost column was a constant 1/K), the XGBoost min_child_weight cap and
 # eurodreams' 1-40 boosting labels. The cache otherwise checks only rows, days, model names and served params.
-META_TABLE_FORMAT = 2
+# 3 (21 Dec 2026): the code that writes the base models' columns changed without a parameter changing - the scores of
+# MarkovBayesian, MarkovBayesianEnhanced, Hybrid, Markov and PoissonMarkov (score_numbers), LaplaceMonteCarlo
+# (score_positions) were corrected after the code audit of 20 Dec 2026 - so a table collected before is the table of
+# other base models. Every reader refuses it: the trainer and HyperoptQuantum.py recollect, the feature control (which
+# never collects) skips the game until the chain has written a new one. (The quantum rows' ranking is not in the
+# table: HyperoptQuantum.py scores its trials on the table in memory, every run.)
+META_TABLE_FORMAT = 3
 
 
 def meta_table_history_floor(total_rows):
@@ -689,6 +722,138 @@ def meta_learner_variants(dataset_name, bestParams):
     return variants
 
 
+# The fewest table days an out-of-sample copy for KenoSubsetTuning is fitted on (21 Dec 2026): below it no copy is
+# written and the row is left out of that step (HyperoptStatistics.KENO_SUBSET_TUNING_DIR).
+SUBSET_TUNING_MIN_DAYS = 30
+
+
+def subset_tuning_rows(results, dates, total_rows, window_days=KENO_SUBSET_TUNING_DAYS):
+    """
+    (rows, days): the table rows that lie before the newest window_days draws of the history (the window
+    KenoSubsetTuning scores), with the ISO day of each. A row whose index or date cannot be read is left out - its
+    day could not be held against the window.
+    """
+    cut = total_rows - int(window_days)
+    rows, days = [], []
+    for row in results:
+        try:
+            index = int(row["index"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        day = iso_day(dates[index]) if 0 <= index < len(dates) else None
+        if index >= cut or day is None:
+            continue
+        rows.append(row)
+        days.append(day)
+    return rows, days
+
+
+def discard_subset_tuning_copies(path, dataset_name, keep=()):
+    """Removes the out-of-sample copies of a game except the filenames in `keep`; returns the removed filenames."""
+    folder = os.path.dirname(keno_subset_tuning_artifact_path(path, dataset_name, "x"))
+    removed = []
+    if os.path.isdir(folder):
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".joblib") and name not in keep:
+                os.remove(os.path.join(folder, name))
+                removed.append(name)
+    return removed
+
+
+def write_subset_tuning_copy(path, dataset_name, game_cfg, results, dates, total_rows, model_names, fit_func,
+                             artifact_filename, label, variant_params, versions, lockbox, actual_key="actual",
+                             window_days=KENO_SUBSET_TUNING_DAYS):
+    """
+    The meta row's out-of-sample copy for KenoSubsetTuning (21 Dec 2026): fit_func fitted on the table days before
+    the newest window_days draws only (the lockbox days already left `results`), saved in the served artifact's shape
+    under data/models/<game>/subset_tuning/ with the ISO days it was fitted on. The served artifact is refitted on
+    the whole table, so the subset step ranked its own training days with it. Returns the copy, or None when there are
+    too few days or one class only (an older copy of the row is then removed, so the step leaves the row out instead of
+    tuning it on another week's fit).
+    """
+    out = keno_subset_tuning_artifact_path(path, dataset_name, artifact_filename)
+    rows, days = subset_tuning_rows(results, dates, total_rows, window_days)
+    X, y = build_training_table(rows, model_names, game_cfg["min"], game_cfg["max"], "_scores", actual_key)
+    if len(rows) < SUBSET_TUNING_MIN_DAYS or len(set(y.tolist())) < 2:
+        if os.path.exists(out):
+            os.remove(out)
+        print(f"{label}: {len(rows)} table day(s) before the newest {window_days} draws - too few for the subset-tuning copy, "
+              f"none written (KenoSubsetTuning leaves the row out)")
+        return None
+    tuning_copy = {
+        "model": fit_func(X, y),
+        "feature_names": model_names,
+        "min_number": game_cfg["min"],
+        "max_number": game_cfg["max"],
+        "draw_size": game_cfg["draw_size"],
+        "trained_at": datetime.now(timezone.utc).isoformat(),
+        "params": variant_params,
+        "versions": versions,
+        "lockbox": lockbox_json(lockbox),
+        "scope": "KenoSubsetTuning: fitted before the newest draws it is scored on",
+        "window_days": int(window_days),
+        "history_rows": int(total_rows),
+        "train_dates": days,
+        "trained_through": max(days),
+    }
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    joblib.dump(tuning_copy, out)
+    print(f"{label}: saved the subset-tuning copy ({len(rows)} days through {tuning_copy['trained_through']}, before the newest "
+          f"{window_days} draws) to {out}")
+    return tuning_copy
+
+
+CALIBRATION_FLAG_KEYS = ("source", "rows", "positives", "fitted_slope", "inverted", "flat")
+
+
+def svm_calibration_flags(model=None, special_model=None, position_models=None):
+    """
+    The kernel SVM rows' calibration flags for meta_learner_metrics.json (21 Dec 2026): what each fitted model's
+    calibration() says (src/QuantumModels, the sigmoid its predict_proba applies to the decision values) - its
+    source, slice rows and positives, the fitted slope and whether that slope came out inverted or flat (then
+    replaced by the floor: the probabilities read as the base rate, the order stays the decision function's).
+    {"main": ...} for a flat artifact, {"positions": [...]} one per slot for a positional one, plus "special" for
+    the special column's model. None for a variant without calibration() (logistic, boosting, the VQC).
+    """
+    def flags(fitted):
+        reader = getattr(fitted, "calibration", None)
+        if not callable(reader):
+            return None
+        stored = reader() or {}
+        out = {}
+        for key in CALIBRATION_FLAG_KEYS:
+            value = stored.get(key)
+            if isinstance(value, (bool, np.bool_)):
+                value = bool(value)
+            elif isinstance(value, (int, float, np.integer, np.floating)):
+                value = float(value) if np.isfinite(value) else None    # json.dump would write NaN, which JSON.parse refuses
+                if value is not None and key in ("rows", "positives"):
+                    value = int(value)
+            elif value is not None:
+                value = str(value)
+            out[key] = value
+        return out
+
+    report = {}
+    if position_models is not None:
+        slots = [flags(m) for m in position_models]
+        if any(slot is not None for slot in slots):
+            report["positions"] = slots
+    elif model is not None and flags(model) is not None:
+        report["main"] = flags(model)
+    if special_model is not None and flags(special_model) is not None:
+        report["special"] = flags(special_model)
+    return report or None
+
+
+def variant_metrics_entry(artifact_filename, positional, metrics, calibration=None):
+    """A variant's entry in meta_learner_metrics.json; "calibration" only for the kernel SVM rows (21 Dec 2026)."""
+    entry = {"artifact": artifact_filename, "positional": bool(positional), "metrics": metrics}
+    if calibration is not None:
+        entry["calibration"] = calibration
+    return entry
+
+
 def train_meta_learner(dataset_name, game_cfg, path, days_back, lockbox_report=False, lockbox=None):
     # Positional games (Pick3: straight/pair payouts per slot; Joker+: prizes
     # on the leading/trailing runs of 6 digits - digits repeat in both) get
@@ -812,6 +977,12 @@ def train_meta_learner(dataset_name, game_cfg, path, days_back, lockbox_report=F
     os.makedirs(modelDir, exist_ok=True)
 
     variants = meta_learner_variants(dataset_name, bestParams)
+    # KenoSubsetTuning's out-of-sample copies (21 Dec 2026): a flat game without a special column that has a subset
+    # step; the copy of a variant no longer trained is removed, so that step does not tune a row that is not served
+    subset_copies = dataset_name in KENO_SUBSET_TUNING_GAMES and not is_positional and specialColumnCount == 0
+    if subset_copies:
+        for gone in discard_subset_tuning_copies(path, dataset_name, keep={variant[1] for variant in variants}):
+            print(f"{dataset_name}: removed the subset-tuning copy {gone} (its variant is not trained any more)")
 
     for fit_func, artifact_filename, label, variant_params, _variant_key in variants:
         # Training metadata (README's persistence requirement): when the
@@ -877,7 +1048,9 @@ def train_meta_learner(dataset_name, game_cfg, path, days_back, lockbox_report=F
             artifact["metrics"] = metrics
             artifact["lockbox"] = lockbox_json(lockbox)
             artifact["manualOverrides"] = manualRecord
-            metrics_out[label] = {"artifact": artifact_filename, "positional": True, "metrics": metrics}
+            # the kernel SVM rows' calibration flags beside their metrics (21 Dec 2026, svm_calibration_flags)
+            metrics_out[label] = variant_metrics_entry(artifact_filename, True, metrics, svm_calibration_flags(
+                position_models=position_models, special_model=artifact.get("special_model")))
             if lockbox_report and locked_rows:
                 X_lock, _ = build_positional_training_table(locked_rows, model_names, positions, POSITIONAL_CLASSES)
                 mean_profit, accuracies, _ = evaluate_positional_holdout(
@@ -927,7 +1100,9 @@ def train_meta_learner(dataset_name, game_cfg, path, days_back, lockbox_report=F
         artifact["metrics"] = metrics
         artifact["lockbox"] = lockbox_json(lockbox)
         artifact["manualOverrides"] = manualRecord
-        metrics_out[label] = {"artifact": artifact_filename, "positional": False, "metrics": metrics}
+        # the kernel SVM rows' calibration flags beside their metrics (21 Dec 2026, svm_calibration_flags)
+        metrics_out[label] = variant_metrics_entry(artifact_filename, False, metrics, svm_calibration_flags(
+            model=meta_model, special_model=artifact.get("special_model")))
         if lockbox_report and locked_rows:
             report = score_rows_with(meta_model, locked_rows, model_names, game_cfg["min"], game_cfg["max"],
                                      "_scores", main_actual_key, draw_size=game_cfg["draw_size"])
@@ -940,6 +1115,14 @@ def train_meta_learner(dataset_name, game_cfg, path, days_back, lockbox_report=F
         artifact_path = os.path.join(modelDir, artifact_filename)
         joblib.dump(artifact, artifact_path)
         print(f"{label}: saved meta-learner to {artifact_path}")
+        if subset_copies:
+            # after the served artifact is saved: a copy that fails costs the subset step this row, never the serving
+            try:
+                write_subset_tuning_copy(path, dataset_name, game_cfg, results, dates, total_rows, model_names, fit_func,
+                                         artifact_filename, label, variant_params, versions, lockbox, main_actual_key)
+            except Exception as e:
+                print(f"{label}: the subset-tuning copy failed ({e}) - none kept, KenoSubsetTuning leaves the row out")
+                discard_subset_tuning_copies(path, dataset_name, keep={v[1] for v in variants if v[1] != artifact_filename})
 
     # The numbers next to the artifacts, one file per game: this week's
     # held-out calibration and ranking of every variant, readable against
@@ -1269,8 +1452,193 @@ def _self_check():
             assert joblib.load(meta_table_cache_path(root, "lotto"))["history_dates"][3] == "2026-06-14"
     finally:
         module.update(saved)
+
+    # --- the format of 21 Dec 2026: a table of the base models' scores before the audit fixes is refused ---------------------
+    with tempfile.TemporaryDirectory() as root:
+        save_meta_score_table(root, "lotto", table_rows(), names, 6, 12, params, dates=history)
+        table = joblib.load(meta_table_cache_path(root, "lotto"))
+        assert META_TABLE_FORMAT >= 3 and table["format"] == META_TABLE_FORMAT
+        joblib.dump({**table, "format": 2}, meta_table_cache_path(root, "lotto"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert load_meta_score_table(root, "lotto", 6, 12, params, model_names=names, dates=history) is None, \
+                "a format-2 table (collected before the scoring fixes) is recollected"
+            assert load_meta_score_table(root, "lotto", 6, 12, params, model_names=names, tolerate_rows=7, dates=history) is None, \
+                "and the feature control does not read it either"
+
+    _self_check_standardized()
+    _self_check_subset_copies()
+    _self_check_calibration_flags()
     print("TrainMetaLearner self-check OK: the score tables carry their history's dates; a table without them is read as before; "
-          "an inserted draw no longer moves the lockbox, a removed or re-dated one refuses the table")
+          "an inserted draw no longer moves the lockbox, a removed or re-dated one refuses the table; a table written "
+          "before the scoring fixes of 21 Dec 2026 is refused; the logistic meta-learner is standardized, so a column at "
+          "Chronos' scale keeps its effect, and an older bare artifact still serves; keno writes out-of-sample copies "
+          "whose training days precede every day KenoSubsetTuning ranks with them")
+
+
+def _self_check_standardized():
+    """
+    The logistic meta-learner standardizes its columns (21 Dec 2026). A column planted at Chronos' scale (std 0.0026)
+    with a real effect, next to columns at PoissonMarkov's (std 250) and MarkovBayesian's (0.074) scales without one:
+    the pipeline gives it the largest effect per standard deviation, and ranks held-out rows by it; the bare
+    LogisticRegression fitted until then holds it near zero. The scaler is fitted on the training rows only, an old
+    bare artifact still loads and serves, and the positional games' per-slot fits serve through the pipeline too.
+    """
+    import tempfile
+    from sklearn.metrics import roc_auc_score
+
+    rng = np.random.default_rng(7)
+    n, cut = 6000, 4800
+    y = (rng.random(n) < 0.2).astype(int)
+    X = np.column_stack([rng.normal(0.0, 250.0, n), rng.normal(0.3, 0.074, n),
+                         0.022 + 0.0026 * (rng.normal(0.0, 1.0, n) + 0.8 * y)])
+    model = fit_logistic_regression(X[:cut], y[:cut])
+    bare = LogisticRegression(class_weight="balanced", max_iter=1000).fit(X[:cut], y[:cut])
+    weights, bare_weights = standardized_weights(model, X[:cut]), standardized_weights(bare, X[:cut])
+    assert isinstance(model, Pipeline) and isinstance(logistic_step(model), LogisticRegression) and logistic_step(bare) is bare
+    assert np.allclose(model.steps[0][1].mean_, X[:cut].mean(axis=0)), "the scaler is fitted on the training rows only"
+    assert weights[2] > 0.3 and weights[2] > 5 * max(abs(weights[0]), abs(weights[1])), weights
+    assert abs(bare_weights[2]) < 0.05, ("the bare fit holds the small column near zero", bare_weights)
+    auc = roc_auc_score(y[cut:], model.predict_proba(X[cut:])[:, 1])
+    bare_auc = roc_auc_score(y[cut:], bare.predict_proba(X[cut:])[:, 1])
+    assert auc > 0.6 and auc > bare_auc + 0.05, (auc, bare_auc)
+
+    # serving: Predictor.rankByModel and the keno day table call predict_proba on a list of rows, old and new artifacts alike
+    with tempfile.TemporaryDirectory() as root:
+        for fitted in (model, bare):
+            joblib.dump({"model": fitted}, os.path.join(root, "a.joblib"))
+            served = joblib.load(os.path.join(root, "a.joblib"))["model"]
+            rows = X[cut:cut + 70].tolist()
+            assert np.allclose(served.predict_proba(rows)[:, 1], fitted.predict_proba(X[cut:cut + 70])[:, 1])
+    # the positional games: one pipeline per slot, argmax tickets in drawn order
+    digits = rng.integers(0, 10, size=(40, 3))
+    rows = [{"actual_ordered": d.tolist(), "A Model_position_scores": [{k: float(k == d[p]) + rng.random() for k in range(10)}
+                                                                       for p in range(3)]} for d in digits]
+    Xp, yp = build_positional_training_table(rows, ["A Model"], 3)
+    slot_models = fit_position_models(Xp, yp, fit_logistic_regression, 3)
+    assert all(isinstance(m, Pipeline) for m in slot_models)
+    assert positional_argmax_tickets(slot_models, Xp, 3).shape == (40, 3)
+
+
+def _self_check_subset_copies():
+    """
+    KenoSubsetTuning scores the keno meta rows out of sample (21 Dec 2026), from the trainer to the step's day table:
+    260 daily draws, a 150-day table (rows 110..259), a lockbox on ten days before the step's 90-day window (rows
+    170..259). The trainer writes the served artifacts on the whole table and, per variant, a copy fitted on the table
+    days before the window minus the lockbox; a copy of a variant no longer trained is removed. The day table ranks
+    every window day with the copies, and no day it ranks is a training day of the copy that ranked it - while every
+    window day is a training day of the served artifact, the one the step ranked with until then.
+    """
+    import contextlib
+    import io
+    import tempfile
+    from datetime import timedelta
+    from src.Lockbox import parse as parse_lockbox
+    import HyperoptStatistics as hs
+
+    dates = [datetime(2026, 4, 1) + timedelta(days=i) for i in range(260)]
+    iso = [iso_day(d) for d in dates]
+    box = parse_lockbox({"from": iso[120], "to": iso[129]})
+    seen = {}
+
+    class Backtest:
+        def __init__(self, loader):
+            self.names = []
+
+        def add_model(self, name, model):
+            self.names.append(name)
+
+        def backtest(self, start_index, end_index, **_):
+            seen["names"] = list(self.names)
+            return [{"index": i, "actual": [(3 * i + k) % 70 + 1 for k in range(20)],
+                     **{f"{name}_scores": hs._check_keno_scores(i + j) for j, name in enumerate(self.names)}}
+                    for i in range(start_index, end_index)]
+
+    def two_variants(dataset_name, bestParams):
+        return [(fit_logistic_regression, "meta_learner.joblib", dataset_name, {}, "logistic"),
+                (fit_gradient_boosting, "meta_learner_v2.joblib", f"{dataset_name} (v2)", {}, "gradient_boosting")]
+
+    module = globals()
+    saved = {key: module[key] for key in ("build_models", "prepare_foundation_scores", "Backtester", "meta_learner_variants")}
+    try:
+        module.update(build_models=lambda dataPath, bestParams, **k: dict.fromkeys(expected_model_names(dataPath, bestParams, **k)),
+                      prepare_foundation_scores=lambda *a, **k: None, Backtester=Backtest, meta_learner_variants=two_variants)
+        with tempfile.TemporaryDirectory() as root:
+            _check_write_history(root, "keno", dates, 20)
+            stale = keno_subset_tuning_artifact_path(root, "keno", "quantum_meta_learner.joblib")
+            os.makedirs(os.path.dirname(stale))
+            joblib.dump({"model": None}, stale)
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                train_meta_learner("keno", GAME_CONFIG["keno"], root, 150, lockbox=box)
+            names = seen["names"]
+            served = joblib.load(os.path.join(root, "data", "models", "keno", "meta_learner.joblib"))
+            assert isinstance(served["model"], Pipeline), "the served logistic artifact is the standardized pipeline"
+            assert not os.path.exists(stale) and "removed the subset-tuning copy quantum_meta_learner.joblib" in said.getvalue()
+            expected_days = [iso[i] for i in range(110, 170) if not 120 <= i <= 129]
+            copies = {}
+            for row, filename in (("meta", "meta_learner.joblib"), ("meta_v2", "meta_learner_v2.joblib")):
+                copies[row] = joblib.load(keno_subset_tuning_artifact_path(root, "keno", filename))
+                assert copies[row]["train_dates"] == expected_days and copies[row]["trained_through"] == iso[169], row
+                assert copies[row]["feature_names"] == names and copies[row]["window_days"] == KENO_SUBSET_TUNING_DAYS
+            # the step's day table on the same history: the newest 90 draws, ranked by the copies only
+            table, _ = hs._check_keno_day_table(root, dates, names=names)
+        days = table["days"]
+        assert [day["day"] for day in days] == iso[170:] and table["meta_rows"] == ["meta", "meta_v2"], table["meta_rows"]
+        for row, tuning_copy in copies.items():
+            ranked = [day["day"] for day in days if day[f"{row}_ticket"] is not None]
+            assert len(ranked) == 90 and not set(ranked) & set(tuning_copy["train_dates"]), row
+            assert all(day > tuning_copy["trained_through"] for day in ranked), row
+        # the served artifact's training days (the whole table outside the lockbox) hold every day the step scores
+        served_days = {iso[i] for i in range(110, 260) if not 120 <= i <= 129}
+        assert {day["day"] for day in days} <= served_days
+
+        # too few days before the window: no copy, and last week's is removed
+        with tempfile.TemporaryDirectory() as root:
+            _check_write_history(root, "keno", dates, 20)
+            old = keno_subset_tuning_artifact_path(root, "keno", "meta_learner.joblib")
+            os.makedirs(os.path.dirname(old))
+            joblib.dump({"model": None}, old)
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                train_meta_learner("keno", GAME_CONFIG["keno"], root, 110, lockbox=None)   # rows 150..259: 20 days before the window
+            assert not os.path.exists(old) and "too few for the subset-tuning copy" in said.getvalue(), said.getvalue()[-400:]
+            assert os.path.exists(os.path.join(root, "data", "models", "keno", "meta_learner.joblib")), "the served artifact is still written"
+    finally:
+        module.update(saved)
+
+
+def _self_check_calibration_flags():
+    """
+    21 Dec 2026: meta_learner_metrics.json carries the kernel SVM rows' calibration flags. A ClassicalSVM fit's
+    flags (main, the special column's, one per slot of a positional artifact) are calibration()'s, an inverted
+    fit reads inverted, a non-finite slope is written as null so the entry stays valid JSON, and a logistic
+    variant's entry has no calibration key. A few small SVM fits, nothing written.
+    """
+    rng = np.random.default_rng(3)
+    X = rng.normal(size=(200, 3))
+    y = (X[:, 0] + rng.normal(scale=0.5, size=200) > 0.8).astype(int)
+    svm = fit_classical_svm(X, y)
+    flags = svm_calibration_flags(model=svm, special_model=svm)
+    assert set(flags) == {"main", "special"} and set(flags["main"]) == set(CALIBRATION_FLAG_KEYS), flags
+    assert flags["main"]["source"] == svm.calibration()["source"] and flags["main"]["inverted"] is False, flags
+    assert flags["main"]["rows"] == svm.calibration()["rows"] == 40, flags
+    inverted = fit_classical_svm(X, y)
+    inverted.calibration_ = dict(inverted.calibration_, inverted=True, fitted_slope=-0.3)
+    slots = svm_calibration_flags(position_models=[svm, inverted])
+    assert [slot["inverted"] for slot in slots["positions"]] == [False, True] and "main" not in slots, slots
+    nan_slope = fit_classical_svm(X, y)
+    nan_slope.calibration_ = dict(nan_slope.calibration_, fitted_slope=float("nan"))
+    entry = variant_metrics_entry("classical_svm.joblib", False, {"auc": 0.5}, svm_calibration_flags(model=nan_slope))
+    assert entry["calibration"]["main"]["fitted_slope"] is None
+    json.loads(json.dumps(entry, allow_nan=False))
+    logistic = fit_logistic_regression(X, y)
+    assert svm_calibration_flags(model=logistic) is None and svm_calibration_flags(position_models=[logistic]) is None
+    assert "calibration" not in variant_metrics_entry("meta_learner.joblib", False, {"auc": 0.5}, svm_calibration_flags(model=logistic))
+    # the trainer writes both kinds of entry through these two
+    import inspect
+    body = inspect.getsource(train_meta_learner)
+    assert body.count("variant_metrics_entry(artifact_filename,") == 2 and body.count("svm_calibration_flags(") == 2, \
+        "train_meta_learner no longer writes the calibration flags into meta_learner_metrics.json"
 
 
 if __name__ == "__main__":

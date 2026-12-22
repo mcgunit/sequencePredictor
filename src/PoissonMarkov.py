@@ -1,10 +1,9 @@
 import os, sys, random
 import numpy as np
 from collections import Counter, defaultdict
-from PoissonMonteCarlo import PoissonMonteCarlo
-from Markov import Markov
 
-# Dynamically adjust the import path for Helpers
+# Dynamically adjust the import path for Helpers (before the sub-model imports
+# since 21 Dec 2026, so python3 -m src.PoissonMarkov finds them)
 current_dir = os.path.dirname(os.path.abspath(__file__))
 parent_dir = os.path.abspath(os.path.join(current_dir, os.pardir))
 src_dir = os.path.join(parent_dir, 'src')
@@ -14,6 +13,9 @@ if current_dir not in sys.path:
     sys.path.append(current_dir)
 if src_dir not in sys.path:
     sys.path.append(src_dir)
+
+from PoissonMonteCarlo import PoissonMonteCarlo
+from Markov import Markov
 
 class PoissonMarkov:
     def __init__(self):
@@ -134,6 +136,15 @@ class PoissonMarkov:
         sub-model's own per-number score (reusing PoissonMonteCarlo.score_numbers
         and Markov.score_numbers), analogous to how run() weight-blends their
         final tickets via blend_predictions.
+
+        Each sub-model's scores are divided by their own sum before the
+        weights apply (21 Dec 2026), so poissonMarkovWeight is the share each
+        sub-model gets: poisson_weight * p / sum(p) + markov_weight * m / sum(m).
+        Until 21 Dec 2026 the raw scales were added - Poisson counts (simulations
+        x positions) against Markov votes (2000 tickets x draw size) - and on
+        lotto the Poisson share was 0.024 against a tuned weight of 0.104; it
+        moved with the simulation count. A sub-model without scores (or all
+        zero) contributes nothing.
         """
         poisson_scores = self.poisson_model.score_numbers(
             skipRows=skipRows, skipLastColumns=skipLastColumns, specialColumnCount=specialColumnCount)
@@ -141,30 +152,56 @@ class PoissonMarkov:
             skipRows=skipRows, skipLastColumns=skipLastColumns, specialColumnCount=specialColumnCount)
 
         combined = defaultdict(float)
-        for num, score in poisson_scores.items():
-            combined[int(num)] += self.poisson_weight * score
-        for num, score in markov_scores.items():
-            combined[int(num)] += self.markov_weight * score
+        for weight, scores in ((self.poisson_weight, poisson_scores), (self.markov_weight, markov_scores)):
+            total = float(sum(float(v) for v in (scores or {}).values()))
+            if total <= 0:
+                continue
+            for num, score in scores.items():
+                combined[int(num)] += weight * float(score) / total
 
         return dict(combined)
 
+def _self_check():
+    """
+    score_numbers blends normalised sub-model scores (21 Dec 2026), on stub sub-models - no files touched
+    (python3 -m src.PoissonMarkov).
+    """
+    class Stub:
+        def __init__(self, scores):
+            self.scores = scores
+
+        def score_numbers(self, **kwargs):
+            return dict(self.scores)
+
+    poisson = {1: 100, 2: 60, 3: 40}            # simulated counts: their scale is the simulation count
+    markov = {2: 900, 3: 300, 4: 1800}          # votes: their scale is the ticket count
+    pm = PoissonMarkov()
+    pm.setWeights(poisson_weight=0.104, markov_weight=0.896)
+    w = pm.poisson_weight
+    pm.poisson_model, pm.markov_model = Stub(poisson), Stub(markov)
+    blend = pm.score_numbers()
+    p_sum, m_sum = sum(poisson.values()), sum(markov.values())
+    for num in (1, 2, 3, 4):
+        expect = w * poisson.get(num, 0) / p_sum + (1 - w) * markov.get(num, 0) / m_sum
+        assert abs(blend[num] - expect) < 1e-12, (num, blend[num], expect)
+    assert abs(sum(blend.values()) - 1.0) < 1e-12, blend
+    poisson_share = sum(w * poisson[n] / p_sum for n in poisson)
+    assert abs(poisson_share - 0.104) < 1e-12, poisson_share      # the tuned weight is the Poisson share
+
+    # doubling the simulation count (every Poisson count doubles) changes nothing
+    pm.poisson_model = Stub({k: 2 * v for k, v in poisson.items()})
+    doubled = pm.score_numbers()
+    assert all(abs(doubled[n] - blend[n]) < 1e-12 for n in blend), (doubled, blend)
+
+    # a sub-model without scores contributes nothing instead of dividing by zero
+    pm.poisson_model = Stub({})
+    alone = pm.score_numbers()
+    assert all(abs(alone[n] - (1 - w) * markov[n] / m_sum) < 1e-12 for n in markov) and 1 not in alone, alone
+    pm.poisson_model = Stub({1: 0, 2: 0})
+    assert pm.score_numbers() == alone
+    print(f"PoissonMarkov self-check OK: score_numbers blends normalised scores (Poisson share {poisson_share:.3f} = "
+          f"its weight), doubling the simulations leaves it unchanged, an empty sub-model adds nothing")
+
+
 if __name__ == "__main__":
-    print("Running Hybrid Poisson-Markov Model")
-
-    hybrid_model = PoissonMarkov()
-
-    name = 'euromillions'
-    generateSubsets = []
-    path = os.getcwd()
-    dataPath = os.path.join(os.path.abspath(os.path.join(path, os.pardir)), "test", "trainingData", name)
-
-    hybrid_model.setDataPath(dataPath)
-    hybrid_model.setWeights(poisson_weight=0.5, markov_weight=0.5)
-
-    if "keno" in name:
-        generateSubsets = [6, 7]
-
-    predicted_numbers, subsets = hybrid_model.run(generateSubsets=generateSubsets)
-
-    print("Predicted Numbers:", predicted_numbers)
-    print("Generated Subsets:", subsets)
+    _self_check()

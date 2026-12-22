@@ -52,6 +52,8 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
   const onTraining = checked.filter((r) => r.learning?.basis === 'training');
   const flagged = onValidation.filter((r) => r.learning?.verdict === 'counts-only').length;
   const flaggedTraining = onTraining.filter((r) => r.learning?.verdict === 'counts-only').length;
+  // too few validation windows to read (21 Dec 2026): named apart, counted in neither sentence above
+  const tooFew = checked.filter((r) => fewValidationWindows(r.learning)).length;
   return (
     <Section
       title="Ranking"
@@ -124,6 +126,12 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
               &ldquo;no better than the frequencies on its training draws&rdquo;: read on all its training draws, its loss there is not below the
               frequencies&apos;. In-sample, that can never show that a row learns, and a weak signal that a regularised row does not fit can still read
               so; the others read &ldquo;not checked: trains on every draw&rdquo;.{' '}
+            </>
+          ) : null}
+          {tooFew ? (
+            <>
+              {plural(tooFew, 'row')} shown {tooFew === 1 ? 'reads' : 'read'} &ldquo;not checked: too few validation windows&rdquo;: under{' '}
+              {MIN_VALIDATION_WINDOWS} validation windows the check gives no verdict and no input-blind fact; the tag&apos;s title gives the losses.{' '}
             </>
           ) : null}
           A label only: the ranking does not read it, and the users&apos; pages do not show it.
@@ -266,7 +274,29 @@ function RankLine({ d, r, liveSince, sizesOpen, onSizes }: { d: ModelsGameView; 
 // without a check (every other row). The Models page tags its best row and top five with it too. Since 20 Dec 2026 a
 // row with validation share 0 is read on its training draws: its tag says so and its title (trainingTitle) gives
 // those numbers; the unchecked text is chosen on the window count, not on the rounded losses.
+// src/LearningCheck.check_predictions reads no verdict under this many validation windows (21 Dec 2026)
+const MIN_VALIDATION_WINDOWS = 20;
+// unchecked on its validation windows, too few of them (21 Dec 2026): the only unchecked label with a window count
+// on the validation basis - the bare one (no validation draws) carries 0
+export function fewValidationWindows(l: LearningCheck | null | undefined): boolean {
+  return Boolean(l && l.verdict === 'unchecked' && l.basis !== 'training' && isNum(l.windows) && l.windows > 0);
+}
+function fewWindowsTitle(l: LearningCheck): string {
+  return [
+    `Not checked: ${l.windows} validation windows, under the ${MIN_VALIDATION_WINDOWS} the check needs - on so few the bar a row has to clear is out of reach and one or two equal tickets would read as input-blind, so no verdict and no input-blind fact are read.`,
+    `Validation loss ${fixed(l.valLoss, 4)} against ${fixed(l.baselineLoss, 4)} for the training split's frequencies (margin ${fixed(l.margin, 4)}); the same ticket on ${share(l.sameTicket)} of them.`,
+    `Data up to ${day(l.date)}; a label only, the ranking does not read it.`,
+  ].join(' ');
+}
+
 export function LearningTag({ l, game }: { l: LearningCheck | null | undefined; game?: string }) {
+  if (l && fewValidationWindows(l)) {
+    return (
+      <span className="tag" title={fewWindowsTitle(l)}>
+        not checked: too few validation windows
+      </span>
+    );
+  }
   // a row that trains on every draw (validation share 0, 15 Dec 2026) cannot be checked: said, not left blank; since
   // 20 Dec 2026 its title gives what its training draws show
   if (l && l.verdict === 'unchecked') {
@@ -450,11 +480,26 @@ function CombinationSection({ c, unit }: { c: Combination; unit: string }) {
   // the measure in the game's own unit, as one clause: "best line held per week, the average of the best member's hits"
   const what = c.measure.text.replace(/per draw/g, per).replace(' (', ', the ').replace(/\)$/, '');
   const control = c.control;
+  // what the best set is held against (21 Dec 2026): fresh fair draws (lottery), the days' own outcomes shuffled
+  // (markets), or an older report's shuffled lottery draws, which see timing only
+  const against =
+    control && !('error' in control)
+      ? control.null === 'fair'
+        ? `${control.replicates ?? DASH} runs of fair draws`
+        : control.null === 'shuffled'
+          ? `${control.replicates ?? DASH} shuffles of the ${units(unit)}' outcomes`
+          : `${control.replicates ?? DASH} shuffles of the real draws (timing only: an older report, no edge test)`
+      : '';
+  const verdict = control && !('error' in control) && control.consistentWithLuck
+    ? control.null === 'fair'
+      ? ': no edge over a fair draw'
+      : ': no better than the outcomes shuffled'
+    : '';
   const controlText = !control
     ? 'no control'
     : 'error' in control
       ? `control not available (${control.error})`
-      : `p = ${fixed(control.pValue)} against ${control.shuffles ?? DASH} shuffles${control.consistentWithLuck ? ': consistent with luck' : ''}`;
+      : `p = ${fixed(control.pValue)} against ${against}${verdict}`;
   return (
     <Section title="Best combination" aside={<Chip>every established row · not filtered by the switch</Chip>}>
       {!c.best ? (
@@ -499,7 +544,7 @@ function CombinationSection({ c, unit }: { c: Combination; unit: string }) {
           <p className="line">
             {c.evaluated ?? DASH} sets searched over {c.candidateRows} established rows
             {control && !('error' in control)
-              ? ` · on shuffled draws the best set averages ${value(control.bestMean)}, 95th percentile ${value(control.bestP95)}`
+              ? ` · on ${control.null === 'fair' ? 'fair draws' : control.null === 'shuffled' ? `shuffled ${units(unit)}` : 'shuffled draws'} the best set averages ${value(control.bestMean)}, 95th percentile ${value(control.bestP95)}`
               : ''}
             {profit ? '' : ' · the table holds the best pairs, then the best triples, each ranked within its size'}
           </p>

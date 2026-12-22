@@ -151,7 +151,10 @@ After a Markov study the tuner also writes `markovSortedPrediction`, `markovUseP
 python3 HyperoptStatistics.py -g keno -s KenoSubsetTuning
 ```
 
-- It is the last step of the weekly chain, after the meta-learner retrain: its day table scores the keno meta-learner artifacts and the weighted vote as they are on disk.
+- It is the last step of the weekly chain, after the meta-learner retrain: its day table scores the weighted vote and the five meta-learner rows.
+- The meta rows are ranked with out-of-sample copies that `TrainMetaLearner.py` writes to `data/models/keno/subset_tuning/` (same file names). Each copy is fitted only on the table days before the newest 90 draws, with the lockbox withheld, and records the days it was fitted on (`train_dates`, `trained_through`). The served artifacts stay fitted on the whole table.
+- A copy ranks only the days after its newest training day. A row without a usable copy is left out of the step: its keys are not suggested, scored, gated or written, and the log says so. A run on a worker without `data/models` tunes the weighted vote only.
+- The day table ranks each meta row as `Predictor.py` serves it: by the model's ranking score (the kernel rows' decision function, the VQC's logit), the ticket most-probable-first.
 - The day table is built once in the parent process and inherited by the trial processes.
 - Its boosting row refits once per block of 7 days (`KENO_DAY_TABLE_REFIT_EVERY`).
 - The build is bounded at three trial budgets; when it does not finish, the step is skipped for the run and nothing is written.
@@ -184,6 +187,7 @@ The game decides the row: RL Ticket on the lottery games (euromillions, lotto, e
 - Flags: `-g`, `-d` (40), `-t` (20), `--parallel-trials` (0 = auto, one per core within the memory gate), `-s` (save), `--gate-margin`, `--gate-se-margin` (1), `--gate-revert-margin` (0), `--no-gate`, `--result-file`, `--variety-line`.
 - Per-trial policies live in `data/hyperOptCache/rl_model`; the live policy in `data/models/rl_model` is never touched.
 - The lockbox days stay in the walk-forward (the policy trains through them as in production) but are never scored.
+- A trial reads each walked day from the rows the pipeline hands the RL step live: no RL, variant or Council rows. Its walk starts from zeros on the first day and warm-starts each later day from the day before (the policy stamp, see [models](models.md)).
 
 ### RL Ticket
 
@@ -233,9 +237,10 @@ The selection is made on the rows' stored history, so on the day it is written i
 Tunes the two quantum meta-learners and their classical control (`quantumKernel_*`, `quantumVqc_*`, `classicalSvm_*` keys). The rows themselves are described in [research](research.md).
 
 - Flags: `-g` (default: every game except the week games), `-v` / `--variants` (`quantum_kernel`, `quantum_vqc`, `classical_svm`; default all three), `-d` (300), `-t` (15), `--parallel-trials`, `--trial-timeout` (1800 s), `-s`, `--gate-margin`, `--gate-se-margin` (2.5), `--no-gate`, `--result-file`, `--variety-line`.
-- Per game the backtest score table is collected once and cached in `data/hyperOptCache/meta_score_table_<game>.joblib` (positional games: `meta_position_table_<game>.joblib`). `TrainMetaLearner.py` reuses it when no draw and no base-model parameter changed. The table stores the dates of the history it was collected on (`history_dates`): the trainer and the quantum tuner recollect it when the number of draws differs, and also when the number is equal but the dates are not. A table without dates is reused on the count alone.
-- The table's days are split chronologically 75/25. Each trial fits the variant (scaler and PCA included) on the early days and is scored on the held-out days. At least 10 collected days are needed.
-- **Set games:** mean per-day hits of the top-`draw_size` ranked numbers, the ticket that is played, plus 0.01 × AUC as a tie-breaker; the margin unit is the standard error of the per-day hits.
+- Per game the backtest score table is collected once and cached in `data/hyperOptCache/meta_score_table_<game>.joblib` (positional games: `meta_position_table_<game>.joblib`). `TrainMetaLearner.py` reuses it when no draw and no base-model parameter changed. The table stores the dates of the history it was collected on (`history_dates`): the trainer and the quantum tuner recollect it when the number of draws differs, and also when the number is equal but the dates are not. A table without dates is reused on the count alone. A table of another format (`TrainMetaLearner.META_TABLE_FORMAT`, 3 since 21 December 2026, raised when a base model's scores change) is refused and collected again.
+- After the lockbox days leave, the table's days are split chronologically. Each trial fits the variant (scaler and PCA included) on the first 55% of the days and is scored on the days from 55% to 80%. The newest 20% are neither fitted nor scored: they are the days `TrainMetaLearner.py` reports the three rows on, so that report is never read on days their parameters were selected on (`HyperoptQuantum._self_check_split` holds the two splits against each other). At least 10 collected days are needed.
+- The rows rank, and are scored, on their ranking score (`rank_scores`): the SVM decision function for the kernel and SVM rows, the readout logit for the VQC.
+- **Set games:** mean per-day hits of the top-`draw_size` ranked numbers, the ticket that is played, plus 0.01 × AUC of the ranking score as a tie-breaker; the margin unit is the standard error of the per-day hits.
 - **Pick3 and Joker+:** one classifier per slot; the argmax ticket is scored by the positional objective above (slot-hit bound plus 0.001 × capped-profit bound). Joker+ is scored on its digits only.
 - **Market games:** the mean per day of the fixed rule's P&L in bin space plus 0.01 × top-1 accuracy.
 - Studies: `<game>-quantum_kernel`, `<game>-quantum_vqc`, `<game>-classical_svm`; with the suffix `_slot_bound` for Pick3 and Joker+.
@@ -256,6 +261,8 @@ python3 HyperoptDeepLearning.py -g pick3 --models transformer_model,gnn_model,au
 - Every rebuilt draw is a retrain capped at `--train-seconds`, the daily predictor's budget per model (see [models](models.md)), so parameters are chosen for the way production trains them.
 - Trials run one at a time on the GPU, each in a spawned child with the `--trial-timeout` budget.
 - A `MedianPruner` stops a trial whose running score after `--prune-after-days` draws is below the median of the study's earlier trials at that draw; the first 3 trials are never pruned.
+- Every trial and every gate reference starts with an empty model folder and leaves it empty, also when it is pruned or times out, so no trial warm-starts from another's weights.
+- Tickets are decoded as served: a set game's main numbers once each, keno sub-selections by inclusion over the whole range (see [models](models.md)).
 - Each study's decision is written to `bestParams_<game>.json` (and committed with `--save`) when the study ends, not at the end of the run.
 - `autoencoder_labelSmoothing` is pinned to 0 by its search space: the reconstruction loss doubles as the anomaly signal.
 
@@ -277,6 +284,8 @@ Notes:
 - The gate scores the served values and the defaults with the same aim, and the variety rule applies under both.
 - The variety aim rewards tickets that follow the input; it does not measure hits.
 - Under `skill`, an output that only shrinks the counts toward uniform can score above 0 without reading its input where frequencies drift; `learns_days` on the record is the test for that.
+- A rebuilt draw whose learning check has fewer than 20 validation windows is no evidence: it gets no value in the score, and its same-ticket share is left out of the input-blind rule. The rule on repeated tickets across the rebuilt draws still counts it.
+- When every scored draw of a trial has fewer than 20 windows (cryptomonth at 20% held, or a short tuned history on a month game), the trial scores minus infinity with the reason *too few validation windows on every day: N windows, need 20*, printed per trial. When every trial of the run has it, the gate keeps the served parameters with the same reason. A deep-learning backtest on such a history records it as `result.tuning.reason`.
 
 ### Gate
 
@@ -679,7 +688,7 @@ Home and the Lottery page show, beside the best model, the best combination and 
 | The backtest | The row's tuner evaluation with the served settings, as in a backtest from the admin pages, walked over whole calendar months. Each draw's ticket is made from the history before it. |
 | The months | The ten newest complete calendar months that hold no lockbox day. A month that touches the lockbox is left out and an older month takes its place. |
 | A draw's money | Keno: every playable sub-selection the row serves is a 1 EUR bet. Pick3: the ticket on all bet types. Joker+: one ticket. Lotto, EuroMillions, EuroDreams and Vikinglotto: one grid at the draw's price against the draw's own prize table; a draw without a table is not played. |
-| Random tickets | 400 random players per kind of play (per ticket size for Keno) over the same draws. The reference is the average number of months they end in profit. One random ticket's own count would be luck. |
+| Random tickets | 400 random players per kind of play (per ticket size for Keno) over the same draws. The reference is the average number of months they end in profit. One random ticket's own count would be luck. They pick their specials from today's rules (`BacktestMonths.special_rule_range`): EuroMillions stars 1-12, EuroDreams 1-5, VikingLotto 1-5, the Joker+ sign 0-11. The record keeps that range in its random section; random months simulated with another range are simulated again, and the rows' months stay. |
 | A combination | Every member played on every draw: the members' months added up, over the months all of them played. Its random reference uses as many random players as it has members. One member without a record and the combination reads "not tested yet". |
 | Kept | A month backtested with the settings a row still runs on is not backtested again. A row whose settings changed is backtested anew, all ten months; until then its line says "settings changed since". |
 | Too slow | The job has two hours (`--budget 7200`), and a row gets what is left of them for all its months together. A row cut off after nearly all of them (110 minutes or more of its own) is marked `slow` with the settings it ran on, reads "too slow" on the pages, and is not started again until those settings change. A row cut off with less is left for the next run. A row that failed before is taken behind the others, so it cannot hold them up. |
@@ -714,16 +723,17 @@ Flags: `-g` / `--games` (default every game), `-d` / `--days` (300), `--lockbox-
 
 ### Fitting and metrics
 
-- `MetaLearner Model`: `LogisticRegression(class_weight="balanced")`. `MetaLearnerV2 Model`: `GradientBoostingClassifier` with class balance through `sample_weight`.
-- Each variant is evaluated on a walk-forward holdout (the last 20% of days), then refitted on the full window before saving.
+- `MetaLearner Model`: a `StandardScaler` and `LogisticRegression(class_weight="balanced")` pipeline, the scaler fitted on the training days only. The base-model columns differ in scale by orders of magnitude (Chronos' standard deviation is about 0.0026); standardising lets the L2 penalty treat every column alike. The scaler is stored inside the artifact, so serving is unchanged; an artifact written before 21 December 2026 is a bare `LogisticRegression` and serves as it is until the weekly retrain replaces it. `MetaLearnerV2 Model`: `GradientBoostingClassifier` with class balance through `sample_weight`.
+- Each variant is evaluated on a walk-forward holdout (the last 20% of days), then refitted on the full window before saving. For the quantum, VQC and SVM rows these days lie outside the days the quantum tuner fits and scores.
+- On keno each variant also gets an out-of-sample copy for the keno sub-selection step, fitted only on the days before the newest 90 draws (`data/models/keno/subset_tuning/`). With fewer than 30 such days, or a single class, no copy is written and last week's is removed.
 - Reported per variant (`src/Calibration.py`): Brier and log-loss against their base-rate values, AUC, ten reliability bins with the expected calibration error, and the top-`draw_size` hits per day against chance. For the positional games: per-slot top-1 accuracy and the argmax ticket's profit.
 - Artifacts in `data/models/<game>/`: `meta_learner.joblib`, `meta_learner_v2.joblib`, `quantum_meta_learner.joblib`, `quantum_vqc_meta_learner.joblib`, `classical_svm_meta_learner.joblib`.
 - Each artifact holds `metrics`, `trained_at`, the resolved `params`, `versions` (Python, numpy, scikit-learn, joblib) and `manualOverrides`.
-- `data/models/<game>/meta_learner_metrics.json` holds the same metrics and versions for every variant, so one week reads against the last.
+- `data/models/<game>/meta_learner_metrics.json` holds the same metrics and versions for every variant, so one week reads against the last. Each kernel SVM variant (QuantumMetaLearner, ClassicalSVM) also records its calibration under `calibration`: the sigmoid's source, its slice's rows and positives, the fitted slope, and whether that slope came out `inverted` or `flat` (then replaced by a floor slope, see [research](research.md)). Per position for Pick3 and Joker+, plus the special column's model.
 
 ### Special columns
 
-For the games with special columns (Euromillions, EuroDreams, VikingLotto, Joker+) a second model per variant is trained the same way on the special column's own scores (`_special_scores`) and its own range, determined from the data (`determine_special_range`). Both models of a variant are stored in one artifact; the special column's report is nested as `metrics.special` and duplicated as `special_metrics`. The Backtester collects main and special scores in two separate calls, so the ranges are never mixed.
+For the games with special columns (Euromillions, EuroDreams, VikingLotto, Joker+) a second model per variant is trained the same way on the special column's own scores (`_special_scores`) and its own range, determined from the data (`determine_special_range`); where a game has a special era only the draws of that era count, so VikingLotto's range is 1-5. Both models of a variant are stored in one artifact; the special column's report is nested as `metrics.special` and duplicated as `special_metrics`. The Backtester collects main and special scores in two separate calls, so the ranges are never mixed.
 
 ### The positional formulation
 

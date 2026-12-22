@@ -42,6 +42,7 @@ from src import TuningResult as tres
 from src import DeepLearningTuning as dlt
 from src import BacktestBook as backtestBook
 from src import SearchRanges as sranges
+from src import DeepLearningDecode as dlDecode
 
 
 
@@ -774,6 +775,23 @@ def runPredictInChild(trial, progressPath, *args, onDay=None, **kwargs):
         executor.shutdown(wait=True, cancel_futures=True)
 
 
+def runTrialInEmptyModelFolder(modelPath, trial, progressPath, *args, **kwargs):
+    """
+    runPredictInChild with the study's model folder emptied before the trial and after it, however it ends (21 Dec
+    2026). The folder used to be cleared only after a trial that returned: a trial pruned by the median pruner or at
+    TRIAL_TIMEOUT_SECONDS left its day-k weights there, and the next trial - or a gate reference, which runs through
+    the same objective - loaded them on its day 1 whenever the architecture fingerprint matched (learning rate,
+    dropout, smoothing, L2 and yearsOfHistory are not in it). Its score then carried the pruned trial's training,
+    trained up to about one draw past its own first split, and the order of the trials mattered. Every trial and
+    reference now starts from an empty folder.
+    """
+    clearFolder(modelPath)
+    try:
+        return runPredictInChild(trial, progressPath, *args, **kwargs)
+    finally:
+        clearFolder(modelPath)
+
+
 class ReferenceTrial(optuna.trial.FixedTrial):
     """
     The gate's references (the served parameters, Predictor.py's defaults) run through the objective like a trial.
@@ -915,6 +933,7 @@ def predict(name, model_type ,dataPath, modelPath, file, skipLastColumns=0, maxR
             dayExcess = []
             verdicts = []
             sameTickets = []
+            dayWindows = []   # each day's validation window count (src/DeepLearningTuning.day_windows, 21 Dec 2026)
             tickets = []
             for args in argsList:
                 dayFile, val_loss, check = process_single_history_entry(args)
@@ -926,6 +945,7 @@ def predict(name, model_type ,dataPath, modelPath, file, skipLastColumns=0, maxR
                 # the validation sameTicket only: a check on the training draws (validation share 0, 20 Dec 2026)
                 # keeps its in-sample numbers under "training", out of the variety score
                 sameTickets.append(check.get("sameTicket") if isinstance(check, dict) else None)
+                dayWindows.append(dlt.day_windows(check))
                 try:
                     with open(dayFile) as dayHandle:
                         tickets.append(json.load(dayHandle).get("newPrediction"))
@@ -951,7 +971,7 @@ def predict(name, model_type ,dataPath, modelPath, file, skipLastColumns=0, maxR
             # hitsPairing: the pairing of this very total, said by the code that made it - the parent that stamps
             # the record may have been loaded from an older file (a run that pulls, a deploy during a run)
             # dates: the draws these lists are about, for a caller that read the history itself (RunBacktest).
-            return profit, avg_val_loss, dayExcess, dayLosses, verdicts, {"sameTickets": sameTickets, "tickets": tickets,
+            return profit, avg_val_loss, dayExcess, dayLosses, verdicts, {"sameTickets": sameTickets, "tickets": tickets, "windows": dayWindows,
                                                                           "dates": [str(entry[0])[:10] for entry in historyData],
                                                                           "hitsPairing": backtestBook.PAIRING}
         else:
@@ -970,15 +990,15 @@ def deepLearningMethod(listOfDecodedPredictions, newPredictionRaw, labels, nOfPr
         "name": modelDisplayName,
         "predictions": []
     }
-    # Decode prediction with nth highest probability
-    predicted_indices = np.argmax(newPredictionRaw, axis=-1)
-    predicted_digits = [int(labels[i]) for i in predicted_indices]
+    # The ticket - src/DeepLearningDecode.py, the decode Predictor.deepLearningMethod serves (21 Dec 2026): the
+    # per-position argmax, the main block of a set game made distinct and refilled from the row's inclusion ranking
+    predicted_digits = dlDecode.decode_ticket(newPredictionRaw, labels, name)
 
     print("Prediction: ", predicted_digits)
     nthPredictions["predictions"].append(predicted_digits)
 
     # Keno is the only game with playable sub-selections (5-10 numbers out of
-    # the full 20-number ticket) - without this, the keno profit (which
+    # the game's range) - without this, the keno profit (which
     # only scores predictions of length 5-10, see
     # Helpers.keno_ticket_profit) never had anything to score for the DL
     # models, so their Keno hyperopt profit signal was always zero. Mirrors
@@ -987,26 +1007,118 @@ def deepLearningMethod(listOfDecodedPredictions, newPredictionRaw, labels, nOfPr
     if "keno" in name:
         try:
             number_scores = helpers.score_numbers_from_prediction(newPredictionRaw, labels)
-            for subset_size in tuned_keno_subset_sizes(name):
-                subset = helpers.generate_subset_from_scores(number_scores, predicted_digits, subset_size, mode="top")
-                nthPredictions["predictions"].append(subset)
+            # the global top-k by inclusion, as served (the top-k within the argmax ticket until 21 Dec 2026)
+            nthPredictions["predictions"].extend(dlDecode.keno_subsets(
+                number_scores, tuned_keno_subset_sizes(name), helpers.generate_subset_from_scores))
         except Exception as e:
             print("Failed to generate keno subsets: ", e)
 
-    # useTopPrediction is an LSTM-only knob (see suggest_fused_params, which
-    # doesn't set it) - .get() with a default so the other model types don't
-    # crash here.
-    if modelParams.get("useTopPrediction", False):
-        try:
-            predicted_digits = np.argmax(newPredictionRaw, axis=-1)
-            top3_indices = np.argsort(newPredictionRaw, axis=-1)[:, -3:][:, ::-1]
-            nthPredictions["predictions"].append(top3_indices[0].tolist())
-        except Exception as e:
-            print("Failed to parse the top prediction: ", e)
+    # useTopPrediction (an LSTM knob) adds no ticket since 21 Dec 2026: its branch appended the class indices of the
+    # first position's top three (indices, not labels) as an extra prediction the tuner scored and Predictor never
+    # served. It was dead: the search space offers only False, every stored bestParams holds False and Admin >
+    # Parameters refuses to override it. The key stays in the search space and in bestParams; it is read nowhere.
 
     listOfDecodedPredictions.append(nthPredictions)
 
     return listOfDecodedPredictions
+
+
+def _self_check():
+    """
+    python3 -c "import HyperoptDeepLearning; HyperoptDeepLearning._self_check()" (21 Dec 2026): the tuner's
+    decode is the served one (distinct mains on a set game, keno subsets the global top-k by inclusion), and a
+    pruned trial leaves no weights for the next trial or gate reference. Writes only to a temporary folder.
+    """
+    import inspect
+    import shutil
+    import tempfile
+    import Predictor
+    from src.DeepLearningDecode import _peaked, argmax_ticket, inclusion_scores, ranked_numbers
+
+    global runPredictInChild, tuned_keno_subset_sizes
+    realRun, realSizes = runPredictInChild, tuned_keno_subset_sizes
+    folder = tempfile.mkdtemp(prefix="dl-tuner-check-")
+    try:
+        # the model folder: emptied before a trial and after it, a pruned one included
+        stale = os.path.join(folder, "model_lstm_model.weights.h5")
+        with open(stale, "w") as handle:
+            handle.write("a pruned trial's weights")
+        seen = []
+
+        def prunedRun(trial, progressPath, *args, **kwargs):
+            seen.append(sorted(os.listdir(folder)))
+            with open(os.path.join(folder, "model_lstm_model.weights.h5"), "w") as handle:
+                handle.write("day-k weights")
+            raise optuna.TrialPruned()
+
+        def finishedRun(trial, progressPath, *args, **kwargs):
+            seen.append(sorted(os.listdir(folder)))
+            with open(os.path.join(folder, "model_lstm_model.weights.h5"), "w") as handle:
+                handle.write("weights")
+            return "result"
+
+        runPredictInChild = prunedRun
+        try:
+            runTrialInEmptyModelFolder(folder, None, os.path.join(folder, "progress.json"), "lotto")
+            raise AssertionError("the pruned trial must raise TrialPruned")
+        except optuna.TrialPruned:
+            pass
+        assert seen == [[]], seen                       # the stale weights were gone before the trial
+        assert os.listdir(folder) == [], os.listdir(folder)
+        runPredictInChild = finishedRun
+        assert runTrialInEmptyModelFolder(folder, None, os.path.join(folder, "progress.json"), "lotto") == "result"
+        assert seen == [[], []] and os.listdir(folder) == []
+
+        # the study's objective trains through it: runPredictInChild is called nowhere else in this file
+        source = inspect.getsource(sys.modules[__name__]).replace(inspect.getsource(_self_check), "")
+        assert source.count("result = runTrialInEmptyModelFolder(modelPath, trial, progressPath,") == 1
+        assert source.count("runPredictInChild(") == 2      # its def and the call in runTrialInEmptyModelFolder
+
+        # the decode: the tuner's ticket and keno subsets are the served ones
+        tuned_keno_subset_sizes = lambda name: list(range(5, 11))
+        labels = list(range(1, 46))
+        raw = _peaked(7, 45, [22, 22, 11, 9, 37, 6, 11], extra={40: 0.2})
+        assert len(set(argmax_ticket(raw, labels)[:6])) == 5
+        tuned = deepLearningMethod([], raw.tolist(), labels, 1, "lotto", [], "", {})[0]["predictions"][0]
+        served = Predictor.deepLearningMethod([], raw.tolist(), labels, gameName="lotto")[0]["predictions"][0]
+        assert len(set(tuned[:6])) == 6 and 41 in tuned[:6], tuned
+        assert sorted(tuned[:6]) == sorted(served[:6]) and tuned[6:] == served[6:], (tuned, served)
+
+        klabels = list(range(1, 71))
+        kraw = _peaked(20, 70, [0, 0] + [3 * i for i in range(1, 19)], extra={69: 0.25})
+        globalTop = ranked_numbers(inclusion_scores(kraw, klabels, "keno"))
+        tuned = deepLearningMethod([], kraw.tolist(), klabels, 1, "keno", [], "", {})[0]["predictions"]
+        served = Predictor.deepLearningMethod([], kraw.tolist(), klabels, gameName="keno",
+                                              kenoSubsetSizes=range(5, 11))[0]["predictions"]
+        assert len(tuned) == len(served) == 7, (tuned, served)
+        assert len(set(tuned[0])) == 20 and sorted(tuned[0]) == sorted(served[0])
+        for k, mine, theirs in zip(range(5, 11), tuned[1:], served[1:]):
+            assert sorted(mine) == sorted(theirs) == sorted(globalTop[:k]), (k, mine, theirs)
+
+        # positional: unchanged
+        praw = _peaked(3, 10, [5, 5, 5])
+        assert deepLearningMethod([], praw.tolist(), list(range(10)), 1, "pick3", [], "", {})[0]["predictions"][0] == [5, 5, 5]
+    finally:
+        runPredictInChild, tuned_keno_subset_sizes = realRun, realSizes
+        shutil.rmtree(folder, ignore_errors=True)
+    print("HyperoptDeepLearning self-check passed")
+
+
+def _self_check_top_prediction():
+    """
+    python3 -c "import HyperoptDeepLearning; HyperoptDeepLearning._self_check_top_prediction()" (21 Dec 2026): a
+    trial with useTopPrediction True scores the same row as one without it - the ticket (and keno's subsets) only,
+    no extra list of the first position's class indices. Nothing is trained or written.
+    """
+    from src.DeepLearningDecode import _peaked
+    labels = list(range(1, 46))
+    raw = _peaked(6, 45, [3, 17, 21, 30, 38, 44]).tolist()
+    plain = deepLearningMethod([], raw, labels, 1, "lotto", [], "", {})[0]["predictions"]
+    top = deepLearningMethod([], raw, labels, 1, "lotto", [], "", {"useTopPrediction": True})[0]["predictions"]
+    assert top == plain and len(top) == 1, (plain, top)
+    assert all(n in labels for n in top[0]), top
+    print("HyperoptDeepLearning useTopPrediction check passed: no extra ticket")
+
 
 if __name__ == "__main__":
 
@@ -1287,12 +1399,11 @@ if __name__ == "__main__":
                           f"progress prints every 50 epochs per rebuilt day")
 
                     for _ in range(numOfRepeats):
-                        result = runPredictInChild(trial, progressPath, f"{dataset_name}", model_type, dataPath, modelPath, file, skipLastColumns=skip_last_columns, years_back=modelParams["yearsOfHistory"], daysToRebuild=daysToRebuild, modelParams=modelParams, specialColumnCount=special_column_count, trainSeconds=trainSeconds,
+                        # an empty model folder before and after, a pruned or timed-out trial included (21 Dec 2026)
+                        result = runTrialInEmptyModelFolder(modelPath, trial, progressPath, f"{dataset_name}", model_type, dataPath, modelPath, file, skipLastColumns=skip_last_columns, years_back=modelParams["yearsOfHistory"], daysToRebuild=daysToRebuild, modelParams=modelParams, specialColumnCount=special_column_count, trainSeconds=trainSeconds,
                                                    onDay=lambda n, trial=trial: onDay(n, trial))
                         if result is not None:
                             results.append(result)
-
-                    clearFolder(os.path.join(path, "data", "hyperOptCache", "models", model_type))
 
                     if not results:
                         # No prediction could be made this trial (e.g. no new
@@ -1309,7 +1420,11 @@ if __name__ == "__main__":
                     profit, _, dayExcess, dayLosses, verdicts, dayVariety = results[0]
                     tuning = dlt.day_score(dayExcess, hits=profit, val_losses=dayLosses, verdicts=verdicts,
                                            same_tickets=dayVariety["sameTickets"], tickets=dayVariety["tickets"],
-                                           line=varietyLine, aim=scoreAim, tolerance=lossTolerance)
+                                           line=varietyLine, aim=scoreAim, tolerance=lossTolerance,
+                                           windows=dayVariety.get("windows"))
+                    if tuning.get("reason"):
+                        # no day scored, every check under 20 validation windows (21 Dec 2026): said, not a silent -inf
+                        print(f"{dataset_name}-{model_type} trial {getattr(trial, 'number', 'reference')}: {tuning['reason']} - scored -inf")
                     tuning["hits_pairing"] = dayVariety.get("hitsPairing")
                     trial.set_user_attr("tuning", attrs_for_trial(tuning))
                     return tuning["score"]
@@ -1394,6 +1509,12 @@ if __name__ == "__main__":
                     window_days=daysToRebuild, evaluate=evaluateReference, se_margin=gateSeMargin,
                     revert_margin=dlt.GATE_REVERT_MARGIN, variety=True,
                     variety_rule=tres.variety_rule(varietyLine, "windows"))
+                # every trial this run unscored for too few validation windows (21 Dec 2026): the gate's 'kept'
+                # says why (src/DeepLearningTuning.study_few_windows_reason)
+                fewWindows = dlt.study_few_windows_reason(study.get_trials(deepcopy=False), known)
+                if fewWindows and outcome["params"] is None and outcome.get("trial") is None:
+                    outcome["reason"] = outcome["record"]["reason"] = f"{fewWindows}: no trial could be scored"
+                    outcome["summary"] = f"  {studyKey}: {outcome['reason']} - parameters kept"
                 print(outcome["summary"])
                 outcome["record"]["lockbox"] = dlt.LOCKBOX_NOTE
                 outcome["record"]["train_seconds"] = trainSeconds or None

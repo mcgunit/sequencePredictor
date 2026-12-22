@@ -96,6 +96,18 @@ REGIME_ROW = "Regime HMM Model"
 VOTE_ROW = "WeightedEnsemble Model"
 
 
+def policy_trained_before(stamp, cutoffDate):
+    """
+    True when a stored policy whose newest history day is `stamp` ('YYYY-MM-DD') saw nothing on or after
+    cutoffDate (21 Dec 2026): a history rebuild, a hole fill or a tuner walk (cutoffDate set) may only warm-start
+    from, and write over, such a policy. A policy without the stamp (saved before 21 Dec 2026) is never taken as
+    earlier. None (the daily run) takes any stored policy.
+    """
+    if cutoffDate is None:
+        return True
+    return bool(stamp) and str(stamp)[:10] < str(cutoffDate)[:10]
+
+
 def _scaled(bin_value, k):
     """A bin as a number in -1 .. +1 around the middle of the range."""
     half = (k - 1) / 2.0
@@ -290,17 +302,19 @@ class RLPositionModel:
                     or not np.all(np.isfinite(theta)) or stored.get("sizes") != list(SIZES):
                 print(f"RLPositionModel: stored policy for {name} does not fit this feature template - starting fresh")
                 return None
-            return {"theta": theta, "mean": mean, "std": std}
+            return {"theta": theta, "mean": mean, "std": std, "trainedThrough": stored.get("trainedThrough")}
         except Exception as e:
             print(f"RLPositionModel: could not load the stored policy for {name}: {e}")
             return None
 
-    def _savePolicy(self, name, theta, mean, std, report):
+    def _savePolicy(self, name, theta, mean, std, report, trainedThrough=None):
         try:
             os.makedirs(self.modelPath, exist_ok=True)
             with open(self._policyPath(name), "w") as outfile:
+                # trainedThrough (21 Dec 2026): the newest history day the policy has seen - a run with a
+                # cutoffDate warm-starts from it, and writes over it, only when it is before the cutoff
                 json.dump({"game": name, "row": ROW_NAME, "features": FEATURES, "featureVersion": FEATURE_VERSION,
-                           "sizes": list(SIZES), "theta": theta.tolist(),
+                           "trainedThrough": trainedThrough, "sizes": list(SIZES), "theta": theta.tolist(),
                            "featureMean": [float(v) for v in mean], "featureStd": [float(v) for v in std], "report": report}, outfile, indent=2)
         except Exception as e:
             print(f"RLPositionModel: failed to persist the policy for {name}: {e}")
@@ -322,7 +336,8 @@ class RLPositionModel:
     def run(self, name, listOfDecodedPredictions, historyDir, dataPath, config=None):
         """
         (Re)trains the policy on the market's stored day JSONs, warm-started
-        from the persisted one, and returns this row for the day the other
+        from the persisted one (with a cutoffDate only from one trained before
+        it, 21 Dec 2026), and returns this row for the day the other
         rows predict:
 
             {"name": "RL Position Model", "predictions": [ticket], "positions": [size per instrument]}
@@ -371,6 +386,15 @@ class RLPositionModel:
             trainable = [(d, r, real) for d, r, real in entries if returns and d in returns and len(returns[d]) >= slots]
             trainable = trainable[-self.trainDays:]
             stored = self._loadPolicy(name)
+            # A history rebuild or hole fill (cutoffDate set, 21 Dec 2026) neither warm-starts from nor writes
+            # over a stored policy that may have trained on the cutoff day or later (or carries no
+            # trainedThrough stamp): it starts from zeros and the live policy stays as it is. A stored policy
+            # trained only before the cutoff (the tuner's day-by-day walk) is still the warm start.
+            policyKept = stored is not None and not policy_trained_before(stored.get("trainedThrough"), config.get("cutoffDate"))
+            if policyKept:
+                print(f"RLPositionModel: the stored policy for {name} is not known to predate the cutoff "
+                      f"{str(config.get('cutoffDate'))[:10]} - starting from zeros and leaving it untouched")
+                stored = None
             theta = stored["theta"] if stored else np.zeros((len(FEATURES), len(SIZES)))
             raws, rets = [], []
             history = {d: real for d, _, real in entries}
@@ -407,10 +431,11 @@ class RLPositionModel:
             report = {"trainedAt": datetime.now().isoformat(timespec="seconds"), "warmStart": stored is not None, "trainingDays": len(raws),
                       "epochsRun": len(epochMeans), "epochsRequested": self.epochs, "elapsedSeconds": round(time.time() - startTime, 2),
                       "firstEpochMeanUtility": epochMeans[0] if epochMeans else None, "lastEpochMeanUtility": epochMeans[-1] if epochMeans else None,
-                      "riskAversion": self.riskAversion, "sizesToday": sizes}
+                      "riskAversion": self.riskAversion, "sizesToday": sizes,
+                      "trainedThrough": ordered[-1] if ordered else None, "storedPolicyKept": policyKept}
             self.lastReport = report
-            if len(raws):
-                self._savePolicy(name, theta, mean, std, report)
+            if len(raws) and not policyKept:
+                self._savePolicy(name, theta, mean, std, report, trainedThrough=report["trainedThrough"])
                 if epochMeans:
                     print(f"RLPositionModel [{name}]: {len(raws)} days, {len(epochMeans)} epochs in {report['elapsedSeconds']}s, "
                           f"mean utility {epochMeans[0]:.4f} -> {epochMeans[-1]:.4f}, sizes today {sizes}")
@@ -545,6 +570,42 @@ def _self_check():
         model.setEpochs(5)
         model.run("crypto", today, historyDir, root, {"returns": returns, "cutoffDate": cutoff})
         assert model.lastReport["warmStart"] is False and model._loadPolicy("crypto") is not None, model.lastReport
+        # 5d. a history rebuild or hole fill (an earlier cutoffDate, 21 Dec 2026) neither warm-starts from nor
+        # rewrites a stored policy trained through the cutoff day or later, nor one without a trainedThrough stamp:
+        # the sizes equal those of a run without a stored policy and the file is byte for byte the same. Before the
+        # fix both runs reported warmStart True and saved over the file.
+        assert model._loadPolicy("crypto")["trainedThrough"] == dates[-2], model._loadPolicy("crypto")
+        # the boundary: a policy trained through the cutoff day itself is refused, the day before is taken
+        assert policy_trained_before(dates[-2], cutoff) is True and policy_trained_before(dates[-1], cutoff) is False
+        assert policy_trained_before(None, cutoff) is False and policy_trained_before(None, None) is True
+        early = datetime.strptime(dates[-40], "%Y-%m-%d")
+        blank = RLPositionModel()
+        blank.setModelPath(os.path.join(root, "models", "blank"))
+        for other in (blank, model):
+            other.setSeed(3)
+            other.setEpochs(5)
+            other.setSamplesPerDay(16)
+            other.setMaxTrainSeconds(120)
+            other.setRiskAversion(0.0)
+        reference = blank.run("crypto", today, historyDir, root, {"returns": returns, "cutoffDate": early})
+        for unstamped in (False, True):
+            if unstamped:
+                with open(path, "r") as handle:
+                    policy = json.load(handle)
+                policy.pop("trainedThrough")
+                with open(path, "w") as handle:
+                    json.dump(policy, handle)
+            with open(path, "rb") as handle:
+                before = handle.read()
+            rebuilt = model.run("crypto", today, historyDir, root, {"returns": returns, "cutoffDate": early})
+            assert model.lastReport["warmStart"] is False and model.lastReport["storedPolicyKept"] is True, model.lastReport
+            assert model.lastReport["trainedThrough"] == dates[-41], model.lastReport["trainedThrough"]
+            assert rebuilt == reference, (unstamped, rebuilt, reference)
+            with open(path, "rb") as handle:
+                assert handle.read() == before, "a cutoff run rewrote the stored policy"
+        # the daily run (no cutoff) still warm-starts from the unstamped policy and stamps it
+        model.run("crypto", today, historyDir, root, {"returns": returns})
+        assert model.lastReport["warmStart"] is True and model._loadPolicy("crypto")["trainedThrough"] == dates[-1], model.lastReport
         # 6. the utility is concave in the size: for an uncertain call a middle size can win
         model.setRiskAversion(0.5)
         assert model._utility(2.0, 0.02) < 2 * model._utility(1.0, 0.02), "the quadratic term must bite"

@@ -223,7 +223,9 @@ function Tiles({ d }: { d: WeekView }) {
         foot={[
           joinParts([`${t.rows.games} games`, windows]),
           `${reference} beats uniform in ${t.rows.referenceAboveUniform} of ${t.rows.games}`,
-          t.rows.frequencyGames ? `${reference} beats the frequencies in ${t.rows.referenceAboveFrequency} of ${t.rows.frequencyGames}` : '',
+          t.rows.frequencyGames ? `${reference} beats uniform and the frequencies in ${t.rows.referenceAboveFrequency} of ${t.rows.frequencyGames}` : '',
+          // a weak bar (21 Dec 2026): the games whose frequencies score below uniform
+          t.rows.frequencyGames && t.rows.frequencyBelowUniform ? `frequencies below uniform in ${t.rows.frequencyBelowUniform} of ${t.rows.frequencyGames}` : '',
           t.rows.missing.length ? `no report: ${t.rows.missing.join(', ')}` : '',
           span(t.rows.from, t.rows.at),
         ]}

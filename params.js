@@ -55,7 +55,7 @@ const RECORDS = ['tuningGate', 'modelScores'];
 const UNREAD = {
   lstmMarkovAlpha: 'not read anywhere',
   useLstmMarkovPrediction: 'not read anywhere',
-  useTopPrediction: 'read by HyperoptDeepLearning.py only, not by the predictor',
+  useTopPrediction: 'no longer read (the top-3 tuning ticket was removed on 21 Dec 2026); kept so stored values still load',
   outputActivation: 'read by HyperoptDeepLearning.py only, not by the predictor',
 };
 

@@ -174,6 +174,200 @@ def _sigmoid(x):
 
 
 # ---------------------------------------------------------------------------
+# Ranking and calibration of the two kernel SVM rows (21 Dec 2026)
+#
+# Until 21 Dec 2026 both kernel rows were SVC(probability=True) and every
+# consumer ranked the numbers by SVC.predict_proba. That is not a monotone
+# recalibration of the SVM: libsvm fits its Platt sigmoid by an internal
+# 5-fold CV over shuffled rows (on these grouped-by-day tables the slope came
+# out flat or inverted - keno's quantum artifact gave exactly 0.5 for every
+# number, pick3's slot models served the SVM's own argmin), and sklearn's
+# vendored libsvm then runs its iterative pairwise coupling even for two
+# classes, whose stopping error was as large as the whole probability spread.
+# Since 21 Dec 2026 the rows rank, tune and gate on the SVM decision function
+# (rank_scores), predict() is decision > 0, and predict_proba is this
+# module's own sigmoid of the decision value, fitted on the newest
+# CALIBRATION_SHARE of the rows fit() is given by a twin fitted on the older
+# rows (chronological, no shuffle). A fitted slope that is not positive is
+# flagged in calibration_ ("inverted") and replaced by a floor slope at the
+# base rate: the probabilities then say "no information" and their order
+# still follows the decision function, so every predict_proba consumer ranks
+# as the SVM does. Artifacts trained before 21 Dec 2026 (probability=True, no
+# calibration_) are served the same way from their stored libsvm sigmoid
+# (calibration()), without the coupling.
+# ---------------------------------------------------------------------------
+
+# the newest share of fit()'s rows the sigmoid is fitted on (rows arrive in
+# day order: TrainMetaLearner.build_training_table and its positional twin)
+CALIBRATION_SHARE = 0.2
+# below this many slice rows, or without both classes on either side, the
+# sigmoid is not fitted (base-rate probabilities, floor slope)
+CALIBRATION_MIN_ROWS = 20
+# the slope that replaces a flat or inverted fit, per unit of the decision
+# values' spread: small enough to read as the base rate (the probabilities
+# move by well under 0.001), large enough that float64 keeps the decision
+# function's order down to decision gaps of about 1e-11
+CALIBRATION_SLOPE_FLOOR = 1e-4
+
+
+def _logit(p):
+    p = float(np.clip(p, 1e-12, 1.0 - 1e-12))
+    return float(np.log(p / (1.0 - p)))
+
+
+def _fit_decision_sigmoid(decision, y):
+    """
+    P(y=1 | decision) = sigmoid(slope * decision + intercept), fitted by
+    Newton's method with a backtracking line search on the cross-entropy
+    against Platt's smoothed targets ((N+ + 1)/(N+ + 2) and 1/(N- + 2), which
+    keep a separable slice finite). The fitted slope is reported as it came
+    out; a slope at or below the floor is replaced by the floor at the base
+    rate (see the section comment) and flagged. Returns the calibration dict
+    calibration_ holds.
+    """
+    f = np.asarray(decision, dtype=float).ravel()
+    y = np.asarray(y, dtype=int).ravel()
+    n_pos = int(np.sum(y == 1))
+    n_neg = len(y) - n_pos
+    target = np.where(y == 1, (n_pos + 1.0) / (n_pos + 2.0), 1.0 / (n_neg + 2.0))
+
+    def loss(a, b):
+        p = np.clip(_sigmoid(a * f + b), 1e-15, 1.0 - 1e-15)
+        return float(-np.sum(target * np.log(p) + (1.0 - target) * np.log(1.0 - p)))
+
+    a, b = 0.0, _logit((n_pos + 1.0) / (len(y) + 2.0))
+    current = loss(a, b)
+    for _ in range(100):
+        p = _sigmoid(a * f + b)
+        gradient = np.array([np.sum((p - target) * f), np.sum(p - target)])
+        w = p * (1.0 - p)
+        hessian = np.array([[np.sum(w * f * f) + 1e-12, np.sum(w * f)],
+                            [np.sum(w * f), np.sum(w) + 1e-12]])
+        step = np.linalg.solve(hessian, gradient)
+        size = 1.0
+        while size > 1e-10:
+            na, nb = a - size * step[0], b - size * step[1]
+            candidate = loss(na, nb)
+            if candidate <= current + 1e-4 * size * float(gradient @ (-step)):
+                break
+            size *= 0.5
+        if size <= 1e-10:
+            break
+        a, b, current = na, nb, candidate
+        if np.max(np.abs(size * step)) < 1e-10:
+            break
+
+    spread = float(np.std(f)) if len(f) else 0.0
+    floor = CALIBRATION_SLOPE_FLOOR / max(spread, 1e-12)
+    calibration = {"source": "decision sigmoid", "rows": int(len(y)), "positives": n_pos,
+                   "fitted_slope": float(a), "fitted_intercept": float(b),
+                   "inverted": bool(a < 0), "flat": bool(0 <= a <= floor)}
+    if np.isfinite(a) and np.isfinite(b) and a > floor:
+        calibration.update(slope=float(a), intercept=float(b))
+    else:
+        base_rate = float(np.mean(target)) if len(target) else 0.5
+        calibration.update(slope=float(floor), intercept=_logit(base_rate) - float(floor) * float(np.mean(f) if len(f) else 0.0))
+    return calibration
+
+
+def _base_rate_calibration(y, reason):
+    """No sigmoid could be fitted: the base rate with the floor slope (decisions assumed of order one)."""
+    y = np.asarray(y, dtype=int)
+    return {"source": reason, "rows": 0, "positives": 0, "fitted_slope": None, "fitted_intercept": None,
+            "inverted": False, "flat": True, "slope": CALIBRATION_SLOPE_FLOOR,
+            "intercept": _logit(float(np.mean(y == 1)) if len(y) else 0.5)}
+
+
+class _DecisionRankedSvm:
+    """
+    What the two kernel SVM rows share since 21 Dec 2026 (the section comment
+    above): fit() fits a twin on the older rows to calibrate on the newest
+    CALIBRATION_SHARE, then the model itself on every row; rank_scores is the
+    decision function; predict_proba the own sigmoid; predict decision > 0.
+    Subclasses provide _fit_svm(X, y) and decision_function(X).
+    """
+
+    def _twin(self):
+        raise NotImplementedError
+
+    def fit(self, X, y):
+        X = np.asarray(X, dtype=float)
+        y = np.asarray(y, dtype=int)
+        cut = int(len(y) * (1.0 - CALIBRATION_SHARE))
+        older, newest = y[:cut], y[cut:]
+        if (len(newest) >= CALIBRATION_MIN_ROWS and len(set(older.tolist())) == 2
+                and len(set(newest.tolist())) == 2):
+            twin = self._twin()._fit_svm(X[:cut], older)
+            calibration = _fit_decision_sigmoid(twin.decision_function(X[cut:]), newest)
+        else:
+            calibration = _base_rate_calibration(y, "too few rows to calibrate")
+        self._fit_svm(X, y)
+        self.calibration_ = calibration
+        return self
+
+    def rank_scores(self, X):
+        """The score the row ranks, tunes and gates on: the SVM decision function (monotone, no CV)."""
+        return self.decision_function(X)
+
+    def calibration(self):
+        """
+        The sigmoid predict_proba applies to the decision values. An artifact
+        trained before 21 Dec 2026 has no calibration_: its stored libsvm
+        sigmoid (P(class 1) = 1 / (1 + exp(A * decision - B)) in sklearn's
+        sign convention) is used as is, a non-negative A (flat or inverted)
+        flagged and replaced by the floor slope.
+        """
+        stored = getattr(self, "calibration_", None)
+        if stored is not None:
+            return stored
+        probA = np.asarray(getattr(self._svc, "_probA", []), dtype=float).ravel()
+        probB = np.asarray(getattr(self._svc, "_probB", []), dtype=float).ravel()
+        if len(probA) == 0 or len(probB) == 0:
+            return _base_rate_calibration([], "artifact without a sigmoid")
+        slope, intercept = -float(probA[0]), float(probB[0])
+        calibration = {"source": "libsvm sigmoid (artifact trained before 21 Dec 2026)", "rows": None,
+                       "positives": None, "fitted_slope": slope, "fitted_intercept": intercept,
+                       "inverted": bool(slope < 0), "flat": bool(0 <= slope <= CALIBRATION_SLOPE_FLOOR),
+                       "slope": slope, "intercept": intercept}
+        if not slope > CALIBRATION_SLOPE_FLOOR:
+            calibration["slope"] = CALIBRATION_SLOPE_FLOOR
+        return calibration
+
+    def predict_proba(self, X):
+        calibration = self.calibration()
+        prob = _sigmoid(calibration["slope"] * self.decision_function(X) + calibration["intercept"])
+        return np.column_stack([1.0 - prob, prob])
+
+    def predict(self, X):
+        return np.where(self.decision_function(X) > 0, self.classes_[1], self.classes_[0])
+
+
+def ranking_scores(model, X):
+    """
+    The per-row score a meta-learner's numbers are ranked by (21 Dec 2026):
+    rank_scores where the model has one (the kernel SVM rows: their decision
+    function; the VQC: its logit), else predict_proba[:, 1] (LogisticRegression,
+    GradientBoosting). Predictor.rankByModel and HyperoptQuantum.score_holdout
+    both rank through this.
+    """
+    if hasattr(model, "rank_scores"):
+        return np.asarray(model.rank_scores(X), dtype=float)
+    return np.asarray(model.predict_proba(X)[:, 1], dtype=float)
+
+
+def rank_numbers(model, featureMatrix, numberRange):
+    """
+    Predictor.rankByModel's body since 21 Dec 2026: (probabilities, the
+    numbers ranked by ranking_scores). The probabilities stay
+    predict_proba[:, 1] (subsets and row scores read them); the order is the
+    model's own ranking score. Ties go to the higher number, as before.
+    """
+    probabilities = model.predict_proba(featureMatrix)[:, 1]
+    scores = ranking_scores(model, featureMatrix)
+    return probabilities, [n for _, n in sorted(zip(scores.tolist(), numberRange), reverse=True)]
+
+
+# ---------------------------------------------------------------------------
 # Shared preprocessing
 # ---------------------------------------------------------------------------
 
@@ -267,15 +461,15 @@ class QuantumFeatureMap:
 # Quantum-kernel classifier (README candidate 1)
 # ---------------------------------------------------------------------------
 
-class QuantumKernelClassifier:
+class QuantumKernelClassifier(_DecisionRankedSvm):
     """
     Quantum-kernel classifier: encodes every row into a quantum state,
     measures similarity as the state-overlap kernel, and hands the
     precomputed kernel to a classical SVC - the README prefers this as the
     first prototype because it compares cleanly against a classical RBF SVM.
-    sklearn-style fit/predict_proba API so Predictor.rankByModel can serve it
-    exactly like the existing meta-learners; only numpy/sklearn attributes,
-    so joblib round-trips work.
+    sklearn-style fit/predict_proba API plus rank_scores (the decision
+    function the row is ranked by since 21 Dec 2026, see _DecisionRankedSvm);
+    only numpy/sklearn attributes, so joblib round-trips work.
     """
 
     def __init__(self, n_qubits=4, encoding_layers=2, encoding_scale=1.0, C=1.0,
@@ -287,10 +481,11 @@ class QuantumKernelClassifier:
         self.max_train_samples = int(max_train_samples)
         self.random_state = int(random_state)
 
-    def fit(self, X, y):
-        X = np.asarray(X, dtype=float)
-        y = np.asarray(y, dtype=int)
+    def _twin(self):
+        return QuantumKernelClassifier(self.n_qubits, self.encoding_layers, self.encoding_scale, self.C,
+                                       self.max_train_samples, self.random_state)
 
+    def _fit_svm(self, X, y):
         # scaler+PCA fitted on the given training data ONLY (README leakage
         # rule - see _fit_feature_reduction)
         self._scaler, self._pca = _fit_feature_reduction(X, self.n_qubits, self.random_state)
@@ -307,11 +502,11 @@ class QuantumKernelClassifier:
         self._train_states = self._feature_map.encode(feats[keep])
 
         kernel = _quantum_kernel(self._train_states, self._train_states)
-        # probability=True because Predictor's rankByModel consumes
-        # predict_proba(...)[:, 1]; class_weight='balanced' mirrors the
-        # imbalance handling of the existing classical meta-learners
-        self._svc = SVC(kernel="precomputed", C=self.C, probability=True,
-                        class_weight="balanced", random_state=self.random_state)
+        # no probability=True since 21 Dec 2026: the row ranks by the
+        # decision function and calibrates it itself (_DecisionRankedSvm);
+        # class_weight='balanced' mirrors the imbalance handling of the
+        # existing classical meta-learners
+        self._svc = SVC(kernel="precomputed", C=self.C, class_weight="balanced", random_state=self.random_state)
         self._svc.fit(kernel, y[keep])
         self.classes_ = self._svc.classes_
         return self
@@ -321,16 +516,15 @@ class QuantumKernelClassifier:
         feats = _reduce_features(self._scaler, self._pca, np.asarray(X, dtype=float), self.n_qubits)
         return self._feature_map.encode(feats)
 
-    def predict_proba(self, X):
-        kernel = _quantum_kernel(self._encode(X), self._train_states)
-        return self._svc.predict_proba(kernel)
-
-    def predict(self, X):
-        # argmax of the Platt-scaled probabilities rather than SVC.predict's
-        # raw decision function, so predict() always agrees with the
-        # probabilities Predictor actually ranks by
-        proba = self.predict_proba(X)
-        return self.classes_[np.argmax(proba, axis=1)]
+    def decision_function(self, X):
+        # in blocks of rows: the kernel against up to maxTrainSamples training
+        # states is a complex (rows x samples) matrix, and the calibration
+        # slice of a keno table holds thousands of rows (21 Dec 2026)
+        states = self._encode(X)
+        return np.concatenate([
+            self._svc.decision_function(_quantum_kernel(states[start:start + 1000], self._train_states))
+            for start in range(0, len(states), 1000)
+        ])
 
 
 # ---------------------------------------------------------------------------
@@ -338,12 +532,13 @@ class QuantumKernelClassifier:
 # classical-kernel SVM")
 # ---------------------------------------------------------------------------
 
-class RbfKernelClassifier:
+class RbfKernelClassifier(_DecisionRankedSvm):
     """
     The quantum-kernel classifier with the one quantum piece replaced: the
     same StandardScaler + PCA to the same width (n_features, the control's
-    n_qubits), the same class-balanced subsampling, the same probability-
-    calibrated, class-balanced SVC - and a classical RBF kernel
+    n_qubits), the same class-balanced subsampling, the same class-balanced
+    SVC ranked by its decision function and calibrated by the same own
+    sigmoid (_DecisionRankedSvm, 21 Dec 2026) - and a classical RBF kernel
     exp(-gamma |x - y|^2) where the quantum row measures the state overlap
     |<phi(x)|phi(y)>|^2. Same pipeline, same features, same evaluation; the
     kernel differs, and so do the SVC settings each row is tuned to (C, the
@@ -361,10 +556,10 @@ class RbfKernelClassifier:
         self.max_train_samples = int(max_train_samples)
         self.random_state = int(random_state)
 
-    def fit(self, X, y):
-        X = np.asarray(X, dtype=float)
-        y = np.asarray(y, dtype=int)
+    def _twin(self):
+        return RbfKernelClassifier(self.n_features, self.gamma, self.C, self.max_train_samples, self.random_state)
 
+    def _fit_svm(self, X, y):
         # fitted on the given training data ONLY - the same leakage rule as
         # the quantum classifiers (_fit_feature_reduction)
         self._scaler, self._pca = _fit_feature_reduction(X, self.n_features, self.random_state)
@@ -373,20 +568,16 @@ class RbfKernelClassifier:
         rng = np.random.default_rng(self.random_state)
         keep = _balanced_subsample_indices(y, self.max_train_samples, rng)
 
-        self._svc = SVC(kernel="rbf", gamma=self.gamma, C=self.C, probability=True,
-                        class_weight="balanced", random_state=self.random_state)
+        # no probability=True since 21 Dec 2026 (_DecisionRankedSvm)
+        self._svc = SVC(kernel="rbf", gamma=self.gamma, C=self.C, class_weight="balanced",
+                        random_state=self.random_state)
         self._svc.fit(feats[keep], y[keep])
         self.classes_ = self._svc.classes_
         return self
 
-    def predict_proba(self, X):
+    def decision_function(self, X):
         feats = _reduce_features(self._scaler, self._pca, np.asarray(X, dtype=float), self.n_features)
-        return self._svc.predict_proba(feats)
-
-    def predict(self, X):
-        # argmax of the Platt-scaled probabilities, like QuantumKernelClassifier
-        proba = self.predict_proba(X)
-        return self.classes_[np.argmax(proba, axis=1)]
+        return self._svc.decision_function(feats)
 
 
 # ---------------------------------------------------------------------------
@@ -606,11 +797,22 @@ class VariationalQuantumClassifier:
         self.classes_ = np.array([0, 1])
         return self
 
-    def predict_proba(self, X):
+    def rank_scores(self, X):
+        """
+        The logit the row ranks by (21 Dec 2026). The VQC does not share the
+        kernel rows' fault: its probability is its own trained readout
+        sigmoid, fitted jointly with the circuit by the loss (no internal CV,
+        no coupling), so predict_proba is a strictly increasing function of
+        this logit; ranking by the logit only avoids ties where the sigmoid
+        saturates in float64.
+        """
         # np.asarray also accepts the plain nested list rankByModel passes
         feats = _reduce_features(self._scaler, self._pca, np.asarray(X, dtype=float), self.n_qubits)
         praw = self._expectation(self._feature_map.encode(feats), self._thetas)
-        prob = _sigmoid(self._readout_w * praw + self._readout_b)
+        return self._readout_w * praw + self._readout_b
+
+    def predict_proba(self, X):
+        prob = _sigmoid(self.rank_scores(X))
         return np.column_stack([1.0 - prob, prob])
 
     def predict(self, X):
@@ -804,7 +1006,85 @@ def _self_check():
     quantum = QuantumKernelClassifier(max_train_samples=200).fit(X_toy[:300], y_toy[:300])
     assert np.allclose(quantum._pca.components_, control._pca.components_)
     print("quantum kernel row and its classical control reduce features identically")
+
+    _self_check_decision_ranking(rng, X_toy, y_toy, control, quantum, trained, X)
     print("QuantumModels self-check OK")
+
+
+def _self_check_decision_ranking(rng, X_toy, y_toy, control, quantum, vqc, X_vqc):
+    """
+    The kernel rows rank by their decision function (21 Dec 2026, see the
+    section comment above _DecisionRankedSvm):
+    - an artifact trained before then whose libsvm sigmoid is flat (every
+      predict_proba exactly 0.5, as keno's quantum artifact of 20 Dec 2026)
+      or inverted (as pick3's slot models) still ranks by its decision
+      values through rank_numbers (Predictor.rankByModel's body), and its
+      predict_proba keeps that order with the flag set; the old ranking by
+      libsvm's predict_proba served the highest numbers / the argmin;
+    - the own sigmoid: an informative slice gives the right slope, an
+      inverted one is flagged and floored at the base rate in decision order;
+    - new fits carry calibration_, predict_proba follows the decision order,
+      predict() is decision > 0, the pickle round trip keeps all of it.
+    """
+    import pickle
+
+    numbers = list(range(1, 101))
+    X_day = X_toy[300:]                                      # 100 "numbers" of one day
+    for name, probA in (("flat", 0.0), ("inverted", 0.5)):
+        old = pickle.loads(pickle.dumps(control))
+        feats = _reduce_features(old._scaler, old._pca, X_toy[:300], old.n_features)
+        keep = _balanced_subsample_indices(y_toy[:300], old.max_train_samples, np.random.default_rng(old.random_state))
+        old._svc = SVC(kernel="rbf", gamma=old.gamma, C=old.C, probability=True, class_weight="balanced",
+                       random_state=old.random_state).fit(feats[keep], y_toy[:300][keep])
+        old._svc._probA = np.array([probA])
+        old._svc._probB = np.array([0.0])
+        del old.calibration_                                 # pickled before 21 Dec 2026: no own calibration
+        old = pickle.loads(pickle.dumps(old))
+        decision = old.decision_function(X_day)
+        by_decision = [numbers[i] for i in np.argsort(-decision, kind="stable")]
+        libsvm = old._svc.predict_proba(_reduce_features(old._scaler, old._pca, X_day, old.n_features))[:, 1]
+        old_ranking = [n for _, n in sorted(zip(libsvm, numbers), reverse=True)]
+        if name == "flat":
+            assert np.ptp(libsvm) < 1e-12 and old_ranking == numbers[::-1], "the flat artifact is not flat"
+        else:
+            assert old_ranking[0] == by_decision[-1], "the inverted artifact does not serve the SVM's argmin"
+        probabilities, ranked = rank_numbers(old, X_day.tolist(), numbers)
+        assert ranked == by_decision, f"{name} artifact: rank_numbers does not follow the decision function"
+        assert [numbers[i] for i in np.argsort(-np.asarray(probabilities), kind="stable")] == by_decision, \
+            f"{name} artifact: predict_proba does not keep the decision order"
+        flags = old.calibration()
+        assert flags["flat"] is (name == "flat") and flags["inverted"] is (name == "inverted"), flags
+        assert np.array_equal(old.predict(X_day), np.where(decision > 0, 1, 0))
+    print("an artifact with a flat or inverted libsvm sigmoid ranks by its decision function (the old ranking served "
+          "the highest numbers / the SVM's argmin), predict_proba keeps that order and the flag is set")
+
+    d = rng.normal(size=4000)
+    y_sig = (rng.random(4000) < _sigmoid(2.0 * d - 1.0)).astype(int)
+    good = _fit_decision_sigmoid(d, y_sig)
+    assert abs(good["slope"] - 2.0) < 0.3 and abs(good["intercept"] + 1.0) < 0.3 and not good["inverted"], good
+    bad = _fit_decision_sigmoid(d, 1 - y_sig)
+    p_bad = _sigmoid(bad["slope"] * d + bad["intercept"])
+    assert bad["inverted"] and bad["fitted_slope"] < -1.0 and bad["slope"] > 0, bad
+    assert abs(float(np.mean(p_bad)) - float(np.mean(1 - y_sig))) < 0.01 and np.ptp(p_bad) < 1e-3, bad
+    assert np.array_equal(np.argsort(p_bad, kind="stable"), np.argsort(d, kind="stable")), "the floor lost the decision order"
+    print(f"own sigmoid: slope {good['slope']:.2f} / intercept {good['intercept']:.2f} for a true 2 / -1; an inverted "
+          f"slice ({bad['fitted_slope']:.2f}) is flagged and served at the base rate in decision order")
+
+    for model in (control, quantum):
+        assert model.calibration_["source"] == "decision sigmoid" and model.calibration_["rows"] == 60, model.calibration_
+        decision = model.decision_function(X_day)
+        proba = model.predict_proba(X_day)[:, 1]
+        assert np.array_equal(np.argsort(-proba, kind="stable"), np.argsort(-decision, kind="stable"))
+        assert np.array_equal(model.rank_scores(X_day), decision)
+        assert np.array_equal(model.predict(X_day), np.where(decision > 0, model.classes_[1], model.classes_[0]))
+        again = pickle.loads(pickle.dumps(model))
+        assert again.calibration_ == model.calibration_ and np.array_equal(again.predict_proba(X_day), model.predict_proba(X_day))
+        assert not model._svc.probability
+    assert not control.calibration_["inverted"] and control.calibration_["slope"] > 0.1, control.calibration_
+    logit = vqc.rank_scores(X_vqc)
+    assert np.allclose(_sigmoid(logit), vqc.predict_proba(X_vqc)[:, 1])
+    print("new kernel fits: calibration_ on the newest 20% of the rows, predict_proba in decision order, predict = "
+          "decision > 0, pickle exact; the VQC ranks by its own logit, which its probability is the sigmoid of")
 
 
 if __name__ == "__main__":

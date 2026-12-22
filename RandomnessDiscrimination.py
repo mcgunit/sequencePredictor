@@ -161,7 +161,9 @@ def chronological_split(X, y, order, holdout=0.25):
 def classifiers(skip_quantum=False, seed=0):
     suite = {
         "logistic": lambda: make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000)),
-        "rbf_svm": lambda: make_pipeline(StandardScaler(), SVC(kernel="rbf", probability=True, random_state=seed)),
+        # scored on its decision function (21 Dec 2026, score_of): libsvm's probability=True Platt fit (internal CV over
+        # shuffled rows) and pairwise coupling can flatten or invert the SVM's own ranking, the meta-learner rows' fault
+        "rbf_svm": lambda: make_pipeline(StandardScaler(), SVC(kernel="rbf", random_state=seed)),
         "random_forest": lambda: RandomForestClassifier(n_estimators=300, random_state=seed, n_jobs=-1),
         "gradient_boosting": lambda: GradientBoostingClassifier(random_state=seed),
         "small_nn": lambda: make_pipeline(StandardScaler(),
@@ -193,11 +195,23 @@ class _Factory:
         return self._model.predict_proba(X)
 
 
+def score_of(model, X):
+    """
+    (the score a model's AUC is read on, its class-1 predictions). A model without predict_proba (the rbf_svm,
+    21 Dec 2026: no libsvm Platt probability) is read on its decision function, class 1 above zero (SVC.predict's
+    rule); every other model on predict_proba[:, 1], class 1 at 0.5 or above, as before.
+    """
+    if not hasattr(model, "predict_proba") and hasattr(model, "decision_function"):
+        decision = np.asarray(model.decision_function(X), dtype=float).ravel()
+        return decision, (decision > 0).astype(int)
+    probabilities = model.predict_proba(X)[:, 1]
+    return probabilities, (probabilities >= 0.5).astype(int)
+
+
 def score(model, X_train, y_train, X_test, y_test):
     model.fit(X_train, y_train)
-    probabilities = model.predict_proba(X_test)[:, 1]
-    predictions = (probabilities >= 0.5).astype(int)
-    return {"auc": float(roc_auc_score(y_test, probabilities)),
+    ranking, predictions = score_of(model, X_test)
+    return {"auc": float(roc_auc_score(y_test, ranking)),
             "balanced_accuracy": float(balanced_accuracy_score(y_test, predictions))}
 
 
@@ -517,8 +531,31 @@ def _self_check():
     assert repetitions_error(["lotto", "crypto"], 20, 1) and repetitions_error(["crypto"], 20, 1000) and not repetitions_error(["lotto"], 20, 1)
     # the record keeps the rule it was judged by, by default controlRules.json's
     assert compute_verdict(record(real20, null20, shuffled20))["few_windows"] == FEW_WINDOWS
+    _self_check_svm_scored_on_decision()
     print("RandomnessDiscrimination self-check OK: k from the seed count (5.227 / 2.433 / 2.193), too few draws by the "
-          "windows, both bounds, a failed suite never reads within")
+          "windows, both bounds, a failed suite never reads within; the rbf_svm is scored on its decision function")
+
+
+def _self_check_svm_scored_on_decision():
+    """
+    21 Dec 2026: the rbf_svm's AUC is the AUC of its decision function, not of libsvm's probability=True Platt
+    probability (which can come out flat or inverted); its balanced accuracy is SVC.predict's (decision above
+    zero). The other models keep predict_proba and the report keeps its keys.
+    """
+    rng = np.random.RandomState(4)
+    X = rng.standard_normal((240, 3))
+    y = (X[:, 0] + 0.8 * rng.standard_normal(240) > 0.6).astype(int)
+    suite = classifiers(skip_quantum=True, seed=0)
+    svm = suite["rbf_svm"]()
+    assert not svm.steps[-1][1].probability, "the rbf_svm is built without libsvm's probability"
+    result = score(svm, X[:180], y[:180], X[180:], y[180:])
+    assert set(result) == {"auc", "balanced_accuracy"}, result
+    decision = svm.decision_function(X[180:])
+    assert result["auc"] == float(roc_auc_score(y[180:], decision)), result
+    assert result["balanced_accuracy"] == float(balanced_accuracy_score(y[180:], svm.predict(X[180:]))), result
+    logistic = suite["logistic"]()
+    result = score(logistic, X[:180], y[:180], X[180:], y[180:])
+    assert result["auc"] == float(roc_auc_score(y[180:], logistic.predict_proba(X[180:])[:, 1])), result
 
 
 def run_game(game, window, draws, seeds, skip_quantum):

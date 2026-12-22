@@ -333,7 +333,7 @@ async function partOne() {
   const row = (name, draws, profit, hits) => ({ name, live: { draws, profit_total: profit, avg_hits: hits } });
   const sumReport = { games: {
     pick3: { minDrawsForRanking: 10, live: { minDrawsForRanking: 10 }, models: [row('A Model', 50, 120, 0.3), row('B Model', 9, 900, 0.9), row('C Model', 40, -20, 0.5)],
-      combinations: { metric: 'profit_per_draw', best: { members: ['A Model', 'C Model'], draws: 36, profit_total: 1209, avg_best_hits: 1.7 }, control: { p_value: 0.287 } } },
+      combinations: { metric: 'profit_per_draw', best: { members: ['A Model', 'C Model'], draws: 36, profit_total: 1209, avg_best_hits: 1.7 }, control: { null: 'fair', p_value: 0.287 } } },
     lotto: { minDrawsForRanking: 10, models: [row('A Model', 12, null, 1.1), row('B Model', 30, null, 1.3), row('C Model', 5, null, 2.0)],
       combinations: { metric: 'avg_best_hits', best: { members: ['A Model', 'B Model'], draws: 11, profit_total: null, avg_best_hits: 1.818 } } },
   } };
@@ -343,6 +343,10 @@ async function partOne() {
     && lt.unit === 'hits per draw' && lt.best.name === 'B Model' && lt.combination.value === 1.82 && lt.combination.pValue === null
     && lottery.summaryOf(sumReport, 'keno') === null && lottery.summaryOf(null, 'lotto') === null,
     'Home summary: raw total profit on live tickets (a row under the minimum of live draws left out), by hits without money; the card\'s combination');
+  // an older report's lottery control shuffled the real draws (no null): timing only, so Home shows no p for it (21 Dec 2026)
+  const olderControl = { games: { pick3: { ...sumReport.games.pick3, combinations: { ...sumReport.games.pick3.combinations, control: { p_value: 0.287 } } } } };
+  ok(lottery.summaryOf(olderControl, 'pick3').combination.pValue === null && lottery.summaryOf(olderControl, 'pick3').combination.value === 1209,
+    'Home summary: the combination\'s p-value only against fair draws');
   const record = markets.loadMarket(path.join(repo, 'data', 'markets'), 'crypto');
   const view = api.marketView('crypto', record, null, new Date());
   ok(home.crypto.plan.total === view.status.liveTotal && home.crypto.plan.market === view.status.liveMarket && home.crypto.plan.ahead === view.status.ahead

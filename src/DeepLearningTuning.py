@@ -159,14 +159,81 @@ def day_value(excess, same_ticket, aim="skill", tolerance=None):
     return (1.0 - float(same_ticket)) - max(0.0, float(excess) - tolerance) / tolerance
 
 
+def few_windows(check):
+    """True when the check was made on fewer than MIN_WINDOWS validation windows (21 Dec 2026); a check without a
+    window count (stored before the count existed) is not judged by it."""
+    windows = check.get("windows") if isinstance(check, dict) else None
+    return isinstance(windows, int) and not isinstance(windows, bool) and windows < MIN_WINDOWS
+
+
 def day_excess(check):
     """One rebuilt day's value from the row's learning check (src/LearningCheck.py): its excessLoss, None when the
     check was skipped or is not finite. A check on the training draws (basis 'training', 20 Dec 2026: a row with
-    validation share 0) is in-sample and never a value: it carries no excessLoss, and it is refused here as well."""
-    if not isinstance(check, dict) or check.get("basis") == "training":
+    validation share 0) is in-sample and never a value: it carries no excessLoss, and it is refused here as well.
+    A check on fewer than MIN_WINDOWS validation windows (verdict 'unchecked', too few validation windows) is no
+    evidence either (21 Dec 2026): None, and day_score drops that day's sameTicket from the input-blind rule too."""
+    if not isinstance(check, dict) or check.get("basis") == "training" or few_windows(check):
         return None
     value = check.get("excessLoss")
     return float(value) if isinstance(value, (int, float)) and math.isfinite(value) else None
+
+
+def day_windows(check):
+    """One rebuilt day's validation window count from its learning check (21 Dec 2026), for few_windows_reason: None
+    for no check, a check on the training draws, or one without validation windows (the bare UNCHECKED, 0)."""
+    if not isinstance(check, dict) or check.get("basis") == "training":
+        return None
+    windows = check.get("windows")
+    return windows if isinstance(windows, int) and not isinstance(windows, bool) and windows > 0 else None
+
+
+def few_windows_reason(windows):
+    """
+    Why a trial or a backtest has no scored day, when that is the case (21 Dec 2026): every day's learning check was
+    made on fewer than MIN_WINDOWS validation windows (day_windows per day; a day without a count is passed over, and
+    at least one day must have one). None otherwise. On a cryptomonth-sized history (20% of ~57 draws: about 12
+    windows) every DL tuner trial and DL backtest day is refused by day_excess; this says so on the record instead
+    of a bare score of minus infinity.
+    """
+    counts = [w for w in (windows or []) if isinstance(w, int) and not isinstance(w, bool) and w > 0]
+    if not counts or max(counts) >= MIN_WINDOWS:
+        return None
+    low, high = min(counts), max(counts)
+    shown = f"{low}" if low == high else f"{low}-{high}"
+    return f"{FEW_WINDOWS_REASON}: {shown} windows, need {MIN_WINDOWS}"
+
+
+def study_few_windows_reason(trials, known=()):
+    """
+    The deep-learning tuner's study-level reason (21 Dec 2026): when every trial this run completed (state COMPLETE,
+    number not in `known`) carries a tuning record with no finite score and a few_windows_reason, that reason - so
+    the gate's 'no finitely scored trial' (or 'every trial is input-blind', from the draws rule on tickets no check
+    could read) says why. None otherwise.
+    """
+    known = set(known or ())
+    mine = [t for t in (trials or []) if getattr(t, "number", None) not in known
+            and getattr(getattr(t, "state", None), "name", None) == "COMPLETE"]
+    reasons = []
+    for t in mine:
+        tuning = (getattr(t, "user_attrs", None) or {}).get("tuning")
+        score = tuning.get("score") if isinstance(tuning, dict) else None
+        reason = tuning.get("reason") if isinstance(tuning, dict) else None
+        if _finite(score) or not (isinstance(reason, str) and reason.startswith(FEW_WINDOWS_REASON)):
+            return None
+        reasons.append(reason)
+    if not reasons:
+        return None
+    return reasons[0] if len(set(reasons)) == 1 else f"{FEW_WINDOWS_REASON} in every trial"
+
+
+def _evidence_only(excess_losses, same_tickets):
+    """same_tickets with the days the score refused (no finite excess loss: no check, a check on the training draws,
+    or one on fewer than MIN_WINDOWS validation windows - day_excess) set to None, so that the input-blind rule reads
+    the same days as the score (21 Dec 2026). Days past the end of excess_losses are kept as given."""
+    if same_tickets is None:
+        return None
+    excess = list(excess_losses or [])
+    return [None if i < len(excess) and not _finite(excess[i]) else v for i, v in enumerate(same_tickets)]
 
 
 def day_verdict(check):
@@ -179,7 +246,7 @@ def day_verdict(check):
 
 
 def day_score(excess_losses, hits=None, val_losses=None, verdicts=None, same_tickets=None, tickets=None,
-              line=None, aim="skill", tolerance=None):
+              line=None, aim="skill", tolerance=None, windows=None):
     """
     The trial's score and its diagnostics (the gate's "tuning" record): minus the mean finite excess loss over the
     rebuilt days (None or non-finite for a day without a learning check); score_se the standard error of that over
@@ -197,9 +264,26 @@ def day_score(excess_losses, hits=None, val_losses=None, verdicts=None, same_tic
     sameTicket of the day's variety minus its loss penalty, score_se its standard error over those days; the record
     adds variety_mean, loss_penalty_mean, loss_tolerance and within_tolerance (the mean excess loss is at or under the
     tolerance). excess_mean stays the plain mean excess loss; the input-blind rule is unchanged.
+
+    A day without a finite excess loss gives no sameTicket to the input-blind rule either (21 Dec 2026,
+    _evidence_only): a check on fewer than MIN_WINDOWS validation windows is no evidence of being input-blind. The
+    draws check (the tickets) still counts every day's ticket.
+
+    windows (21 Dec 2026): each day's validation window count (day_windows). When no day is scored and every counted
+    day had fewer than MIN_WINDOWS, the record carries "reason" (few_windows_reason) instead of a bare -inf.
     """
+    same_tickets = _evidence_only(excess_losses, same_tickets)
     if aim == "variety":
-        return _variety_score(excess_losses, hits, val_losses, verdicts, same_tickets, tickets, line, tolerance)
+        out = _variety_score(excess_losses, hits, val_losses, verdicts, same_tickets, tickets, line, tolerance)
+    else:
+        out = _skill_score(excess_losses, hits, val_losses, verdicts, same_tickets, tickets, line)
+    reason = few_windows_reason(windows) if not out["days"] else None
+    if reason:
+        out["reason"] = reason
+    return out
+
+
+def _skill_score(excess_losses, hits, val_losses, verdicts, same_tickets, tickets, line):
     finite = [-float(v) for v in excess_losses if isinstance(v, (int, float)) and math.isfinite(v)]
     losses = [float(v) for v in (val_losses or []) if isinstance(v, (int, float)) and math.isfinite(v)]
     out = {"kind": SCORE_KIND, "score": float("-inf"), "score_se": None, "days": len(finite), "excess_mean": None,
@@ -244,6 +328,11 @@ def _variety_score(excess_losses, hits, val_losses, verdicts, same_tickets, tick
 # input-blind when at least half of its checked days are (11 Nov 2026: the 95% line; 12 Nov 2026: the line is
 # the setting - config/tuning.json for the weekly chain, the page's field for a run - and this the default).
 INPUT_BLIND_SHARE = 0.95
+# the fewest validation windows a day's check is evidence on (21 Dec 2026; src/ValidationSplit.MIN_WINDOWS, repeated
+# for the same reason): under it the learning check reads 'unchecked' and the 95% line cannot be resolved
+MIN_WINDOWS = 20
+# the record's reason when no day could be scored for that (21 Dec 2026, few_windows_reason)
+FEW_WINDOWS_REASON = "too few validation windows on every day"
 
 
 def variety(same_tickets, tickets, line=None):
@@ -442,6 +531,83 @@ def _self_check():
     assert day_verdict(trained) == "counts-only (training draws)" and day_verdict({"verdict": "learns"}) == "learns"
     assert day_verdict({"verdict": "unchecked"}) == "unchecked" and day_verdict(None) is None
     assert day_score([day_excess(trained)] * 3, verdicts=[day_verdict(trained)] * 3)["score"] == float("-inf")
+    # too few validation windows (21 Dec 2026): a check on under MIN_WINDOWS windows is no evidence - no value, and its
+    # sameTicket leaves the input-blind rule. Real checks of a collapsed row (one ticket on every window) at 19, 20, 21
+    try:
+        from src import LearningCheck as _lc, ValidationSplit as _vs
+    except ImportError:  # run from src/
+        import LearningCheck as _lc, ValidationSplit as _vs
+    import numpy as np
+    assert MIN_WINDOWS == _vs.MIN_WINDOWS == _lc.MIN_WINDOWS
+    rng = np.random.default_rng(3)
+    train_t, val_t = rng.integers(0, 10, size=(500, 3)), rng.integers(0, 10, size=(40, 3))
+    prior = _lc.smoothed_frequencies(train_t, 10, 0.05)
+    checks = {w: _lc.check_predictions([(np.broadcast_to(prior, (w, 3, 10)), train_t, val_t[:w], 0.05)])
+              for w in (2, 12, 19, 20, 21)}
+    for w, c in checks.items():
+        read = w >= MIN_WINDOWS
+        assert c["windows"] == w and c["sameTicket"] == 1.0 and _finite(c["excessLoss"]), c
+        assert few_windows(c) is (not read) and (day_excess(c) is None) is (not read), (w, c)
+        assert day_verdict(c) == ("counts-only" if read else "unchecked"), (w, c)
+    assert day_excess(checks[20]) == checks[20]["excessLoss"] and not few_windows({"excessLoss": 0.01})
+    assert not few_windows({"windows": True}) and not few_windows(None)
+    # the input-blind rule reads the same days as the score: two days on 12 and 19 windows (one ticket each) and three
+    # on 20+ windows (sameTicket 0.3, 0.3 and the collapsed 1.0). Before, 3 blind of 5 -> input-blind; now 1 of 3
+    days = [checks[12], checks[19], dict(checks[20], sameTicket=0.3), dict(checks[21], sameTicket=0.3), checks[21]]
+    for aim in ("skill", "variety"):
+        mixed = day_score([day_excess(c) for c in days], same_tickets=[c["sameTicket"] for c in days],
+                          tickets=[[1, 2, 3], [4, 5, 6], [7, 8, 9], [1, 5, 9], [3, 5, 7]], aim=aim)
+        assert mixed["days"] == 3 and mixed["variety_days"] == 3 and mixed["blind_days"] == 1, (aim, mixed)
+        assert mixed["input_blind"] is False and mixed["same_ticket_mean"] == round((0.3 + 0.3 + 1.0) / 3, 3), (aim, mixed)
+    # cryptomonth's size in the tuner (20% of ~57 draws: 12 windows a day): no day is evidence - score -inf (the gate
+    # never writes it), nothing for the windows rule, the draws rule still reads the tickets
+    short = [checks[12]] * 3
+    for aim in ("skill", "variety"):
+        none = day_score([day_excess(c) for c in short], same_tickets=[c["sameTicket"] for c in short],
+                         tickets=[[1, 2, 3]] * 3, aim=aim)
+        assert none["score"] == float("-inf") and none["days"] == 0 and none["variety_days"] == 0, (aim, none)
+        assert none["blind_by"] == ["draws"] and none["input_blind"] is True, (aim, none)
+    varied = day_score([day_excess(c) for c in short], same_tickets=[1.0] * 3, tickets=[[1], [2], [3]])
+    assert varied["input_blind"] is False and varied["blind_by"] == [] and varied["variety_days"] == 0, varied
+    assert day_score([day_excess(c) for c in short], same_tickets=[1.0] * 3)["input_blind"] is None
+    # ... and says why (21 Dec 2026): the reason on the record, not a silent -inf - in both aims, with the counts
+    for aim in ("skill", "variety"):
+        said = day_score([day_excess(c) for c in short], same_tickets=[c["sameTicket"] for c in short],
+                         windows=[day_windows(c) for c in short], aim=aim)
+        assert said["score"] == float("-inf") and said["reason"] == f"{FEW_WINDOWS_REASON}: 12 windows, need 20", said
+        mixed_short = [checks[2], checks[19], None]
+        said = day_score([day_excess(c) for c in mixed_short], windows=[day_windows(c) for c in mixed_short], aim=aim)
+        assert said["reason"] == f"{FEW_WINDOWS_REASON}: 2-19 windows, need 20", said
+        # one day read on 20 windows: scored, no reason; no counts at all (an older child): no reason
+        scored = [checks[12], checks[20]]
+        said = day_score([day_excess(c) for c in scored], same_tickets=[c["sameTicket"] for c in scored],
+                         windows=[day_windows(c) for c in scored], aim=aim)
+        assert said["days"] == 1 and "reason" not in said, said
+        assert "reason" not in day_score([day_excess(c) for c in short], aim=aim)
+        # a day of 20+ windows that still could not be scored (a non-finite loss) is not 'too few windows'
+        assert "reason" not in day_score([None, None], windows=[12, 25], aim=aim)
+    assert day_windows(trained) is None and day_windows(dict(_vs.UNCHECKED)) is None and day_windows(None) is None
+    assert day_windows({"windows": True}) is None and day_windows(checks[19]) == 19
+    assert few_windows_reason([]) is None and few_windows_reason([None, 0]) is None
+
+    # the study's reason: every completed trial of this run carries it with no finite score
+    class _State:
+        def __init__(self, name):
+            self.name = name
+
+    class _Trial:
+        def __init__(self, number, tuning, state="COMPLETE"):
+            self.number, self.state, self.user_attrs = number, _State(state), {"tuning": tuning}
+    few = {"score": None, "reason": f"{FEW_WINDOWS_REASON}: 12 windows, need 20"}
+    assert study_few_windows_reason([_Trial(0, {"score": -0.1}), _Trial(1, few), _Trial(2, few),
+                                     _Trial(3, None, "PRUNED")], known={0}) == few["reason"]
+    assert study_few_windows_reason([_Trial(1, few), _Trial(2, {"score": -0.01})]) is None
+    assert study_few_windows_reason([_Trial(1, few), _Trial(2, {"score": None})]) is None
+    assert study_few_windows_reason([_Trial(1, few), _Trial(2, dict(few, reason=f"{FEW_WINDOWS_REASON}: 11 windows, need 20"))]) \
+        == f"{FEW_WINDOWS_REASON} in every trial"
+    assert study_few_windows_reason([]) is None and study_few_windows_reason([_Trial(1, few)], known={1}) is None
+    assert running_value([[day_excess(checks[12]), 1.0], [0.02, 0.5]], "variety") == 0.5
+    assert _evidence_only([0.1], [0.2, 0.3]) == [0.2, 0.3] and _evidence_only([None], None) is None
     s = day_score([0.02, -0.01, None, float("nan")], hits=4, val_losses=[3.2, 3.3, None],
                   verdicts=["counts-only", "learns", None])
     assert s["kind"] == SCORE_KIND and s["days"] == 2 and abs(s["excess_mean"] - 0.005) < 1e-12

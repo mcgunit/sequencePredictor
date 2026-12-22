@@ -213,8 +213,32 @@ def game_context(root, game, config):
     return {
         "helpers": Helpers(), "draws": draws, "prizes": prizes, "typical": PrizeTables.typical_amounts(prizes),
         "bonus": {day: values[-1] for day, values in draws} if game == "lotto" else {},
-        "specials": bm.special_range([values for _, values in draws[-300:]], config["draw_size"]),
+        # today's rules, not the recent draws (21 Dec 2026): the last 300 draws still held VikingLotto's vikings of 6-8
+        # from before 9 Jun 2021, and the random players picked their viking from 1-8 instead of 1-5
+        "specials": bm.special_rule_range(game),
     }
+
+
+def kept_random(old, context):
+    """
+    The stored random months that still stand: those simulated with the special range the game's random players pick
+    from now (context["specials"], kept in the record's random section since 21 Dec 2026). A record without it, or
+    with another range, has its random months simulated again - the VikingLotto months simulated with a viking of 1-8;
+    a game whose range did not change gets the same players again (seeded by game and month).
+    """
+    random = (old or {}).get("random") or {}
+    specials = context.get("specials")
+    if specials is not None and list(random.get("specials") or []) != list(specials):
+        return {}
+    return random.get("months")
+
+
+def random_section(game, months, config, context, old, sims):
+    """The record's random section: the players, the special range they pick from and their months."""
+    from src import BacktestMonths as bm
+    specials = context.get("specials")
+    return {"sims": sims or bm.SIMS, "specials": list(specials) if specials is not None else None,
+            "months": random_months(game, months, config, context, kept_random(old, context), sims or bm.SIMS)}
 
 
 def random_months(game, months, config, context, kept, sims):
@@ -246,8 +270,7 @@ def run_game(root, game, months, lockbox, only_rows=None, deadline=None, sims=No
             if game in rb.games_for(row) and (not only_rows or row in only_rows)]
     old_rows = record.get("rows") or {}
     record = {"version": VERSION, "money": MONEY.get(game, 1), "game": game, "months": months, "lockbox": lockbox or None,
-              "random": {"sims": sims or bm.SIMS,
-                         "months": random_months(game, months, config, context, (record.get("random") or {}).get("months"), sims or bm.SIMS)},
+              "random": random_section(game, months, config, context, record, sims),
               "rows": {name: entry for name, entry in old_rows.items() if name in rb.covered() and game in rb.games_for(name)}}
     done = kept = left = 0
     # a row that failed before goes behind the others: it cannot hold them up again
@@ -407,8 +430,7 @@ def run_parallel(root, games, workers, only_rows=None, today=None, sims=None, la
                 if game in rb.games_for(row) and (not only_rows or row in only_rows)]
         old_rows = old.get("rows") or {}
         records[game] = {"version": VERSION, "money": MONEY.get(game, 1), "game": game, "months": months, "lockbox": lockbox or None,
-                         "random": {"sims": sims or bm.SIMS,
-                                    "months": random_months(game, months, config, context, (old.get("random") or {}).get("months"), sims or bm.SIMS)},
+                         "random": random_section(game, months, config, context, old, sims),
                          "rows": {name: entry for name, entry in old_rows.items() if name in rb.covered() and game in rb.games_for(name)}}
         for row in rows:
             entry = records[game]["rows"].get(row) or {}
@@ -508,9 +530,46 @@ def run(root, games, only_rows=None, budget=None, today=None, sims=None):
     return 0
 
 
+def _special_range_check():
+    """
+    The random players' special range (21 Dec 2026): a VikingLotto history whose last 300 draws still hold vikings of
+    6-8 from before 9 Jun 2021 gives the random players today's 1-5, and the random months stored with another range
+    (or with none, as every record before this) are simulated again while a record with today's range is kept.
+    """
+    import shutil
+    from datetime import date as _date, timedelta as _timedelta
+    from HyperoptStatistics import GAME_CONFIG
+    scratch = tempfile.mkdtemp(prefix="backtest-record-specials-")
+    try:
+        folder = os.path.join(scratch, "data", "trainingData", "vikinglotto")
+        os.makedirs(folder)
+        days = [_date(2021, 3, 24) + _timedelta(days=7 * i) for i in range(40)]
+        by_year = {}
+        for i, day in enumerate(days):
+            viking = 6 + i % 3 if day < _date(2021, 6, 9) else 1 + i % 5
+            by_year.setdefault(day.year, []).append(f"{day.isoformat()};1;2;3;4;5;{6 + i % 40};{viking}")
+        for year, lines in by_year.items():
+            with open(os.path.join(folder, f"vikinglotto-gamedata-NL-{year}.csv"), "w", encoding="utf-8") as handle:
+                handle.write("Datum;Nummer 1;Nummer 2;Nummer 3;Nummer 4;Nummer 5;Nummer 6;Viking\n" + "\n".join(lines) + "\n")
+        context = game_context(scratch, "vikinglotto", GAME_CONFIG["vikinglotto"])
+        assert max(values[-1] for _, values in context["draws"]) == 8, "the fixture holds vikings of 6-8 before 9 Jun 2021"
+        assert context["specials"] == (1, 5), context["specials"]
+        old_months = {"2026-10": {"ticket": [1.0, 2.0]}}
+        assert kept_random({"random": {"sims": 2, "months": old_months}}, context) == {}, "a record without its range is simulated again"
+        assert kept_random({"random": {"sims": 2, "specials": [1, 8], "months": old_months}}, context) == {}
+        assert kept_random({"random": {"sims": 2, "specials": [1, 5], "months": old_months}}, context) == old_months
+        assert kept_random({"random": {"months": old_months}}, {"specials": None}) == old_months, "no special column: kept as before"
+        section = random_section("vikinglotto", [], GAME_CONFIG["vikinglotto"], context, {}, 2)
+        assert section == {"sims": 2, "specials": [1, 5], "months": {}}, section
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    print("BacktestRecord special range check OK: random vikings from today's 1-5, stale random months simulated again")
+
+
 def _self_check():
     """Two cheap rows of Pick3 on a copy of its history: a first run, a kept second run, a changed setting."""
     import shutil
+    _special_range_check()
     scratch = tempfile.mkdtemp(prefix="backtest-record-")
     try:
         for part in (os.path.join("data", "trainingData", "pick3"),):

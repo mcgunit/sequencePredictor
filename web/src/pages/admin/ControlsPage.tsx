@@ -121,7 +121,9 @@ function Tiles({ d }: { d: ControlsView }) {
           joinParts([`${t.rows.games} games`, windows]),
           absent(t.rows.missing.filter((g) => !t.rows.unreadable.includes(g)), t.rows.unreadable, 'report'),
           `${reference} beats uniform in ${t.rows.referenceAboveUniform} of ${t.rows.games}`,
-          t.rows.frequencyGames ? `${reference} beats the frequencies in ${t.rows.referenceAboveFrequency} of ${t.rows.frequencyGames}` : '',
+          t.rows.frequencyGames ? `${reference} beats uniform and the frequencies in ${t.rows.referenceAboveFrequency} of ${t.rows.frequencyGames}` : '',
+          // a weak bar (21 Dec 2026): the games whose frequencies score below uniform
+          t.rows.frequencyGames && t.rows.frequencyBelowUniform ? `frequencies below uniform in ${t.rows.frequencyBelowUniform} of ${t.rows.frequencyGames}` : '',
           span(t.rows.from, t.rows.at),
         ]}
       />
@@ -691,7 +693,7 @@ function RowsCard({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void 
                       </span>
                       {r.frequency ? (
                         <span className="sub show-sm">
-                          beat the frequencies: {r.betterThanFrequency.length} of {r.rowsScored}
+                          beat uniform and the frequencies: {r.betterThanFrequency.length} of {r.rowsScored}
                         </span>
                       ) : null}
                     </td>
@@ -700,14 +702,21 @@ function RowsCard({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void 
                       <span className="sub">{r.noDifferenceVsReference} no difference</span>
                     </td>
                     <td className="hide-sm">
-                      {/* the frequencies: the column-frequency baseline (MarketRows.py, 26 Oct 2026); a report from before has none */}
+                      {/* the frequencies: the column-frequency baseline (MarketRows.py, 26 Oct 2026); a report from before has none.
+                          Counted: rows above uniform AND the frequencies (2026-12-21), with the 'better' readings chance alone gives
+                          at 2.5% a row (the server's vsBaselines column when it passes one, the reference included; else from the
+                          rows scored); frequencies below uniform are a weak bar and say so */}
                       {r.frequency ? (
                         <>
                           <b>{r.betterThanFrequency.length}</b> of {r.rowsScored}
+                          <span className="sub">
+                            above uniform too · about {(r.comparisons?.vsBaselines?.chanceBetter ?? r.rowsScored * 0.025).toFixed(1)} by chance alone
+                          </span>
                           {r.betterThanFrequency.length ? <span className="sub">{r.betterThanFrequency.map(short).join(', ')}</span> : null}
                           {r.frequencyVsUniform ? (
                             <span className="sub">
                               the frequencies alone vs uniform: {signedFixed(r.frequencyVsUniform.mean)} · {r.frequencyVsUniform.verdict}
+                              {r.frequencyVsUniform.verdict === 'worse' ? ' - below uniform, a weak bar' : ''}
                             </span>
                           ) : null}
                         </>

@@ -17,7 +17,7 @@ from src.DataLoader import DataLoader
 from src.Helpers import Helpers
 from src.HyperoptRunner import open_study, fail_stale_running_trials, optimize_study, install_sigterm_handler
 from src.ModelFactory import BASE_MODEL_NAMES, build_models, expected_model_names, prepare_foundation_scores
-from src.QuantumModels import fit_quantum_kernel, fit_quantum_vqc, fit_classical_svm
+from src.QuantumModels import fit_quantum_kernel, fit_quantum_vqc, fit_classical_svm, ranking_scores
 from src.Lockbox import load as load_lockbox, split_rows as lockbox_split, describe as describe_lockbox
 from src.TuningGate import challenge, make_defaults, evaluate_reference
 from src import TuningResult as tres
@@ -43,16 +43,30 @@ helpers = Helpers()
 
 LOCK_FILE = os.path.join(os.getcwd(), "process.lock")
 
-# A game needs at least this many collected backtest days before the 75/25
-# day split leaves a holdout worth scoring - below that the mean-per-day
+# A game needs at least this many collected backtest days before the day
+# split leaves a holdout worth scoring - below that the mean-per-day
 # objective is mostly draw luck.
 MIN_EVALUATION_DAYS = 10
 
-# Fraction of the collected days used to fit each trial's classifier; the
-# remaining most-recent days are the scored holdout. More holdout share than
-# fit_meta_model's 80/20 sanity check on purpose: a tuner RANKS trials by this
-# number, so it needs a steadier holdout signal, not just a printed check.
-TRAIN_DAY_FRACTION = 0.75
+# The day split (21 Dec 2026), over the score table left after the lockbox:
+# each trial's classifier is fitted on the days before TRAIN_DAY_FRACTION and
+# scored on the days from there up to TRAINER_REPORT_FRACTION; the days from
+# TRAINER_REPORT_FRACTION on are never fitted or scored here. They are the
+# held-out days TrainMetaLearner.fit_meta_model and fit_positional_meta_model
+# report the quantum, VQC and SVM rows on (their chronological 80/20 split of
+# the same table), so those reports are not read on days the parameters were
+# selected on. Until 21 Dec 2026 the tuner fitted on the first 75% and scored
+# the last 25%, which held the trainer's whole report window. The holdout
+# keeps its 25% share: a tuner RANKS trials by this number, so it needs a
+# steadier signal than the trainer's printed check. _self_check_split holds
+# the two splits against each other on one table.
+TRAIN_DAY_FRACTION = 0.55
+TRAINER_REPORT_FRACTION = 0.8
+
+
+def tuning_day_bounds(n_days):
+    """(end of the fitted days, end of the scored days) for a table of n_days, the scored days [first, second)."""
+    return int(n_days * TRAIN_DAY_FRACTION), int(n_days * TRAINER_REPORT_FRACTION)
 
 
 def is_running():
@@ -352,7 +366,7 @@ def collect_score_table(dataset_name, game_cfg, path, days_back, lockbox=None, p
         return None
 
     # The lockbox (src/Lockbox.py): its days are never tuned on. They leave
-    # the table here, before either 75/25 day split - the flat one below and
+    # the table here, before either day split - the flat one below and
     # the positional one of Pick3 and Joker+, which returns early.
     locked = []
     if lockbox:
@@ -392,10 +406,12 @@ def build_day_split(results, model_names, game_cfg, main_actual_key):
     portion only - scaler/PCA included, since QuantumModels refits them inside
     fit() on exactly the data it is given - and never refitted on the full
     window here; the full-window refit is TrainMetaLearner's job once the
-    tuned params are persisted.
+    tuned params are persisted. The holdout ends where TrainMetaLearner's
+    report window starts (tuning_day_bounds, 21 Dec 2026): the newest days
+    are neither fitted nor scored here.
     """
-    split_index = int(len(results) * TRAIN_DAY_FRACTION)
-    train_days, test_days = results[:split_index], results[split_index:]
+    split_index, scored_end = tuning_day_bounds(len(results))
+    train_days, test_days = results[:split_index], results[split_index:scored_end]
 
     X_train, y_train = build_training_table(
         train_days, model_names, game_cfg["min"], game_cfg["max"],
@@ -418,10 +434,11 @@ def build_positional_day_split(results, model_names, positions):
     of a draw in training and its others in the holdout. The holdout days'
     drawn-order results come back alongside, because the objective scores the
     argmax ticket with the real payout table against the actual draw, not
-    against 0/1 labels.
+    against 0/1 labels. The same tuning_day_bounds as build_day_split: the
+    trainer's report days (its newest 20%) are left out (21 Dec 2026).
     """
-    split_index = int(len(results) * TRAIN_DAY_FRACTION)
-    train_days, test_days = results[:split_index], results[split_index:]
+    split_index, scored_end = tuning_day_bounds(len(results))
+    train_days, test_days = results[:split_index], results[split_index:scored_end]
 
     X_train, y_train = build_positional_training_table(train_days, model_names, positions, POSITIONAL_CLASSES)
     X_test, y_test = build_positional_training_table(test_days, model_names, positions, POSITIONAL_CLASSES)
@@ -434,8 +451,12 @@ def score_holdout(model, X_test, y_test, n_test_days, draw_size):
     """
     Mean per-day hits of the top-draw_size ranked numbers is the primary
     score because that IS the ticket Predictor actually plays from a
-    meta-learner: rankByModel sorts the number range by predict_proba[:, 1]
-    and the ticket is rankedNumbers[:draw_size], so a hyperparameter set only
+    meta-learner: rankByModel sorts the number range by the model's ranking
+    score (QuantumModels.ranking_scores: the kernel SVM rows' decision
+    function and the VQC's logit since 21 Dec 2026, when libsvm's CV Platt
+    probability was found flat or inverted on these tables; the AUC below is
+    of the same score) and the ticket is rankedNumbers[:draw_size], so a
+    hyperparameter set only
     deserves a better score if it puts more actually-drawn numbers into that
     played ticket. AUC alone would happily reward a model that orders the
     mid-field well while misordering the handful of top slots the ticket is
@@ -448,7 +469,7 @@ def score_holdout(model, X_test, y_test, n_test_days, draw_size):
     Returns (value, mean_hits, auc, per-day hits, per-day tickets) - the tickets (12 Nov 2026, the variety rule) as
     sorted indices into the number range, one per holdout day.
     """
-    proba = model.predict_proba(X_test)[:, 1]
+    proba = ranking_scores(model, X_test)
 
     # build_training_table emits exactly (max - min + 1) rows per day, in day
     # order, so the flat holdout reshapes cleanly into per-day blocks
@@ -692,7 +713,7 @@ def tune_game(dataset_name, game_cfg, path, days_back, n_trials, parallel, trial
 
     if len(results) < MIN_EVALUATION_DAYS:
         skip(f"only {len(results)} backtest days collected "
-             f"(need at least {MIN_EVALUATION_DAYS} for a meaningful 75/25 day split)")
+             f"(need at least {MIN_EVALUATION_DAYS} for a meaningful day split)")
         return
 
     test_actual_ordered = None
@@ -710,9 +731,11 @@ def tune_game(dataset_name, game_cfg, path, days_back, n_trials, parallel, trial
         skip("train or holdout labels contain a single class")
         return
 
-    print(f"Tuning on {len(results) - n_test_days} train days / {n_test_days} holdout days "
+    trainDays = tuning_day_bounds(len(results))[0]
+    print(f"Tuning on {trainDays} train days / {n_test_days} holdout days, the newest "
+          f"{len(results) - trainDays - n_test_days} left to TrainMetaLearner's report "
           f"({len(X_train)} / {len(X_test)} table rows)")
-    write_all(current=None, holdoutDays=int(n_test_days), trainDays=int(len(results) - n_test_days))
+    write_all(current=None, holdoutDays=int(n_test_days), trainDays=int(trainDays))
 
     jsonBestParamsFilePath = os.path.join(path, f"bestParams_{dataset_name}.json")
     existingData = {}
@@ -809,7 +832,7 @@ def tune_variant(dataset_name, variant_name, fit_func, suggest_func, studyName, 
                         variety=varietyLine is not None,
                         variety_rule=tres.variety_rule(varietyLine, "draws") if varietyLine is not None else None)
     print(outcome["summary"])
-    # The lockbox days left the score table before the 75/25 split (collect_score_table, 26 Oct 2026), so the
+    # The lockbox days left the score table before the day split (collect_score_table, 26 Oct 2026), so the
     # count is the table's: the holdout - window_days - is cut from the days left and holds none of them, unlike
     # a row tuner's window, which the withheld days are counted out of. The record says which.
     outcome["record"]["lockbox_withheld_from"] = "table"
@@ -905,6 +928,103 @@ def _self_check_table():
           "when the history is another one of the same length")
 
 
+def _self_check_split():
+    """
+    The tuner's scored days and the trainer's report days (21 Dec 2026):
+    python3 -c 'import HyperoptQuantum; HyperoptQuantum._self_check_split()'
+    On one score table (after the lockbox, as both scripts cut it), the days
+    TrainMetaLearner.fit_meta_model and fit_positional_meta_model score their
+    held-out report on are read from the trainer's own code (a spy classifier
+    records the days it is asked to score; the positional holdout records the
+    draws it is scored against), and must not overlap the days this tuner
+    fits or scores: fitted days, then scored days, then the trainer's report
+    days, in that order, without a gap. Until 21 Dec 2026 the tuner's last
+    25% held the trainer's whole last 20%.
+    Also the ranking (meta-1): score_holdout ranks by ranking_scores, so a
+    model whose probabilities are one constant (keno's quantum artifact of
+    20 Dec 2026) is scored on its decision order, not on the highest numbers.
+    """
+    import contextlib
+    import io
+    import TrainMetaLearner as trainer
+
+    cfg = GAME_CONFIG["lotto"]
+    names = ["A Model", "B Model"]
+    width = cfg["max"] - cfg["min"] + 1
+    rng = np.random.RandomState(11)
+
+    def flat_table(days):
+        # feature A carries the day's index, so any table row says which day it came from
+        return [{"A Model_scores": {n: float(day) for n in range(cfg["min"], cfg["max"] + 1)},
+                 "B Model_scores": {n: float(rng.rand()) for n in range(cfg["min"], cfg["max"] + 1)},
+                 "actual": sorted(int(n) for n in rng.choice(np.arange(cfg["min"], cfg["max"] + 1), cfg["draw_size"], replace=False))}
+                for day in range(days)]
+
+    class Spy:
+        scored = []
+
+        def predict_proba(self, X):
+            Spy.scored.append(sorted({int(v) for v in np.asarray(X)[:, 0]}))
+            p = 1.0 / (1.0 + np.exp(-np.asarray(X)[:, 1]))
+            return np.column_stack([1 - p, p])
+
+        def predict(self, X):
+            return np.zeros(len(X), dtype=int)
+
+    for days in (10, 37, 61, 75, 299, 300):
+        rows = flat_table(days)
+        Spy.scored = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            trainer.fit_meta_model(rows, names, cfg["min"], cfg["max"], "_scores", "actual", "check",
+                                   lambda X, y: Spy(), draw_size=cfg["draw_size"])
+        assert len(Spy.scored) == 1, Spy.scored
+        report = set(Spy.scored[0])
+        X_train, _, X_test, _, n_test = build_day_split(rows, names, cfg, "actual")
+        fitted = sorted({int(v) for v in X_train[:, 0]})
+        scored = sorted({int(v) for v in X_test[:, 0]})
+        assert not report & set(scored) and not report & set(fitted), (days, report, scored)
+        assert fitted + scored + sorted(report) == list(range(days)) and len(scored) == n_test >= 2, (days, fitted, scored, report)
+
+    # the positional games: the trainer's report is scored against its holdout days' drawn order
+    positions = 3
+    for days in (10, 37, 300):
+        rows = [{"index": day, "actual_ordered": [day % 10, (day // 10) % 10, (day // 100) % 10],
+                 **{f"{name}_position_scores": [{d: float(rng.rand()) for d in range(10)} for _ in range(positions)]
+                    for name in names}}
+                for day in range(days)]
+        day_of = {tuple(row["actual_ordered"]): row["index"] for row in rows}
+        reported = []
+        saved = trainer.evaluate_positional_holdout
+        try:
+            def spy_holdout(models, X_test, actual_ordered, *args, **kwargs):
+                reported.extend(day_of[tuple(day)] for day in actual_ordered)
+                return saved(models, X_test, actual_ordered, *args, **kwargs)
+            trainer.evaluate_positional_holdout = spy_holdout
+            with contextlib.redirect_stdout(io.StringIO()):
+                trainer.fit_positional_meta_model(rows, names, "check", lambda X, y: Spy(), positions=positions, game="pick3")
+        finally:
+            trainer.evaluate_positional_holdout = saved
+        X_train, _, X_test, _, test_actual = build_positional_day_split(rows, names, positions)
+        scored = [day_of[tuple(day)] for day in test_actual]
+        fitted = list(range(len(X_train) // (positions * POSITIONAL_CLASSES)))
+        assert reported and not set(reported) & set(scored) and not set(reported) & set(fitted), (days, reported, scored)
+        assert fitted + scored + reported == list(range(days)), (days, fitted, scored, reported)
+
+    # meta-1: the holdout is ranked by ranking_scores
+    class Flat:
+        def predict_proba(self, X):
+            return np.full((len(X), 2), 0.5)
+
+        def rank_scores(self, X):
+            return -np.tile(np.arange(width), len(X) // width).astype(float)   # prefers the lowest numbers
+
+    _, _, X_test, y_test, n_test = build_day_split(flat_table(40), names, cfg, "actual")
+    _, _, auc, _, tickets = score_holdout(Flat(), X_test, y_test, n_test, cfg["draw_size"])
+    assert all(ticket == list(range(cfg["draw_size"])) for ticket in tickets), tickets[:2]
+    print("HyperoptQuantum split self-check OK: the tuner fits and scores days before TrainMetaLearner's report days "
+          "(flat and positional tables, no overlap, no gap); the holdout is ranked by the model's ranking score")
+
+
 def _self_check():
     """
     The variety rule and the result file (12 Nov 2026), on a hand-made score table (no backtest, no quantum fit):
@@ -914,7 +1034,8 @@ def _self_check():
     - tune_game on a scratch root with a result file (collect_score_table and VARIANTS replaced by hand-made ones, two
       trials, one at a time): running -> done with the record, the rows and what the decision wrote; with the stuck
       classifier every trial is blind and the decision is "kept"; a table too short is "skipped".
-    It starts with _self_check_table (20 Dec 2026): the cached score table and the history's dates.
+    It starts with _self_check_table (20 Dec 2026): the cached score table and the history's dates, and
+    _self_check_split (21 Dec 2026): the tuner's scored days against the trainer's report days, and the ranking score.
     """
     import contextlib
     import io
@@ -922,6 +1043,7 @@ def _self_check():
     import optuna
 
     _self_check_table()
+    _self_check_split()
     module = globals()
     cfg = GAME_CONFIG["lotto"]
     rng = np.random.RandomState(5)

@@ -116,7 +116,7 @@ A row's profit on a draw is **one grid** of its own ticket at the draw's price: 
 
 - The performance report ranks the four games on the capped profit bound, like the fixed-table games (see the ranking below). A game without any stored table ranks on average hits.
 - The History pages show the profit next to the hits: `draws.js` (`PRIZE_GAMES`, `prizeTicketProfit`) mirrors the Python rule ticket for ticket. A draw's and a month's profit count the grids the table could score; a ticket that is not a full grid, or a draw without a table, shows no profit rather than 0.
-- The combination search and its shuffled control stay on hits for these four games, and so do the tuners and the meta-learners.
+- The combination search and its fair-draw control stay on hits for these four games, and so do the tuners and the meta-learners.
 
 Self-check: `python3 -m src.PrizeTables` (part of `npm test`) checks the tier reading and the scoring.
 
@@ -126,11 +126,11 @@ Self-check: `python3 -m src.PrizeTables` (part of `npm test`) checks the tier re
 
 For the number games (Lotto, EuroMillions, EuroDreams, Vikinglotto, Keno) every row's main numbers are stored in the order of the model's own probability, highest first, not small to large (`src/MultiPick.PROBABILITY_ORDER`, `in_score_order`, applied by `applyMultiPick` in `Predictor.py`).
 
-- Stars, the dream number and the viking number stay where they are. Every keno ticket and subset of a row is ordered.
+- Stars, the dream number and the viking number stay where they are; a meta-learner row stores its specials in its own rank order. Every keno ticket and subset of a row is ordered.
 - The positional games (pick3, Joker+, the markets) keep their slots.
 - Hits of a set game are set hits, so the order changes nothing in the scoring; it lets a reader see whether the lower-rated places hit about as often as the top ones, which is what a fair game predicts.
 - The pages show tickets in the stored order and never sort them. The one position-sensitive reader, the RL Ticket Model's rank feature, reads every ticket sorted ascending.
-- A row without a ranking keeps its ticket as it is: `HybridStatisticalModel` has no `score_numbers`, and a row whose ranking fails in a run is left alone for that run.
+- A row without a ranking keeps its ticket as it is: `HybridStatisticalModel` has no `score_numbers`; its ticket is already stored most-voted first. A row whose ranking fails in a run is left alone for that run.
 
 The ranking is each row's own `{number: score}`:
 
@@ -138,7 +138,7 @@ The ranking is each row's own `{number: score}`:
 |---|---|
 | Statistical and boosting rows | the model's `score_numbers` |
 | Deep-learning rows | the softmax probability summed over the main positions (the inclusion probability; a star's softmax shares labels with the mains and is left out) |
-| Meta-learner rows | their probabilities |
+| Meta-learner rows | their probabilities (on the kernel SVM rows a sigmoid of the decision function, in the same order) |
 | Vote rows | their weighted votes |
 | RL Ticket Model | the scores of its decode |
 
@@ -293,7 +293,7 @@ A `since.json` at the repository root declares a design freeze (`src/Since.py`):
 - **Administrators**: *Best model & rankings* (`/app/admin/models`, `/api/admin/models` and `/api/admin/models/:game`): a "Best model per game" card and per game the full ranking, Lotto's multi-pick table and the best combination.
 - **Users**: the first five ranked rows that are present in today's table and are not variant rows (`ranking.js`, `TOP_MODELS_SHOWN`). A ranked row missing from today's table is passed over and the sixth comes in.
 - **History, point in time**: a past draw is read with the five rows ranked best *before* that draw, never today's five (`rankhistory.js`, from the committed versions of the report). The cut-off is 15:00 Brussels time on the draw's date, or the draw's sales close when that is earlier (Sunday keno, pick3 and Joker+ at 13:00). A draw before the first saved ranking is left out, and the page says how many.
-- **Home summary** (`lottery.js` `summaryOf`): per game the best row by total profit on its live tickets, among the rows with at least the ranking's minimum of live draws (by average hits for a game without a money record), and the best combination with its control's p-value.
+- **Home summary** (`lottery.js` `summaryOf`): per game the best row by total profit on its live tickets, among the rows with at least the ranking's minimum of live draws (by average hits for a game without a money record), and the best combination with its fair-draw control's p-value (none for a report whose control predates the fair draws).
 
 ### Best combination per game
 
@@ -303,7 +303,11 @@ Next to the single-row ranking each game carries a `combinations` section (`Help
 - **Search**: every pair and triple, scored on the draws all of its members were scored on (the same minimum applies to the shared draws). It reads every stored draw, not the live record.
 - **Keno, Pick3, Joker+** rank sets by **net profit per draw** of playing every member's tickets. Profit is additive, so a set beats its best row only when at least two rows are positive on those draws; the card states whether it does. A greedy build-up beyond the best triple keeps adding rows while profit per draw improves. Profit per *bet* is a stake-weighted mean of the members' and can never beat the best member: it is shown, not ranked on.
 - **Every other game** (the four prize-table games and the markets) ranks by the **best line held per draw**: the mean over draws of the best member's hits, which rewards rows whose good days do not coincide. It grows with every extra line, so pairs and triples are ranked separately and no greedy build-up is run.
-- **Control**: because hundreds of combinations are scored, a best one always exists by luck. The card shows how many were evaluated and a **shuffled-history control**: the identical search re-run 100 times with each draw's real result moved to another day (every ticket keeps its day). The p-value is the share of shuffles whose best combination did at least as well, with +1 smoothing. A p-value that is not small means the card shows the winner of a lottery among combinations, not an edge.
+- **Control**: because hundreds of combinations are scored, a best one always exists by luck. The card shows how many were evaluated, and a control re-runs the identical search 100 times (`Helpers._combination_fair_scores`).
+  - **Lottery games: fair draws.** Each run scores every stored ticket against a fresh fair draw per day, drawn under the game's rules: main numbers without replacement from the game's range (`src/RowChance.GAMES`), as many as that day's real result had; Pick3 and Joker+ digits uniform, the Joker+ sign uniform over its twelve codes. Payouts use the same payout tables. A p-value that is not small means no edge over a fair draw, in the timing or in the numbers played.
+  - **Market games: shuffled days.** A market has no fair draw, so each run moves the days' real outcomes to other days instead. A p-value that is not small means no better than the days' own outcomes shuffled.
+  - The p-value is the share of runs whose best combination did at least as well, with +1 smoothing. The record's `control.null` names the control (`fair` or `shuffled`), and the card says which. Before the control runs, the fair-draw scorer must reproduce the observed values on the real draws; otherwise the control is an error.
+  - A report written before 21 December 2026 carries a lottery control that shuffled the real draws across days. That keeps every draw in the record, so it sees timing only and not a frequency edge; the card reads it as *timing only* and gives no verdict.
 
 Ticket-versus-result scores are computed once (one-hot matrix products for hits and for keno, whose payout depends only on played and matched counts; the positional payout functions for pick3 and Joker+), so the control stays cheap in the daily run. A failure of the section costs only the section.
 

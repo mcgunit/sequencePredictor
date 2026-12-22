@@ -10,8 +10,7 @@ from multiprocessing import cpu_count
 from art import text2art
 from datetime import datetime
 
-from src.RLTicketModel import RLTicketModel
-from src.CouncilTicket import without_council
+from src.RLTicketModel import RLTicketModel, feature_rows
 from src.RLPositionModel import RLPositionModel, ROW_NAME as POSITION_ROW
 from src.MarketSettle import cash_pnl, leg_rate
 from src.TuningScore import score_bets_by_day, attrs_for_trial, describe
@@ -242,7 +241,9 @@ def load_evaluation_days(historyDir, days):
         except Exception:
             continue
 
-        rows = without_council(dayData.get("currentPrediction") or [])   # the Council rows are no features (17 Nov 2026)
+        # the rows Predictor.py hands the RL step live: no Council rows (17 Nov 2026), and (21 Dec 2026,
+        # RLTicketModel.feature_rows) no variant rows and no stored RL rows - the RL row joins the day after the step
+        rows = feature_rows(dayData.get("currentPrediction") or [])
         realResult = dayData.get("realResult") or []
         if not rows or not realResult:
             continue
@@ -971,11 +972,31 @@ def _self_check():
         optuna.logging.set_verbosity(verbosity)
     _self_check_gate()
     _self_check_variety_and_result()
+    _self_check_loader()
     print("HyperoptRLTicket self-check OK: the lockbox days are walked through (the policy trains on them) but never "
           "scored - not by a ticket trial, not by the position studies' plain rule; the gates take one standard error "
           "and revert without a margin; the position row sits out unless its sizing's mean is over two standard errors "
           "above 0 - every market of 24 Oct; a policy stuck on one ticket is input-blind and never written, a sizing "
           "carries no variety fields; the result file goes running -> done with what the decision wrote")
+
+
+def _self_check_loader():
+    """
+    21 Dec 2026: the evaluation days carry the rows Predictor.py hands the RL step live - the stored RL rows, the
+    variant rows and the Council rows are dropped, so a trial decodes from the same voters production serves with.
+    Before the fix the day's own 'RL Ticket Model' row and the variant row were among the trial's decode rows.
+    """
+    import tempfile
+    rows = [{"name": "Markov Model", "predictions": [[1, 2, 3, 4, 5, 6]]},
+            {"name": TICKET_ROW, "predictions": [[7, 8, 9, 10, 11, 12]]},
+            {"name": POSITION_ROW, "predictions": [[1, 2]]},
+            {"name": "Markov Model · Sampled", "predictions": [[13, 14, 15, 16, 17, 18]]},
+            {"name": "Council (draws): qwen", "predictions": [[19, 20, 21, 22, 23, 24]]}]
+    with tempfile.TemporaryDirectory() as historyDir:
+        with open(os.path.join(historyDir, "2026-2-1.json"), "w") as handle:
+            json.dump({"currentPrediction": rows, "realResult": [1, 2, 3, 4, 5, 6, 40]}, handle)
+        loaded = load_evaluation_days(historyDir, 10)
+    assert [[r["name"] for r in day_rows] for _, day_rows, _ in loaded] == [["Markov Model"]], loaded
 
 
 def _self_check_variety_and_result():

@@ -276,7 +276,18 @@ function CombinationGroup({ name, games, onOpen }: { name: string; games: Models
         const best = c?.best ?? null;
         const control = c?.control ?? null;
         // the value's control on the value's line: a set no better than luck says so where its number is
-        const controlText = !control ? 'no control' : 'error' in control ? 'control not available' : `p = ${fixed(control.pValue)}${control.consistentWithLuck ? ' · consistent with luck' : ''}`;
+        // fair draws (lottery) or the days shuffled (markets) since 21 Dec 2026; an older report's lottery p saw timing only
+        const verdict =
+          control && !('error' in control)
+            ? control.null === 'timing'
+              ? ' · timing only'
+              : control.consistentWithLuck
+                ? control.null === 'fair'
+                  ? ' · no edge over a fair draw'
+                  : ' · no better than shuffled'
+                : ''
+            : '';
+        const controlText = !control ? 'no control' : 'error' in control ? 'control not available' : `p = ${fixed(control.pValue)}${verdict}`;
         const single = c?.bestSingle ?? null;
         const singleText = single ? `${short(single.row)} ${comboValue(c as Combination, g.unit, single.value)}` : DASH;
         // the best line held never falls when a line is added, so the hit games get no verdict, and say why

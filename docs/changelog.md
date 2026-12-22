@@ -2,6 +2,207 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 21 December 2026
+
+### The MarkovBayesian rows read a chain and a posterior; the Hybrid vote breaks ties on scores
+
+*Pages: [models](models.md), [scoring](scoring.md)*
+
+**Found.** The code audit of 20 December found that neither MarkovBayesian row tested the method it is named after.
+
+- `MarkovBayesian Model` served the n smallest numbers of the last draw plus its sampled successors. Its "Bayesian" part was the last draw itself, and its temperature divided raw probabilities, which flattened every transition row (a ratio of 3.33 between two transitions became 1.19). On production's data over 40 draws, Lotto tickets averaged 15.0 against a uniform 23.0, with 61% of the numbers repeating the last draw (chance 13%); Keno 23.4 against 35.5, also 61% (chance 29%).
+- `MarkovBayesianEnhanched Model` pruned decayed weights, never above about 3, against a threshold tuned as a count from 1 to 20, so Lotto, EuroDreams and Vikinglotto kept no transition. It scored list positions in set order plus random jitter, and its tuned temperature never reached the ticket. Lotto tickets averaged 13.5, with 52% of the numbers from the last draw.
+- `HybridStatisticalModel` filled its last places from vote ties by the lowest number: the sixth place fell inside a tie on 7 of 8 Lotto days, from classes of up to 19 numbers. Its tickets averaged 16.1.
+
+**Built.**
+
+- Both rows score every number: a between-draw transition table (each number of a draw to each number of the next), tempered on log-probabilities and blended with a Dirichlet posterior over the game's range (one pseudo-count per number). On set games the ticket is the n best-scored numbers of the whole range, most-probable-first, and `score_numbers` returns the same score. Enhanced prunes on undecayed counts.
+- Equal scores follow a random order drawn once per fit. Ties to the smaller number had pulled Keno tickets low (34.7 against 35.5 on uniform histories).
+- Hybrid breaks a vote tie by the voters' own scores, each divided by its largest and summed, and stores its ticket most-voted first.
+
+**Found in review.** A first version kept the within-draw chain, whose successors in a sorted draw are always larger (Lotto ticket mean 27.1). A second ranked a pool of one sampled successor per row plus the posterior's top n, so a top-scored number could miss the ticket: a planted dependency was served on 9 of 10 seeds, now on 10 of 10. Sampling no longer changes a set-game ticket; variety is the `· Sampled` row's.
+
+**Checked.** Mirroring each real history (n to max + 1 − n) gives real plus mirrored ticket mean equal to max + 1 on all five games and both rows (Lotto 46.0, Keno 71.0), so there is no lean toward low or high numbers; uniform Keno histories read z +0.16 over 600 seeds. Over 60 days of production data the Lotto ticket means (MarkovBayesian 26.2, Enhanced 19.5) follow the history's frequent numbers, and 58 to 60 of 60 tickets are distinct, except Enhanced on Vikinglotto (27, a frequency-only row there). Hybrid's mirror test holds on 20 of 20 rounds, the old rule on 5.
+
+**Series break.** Both rows' tickets and Keno sub-selections, and Hybrid's ticket, from the first run on this code. Both rows' `score_numbers` are meta-learner features: the cached score tables are refused (format 3) and the meta-learners are refitted by the weekly chain. The tuned `markovBayesian*` and `hybridStatisticalModel*` values and their studies come from the old methods.
+
+**Not done.** The minimum-occurrence search ranges (3-15, 1-20) do not fit between-draw counts: they prune nothing on Lotto, Keno and EuroMillions, and everything for Enhanced on Vikinglotto at 19, a frequency-only row. A range decision comes before the retune; `hyperoptSpaces.json` follows it.
+
+### Markov keeps its contexts; LaplaceMonteCarlo's fit; PoissonMarkov's blend
+
+*Page: [models](models.md)*
+
+**Found.**
+
+- `Markov` pruned every transition cell under `markovMinOccurences`. Pick3 kept 23 to 34 of 100 contexts per column. On the day measured the next draw's context was missing in all three Pick3 columns, all six of Joker+, 3 of 6 on Lotto and 19 of 20 on Keno; over the last 200 draws Pick3 found one in 35% of its columns, Joker+ in 54%, mostly with a single surviving successor. The pair term had a floor of 10⁻⁹, so an unseen pair cost 20.7 nats, and the last three draws held 91% of the pair table.
+- `LaplaceMonteCarlo` centred each position on the mean and estimated the scale as MAD/√2, about half the Laplace scale (1.47 against 2.99 on Laplace(5, 3)). Pick3 tickets over 40 days used only digits 3 to 6.
+- `PoissonMarkov.score_numbers` added unnormalised scores: on Lotto the Poisson part summed to 2,558 and the Markov part to 12,000, so the Poisson share was 0.024 against a tuned weight of 0.104.
+
+**Built.**
+
+- Markov keeps a context on its total count and smooths inside it toward the column's own frequency; the pair term is smoothed over every unordered pair (an unseen pair costs about 4.1 nats). Pick3 now keeps 100 of 100 contexts, the next draw's context is found in every column on Pick3, Joker+ and Lotto and in 17 of 20 on Keno, and Pick3 Markov gave 61 distinct tickets over 300 days instead of 1. The served day logs the coverage. The memorise rows' tables are unchanged (minimum 1, no smoothing).
+- Laplace: the maximum-likelihood fit (median, mean absolute deviation), rounding, and samples outside the history's range drawn again. Production's Pick3 fits are now (6.0, 2.44), (4.5, 2.58) and (4.0, 2.48). Clipping at the wider scale would have put 0.179 on digit 9.
+- PoissonMarkov normalises each part before the weight; its scores sum to 1.
+
+**Found in review.** The first Markov build smoothed evenly over each column's values, which moved up to a third of a Keno row's mass onto rare values: the Keno ticket mean went from 41.0 to 44.5 against a draw mean of 35.5. The prior is now the column frequency (41.4). The coverage line was printed for every backtested day; it is printed for the served day only.
+
+**Series break.** Markov and MarkovMonteCarlo (settle and sampled rows, all games, the market week games included), PoissonMarkov, LaplaceMonteCarlo (its memorise row too) and Hybrid, from the first run on this code. Their columns in the meta-learner tables change, so the tables are recollected; until the weekly retrain the served meta-learner artifacts read the PoissonMarkov column at about 10⁻⁴ of the scale they were fitted on. `markovMinOccurences` now means a minimum context total and `markovSmoothingFactor` a pseudo-count per value; the tuned values and the studies of these rows were made on the old meaning.
+
+**Not done.** The sorted column sampler (each pick above the previous one, sharpened by the temperature) leans tickets high, as before: Lotto 24.3 against a draw mean of 23.1, now 24.95. The narrower MarkovMonteCarlo box of the week games was derived from the old per-cell pruning.
+
+### Special columns are read in their current era
+
+*Pages: [models](models.md), [research](research.md), [tuning](tuning.md)*
+
+**Found.** EuroMillions stars were 1-9 until 10 May 2011, 1-11 until 23 September 2016 and 1-12 since 27 September 2016; the VikingLotto viking was 1-8 until 2 June 2021 and 1-5 since 9 June 2021. Special fits read the whole history: star 12 counted at 46% of a fair share, and the OrderStatistics Baseline served stars [2, 9] where the current era gives [2, 12]. The backtest record's random players picked their viking from 1-8, because the last 300 draws still held vikings of 6-8. Over the ten record months the random reference was a mean month of −17.70 EUR and 0.338 months in profit, against −16.66 EUR and 0.405 with 1-5.
+
+**Built.**
+
+- Special-only fits read the current special era with today's labels; the main-number fits keep every draw.
+- Synthetic controls draw the specials from today's range.
+- The backtest record's random players pick their specials from today's rules. Random months stored with another range are simulated again; the rows' months are kept. Decided: the record's money version for Vikinglotto is not raised, so no row's backtested months are thrown away.
+- Deep-learning special heads have today's classes (VikingLotto 5 instead of 8) and skip pre-era targets with zero special loss: 18 of 243 VikingLotto training windows at ten years of history, none on EuroMillions at ten years.
+
+**Found in review.** The era cut first raised on VikingLotto's shuffled null control: its history puts old vikings of 6-8 on in-era dates, and every statistical row would have lost its ticket there. Such draws are left out of the special-only fit.
+
+**Series break.** The special picks of the statistical, boosting and quantum rows on EuroMillions (rows whose window reaches before 27 September 2016) and on VikingLotto; VikingLotto's synthetic controls (another random stream as well); the VikingLotto meta-learner's special grid (1-5 from the next retrain); every VikingLotto deep-learning row, which trains fresh once (weights fingerprint), and its deep-learning tuner scores. The backtest record simulates the random months of EuroMillions, EuroDreams, VikingLotto and Joker+ once more; only VikingLotto's change. Rebuilt day files keep their old special picks.
+
+**Not done.** `SPECIAL_UNIQUE_LABELS` keeps eight viking labels for a rebuild whose newest draw predates the era. EuroDreams main labels run to 50 where the game runs to 40: the sampled deep-learning rows played 41-50 on 5 of 116 days (for example on 7 December 2026); a mask on the sampled scores is proposed.
+
+### Deep-learning tickets: each number once, Keno sub-selections by inclusion, the GNN's slots
+
+*Pages: [models](models.md), [tuning](tuning.md)*
+
+**Found.**
+
+- The per-position argmax was never de-duplicated on the set games. In November and December Keno's LSTM Base ticket repeated a number on 20 of 48 days, Transformer · Memorise on 27 of 41, Autoencoder · Memorise on 24 of 41; Lotto's Autoencoder · Memorise served [23, 23, 12, 10, 38, 7] on 9 December. A Lotto ticket of five distinct numbers expects 0.667 hits instead of 0.8.
+- Keno sub-selections were the top-k within the argmax ticket: 337 of 354 differed from the top-k by inclusion, and numbers ranked as low as 28th entered.
+- A pruned or timed-out tuner trial left its weights, and the next trial or gate reference warm-started from them.
+- The GNN mean-pooled each draw, so on positional games it could not see which slot a value came from: on a planted per-position signal it reached −0.022 nats of excess loss against −0.21 for the LSTM and the Transformer.
+- The tuner's `useTopPrediction` branch, never reachable, appended class indices instead of numbers.
+
+**Built.** `src/DeepLearningDecode.py`, used by serving, the tuner and the backtests: a repeated main number gives its place to the best unused number by inclusion, and Keno sub-selections are the top 5 to 10 by inclusion over the whole range. The tuner empties the model folder before and after every trial. The GNN keeps slot identity on positional games, with its own fingerprint. The `useTopPrediction` branch is removed; the key stays and is read nowhere.
+
+**Series break.** Deep-learning hits on the set games on every day the argmax repeated a number (memorise rows most), the Keno deep-learning sub-selections' profit, and the tuner's recorded hits and variety tickets against earlier trials. *Run again* on an older deep-learning backtest of a set game or Keno gives other tickets. The GNN on Pick3, Joker+ and the market games trains fresh once. Stored day files keep their old tickets until rebuilt.
+
+**Not done.** The learning check's same-ticket share stays on the plain per-position argmax.
+
+### The learning check needs 20 validation windows
+
+*Pages: [models](models.md), [tuning](tuning.md)*
+
+**Found.** The held-out check gave a verdict on one or two validation windows. On sharesmonth (2 windows) UnifiedLstmGruTcn beat the frequencies by 0.19 nats and still read `counts-only` and input-blind, with a margin of 1.29 nats. In simulation a model with a real signal read `counts-only` in 200 of 200 runs at 2 windows and `learns` in 149 of 200 at 5. Early stopping, the best epoch and the warm-start guard were chosen on the same windows.
+
+**Decided.**
+
+- Under 20 validation windows the check reads `unchecked` (too few validation windows), never input-blind, and keeps its numbers.
+- A strict split under 20 windows switches to the LSTM's reaching-back windows only when those give 20 or more (sharesmonth: about 4 become 24). Otherwise the strict split stays, so cryptomonth keeps training on every draw. The switch is never made when it would leave no training window.
+- The deep-learning tuner and backtests take no value and no input-blind evidence from a day under 20 windows, and a trial without any scored day records why.
+
+**Series break.** sharesmonth's strict rows: early stopping, the best epoch, the warm-start guard and the check now read about 24 windows. The labels change from the next run; stored checks keep theirs. cryptomonth can no longer be tuned at 20% held: every deep-learning trial scores minus infinity, with the reason.
+
+### Quantum and SVM rows rank on their decision function; the quantum tuner's days
+
+*Pages: [research](research.md), [tuning](tuning.md)*
+
+**Found.**
+
+- The QuantumMetaLearner and ClassicalSVM rows ranked numbers by libsvm's `predict_proba`: a Platt sigmoid fitted by an internal 5-fold cross-validation over shuffled rows, then coupled. It came out flat or inverted. Keno's QuantumMetaLearner gave exactly 0.5000 for every number, so its ticket was [51 … 70]; on Pick3 every slot model of both rows served the SVM's argmin. On a weak planted signal the decision function's AUC was 0.522 and the served probability's 0.492.
+- The trainer's held-out report for the quantum, VQC and SVM rows (the newest 20% of the table) lay inside the days the quantum tuner scored (the newest 25%).
+- Q2's RBF SVM was scored on the same libsvm probability.
+
+**Built.**
+
+- The rows rank, tune and gate on the decision function (the VQC on its logit). `predict_proba` is the module's own chronological sigmoid, floored at the base rate where the slope is not positive, flagged in the artifact and in `meta_learner_metrics.json`. Older artifacts serve through their stored sigmoid without the coupling.
+- The tuner fits on the first 55% of the days and scores 55-80%; the trainer reports on the newest 20%. On the real Keno table: fitted 1 March to 7 August, scored 8 August to 18 October, reported 19 October to 16 December 2026.
+- Q2's RBF SVM is scored on its decision function. The Keno sub-selection step ranks the meta rows as they are served.
+
+**Checked.** All 25 production artifacts unpickle and serve with the new code. Keno's QuantumMetaLearner and every Pick3 slot model of both rows are flagged inverted, Joker+ on 2 of 6 slots per row.
+
+**Series break.** QuantumMetaLearner and ClassicalSVM tickets on every game change at deploy, before any retrain; QuantumVQC's do not. Their calibration and accuracy figures, the quantum tuner's gate records, Q2's RBF SVM and quantum-kernel columns, and the feature control's readings of these rows do not compare with earlier weeks; Q2's first reading after deploy is a new baseline.
+
+**Open.** The studies `<game>-quantum_kernel`, `<game>-classical_svm` and `<game>-quantum_vqc` hold trials scored on the old window and ranking; whether to start them fresh is open. The tuner's scored days still overlap about 27 of the 90 Keno days the sub-selection step scores.
+
+### The logistic meta-learner standardises; the Keno sub-selection step scores out of sample
+
+*Pages: [tuning](tuning.md), [research](research.md), [operations](operations.md)*
+
+**Found.**
+
+- `MetaLearner Model` fitted a logistic regression on columns whose scales differ by about five orders of magnitude, so the L2 penalty silenced the small ones: in the served Lotto artifact Chronos weighed 0.0001 against Markov's 0.05. A planted effect at Chronos' scale gave a held-out AUC of 0.526 unscaled against 0.628 standardised.
+- The Keno sub-selection step scored the meta-learner artifacts on days they had been fitted on.
+
+**Built.**
+
+- A `StandardScaler` and logistic pipeline, fitted on the training days. On production's Lotto table the held-out AUC is 0.518 against 0.500.
+- Out-of-sample Keno copies fitted before the step's 90 days (about 205 days against 290), a date guard in the step's day table, and keys suggested only for rows with a copy. The trainer takes about 1.5 minutes a week more.
+- `META_TABLE_FORMAT` 3: every cached score table is refused, because the base models' scores changed on this date.
+
+**Series break.** The MetaLearner row and its metrics from the first weekly retrain; the feature control's logistic variant; the Keno sub-selection step's meta-row scores and gate record, expected lower. The next weekly chain recollects every score table, as it does each week. A hand run of the trainer or the quantum tuner on unchanged draws recollects in full, and a Sunday feature control after a deploy between the chain and the control skips every game.
+
+### Meta-learner and RL Ticket tickets are stored most probable first
+
+*Page: [scoring](scoring.md)*
+
+**Changed.** The meta-learner rows stored their mains and specials sorted small to large, the RL Ticket row its ticket and Keno sub-selections. Both now store their own rank order, the specials included, and the RL vote-share fallback is most-voted first. The numbers played are unchanged, so no hit or profit series breaks; the Keno meta sub-selections keep their distribution on another random stream.
+
+### The RL rows: no own row among the features, no later policy in a rebuild
+
+*Pages: [models](models.md), [tuning](tuning.md), [markets](markets.md)*
+
+**Found.**
+
+- The RL Ticket policy trained on vote features that included its own past row, which is absent when it serves: the row was in the stored day on 111 of 120 Keno days, 112 of 120 Pick3 days and 32 of 116 Lotto days. Its tuner also kept the variant rows, which the pipeline holds out.
+- A rebuild or hole fill warm-started the RL policies from the live policy, trained on later days, and overwrote it. Production's day and week market games sat out; cryptomonth and sharesmonth were exposed.
+
+**Built.** `RLTicketModel.feature_rows` in training and in the tuner; a `trainedThrough` stamp on both policies, so a run with a cutoff uses a stored policy only when it was trained before the cutoff.
+
+**Series break.** A small step in the RL Ticket rows (one voter fewer), and the RL tuner's ticket scores against earlier weeks. Production's policies carry no stamp until their next daily save. Every rebuilt day but the newest trains from zeros, so rebuilt RL rows can differ from earlier rebuilds.
+
+**Open.** Rebuilt days are not chained day over day as the tuner's walk is; a policy file of the rebuild's own would do that.
+
+### Market rows: a block bootstrap, and credit beyond the frequencies needs uniform too
+
+*Page: [markets](markets.md)*
+
+**Found.**
+
+- On sharesweek the column frequencies scored below uniform (−2.3188, `worse`). GARCH, no different from uniform, read better than the frequencies (+0.023, interval [0.005, 0.041]), and so did the uniform forecast itself (+0.0162). The tile read *GARCH beats the frequencies in 3 of 4* while GARCH beat uniform in 2.
+- The intervals resampled days independently, while the daily score differences are serially dependent (crypto, lags 1 to 3: 0.17, 0.10, 0.08); a 10-day block widened one interval by 29%. No count of comparisons stood beside the verdicts.
+
+**Built.** `vs_baselines` (better only above uniform and the frequencies), `frequency_below_uniform`, a circular moving-block bootstrap sized by the cadence (crypto and shares 10 days, the week games 4, the month games 2) and `comparisons` with the chance count. On an AR(1) test (φ 0.3) the block intervals cover 92.3% against 84.7% for independent days.
+
+**Series break.** Every interval is wider from the next Sunday's report, so verdicts and the weekly readings can move for reasons of method. The tile changes at once on stored reports: production reads 2 of 4 instead of 3 of 4.
+
+### The combination control holds lottery sets to fair draws
+
+*Pages: [scoring](scoring.md), [roadmap](roadmap.md)*
+
+**Found.** The control moved each real result to another day. That keeps every draw in the record, so a frequency edge scored the same under every shuffle: a row always playing 1-6, against draws favouring 1-6 two to one, averaged 1.345 hits against a fair 0.800 and still read p 0.56.
+
+**Built.** `Helpers._combination_fair_scores`: each of 100 replicates draws a fresh fair result per day under the game's rules and scores the stored tickets against it. The same case reads p 0.01. On fair records p stays about uniform: p ≤ 0.06 in 5.2% of 400 Lotto records, 7.3% of 150 Keno, 6.0% of 150 Pick3 and 4.7% of 150 Joker+ records. The market games keep the shuffled control. Runtime on production's record: 18.8 s against 18.1 s.
+
+**Series break.** The combination p-value of every lottery game, on production's record: Lotto 0.05 → 0.059, EuroMillions 0.347 → 0.257, EuroDreams 0.653 → 0.416, Vikinglotto 0.871 → 0.693, Keno 0.198 → 0.178; Pick3 and Joker+ unchanged. Until the next daily report the stored control reads *timing only* (the market cards too, for that run) and Home shows no combination p.
+
+### Readings made before 21 December 2026
+
+*Pages: [research](research.md), [scoring](scoring.md)*
+
+**Decided.** A reading of a row or control changed on this date describes the method it had then. It is no evidence about the method now under that name:
+
+- *No combination clears its shuffled control* (14 September 2026) tested timing only, not a frequency edge, and is no randomness result.
+- Every reading of `MarkovBayesian Model` and `MarkovBayesianEnhanched Model` (Vikinglotto's MarkovBayesian above its band, the Keno MarkovBayesian row followed by the chance test, their places in rankings and standings) is about the "smallest numbers of the last draw plus successors" heuristic, and about a chain that kept no transition on Lotto, EuroDreams and Vikinglotto.
+- The Pick3 and Joker+ Markov rows were mostly the column frequencies, with a pruned chain; the LaplaceMonteCarlo and PoissonMarkov readings come from the old fits.
+- QuantumMetaLearner and ClassicalSVM readings come from libsvm's probability ranking (flat or inverted on Keno, Pick3 and part of Joker+), their trainer reports from days the tuner selected on.
+- The market rows' credit beyond the frequencies on sharesweek, and every market verdict read on intervals over independent days.
+- Deep-learning hits on the set games, and the Keno deep-learning sub-selections' profit.
+
+**What the first production run on this code does.**
+
+- The daily runs serve the changed rows at once: QuantumMetaLearner and ClassicalSVM in decision order from their stored artifacts, the new statistical rows and the new deep-learning decode. VikingLotto's deep-learning rows and the GNN on the positional games train fresh once. The RL policies are stamped at their next save. The next daily report rewrites the combination control, and the backtest record simulates its random months once more.
+- The weekly chain recollects every meta-learner score table (format 3) and refits the meta-learners, and the Keno sub-selection step gets its out-of-sample copies. The statistical and quantum tuners' studies hold trials scored on the old methods; their gates re-score the served values with the new code.
+- The Sunday controls read wider market intervals and the changed Q2 scorer.
+
 ## 20 December 2026
 
 ### Deep-learning rows without validation draws are checked on their training draws

@@ -75,7 +75,7 @@ Two shell scripts are the hand-run path of the scheduled jobs. Both `cd` into a 
 
 `test/jobs.test.js` fails when the commands, logs or order of `runHyperopt.sh` and the schedule drift apart.
 
-A single model file can be run directly for a quick test, for example `python3 src/LSTM.py`; its `__main__` section points to the data and sets the parameters.
+A single model file can be run directly for a quick test, for example `python3 src/LSTM.py`; its `__main__` section points to the data and sets the parameters. The statistical modules (`src.Markov`, `src.MarkovBayesian`, `src.MarkovBayesianEnhanched`, `src.HybridStatisticalModel`, `src.LaplaceMonteCarlo`, `src.PoissonMarkov`) run a self-check instead: `python3 -m src.<module>`, part of `npm test`.
 
 ## Run server
 
@@ -430,7 +430,7 @@ Started when Sunday's lottery predictor finishes, in this order ([research](rese
 
 - The controls are measurements of the rows, never inputs to them, and take hours; that is why they have their own day instead of the tail of the chain.
 - The null band is monthly: it is queued only by the plan occurrence whose Sunday is day 1 to 7 of its month (`monthly` in `jobs.js`). A catch-up on Monday or Tuesday counts as the Sunday before. The scheduler log says when it is left out, dry run included.
-- The feature control reads the meta-learner table the Saturday chain caches and the market rows read the tuned market values, so the controls come after the chain.
+- The feature control reads the meta-learner table the Saturday chain caches and the market rows read the tuned market values, so the controls come after the chain. A table of an older format (`TrainMetaLearner.META_TABLE_FORMAT`, 3 since 21 December 2026) is refused, so a deploy between the Saturday chain and the Sunday control leaves that Sunday's feature control without games; the next chain writes new tables.
 - When the plan's last job (`marketRows`) finishes, whatever its exit code, the week's reading is written to `data/readings/<sunday>.json`. On a week without a fresh band the reading carries the latest band with its own date.
 - On a first Sunday the three weekly controls start only after the band, so they and the reading land later.
 - This week (`/app/admin`) expects the band only of a first Sunday's weekend; on the others it lists it as not due, with the Sunday it runs next. A step that carries `since` in `jobs.js` is expected only of the weekends from that day on.

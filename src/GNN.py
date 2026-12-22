@@ -24,6 +24,7 @@ from Helpers import Helpers
 from SelectiveProgbarLogger import SelectiveProgbarLogger
 from TimeBudget import TimeBudgetCallback
 from LearningCheck import learning_check
+from SpecialEraTargets import special_loss, special_head_labels, special_head_targets, special_learning_check
 import ValidationSplit as validationSplit
 
 helpers = Helpers()
@@ -45,7 +46,7 @@ class GraphWindowReadout(layers.Layer):
     # working unchanged for this model too.
     def __init__(self, adjacency=None, node_features=None, main_digits=3,
                  gcn_units=32, num_gcn_layers=2, embedding_dim=16,
-                 special_num_classes=0, l2=0.0005, **kwargs):
+                 special_num_classes=0, l2=0.0005, positional=False, **kwargs):
         super().__init__(**kwargs)
         # Constants, not add_weight: they must never train and never end up
         # in the fingerprint - only their SHAPE (num_classes, feature count)
@@ -59,6 +60,9 @@ class GraphWindowReadout(layers.Layer):
         self.embedding_dim = embedding_dim
         self.special_num_classes = special_num_classes
         self.l2 = l2
+        # positional games keep the slot of each value (21 Dec 2026, see call); False - the set games, and every
+        # model saved before that day (its config has no such key) - pools the draw as a set
+        self.positional = bool(positional)
 
     def build(self, input_shape):
         num_classes = int(self.adjacency.shape[0])
@@ -108,7 +112,15 @@ class GraphWindowReadout(layers.Layer):
         # collide with main numbers 0..specialNumClasses-1.
         idx = tf.cast(window[:, :, :self.main_digits], tf.int32)
         gathered = tf.gather(h, idx)                       # (batch, T, mainDigits, units)
-        step_embeddings = tf.reduce_mean(gathered, axis=2)  # (batch, T, units)
+        if self.positional:
+            # Positional games (pick3, Joker+, the market games; Helpers.is_positional_game) keep the slot
+            # (21 Dec 2026): the slots' embeddings side by side, (batch, T, mainDigits * units), so (1,2,3) and
+            # (3,2,1) differ and a per-position dependency reaches the GRU. The mean made them one step.
+            step_embeddings = tf.reshape(
+                gathered, [-1, int(window.shape[1]), self.main_digits * int(gathered.shape[-1])])
+        else:
+            # set games: the draw is a set of numbers, its order carries nothing
+            step_embeddings = tf.reduce_mean(gathered, axis=2)  # (batch, T, units)
 
         # Special-column games: append the (scaled) raw special history to
         # each timestep so the special head isn't predicting blind from main
@@ -144,6 +156,7 @@ class GraphWindowReadout(layers.Layer):
             "embedding_dim": self.embedding_dim,
             "special_num_classes": self.special_num_classes,
             "l2": self.l2,
+            "positional": self.positional,
         })
         return config
 
@@ -302,7 +315,7 @@ class GNNModel:
     # Model Creation
     # ---------------------------
     def create_model(self, max_value, num_classes=50, model_path="", digitsPerDraw=3,
-                     specialColumnCount=0, specialNumClasses=0, adjacency=None, node_features=None):
+                     specialColumnCount=0, specialNumClasses=0, adjacency=None, node_features=None, positional=False):
         # Trailing specialColumnCount positions (stars/dream number/viking
         # number) have their own, smaller number range than the main
         # positions - see the second output head below.
@@ -320,9 +333,11 @@ class GNNModel:
             num_gcn_layers=self.num_gcn_layers,
             embedding_dim=self.embedding_dim,
             special_num_classes=specialNumClasses,
-            l2=self.l2Regularization)(window_input)
+            l2=self.l2Regularization,
+            positional=positional)(window_input)
 
-        # Small GRU over the per-timestep pooled node embeddings: this is
+        # Small GRU over the per-timestep node embeddings (pooled on the set
+        # games, side by side per slot on the positional ones): this is
         # what turns the static graph into a predictor - the trajectory of
         # "which communities have been firing lately" instead of a single
         # snapshot. Kept at gcn_units (32 by default) so even Keno's
@@ -352,7 +367,7 @@ class GNNModel:
             model = models.Model(inputs=window_input, outputs=[main_output, special_output])
             loss = {
                 "main_output": losses.CategoricalCrossentropy(label_smoothing=self.labelSmoothing),
-                "special_output": losses.CategoricalCrossentropy(label_smoothing=self.labelSmoothing),
+                "special_output": special_loss(self.labelSmoothing),  # 21 Dec 2026: 0 on a masked window (src/SpecialEraTargets.py)
             }
             per_output_metrics = [
                 "accuracy",
@@ -401,6 +416,10 @@ class GNNModel:
             "window_size": int(self.window_size),
             "node_feature_count": int(node_features.shape[1]),
         }
+        # the slot-keeping readout of the positional games (21 Dec 2026) has a wider GRU input: weights saved under
+        # the pooled readout must not be warm-started into it. Set games keep their fingerprint (and their weights)
+        if positional:
+            self._weights_fingerprint["positional_readout"] = True
 
         if self.loadModelWeights:
             helpers.load_weights_if_fingerprint_matches(model, model_path, self._weights_fingerprint)
@@ -437,6 +456,8 @@ class GNNModel:
         train_data, val_data, max_value, train_labels, val_labels, numbers, num_classes, unique_labels = helpers.load_data(
             self.dataPath, skipLastColumns, maxRows=maxRows, skipRows=skipRows, years_back=years_back
         )
+        # the draw dates of `numbers`, for the special head's era (src/SpecialEraTargets.py, 21 Dec 2026)
+        loaded_dates = list(helpers.last_loaded_dates)
 
         # Trailing specialColumnCount positions (stars/dream number/viking
         # number) get their own num_classes/label range - see create_model's
@@ -445,7 +466,8 @@ class GNNModel:
         special_num_classes = 0
         special_unique_labels = None
         if specialColumnCount > 0:
-            special_unique_labels = helpers.get_unique_labels(self.dataPath, special=True)
+            # today's special range (VikingLotto 1-5; src/SpecialEraTargets.py, 21 Dec 2026)
+            special_unique_labels = special_head_labels(helpers, self.dataPath)
             special_num_classes = len(special_unique_labels)
 
         # Normalize labels to 0-based - without this, a raw value equal to
@@ -475,9 +497,13 @@ class GNNModel:
         y_main = np.array([to_categorical(draw, num_classes=num_classes) for draw in y[:, :mainDigits]])
         y_val_main = np.array([to_categorical(draw, num_classes=num_classes) for draw in y_val[:, :mainDigits]])
 
+        special_train_keep = special_val_keep = None
         if specialColumnCount > 0:
-            y_special = np.array([to_categorical(draw, num_classes=special_num_classes) for draw in y[:, mainDigits:]])
-            y_val_special = np.array([to_categorical(draw, num_classes=special_num_classes) for draw in y_val[:, mainDigits:]])
+            # a window whose target draw predates the special era (or holds a special value outside today's classes)
+            # gets an all-zero special target and zero special loss; the main head keeps it (21 Dec 2026)
+            y_special, y_val_special, special_train_keep, special_val_keep = special_head_targets(
+                helpers, self.dataPath, numbers, y, y_val, mainDigits, special_num_classes, self.window_size,
+                loaded_dates, label=name)
             train_targets = {"main_output": y_main, "special_output": y_special}
             val_targets = {"main_output": y_val_main, "special_output": y_val_special}
         else:
@@ -491,7 +517,8 @@ class GNNModel:
 
         model = self.create_model(max_value, num_classes=num_classes, model_path=model_path, digitsPerDraw=X.shape[2],
                                   specialColumnCount=specialColumnCount, specialNumClasses=special_num_classes,
-                                  adjacency=a_norm, node_features=node_features)
+                                  adjacency=a_norm, node_features=node_features,
+                                  positional=helpers.is_positional_game(name))
         # Warm-start guard (25 Oct 2026, Helpers.fit_with_warm_start_guard):
         # loaded weights that no epoch beats on val_loss are put back.
         # last_val_loss is the val_loss of the weights the model now holds -
@@ -543,8 +570,9 @@ class GNNModel:
         # The 'no better than the frequencies' label (src/LearningCheck.py,
         # 25 Oct 2026) - Predictor.py stores it on the row, nothing drops it.
         # Without validation windows it reads the training windows X and the served output (20 Dec 2026).
-        self.last_learning_check = learning_check(model, X_val, y, y_val, mainDigits, label=f"GNN {name}",
-                                                  X_train=X, served=latest_raw_predictions, offset=int(min_label))
+        self.last_learning_check = special_learning_check(model, X_val, y, y_val, mainDigits, special_train_keep,
+                                                          special_val_keep, label=f"GNN {name}",
+                                                          X_train=X, served=latest_raw_predictions, offset=int(min_label))
 
         if specialColumnCount > 0:
             main_prediction, special_prediction = latest_raw_predictions
@@ -563,6 +591,73 @@ class GNNModel:
             os.remove(checkpoint_path)
 
         return latest_raw_predictions, unique_labels
+
+
+# ---------------------------
+# Self-check (21 Dec 2026): the readout keeps the slot on the positional games
+# ---------------------------
+def _self_check():
+    """python3 -c "from src import GNN; GNN._self_check()" - no data, no files: two windows that differ only by the
+    order of the slots in every draw read differently on a positional game and the same on a set game; the
+    positional fingerprint differs from the pooled one, the set games' is as before; a config saved before
+    21 Dec 2026 (no 'positional') loads as the pooled readout."""
+    rng = np.random.default_rng(3)
+    K, T, units = 10, 5, 8
+    adjacency = rng.random((K, K)).astype(np.float32)
+    features = rng.random((K, 4)).astype(np.float32)
+    window = rng.integers(0, K, size=(4, T, 3)).astype(np.float32)
+    while np.all(window == window[:, :, ::-1]):
+        window = rng.integers(0, K, size=(4, T, 3)).astype(np.float32)
+    swapped = window[:, :, ::-1].copy()   # the same values in every draw, the slots reversed
+
+    def readout(positional):
+        layer = GraphWindowReadout(adjacency=adjacency, node_features=features, main_digits=3, gcn_units=units,
+                                   num_gcn_layers=2, embedding_dim=4, positional=positional)
+        a, _ = layer(tf.constant(window))
+        b, _ = layer(tf.constant(swapped))
+        return layer, np.asarray(a), np.asarray(b)
+
+    layer, a, b = readout(True)
+    assert a.shape == (4, T, 3 * units) and not np.allclose(a, b), "positional: the slot order must reach the GRU"
+    pooled, c, d = readout(False)
+    assert c.shape == (4, T, units) and np.allclose(c, d, atol=1e-6), "set game: the order of a draw carries nothing"
+
+    # the saved config: the flag round-trips; an older config without it is the pooled readout
+    assert GraphWindowReadout.from_config(layer.get_config()).positional is True
+    old = pooled.get_config()
+    old.pop("positional")
+    assert GraphWindowReadout.from_config(old).positional is False
+
+    # the whole model, untrained weights: the positional row's output moves with the slot order, the set row's not;
+    # the fingerprint names the slot-keeping readout so pooled weights are never warm-started into it
+    gnn = GNNModel()
+    gnn.setLoadModelWeights(False)
+    gnn.setWindowSize(T)
+    gnn.setGcnUnits(units)
+    gnn.setEmbeddingDim(4)
+    outputs, prints = {}, {}
+    for positional in (True, False):
+        model = gnn.create_model(K, num_classes=K, digitsPerDraw=3, adjacency=adjacency, node_features=features,
+                                 positional=positional)
+        outputs[positional] = (np.asarray(model(window, training=False)), np.asarray(model(swapped, training=False)))
+        prints[positional] = dict(gnn._weights_fingerprint)
+    assert not np.allclose(*outputs[True]), "positional model: the slot order changes the prediction"
+    assert np.allclose(*outputs[False], atol=1e-6), "set model: the slot order changes nothing"
+    assert prints[True].get("positional_readout") is True and "positional_readout" not in prints[False]
+    assert {k: v for k, v in prints[True].items() if k != "positional_readout"} == prints[False]
+
+    # Joker+-like: six slots and the special column appended raw
+    joker = rng.integers(0, K, size=(2, T, 7)).astype(np.float32)
+    joker[:, :, 6] = rng.integers(0, 12, size=(2, T))
+    special = GraphWindowReadout(adjacency=adjacency, node_features=features, main_digits=6, gcn_units=units,
+                                 num_gcn_layers=2, embedding_dim=4, special_num_classes=12, positional=True)
+    steps, _ = special(tf.constant(joker))
+    assert tuple(steps.shape) == (2, T, 6 * units + 1), steps.shape
+
+    assert helpers.is_positional_game("pick3") and helpers.is_positional_game("sharesmonth")
+    assert not helpers.is_positional_game("lotto") and not helpers.is_positional_game("keno")
+    print("GNN self-check OK: positional games keep the slot in the readout (a permuted draw reads differently), set "
+          "games pool it (the same); the fingerprint marks the slot-keeping readout; an older config loads pooled")
 
 
 # ---------------------------

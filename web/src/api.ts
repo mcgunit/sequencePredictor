@@ -737,9 +737,22 @@ export interface MarketRows {
   betterThanFrequency: string[];
   referenceVsFrequency: Interval | null;
   frequencyVsUniform: Interval | null;
+  // 21 Dec 2026 (MarketRows.py / markets.js; null on a report from before): the reference's one verdict beyond the
+  // frequencies ('better' only above uniform and the frequencies both), the frequencies scoring below uniform (a weak
+  // bar), the bootstrap's block in game days, and per interval column the model rows held against it, how many read
+  // better and how many chance alone gives (comparisons: null when the server does not pass them)
+  referenceVsBaselines: string | null;
+  frequencyBelowUniform: boolean | null;
+  bootstrapBlock: number | null;
+  comparisons: Record<string, MarketRowsComparison> | null;
   errors: number;
   hmmFeatures: string | null;
   at: string | null;
+}
+export interface MarketRowsComparison {
+  rows: number;
+  better: number;
+  chanceBetter: number | null;
 }
 // Week over week (data/readings/<sunday>.json): what one control read, as one comparable string, and its run of weeks.
 // weeks: the weeks in a row, ending at the record's own Sunday, the stored readings read the same; changed: whether the
@@ -843,6 +856,7 @@ export interface ControlTiles {
     referenceAboveUniform: number;
     frequencyGames: number; // the games whose report holds the reference against the frequencies (26 Oct 2026 on)
     referenceAboveFrequency: number;
+    frequencyBelowUniform: number | null; // the games whose frequencies score below uniform (21 Dec 2026; null from an older server)
     windows: { game: string; window: number | null; unit: string }[];
     missing: string[]; // every market game without a usable report, unreadable ones included
     unreadable: string[];
@@ -1101,6 +1115,7 @@ export interface ComboLine {
   avgHits: number | null;
   bestDay: number | null;
 }
+export type ComboNull = 'fair' | 'shuffled' | 'timing';
 export interface Combination {
   metric: string; // 'profit_per_draw' | 'avg_best_hits'
   measure: { unit: string; text: string; capped: boolean | null };
@@ -1110,7 +1125,9 @@ export interface Combination {
   note: string | null;
   bestSingle: { row: string; value: number | null; draws: number | null } | null;
   beatsBestSingle: boolean | null;
-  control: { shuffles: number | null; bestMean: number | null; bestP95: number | null; pValue: number | null; consistentWithLuck: boolean } | { error: string } | null;
+  // null (21 Dec 2026): 'fair' = fresh fair draws (lottery), 'shuffled' = the days' own outcomes reordered (markets),
+  // 'timing' = an older report's shuffled lottery control (timing only, never a luck verdict)
+  control: { null: ComboNull; replicates: number | null; bestMean: number | null; bestP95: number | null; pValue: number | null; consistentWithLuck: boolean } | { error: string } | null;
   ranking: ComboLine[];
 }
 // A lottery game's liveness as the daily report judged it (src/Liveness.py, 27 Oct 2026)
@@ -1711,7 +1728,8 @@ function fcOf(v: unknown): Fc | null {
     }),
   };
 }
-function rowsOf(v: unknown): MarketRows | null {
+// exported for test/marketRowsApi.test.js (21 Dec 2026)
+export function rowsOf(v: unknown): MarketRows | null {
   if (!has(v)) return null;
   const r = o(v);
   return {
@@ -1732,6 +1750,16 @@ function rowsOf(v: unknown): MarketRows | null {
     betterThanFrequency: strs(r.betterThanFrequency),
     referenceVsFrequency: intervalOf(r.referenceVsFrequency),
     frequencyVsUniform: intervalOf(r.frequencyVsUniform),
+    referenceVsBaselines: ostr(r.referenceVsBaselines),
+    frequencyBelowUniform: typeof r.frequencyBelowUniform === 'boolean' ? r.frequencyBelowUniform : null,
+    bootstrapBlock: opt(r.bootstrapBlock),
+    comparisons: has(r.comparisons)
+      ? Object.fromEntries(
+          Object.entries(o(r.comparisons))
+            .filter(([, x]) => has(x))
+            .map(([key, x]) => [key, { rows: num(o(x).rows, 0), better: num(o(x).better, 0), chanceBetter: opt(o(x).chanceBetter) }]),
+        )
+      : null,
     errors: num(r.errors, 0),
     hmmFeatures: ostr(r.hmmFeatures),
     at: ostr(r.at),
@@ -1764,7 +1792,7 @@ function gameControlsOf(v: unknown): GameControls {
 }
 
 // The four controls' tiles: the Controls page's, and the same objects on This week
-function controlTilesOf(v: unknown): ControlTiles {
+export function controlTilesOf(v: unknown): ControlTiles {
   const t = o(v);
   const [q0, q2, fc, rows] = [o(t.q0), o(t.q2), o(t.fc), o(t.rows)];
   const pay = o(q0.payout);
@@ -1820,6 +1848,7 @@ function controlTilesOf(v: unknown): ControlTiles {
       referenceAboveUniform: num(rows.referenceAboveUniform, 0),
       frequencyGames: num(rows.frequencyGames, 0),
       referenceAboveFrequency: num(rows.referenceAboveFrequency, 0),
+      frequencyBelowUniform: opt(rows.frequencyBelowUniform),
       windows: arr(rows.windows as unknown[]).filter(has).map((x) => ({ game: str(o(x).game), window: opt(o(x).window), unit: str(o(x).unit, 'days') })),
       missing: strs(rows.missing),
       unreadable: strs(rows.unreadable),
@@ -2040,7 +2069,14 @@ function combinationOf(v: unknown): Combination | null {
       ? null
       : typeof ctl.error === 'string'
         ? { error: ctl.error }
-        : { shuffles: opt(ctl.shuffles), bestMean: opt(ctl.bestMean), bestP95: opt(ctl.bestP95), pValue: opt(ctl.pValue), consistentWithLuck: bool(ctl.consistentWithLuck) },
+        : {
+            null: ctl.null === 'fair' || ctl.null === 'shuffled' ? ctl.null : 'timing',
+            replicates: opt(ctl.replicates ?? ctl.shuffles),
+            bestMean: opt(ctl.bestMean),
+            bestP95: opt(ctl.bestP95),
+            pValue: opt(ctl.pValue),
+            consistentWithLuck: bool(ctl.consistentWithLuck),
+          },
     ranking: arr(c.ranking as unknown[]).map(comboLineOf),
   };
 }

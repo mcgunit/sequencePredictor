@@ -16,9 +16,9 @@ This page lists what is open or partly open in the project: for each item, what 
 
 ### Best-combination search on profit for the prize-table games
 
-**Built.** The combination report (`Helpers._build_combination_report`) ranks portfolios of rows per game, with a shuffled-history control; it is shown under Admin > Models. Keno, Pick3 and Joker+ are ranked on money. See [scoring](scoring.md).
+**Built.** The combination report (`Helpers._build_combination_report`) ranks portfolios of rows per game, with a fair-draw control (shuffled days for the markets); it is shown under Admin > Models. Keno, Pick3 and Joker+ are ranked on money. See [scoring](scoring.md).
 
-**Remains.** Lotto, EuroMillions, EuroDreams and Vikinglotto are scored in euro per row from each draw's prize table, but the combination search still ranks them on hits (the best line held per draw). Moving it to profit also needs the shuffled control to carry a prize table for every shuffled draw.
+**Remains.** Lotto, EuroMillions, EuroDreams and Vikinglotto are scored in euro per row from each draw's prize table, but the combination search still ranks them on hits (the best line held per draw). Moving it to profit also needs the fair-draw control to score each fair draw against that day's prize table.
 
 ### Tuners and meta-learners on profit for the prize-table games
 
@@ -241,7 +241,7 @@ The item tests newer technology against the same controls and is not an expected
 They are read by:
 
 - the app's JSON: `workbench.js` and `lottery.js` (a game's draws, one draw and the coming one, scored by `draws.js`);
-- `Helpers.generate_model_performance_report`, which scans every file of every game in each run and feeds the ranking, the null band, the since ranking and the combination search with its shuffled control;
+- `Helpers.generate_model_performance_report`, which scans every file of every game in each run and feeds the ranking, the null band, the since ranking and the combination search with its fair-draw control;
 - `HyperoptRLTicket.py` and `HyperoptEnsemble.py`, which learn from the stored days.
 
 **The natural shape.** One SQLite file next to `db.sqlite3` and `data/markets.sqlite3`, with tables `days` (game, date, real result), `rows` (day, model, ticket, hits, profit) and `raw` (the arrays, if kept). The daily commit of that data becomes a text export per game and year, the way the markets keep `data/markets/<market>/results-<year>.csv`, so the repository keeps a diff-friendly record and the binary store stays out of it. The predictions and results of a day are then one query instead of a file per game, and the page reads stop scaling with the number of days.
@@ -256,7 +256,7 @@ They are read by:
 ## Completed
 
 - **1. Settings dropdown removed.** The global model filter and the unused Keno form are gone; every page shows every row.
-- **2. Best combination of models.** The portfolio report with its shuffled control, and the tuned `SubsetEnsemble Model` row ([scoring](scoring.md), [tuning](tuning.md)).
+- **2. Best combination of models.** The portfolio report with its fair-draw control, and the tuned `SubsetEnsemble Model` row ([scoring](scoring.md), [tuning](tuning.md)).
 - **3. Login.** A login form with roles, sessions and user management ([operations](operations.md)).
 - **5. Foundation models.** `Chronos Model` and `TimesFM Model` as zero-shot per-position rows beside the `OrderStatistics Baseline` ([models](models.md)).
 - **6, Q0 and Q1.** The null, shuffled, synthetic and irrelevant-feature controls, the lockbox, calibration metrics, and the quantum meta-learner rows with their classical SVM control ([research](research.md)).

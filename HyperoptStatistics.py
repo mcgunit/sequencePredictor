@@ -509,8 +509,11 @@ def objective_markov(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, y
 
 # MarkovMonteCarlo's chain: the (low, high) the study searches for its order and
 # for the count under which a transition is pruned. The week games search a
-# narrower box (25 Oct 2026, item 6). Markov._normalize_table drops
-# every transition whose recency-weighted count is under markovMcMinOccurences,
+# narrower box (25 Oct 2026, item 6). Until 21 Dec 2026 Markov._normalize_table
+# dropped every transition whose recency-weighted count was under
+# markovMcMinOccurences; since 21 Dec 2026 the minimum applies to the context's
+# total count and a kept context is smoothed (Markov._column_rows), so more
+# columns stay live than the shares below, measured under the old rule. Under the old rule,
 # and a column whose current context has none left falls back to its plain
 # frequencies - the chain then plays no part. The week games are short: 223
 # (cryptoweek) and 425 (sharesweek) weekly draws, so the 90 weeks of the tuning
@@ -747,6 +750,46 @@ KENO_SUBSET_META_ROWS = {
     "classical_svm": ("classical_svm_meta_learner.joblib", "classicalSvmSubsetMode", "classicalSvmSubsetTemperature"),
 }
 
+# The out-of-sample copies the day table ranks with (21 Dec 2026). The served artifacts are refitted on the trainer's
+# whole table, the newest 300 draws, so every day of this step's newest DEFAULT_DAYS window was one of their training
+# days and the meta rows' mode/temperature were tuned - and gated - in sample. TrainMetaLearner.py therefore also writes,
+# for the games listed here, a copy of each meta row fitted only on the table days before the newest DEFAULT_DAYS draws
+# (lockbox withheld), under data/models/<game>/subset_tuning/ with the same filename, carrying the ISO days it was
+# fitted on ("train_dates", newest "trained_through"). The day table uses that copy only, and only on days after its
+# newest training day; a row without a usable copy is left out of the step - not suggested, not scored, not gated.
+KENO_SUBSET_TUNING_GAMES = ("keno",)
+KENO_SUBSET_TUNING_DIR = "subset_tuning"
+
+
+def keno_subset_tuning_artifact_path(root, dataset_name, filename):
+    """Where TrainMetaLearner.py writes, and the day table reads, a meta row's out-of-sample copy."""
+    return os.path.join(root, "data", "models", dataset_name, KENO_SUBSET_TUNING_DIR, filename)
+
+
+def keno_meta_ticket(artifact, row):
+    """
+    (ticket, {number: probability}) of a meta row on one day-table row, as Predictor.runMetaLearnerVariant serves it
+    (21 Dec 2026): ranked by QuantumModels.rank_numbers - the model's own ranking score, the kernel SVM rows' decision
+    function and the VQC's logit, not predict_proba - and kept most-probable-first, never sorted. Until then this step
+    ranked by predict_proba and sorted the ticket, so a "top" subset broke equal scores toward the lowest numbers while
+    the served row broke them by its ranking.
+    """
+    from src.QuantumModels import rank_numbers
+    feature_names = artifact["feature_names"]
+    number_range = list(range(artifact["min_number"], artifact["max_number"] + 1))
+    feature_matrix = [
+        [row.get(f"{name}_scores", {}).get(number, 0.0) for name in feature_names]
+        for number in number_range
+    ]
+    probabilities, ranked_numbers = rank_numbers(artifact["model"], feature_matrix, number_range)
+    ticket = [int(n) for n in ranked_numbers[:artifact["draw_size"]]]
+    return ticket, dict(zip(number_range, probabilities))
+
+
+def keno_subset_meta_rows(days):
+    """The meta rows the day table holds a ticket for on at least one day, in KENO_SUBSET_META_ROWS order."""
+    return [row for row in KENO_SUBSET_META_ROWS if any(day.get(f"{row}_ticket") is not None for day in days)]
+
 
 def build_keno_ensemble_day_data(dataset_name, dataPath, game_cfg, days_to_rebuild, years_back):
     """
@@ -760,9 +803,12 @@ def build_keno_ensemble_day_data(dataset_name, dataPath, game_cfg, days_to_rebui
 
     Returns {"subset_sizes": [...], "days": [{"actual", "weighted_ticket",
     "weighted_scores", and per meta row "<row>_ticket"|None, "<row>_scores"|None
-    for the rows of KENO_SUBSET_META_ROWS}, ...]}. Since 15 Oct 2026 the two
+    for the rows of KENO_SUBSET_META_ROWS}, ...], "meta_rows": [the meta rows
+    with a ticket on at least one day]}. Since 15 Oct 2026 the two
     quantum meta-learners and their classical control are in the table too:
     their rows played Keno subsets with the untuned softmax/0.5 defaults.
+    Since 21 Dec 2026 the meta rows are ranked by their out-of-sample copies
+    (KENO_SUBSET_TUNING_DIR), on the days after each copy's newest training day.
     """
     bestParamsPath = os.path.join(os.getcwd(), f"bestParams_{dataset_name}.json")
     bestParams = {}
@@ -853,31 +899,42 @@ def build_keno_ensemble_day_data(dataset_name, dataPath, game_cfg, days_to_rebui
 
     model_scores = bestParams.get("modelScores", {})
 
-    def load_meta_artifact(filename):
-        artifact_path = os.path.join(os.getcwd(), "data", "models", dataset_name, filename)
+    from src.Lockbox import iso_day
+    loaded_dates = list(getattr(loader, "dates", []) or [])
+
+    def row_day(row):
+        try:
+            return iso_day(loaded_dates[int(row["index"])])
+        except (KeyError, TypeError, ValueError, IndexError):
+            return None
+
+    def load_meta_artifact(meta_row, filename):
+        # the out-of-sample copy only (21 Dec 2026, see KENO_SUBSET_TUNING_DIR): the served artifact was fitted on this
+        # window's days, and ranking them with it tuned the row in sample
+        artifact_path = keno_subset_tuning_artifact_path(os.getcwd(), dataset_name, filename)
         if not os.path.exists(artifact_path):
+            print(f"{dataset_name} keno subsets: {meta_row} has no out-of-sample copy ({artifact_path}; TrainMetaLearner.py "
+                  f"writes it) - the row is left out of this step: not tuned, not scored, not gated")
             return None
         try:
-            return joblib.load(artifact_path)
+            artifact = joblib.load(artifact_path)
         except Exception as e:
-            print(f"Failed to load {filename} for {dataset_name}, skipping its subset tuning: {e}")
+            print(f"{dataset_name} keno subsets: failed to load the out-of-sample copy of {meta_row} ({e}) - the row is left out")
             return None
+        if not isinstance(artifact, dict) or not isinstance(artifact.get("trained_through"), str) \
+                or not isinstance(artifact.get("train_dates"), list):
+            print(f"{dataset_name} keno subsets: the copy of {meta_row} does not say which days it was fitted on - the row is left out")
+            return None
+        return artifact
 
-    # the artifacts Predictor.py serves next: the weekly chain runs this step right after TrainMetaLearner.py wrote
-    # them (26 Oct 2026; until then the chain's first job tuned the meta rows on last weekend's, then replaced them)
-    artifacts = {row: load_meta_artifact(filename) for row, (filename, _mode, _temperature) in KENO_SUBSET_META_ROWS.items()}
+    artifacts = {row: load_meta_artifact(row, filename) for row, (filename, _mode, _temperature) in KENO_SUBSET_META_ROWS.items()}
+    # a copy ranks only the days after its newest training day (and never one it was fitted on): the copy is fitted
+    # before the newest DEFAULT_DAYS draws, so a run with a longer -d window, or a day whose date cannot be read,
+    # leaves that row without a ticket there instead of scoring it in sample
+    fitted_on = {row: set(artifact["train_dates"]) for row, artifact in artifacts.items() if artifact is not None}
+    in_sample = dict.fromkeys(fitted_on, 0)
 
-    def rank_by_meta_artifact(artifact, row):
-        feature_names = artifact["feature_names"]
-        number_range = list(range(artifact["min_number"], artifact["max_number"] + 1))
-        feature_matrix = [
-            [row.get(f"{name}_scores", {}).get(number, 0.0) for name in feature_names]
-            for number in number_range
-        ]
-        probabilities = artifact["model"].predict_proba(feature_matrix)[:, 1]
-        ranked_numbers = [n for _, n in sorted(zip(probabilities, number_range), reverse=True)]
-        ticket = sorted(ranked_numbers[:artifact["draw_size"]])
-        return ticket, dict(zip(number_range, probabilities))
+    rank_by_meta_artifact = keno_meta_ticket
 
     days = []
     for row in results:
@@ -898,8 +955,14 @@ def build_keno_ensemble_day_data(dataset_name, dataPath, game_cfg, days_to_rebui
             "weighted_ticket": weighted_ticket_entry["predictions"][0],
             "weighted_scores": weighted_scores,
         }
+        scored_day = row_day(row)
+        day["day"] = scored_day   # the draw's ISO day, so a check can hold the meta tickets against their copies' training days
         for meta_row, artifact in artifacts.items():
             if artifact is None:
+                day[f"{meta_row}_ticket"], day[f"{meta_row}_scores"] = None, None
+                continue
+            if scored_day is None or scored_day <= artifact["trained_through"] or scored_day in fitted_on[meta_row]:
+                in_sample[meta_row] += 1
                 day[f"{meta_row}_ticket"], day[f"{meta_row}_scores"] = None, None
                 continue
             try:
@@ -914,7 +977,13 @@ def build_keno_ensemble_day_data(dataset_name, dataPath, game_cfg, days_to_rebui
 
         days.append(day)
 
-    return {"subset_sizes": subset_sizes, "days": days}
+    for meta_row, count in in_sample.items():
+        if count:
+            print(f"{dataset_name} keno subsets: {meta_row}'s copy was fitted through {artifacts[meta_row]['trained_through'] if artifacts[meta_row] else '?'} - "
+                  f"{count} of the table's {len(days)} days are not after it and get no {meta_row} ticket")
+    meta_rows = keno_subset_meta_rows(days)
+    print(f"{dataset_name} keno subsets: meta rows scored out of sample: {', '.join(meta_rows) or 'none'}")
+    return {"subset_sizes": subset_sizes, "days": days, "meta_rows": meta_rows}
 
 
 def objective_keno_subset_tuning(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, years_back):
@@ -940,10 +1009,16 @@ def objective_keno_subset_tuning(trial, dataset_name, dataPath, game_cfg, days_t
     if not cached["days"]:
         return float("-inf")
 
-    # one (mode, temperature) pair per row - the weighted vote and every meta row the table holds
+    # one (mode, temperature) pair per row - the weighted vote and every meta row the table holds a ticket for. A meta
+    # row without one (no out-of-sample copy, 21 Dec 2026) is not suggested, so the gate neither scores nor writes its
+    # keys: until then its keys were drawn, written with a winning trial, and never tried on a single day
+    present = cached.get("meta_rows")
+    present = keno_subset_meta_rows(cached["days"]) if present is None else present
     settings = {"weighted": (trial.suggest_categorical("weightedEnsembleSubsetMode", ["top", "softmax"]),
                              trial.suggest_float("weightedEnsembleSubsetTemperature", 0.05, 2.0))}
     for meta_row, (_filename, mode_key, temperature_key) in KENO_SUBSET_META_ROWS.items():
+        if meta_row not in present:
+            continue
         settings[meta_row] = (trial.suggest_categorical(mode_key, ["top", "softmax"]),
                               trial.suggest_float(temperature_key, 0.05, 2.0))
 
@@ -1072,8 +1147,9 @@ STRATEGIES = {
     # "default": False - its own, last step of the weekly chain since 26 Oct
     # 2026 (jobs.js kenoSubsetTuning, runHyperopt.sh: -g keno -s
     # KenoSubsetTuning), after TrainMetaLearner.py: its day table scores the
-    # five meta-learner artifacts the retrain writes (the quantum ones fitted
-    # on HyperoptQuantum.py's parameters) and the weighted vote on the
+    # five meta rows with the out-of-sample copies the retrain writes beside
+    # their artifacts (21 Dec 2026, KENO_SUBSET_TUNING_DIR; the quantum ones
+    # fitted on HyperoptQuantum.py's parameters) and the weighted vote on the
     # statistical and XGBoost parameters and modelScores on disk. Inside this
     # script's default run - the chain's first job - it read all of them a
     # week old (this run's own gate outcomes are written after the game's last
@@ -1253,6 +1329,7 @@ def _self_check():
         optuna.logging.set_verbosity(verbosity)
 
     _self_check_lockbox()
+    _self_check_keno_subset_copies()
     _self_check_gate()
     _self_check_page()
     _self_check_ranges()
@@ -1264,7 +1341,9 @@ def _self_check():
     print("HyperoptStatistics self-check OK: the week games search MarkovMonteCarlo at order 1 with a minimum count up to "
           "3 (cryptoweek) and 5 (sharesweek), every other game the full 1-3 x 1-20 box; an existing study continues under "
           "the narrower box, and a served value outside it is still scored as it is; the lockbox days are backtested but "
-          "never scored - by a trial, a gate reference or the keno subset day table; a plain run leaves KenoSubsetTuning "
+          "never scored - by a trial, a gate reference or the keno subset day table; the keno subset step ranks the meta "
+          "rows with their out-of-sample copies only, on days after each copy's training days, and leaves a row without "
+          "one out of its trials and gate; a plain run leaves KenoSubsetTuning "
           "to its own chain step after the retrain; the gate's one-SE margin keeps the 24 Oct replacements out, and "
           "--gate-se-margin 0 restores them; a default above the incumbent is served back without a margin; a "
           "candidate stuck on one ticket is flagged input-blind (lottery rows, not the market ones) and the gate passes "
@@ -1567,6 +1646,150 @@ def _self_check_lockbox():
         for key, value in saved.items():
             module[key] = value
         optuna.logging.set_verbosity(verbosity)
+
+
+def _check_keno_scores(i):
+    """A stub base model's keno scores on table day i: a ranking that moves with the day."""
+    return {n: ((n * 7 + i) % 70) / 70.0 for n in range(1, 71)}
+
+
+def _check_keno_day_table(root, dates, days=DEFAULT_DAYS, names=("Markov Model",)):
+    """
+    build_keno_ensemble_day_data on `root` (its data/models/keno is what the step reads), with a stub DataLoader and
+    Backtester over `dates`: every row carries "<name>_scores" for the given base models. Returns (table, log lines).
+    """
+    import contextlib
+    import io
+
+    class StubLoader:
+        def setDataPath(self, path): pass
+        def setGameRange(self, low, high): pass
+        def setDrawSize(self, size): pass
+        def load_numbers(self, **kwargs):
+            self.dates = list(dates)
+            return [list(range(1, 21))] * len(dates), None, None
+
+    class StubBacktester:
+        def __init__(self, loader):
+            self.loader = loader
+        def add_model(self, name, model): pass
+        def backtest(self, start_index=0, end_index=None, **kwargs):
+            self.loader.load_numbers()
+            rows = []
+            for i in range(start_index, end_index):
+                row = {"index": i, "actual": [(i + k) % 70 + 1 for k in range(20)]}
+                for name in names:
+                    row[f"{name}_scores"] = _check_keno_scores(i)
+                    row[f"{name}_prediction"] = sorted(_check_keno_scores(i), key=lambda n: -_check_keno_scores(i)[n])[:20]
+                rows.append(row)
+            return rows
+
+    module = globals()
+    saved = {key: module[key] for key in ("Backtester", "DataLoader", "LOCKBOX", "SERVED_KENO_SUBSETS", "build_models",
+                                          "prepare_foundation_scores")}
+    module.update(Backtester=StubBacktester, DataLoader=StubLoader, LOCKBOX=None, SERVED_KENO_SUBSETS=[5],
+                  build_models=lambda *args, **kwargs: dict.fromkeys(names, object()),
+                  prepare_foundation_scores=lambda *args, **kwargs: None)
+    here, said = os.getcwd(), io.StringIO()
+    try:
+        os.chdir(root)
+        with contextlib.redirect_stdout(said):
+            table = build_keno_ensemble_day_data("keno", "/nonexistent", GAME_CONFIG["keno"], days, None)
+    finally:
+        os.chdir(here)
+        module.update(saved)
+    return table, said.getvalue().splitlines()
+
+
+def _self_check_keno_subset_copies():
+    """
+    KenoSubsetTuning ranks the meta rows with their out-of-sample copies only (21 Dec 2026): 120 daily draws, the
+    newest 90 the window. A copy fitted through the day before the window ranks every window day; a copy fitted into
+    the window ranks only the days after its newest training day; a row with its served artifact only (fitted on the
+    window's days, what the step used until then), or with a copy that does not say what it was fitted on, is left out
+    of the table, the trials and the gate. No scored day is one of the training days of the copy that ranked it.
+    """
+    import tempfile
+    import numpy as np
+    from datetime import timedelta
+    from sklearn.linear_model import LogisticRegression
+    from src.Lockbox import iso_day
+
+    dates = [datetime(2026, 8, 1) + timedelta(days=i) for i in range(120)]
+    iso = [iso_day(d) for d in dates]
+    features = np.array([[s] for s in _check_keno_scores(0).values()])
+    labels = np.array([1 if n <= 20 else 0 for n in range(1, 71)])
+
+    def artifact(train_days=None):
+        out = {"model": LogisticRegression().fit(features, labels), "feature_names": ["Markov Model"],
+               "min_number": 1, "max_number": 70, "draw_size": 20}
+        if train_days is not None:
+            out.update(train_dates=list(train_days), trained_through=max(train_days))
+        return out
+
+    with tempfile.TemporaryDirectory() as root:
+        copies = {"meta": artifact(iso[:30]), "meta_v2": artifact(iso[:60]), "quantum_vqc": artifact()}
+        for row, copy_artifact in copies.items():
+            out = keno_subset_tuning_artifact_path(root, "keno", KENO_SUBSET_META_ROWS[row][0])
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            joblib.dump(copy_artifact, out)
+        # the served artifact of quantum_kernel, fitted on the whole table - the step must not rank with it
+        joblib.dump(artifact(iso), os.path.join(root, "data", "models", "keno", KENO_SUBSET_META_ROWS["quantum_kernel"][0]))
+        table, lines = _check_keno_day_table(root, dates)
+
+    days = table["days"]
+    assert len(days) == 90 and [day["day"] for day in days] == iso[30:], [day["day"] for day in days][:3]
+    assert table["meta_rows"] == ["meta", "meta_v2"], table["meta_rows"]
+    for row in ("meta", "meta_v2"):
+        for day in days:
+            if day[f"{row}_ticket"] is not None:
+                assert day["day"] > copies[row]["trained_through"] and day["day"] not in copies[row]["train_dates"], (row, day["day"])
+    assert sum(day["meta_ticket"] is not None for day in days) == 90, "a copy fitted before the window ranks every day of it"
+    assert sum(day["meta_v2_ticket"] is not None for day in days) == 60, "a copy fitted into the window: only the days after it"
+    assert all(day[f"{row}_ticket"] is None for day in days for row in ("quantum_kernel", "quantum_vqc", "classical_svm"))
+    assert any("meta_v2's copy was fitted through 2026-09-29 - 30 of the table's 90 days" in line for line in lines), lines
+    assert any("quantum_kernel has no out-of-sample copy" in line for line in lines), lines
+    assert any("the copy of quantum_vqc does not say which days it was fitted on" in line for line in lines), lines
+
+    # the trials and the gate's references suggest only the rows the table holds
+    _KENO_SUBSET_TUNING_CACHE["keno-copies"] = table
+    verbosity = optuna.logging.get_verbosity()
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    try:
+        study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=1))
+        study.optimize(lambda trial: objective_keno_subset_tuning(trial, "keno-copies", "/nonexistent", GAME_CONFIG["keno"], 90, None),
+                       n_trials=3)
+        wanted = {"weightedEnsembleSubsetMode", "weightedEnsembleSubsetTemperature", "metaLearnerSubsetMode",
+                  "metaLearnerSubsetTemperature", "metaLearnerV2SubsetMode", "metaLearnerV2SubsetTemperature"}
+        assert all(set(t.params) == wanted for t in study.trials), [sorted(t.params) for t in study.trials]
+        # a table built before 21 Dec 2026 (no "meta_rows"): the rows are read off its days
+        _KENO_SUBSET_TUNING_CACHE["keno-copies"] = {key: value for key, value in table.items() if key != "meta_rows"}
+        fixed = optuna.trial.FixedTrial({**study.trials[0].params, "quantumVqcSubsetMode": "top"})
+        objective_keno_subset_tuning(fixed, "keno-copies", "/nonexistent", GAME_CONFIG["keno"], 90, None)
+        assert "quantumVqcSubsetMode" not in fixed.params and "metaLearnerV2SubsetMode" in fixed.params, fixed.params
+    finally:
+        _KENO_SUBSET_TUNING_CACHE.pop("keno-copies", None)
+        optuna.logging.set_verbosity(verbosity)
+
+    # the day table's meta ticket is the served one (21 Dec 2026, keno_meta_ticket): ranked by the model's ranking
+    # score and stored most-probable-first. A model whose probabilities are one constant (keno's quantum artifact of
+    # 20 Dec 2026) but whose decision prefers the highest numbers: the ticket is 70, 69, ... - by predict_proba and
+    # sorted it was 51..70 ascending, and a "top" subset of it took the lowest of those numbers
+    class ConstantProbability:
+        def predict_proba(self, X):
+            return np.full((len(X), 2), 0.5)
+
+        def rank_scores(self, X):
+            return np.arange(len(X), dtype=float)
+
+    flat = {"model": ConstantProbability(), "feature_names": ["Markov Model"], "min_number": 1, "max_number": 70, "draw_size": 20}
+    ticket, scores = keno_meta_ticket(flat, {"Markov Model_scores": _check_keno_scores(0)})
+    assert ticket == list(range(70, 50, -1)), ticket
+    assert helpers.generate_subset_from_scores(scores, ticket, 5, mode="top") == [66, 67, 68, 69, 70]
+    logistic = artifact()
+    ticket, scores = keno_meta_ticket(logistic, {"Markov Model_scores": _check_keno_scores(3)})
+    # equal scores go to the higher number, as in Predictor.rankByModel
+    assert ticket == sorted(scores, key=lambda n: (-scores[n], -n))[:20] and ticket != sorted(ticket), ticket
 
 
 if __name__ == "__main__":

@@ -1256,6 +1256,7 @@ function DrawerBody({ b, group, groupBusy, groupError, groupRetry, served, gpu, 
             {tk && tk.chance !== null ? <Fig label="Fair draws give" value={fixed(tk.chance, 1)} note={tk.p !== null ? `${pText(tk.p)} · one run: no proof` : undefined} /> : null}
             {variety ? <Fig label="Different tickets" value={variety.count} note={variety.top !== null ? `the most common one on ${pct(variety.top)}` : undefined} /> : null}
           </dl>
+          {noLoss && typeof t.reason === 'string' && t.reason ? <p className="line mut">No score: {t.reason}.</p> : null}
           {noLoss ? null : (
             <p className="line mut">
               0 = as good as the counts, above 0 = better · learns on {num('learns_days') ?? 0} of {drawsText(scoredOf(r))} · validation includes the lockbox period

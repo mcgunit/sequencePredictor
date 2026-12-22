@@ -146,7 +146,7 @@ const EXACT: Record<string, string> = {
   "useTcn": "Switch: true runs the TCN Base Model row, false skips it. Also needs the run's --ai flag.",
   "useTimesFm": "Switch: true runs the TimesFM Model row, false skips it (not set: on). Read by the daily run on every game, lottery and market. The row is made for the live day only, and is absent when the foundation libraries or the model's weights are not on the machine. The meta-learners' TimesFM column has its own switch, useTimesFmFeature.",
   "useTimesFmFeature": "Switch for the meta-learners' TimesFM column, not for the row (not set: off; the model takes about 2.8 GB while it runs). On every game, true gives the meta-learners a TimesFM Model column when their score table is collected: the meta-learner training, the quantum tuner, the keno sub-selection table, the Sunday market report and the feature control. The daily run does not read it; it serves the columns the trained meta-learner names. A change makes the game's cached score table be collected again.",
-  "useTopPrediction": "Read by HyperoptDeepLearning.py only (adds a top-3 ticket during tuning; tuned fixed at false), not by the predictor.",
+  "useTopPrediction": "No longer read: the top-3 tuning ticket was removed. Kept so stored values still load.",
   "useTransformer": "Switch: true runs the Transformer Model row, false skips it. Runs even without --ai.",
   "useUnifiedLstmGruTcn": "Switch: true runs the UnifiedLstmGruTcn Model row, false skips it. Also needs the run's --ai flag.",
   "useUnifiedLstmTcn": "Switch: true runs the UnifiedLstmTcn Model row, false skips it. Also needs the run's --ai flag.",

@@ -220,6 +220,41 @@ def orderedGame(name):
     return probabilityOrder(name)[0]
 
 
+def metaLearnerTicket(rankedNumbers, drawSize, rankedSpecials=(), specialDrawSize=0):
+    """
+    A flat meta-learner row's ticket (runMetaLearnerVariant): its top drawSize numbers in the model's own ranking,
+    highest first, then its top specialDrawSize specials, highest first (21 Dec 2026: stored most-probable-first,
+    never sorted; until then both blocks were sorted small to large and only applyMultiPick restored the mains'
+    order, on the games it orders).
+    """
+    return [int(n) for n in list(rankedNumbers)[:int(drawSize)]] + \
+        [int(n) for n in list(rankedSpecials)[:int(specialDrawSize)]]
+
+
+def _self_check_meta_ticket_order():
+    """
+    python3 -c "import Predictor; Predictor._self_check_meta_ticket_order()" (21 Dec 2026): a meta-learner row stores
+    its ticket most-probable-first (mains, then specials), and runMetaLearnerVariant builds its tickets through
+    metaLearnerTicket, with no sorted() left on them. Import only: nothing is run or written.
+    """
+    import inspect
+    ranked = [44, 3, 17, 29, 8, 41, 12, 1]
+    assert metaLearnerTicket(ranked, 6) == [44, 3, 17, 29, 8, 41], metaLearnerTicket(ranked, 6)
+    assert metaLearnerTicket(ranked, 5, [11, 2, 7], 2) == [44, 3, 17, 29, 8, 11, 2]
+    assert metaLearnerTicket([np.int64(5), np.int64(1)], 2) == [5, 1] and all(type(n) is int for n in metaLearnerTicket([np.int64(5)], 1))
+    # applyMultiPick on a lotto row keeps the stored order when its scores rank the same way
+    scores = {n: 1.0 / (i + 1) for i, n in enumerate(ranked)}
+    row = {"name": "MetaLearner Model", "predictions": [metaLearnerTicket(ranked, 6)]}
+    applyMultiPick("lotto", row, scores)
+    assert row["predictions"][0] == [44, 3, 17, 29, 8, 41] and row["multiPick"] == [12, 1], row
+    # the closure: its tickets come from metaLearnerTicket, none sorted
+    body = inspect.getsource(statisticalMethod)
+    serve = body[body.index("def runMetaLearnerVariant"):body.index("runMetaLearnerVariant(metaLearnerPath")]
+    assert "sorted(rankedNumbers" not in serve and "sorted(rankedSpecialNumbers" not in serve, "a meta-learner ticket is sorted again"
+    assert serve.count("metaLearnerTicket(") >= 2, "runMetaLearnerVariant no longer builds its tickets with metaLearnerTicket"
+    print("Predictor meta-learner ticket order OK: most-probable-first, mains then specials, never sorted")
+
+
 def matchingSplitArgs(name, realResult):
     """
     (specialColumnCount, realMainCount) for find_best_matching_prediction, so
@@ -1763,13 +1798,18 @@ def deepLearningMethod(listOfDecodedPredictions, newPredictionRaw, unique_labels
         if learningCheck:
             nthPredictions["learningCheck"] = learningCheck
 
-        predicted_indices = np.argmax(newPredictionRaw, axis=-1)
-        predicted_digits = [int(unique_labels[i]) for i in predicted_indices]
+        # The ticket (src/DeepLearningDecode.py, shared with HyperoptDeepLearning.py so the tuner scores what is
+        # served, 21 Dec 2026): the per-position argmax; on a set game the main block keeps each number once and
+        # refills the free places from the row's own inclusion ranking (the argmax alone put a number on the
+        # ticket twice, so the row played fewer numbers than the game draws). Positional games unchanged.
+        from src import DeepLearningDecode as dlDecode
+        predicted_digits = dlDecode.decode_ticket(newPredictionRaw, unique_labels, gameName)
 
         nthPredictions["predictions"].append(predicted_digits)
 
         # Keno is the only game with playable sub-selections (5-10 numbers
-        # out of the full 20-number ticket) - mirrors
+        # out of the game's range, not only out of the 20-number ticket since
+        # 21 Dec 2026) - mirrors
         # HyperoptDeepLearning.py's deepLearningMethod, reusing the DL
         # prediction's per-number softmax probability as the subset score.
         #
@@ -1783,11 +1823,13 @@ def deepLearningMethod(listOfDecodedPredictions, newPredictionRaw, unique_labels
         if "keno" in gameName:
             try:
                 number_scores = helpers.score_numbers_from_prediction(newPredictionRaw, unique_labels)
-                for subset_size in (kenoSubsetSizes if kenoSubsetSizes is not None else range(5, 11)):
-                    # top-k by the row's own inclusion probabilities (EV-optimal for every size; a softmax sample at 0.5
-                    # until 7 Oct 2026, the per-position maximum - which is edge-biased - until 8 Oct 2026)
-                    subset = helpers.generate_subset_from_scores(number_scores, predicted_digits, subset_size, mode="top")
-                    nthPredictions["predictions"].append(subset)
+                # the global top-k by the row's own inclusion probabilities over the whole label range (EV-optimal for
+                # every size; a softmax sample at 0.5 until 7 Oct 2026, the per-position maximum - which is
+                # edge-biased - until 8 Oct 2026, the top-k within the argmax ticket until 21 Dec 2026, which never
+                # played a high-inclusion number that is no position's argmax)
+                nthPredictions["predictions"].extend(dlDecode.keno_subsets(
+                    number_scores, kenoSubsetSizes if kenoSubsetSizes is not None else range(5, 11),
+                    helpers.generate_subset_from_scores))
             except Exception as e:
                 print("Failed to generate keno subsets: ", e)
 
@@ -2719,8 +2761,12 @@ def statisticalMethod(listOfDecodedPredictions, dataPath, path, name, skipRows=0
                     [perModelScores.get(featureName, {}).get(number, 0.0) for featureName in featureNames]
                     for number in numberRange
                 ]
-                probabilities = model.predict_proba(featureMatrix)[:, 1]
-                return probabilities, [n for _, n in sorted(zip(probabilities, numberRange), reverse=True)]
+                # 21 Dec 2026: ranked by the model's own ranking score (the
+                # kernel SVM rows' decision function, not libsvm's CV Platt
+                # probability, which was flat or inverted on these tables);
+                # the probabilities still come back for subsets and row scores
+                from src.QuantumModels import rank_numbers
+                return rank_numbers(model, featureMatrix, numberRange)
 
             def scorePositionsFor(featureNames):
                 # Positional counterpart of scoreNumbersFor: one {digit: score}
@@ -2822,7 +2868,8 @@ def statisticalMethod(listOfDecodedPredictions, dataPath, path, name, skipRows=0
                             perModelSpecialScores = specialScoresByFeatures[featureNames]
                             specialNumberRange = list(range(artifact["special_min_number"], artifact["special_max_number"] + 1))
                             _, rankedSpecialNumbers = rankByModel(artifact["special_model"], featureNames, perModelSpecialScores, specialNumberRange)
-                            ticket = ticket + sorted(rankedSpecialNumbers[:artifact["special_draw_size"]])
+                            # the sign most-probable-first like every special (21 Dec 2026; one value, so unchanged)
+                            ticket = ticket + metaLearnerTicket([], 0, rankedSpecialNumbers, artifact["special_draw_size"])
 
                         listOfDecodedPredictions.append({"name": displayName, "predictions": [ticket]})
                         return
@@ -2852,7 +2899,9 @@ def statisticalMethod(listOfDecodedPredictions, dataPath, path, name, skipRows=0
                     maxNumber = artifact["max_number"]
                     numberRange = list(range(minNumber, maxNumber + 1))
                     probabilities, rankedNumbers = rankByModel(artifact["model"], featureNames, perModelScores, numberRange)
-                    ticket = sorted(rankedNumbers[:artifact["draw_size"]])
+                    # most-probable-first, mains then specials, never sorted (21 Dec 2026, metaLearnerTicket); the
+                    # subsets below are taken from this ticket by the scores, so their numbers do not change
+                    ticket = metaLearnerTicket(rankedNumbers, artifact["draw_size"])
 
                     if specialColumnCount > 0 and "special_model" in artifact:
                         if featureNames not in specialScoresByFeatures:
@@ -2860,7 +2909,7 @@ def statisticalMethod(listOfDecodedPredictions, dataPath, path, name, skipRows=0
                         perModelSpecialScores = specialScoresByFeatures[featureNames]
                         specialNumberRange = list(range(artifact["special_min_number"], artifact["special_max_number"] + 1))
                         _, rankedSpecialNumbers = rankByModel(artifact["special_model"], featureNames, perModelSpecialScores, specialNumberRange)
-                        ticket = ticket + sorted(rankedSpecialNumbers[:artifact["special_draw_size"]])
+                        ticket = ticket + metaLearnerTicket([], 0, rankedSpecialNumbers, artifact["special_draw_size"])
 
                     predictions = [ticket]
                     mainScoreByNumber = dict(zip(numberRange, probabilities))

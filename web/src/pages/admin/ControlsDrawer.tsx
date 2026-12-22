@@ -511,7 +511,9 @@ function RowsSection({ d }: { d: ControlsGameView }) {
                 : ` of ${r.requested ?? DASH} asked`}{' '}
               · reference {reference} · uniform log-score {signedFixed(r.uniform)} per {perUnit(d.unit)}
               {r.frequency ? ` · frequencies: ${r.frequency.replace(/_/g, ' ')}` : ''}
-              {r.hmmFeatures ? ` · HMM features ${r.hmmFeatures}` : ''} · {stamp(r.at)}
+              {r.hmmFeatures ? ` · HMM features ${r.hmmFeatures}` : ''}
+              {/* the bootstrap's block in game days (21 Dec 2026; a report from before resampled them singly and has none) */}
+              {r.bootstrapBlock !== null ? ` · bootstrap blocks of ${r.bootstrapBlock} ${r.bootstrapBlock === 1 ? perUnit(d.unit) : units(d.unit)}` : ''} · {stamp(r.at)}
             </p>
             <Scroll>
               <table className="tbl">
@@ -616,7 +618,9 @@ function RowsSection({ d }: { d: ControlsGameView }) {
               <summary>How to read this table</summary>
               <p>
               Mean log-score difference per {perUnit(d.unit)} against {reference}, against uniform and against the frequencies, with a 95% interval: a row
-              beats {reference} only when the whole interval is above zero.{r.floor !== null ? ` A probability under ${r.floor} is scored as ${r.floor}.` : ''} Hit
+              beats {reference} only when the whole interval is above zero. In reports from 21 Dec 2026 on, the interval resamples runs of consecutive{' '}
+              {units(d.unit)} rather than single ones, since a good or bad stretch carries over from one {perUnit(d.unit)} to the next. Each column holds
+              many rows at once: about one in forty reads better by chance alone.{r.floor !== null ? ` A probability under ${r.floor} is scored as ${r.floor}.` : ''} Hit
               rates over the same {units(d.unit)}: the exact bin, the bin or a neighbour, and the direction. Profit and loss is left out (price units). Market
               rows are the market models, lottery rows the lottery models run on this market, baselines the random and frequency picks.
               </p>
@@ -626,6 +630,8 @@ function RowsSection({ d }: { d: ControlsGameView }) {
               {r.smoothing !== null ? `, counting ${r.smoothing} extra for every bin so that none is impossible` : ''}; global frequency does the same with
               the counts of all instruments together. Beating uniform can be no more than knowing which bins the period favoured - the frequencies do that
               without forecasting anything - so a row has shown something only when its interval against the frequencies (column frequency) is above zero too.
+              The frequencies can score below uniform when the period&apos;s bins shift; beating them then shows nothing, so a row is counted as beating the
+              frequencies only when its intervals against uniform and against the frequencies are both above zero.
               </p>
               <p>
               The two ablation rows say what the Regime HMM&apos;s regimes are made of: if the full row is not better than ZeroMean, the regimes carry variance

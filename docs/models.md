@@ -20,6 +20,12 @@ Every enabled method runs every time and stores its raw output as its own row in
 
 Special columns are modelled apart from the main numbers through `Helpers.run_model_with_special_column` (`SPECIAL_COLUMN_COUNTS`): two stars for euromillions, one dream number for eurodreams, one viking number for vikinglotto, the sign for jokerplus. Lotto's bonus number is dropped before modelling.
 
+Two special columns changed their range while the main numbers did not: EuroMillions stars are 1-12 since 27 September 2016 (1-9 until May 2011, then 1-11), the VikingLotto viking 1-5 since 9 June 2021 (1-8 before). `Helpers.SPECIAL_ERA_START` holds these dates.
+
+- A special-only fit reads the draws since the special era start whenever its newest draw lies inside that era, and is scored over today's special range (`Helpers.special_rule_labels`; VikingLotto 1-5). Inside the era it also leaves out a draw whose special value today's rules cannot draw: a shuffled control history moves VikingLotto's old vikings of 6-8 onto later dates; the real history holds none.
+- The main-number fits keep every draw. A history rebuild whose newest draw predates the era reads the whole history.
+- The deep-learning rows read whole rows. Their special head's classes are today's special range. When the newest draw lies inside the special era, a window whose target draw lies before the era start carries no special target: an all-zero target with zero special loss (`src/SpecialEraTargets.py`). The same holds for a special value outside the head's classes. The main head trains on every window.
+
 On the five games in `MultiPick.PROBABILITY_ORDER` (vikinglotto, euromillions, eurodreams, keno, lotto) tickets are stored most-probable-first; see [scoring](scoring.md).
 
 ## Row overview
@@ -43,12 +49,21 @@ On the five games in `MultiPick.PROBABILITY_ORDER` (vikinglotto, euromillions, e
 Each model reads the historical draws under a different statistical interpretation.
 
 - **Markov** builds a transition chain of configurable order over the draws, with recency weighting, pair decay and smoothing. `markovTransitionMode` selects the chain: `column` (default; the same position from one draw to the next) or `within` (number to next number inside the sorted draw, set games only). The fallback number range is derived from the data the model is built on.
+  - A context (the previous `markovOrder` values of a column) is kept when it was seen at least `markovMinOccurences` times in total. A less-seen context falls back to the column's frequencies.
+  - Inside a kept context every value the column has drawn gets probability (count + a × values × f) / (context count + a × values): a = `markovSmoothingFactor`, values is the number of values the column has drawn, f is the value's frequency share in that column. The prior is the column's own frequency, so smoothing never pulls a sorted column toward the middle of the range.
+  - The within-draw table smooths each number's successors evenly over the numbers above it.
+  - The pair term scores a digit pair by (w + a) / (W + a × pairs): w is its recency-decayed weight, smoothed over every unordered pair of the range.
+  - On the served day the run logs how many of the next draw's columns (within mode: states) found a kept context: `Markov: transition table found for X of Y columns, Z% fall back to the frequencies`.
 - **MarkovMonteCarlo** wraps a `Markov` instance and votes over many simulated tickets. On positional games its ticket is the per-slot mode of the simulated tickets, in drawn order.
-- **MarkovBayesian** / **MarkovBayesianEnhanced** apply Bayesian smoothing (alpha, softmax temperature, minimum-occurrence threshold) on top of the Markov transition counts.
+- **MarkovBayesian** blends two parts into one per-number score.
+  - The Markov part is a between-draw transition table: every number of a draw transitions to every number of the next draw, recency-weighted, rare transitions pruned at the minimum-occurrence threshold, each row renormalised. From the last draw each number's row is tempered on its log-probabilities (`markovBayesianSoftMaxTemperature`; 1 leaves it as it is, below 1 sharpens) and the rows are averaged.
+  - The Bayesian part is a Dirichlet posterior over the game's number range: a uniform prior of one pseudo-count per number, updated with every draw in the window.
+  - The score is alpha × the chain mass + (1 − alpha) × the posterior mean. On set games the ticket is the n best-scored numbers of the whole range, most-probable-first, and `score_numbers` returns the same score. Equal scores follow a random order drawn once per fit, never the smaller number.
+- **MarkovBayesianEnhanced** uses the same between-draw table, weighted by 0.98 per draw of age (the weight of the later draw of each transition). It prunes a transition when its undecayed count is below the minimum-occurrence threshold (a count of draws) and normalises the decayed weights that remain. Its score is 1.5 × the Markov part's probability (tempered chain mass blended with the decayed frequencies) + 1.0 × the posterior mean; the ticket is the n best-scored numbers of the range, most-probable-first. Variety for both rows comes from their `· Sampled` rows.
 - **PoissonMonteCarlo** estimates which numbers recur under historical position-based count rates, sampled by Monte Carlo simulation.
-- **PoissonMarkov** blends Poisson and Markov probabilities with a tunable weight.
-- **LaplaceMonteCarlo** models each position by its historical centre and spread and samples from it.
-- **HybridStatisticalModel** votes across Markov, MarkovBayesian, PoissonMonteCarlo, LaplaceMonteCarlo and PoissonMarkov: a frequency vote on set games, a per-position vote when the game is unsorted.
+- **PoissonMarkov** blends Poisson and Markov probabilities with a tunable weight. Its number scores divide each sub-model's scores by their sum before the weight applies, so `poissonMarkovWeight` is the Poisson share.
+- **LaplaceMonteCarlo** fits each position with a Laplace distribution (centre the median, scale the mean absolute deviation from it, at least 0.1) over the recent draws, samples it, rounds each sample to the nearest number and redraws samples outside the history's range. `score_positions` is the exact probability of that sampling.
+- **HybridStatisticalModel** votes across Markov, MarkovBayesian, PoissonMonteCarlo, LaplaceMonteCarlo and PoissonMarkov: a frequency vote on set games, a per-position vote when the game is unsorted. On set games the ticket is the most-voted numbers, most-voted first. Places inside a vote tie go to the voters' own per-number scores, each divided by that voter's largest score and summed; the number only decides a full tie. The run records how many places the tie decided (`last_tie_decided_places`).
 
 All models share one interface (`setDataPath`, `run(...)`), so `Predictor.py` and the Backtester drive them interchangeably.
 
@@ -80,6 +95,8 @@ Common behaviour of every deep-learning row:
 - Weights are saved with a fingerprint of the architecture-shaping parameters (`<model>.weights.h5` and `<model>.fingerprint.json`). The next run loads them only when the fingerprint matches, so a tuned change of units, layers or window trains fresh instead of loading stale weights.
 - A row's history depth is `<prefix>_yearsOfHistory`, falling back to the bare `yearsOfHistory` (default 20); the LSTM rows use the bare key. The window starts on the calendar day of the newest draw, that many years earlier; for a newest draw of 29 February in a year that has none it starts on 28 February, the rule `src/MarketData.years_back` uses for the market history.
 - On keno every row plays the subset sizes `getKenoSubsetSizes` returns: the sizes whose `use_5` .. `use_10` flag is true in `bestParams_keno.json`.
+- The ticket is the most likely value per position. On the set games (Lotto, EuroMillions, EuroDreams, Vikinglotto, Keno) each main number is played once: where two positions give the same number, the free place goes to the best unused number by the row's inclusion probability (its probability summed over the main positions), as the boosting rows refill theirs. Stars, the dream number, the viking and Lotto's bonus stay as decoded. Positional games keep the per-position value, repeats included. Serving, the deep-learning tuner and the deep-learning backtests use the same decode (`src/DeepLearningDecode.py`).
+- Keno sub-selections of a deep-learning row are its top 5 to 10 numbers by inclusion probability over the whole range, not only over its 20-number ticket.
 
 ### LSTM (`src/LSTM.py`)
 
@@ -155,7 +172,15 @@ With a share of 0 the row trains on every draw up to the newest one. Nothing is 
 - the learning check cannot be made on held-out draws. The row is read on its training draws instead (see Learning check). That can show it is no better than the frequencies on the draws it was fitted on, never that it learns, and the Models page says on which draws the verdict was made;
 - the row fits the past more closely than a row with validation draws (overfitting). Its tickets on later draws are the only measure of it.
 
-A share too small to give one validation window counts as 0. The memorise rows follow the share of their row. The deep-learning tuner always holds 0.2 back, because its score is read on the validation windows.
+A share too small to give one validation window counts as 0.
+
+Strict validation windows (inputs and targets both after the split, every deep-learning row but the LSTM) need at least 20 of them to be read:
+
+- With fewer, the row switches to the LSTM's windows (inputs reaching back into the training draws, one per held draw) when those give 20 or more. On sharesmonth about 4 strict windows become 24, and the run log says so.
+- When even those give fewer than 20, the strict split stays. With no strict window the row trains on every draw and is checked on its training draws (cryptomonth, about 57 draws). With 1 to 19 strict windows it keeps them, and the learning check reads `unchecked` (too few validation windows). Switching there would hold the newest draws back from training for a check that reads nothing.
+- The switch is never made when the split leaves no training window (the split index at or under the window size). There the strict split trains on every draw.
+
+The memorise rows follow the share of their row. The deep-learning tuner always holds 0.2 back, because its score is read on the validation windows.
 
 The other trained rows have no such setting: the boosting and statistical rows train on all their history, and the meta-learner and quantum rows are refitted on the full window after their holdout is scored.
 
@@ -186,6 +211,10 @@ After training, the row is read on its validation windows:
 - `margin`: how far below the baseline the validation windows' own frequencies get, the lowest loss any input-blind output can reach there.
 - `verdict`: `learns` when `valLoss < baselineLoss - margin`, otherwise `counts-only` (a row worse than the frequencies included).
 - `sameTicket` / `inputBlind`: the share of validation windows that give the most common argmax ticket; `inputBlind` is true at 95% or more.
+
+With fewer than 20 validation windows nothing is read: the verdict is `unchecked` with reason `too few validation windows`, `inputBlind` is false, and the losses and `sameTicket` are kept. On one or two windows the margin is out of reach for any row, and one repeated ticket would read as input-blind. The Models drawer tags such a row *not checked: too few validation windows*.
+
+On a game with a special era (VikingLotto; EuroMillions with more than about ten years of history) the special head's training frequencies are those of the windows it trained on, and validation windows whose target predates the era are not read.
 
 A row with a validation share of 0 has no validation windows. It is read on all its training windows instead (`check_training`), with `basis: "training"` on the label and its numbers under `training`. A network can fit or memorise the draws it was trained on, so this evidence can never show that a row learns. The verdict comes from the loss alone:
 
@@ -468,7 +497,7 @@ A stacking meta-learner predicts `P(number is drawn)` from each base model's own
 - **Base models** (`ModelFactory.BASE_MODEL_NAMES`): Markov, MarkovMonteCarlo, MarkovBayesian, MarkovBayesianEnhanced, PoissonMonteCarlo, PoissonMarkov, LaplaceMonteCarlo, XGBoost, Chronos, TimesFM (opt-in) and, on the market games, the four market rows. `HybridStatisticalModel` is excluded because it is itself a vote over several of these. On positional games MarkovBayesian, MarkovBayesianEnhanced and PoissonMarkov are left out as well.
 - **Features** come from the artifact's own `feature_names`, so an artifact never asks for a column it was not trained with. A feature with no model instance is served as 0.0.
 - Base-model scores are computed once per distinct feature set and shared by the rows that use it.
-- **Set games**: the top numbers by predicted probability. A second, separately trained model in the same artifact ranks the special column(s).
+- **Set games**: the top numbers by the model's ranking score (`QuantumModels.rank_numbers`: the SVM decision function for the quantum-kernel and classical SVM rows, the readout logit for the VQC, the predicted probability for the others), stored most-probable-first. A second, separately trained model in the same artifact ranks the special column(s); the specials are stored in its rank order too.
 - **Keno**: sub-selections from the predicted scores, with `<row>SubsetMode` / `<row>SubsetTemperature` keys (`metaLearner…`, `metaLearnerV2…`, `quantumMetaLearner…`, `quantumVqc…`, `classicalSvm…`; defaults `softmax` and 0.5).
 - **Positional games**: a positional artifact holds one model per slot and serves the per-slot argmax in drawn order, ties to the lowest value, duplicates kept; on Joker+ the sign comes from the artifact's special model. A non-positional artifact on a positional game is refused and the row skipped.
 
@@ -496,7 +525,7 @@ Variant rows carry `variant` and `parent` fields. A variant never gets a sampled
 
 ### Sampled rows
 
-Built on the five probability-order games only (vikinglotto, euromillions, eurodreams, keno, lotto), for every row that stored scores; a row without scores, such as `HybridStatisticalModel`, gets none.
+Built on the five probability-order games only (vikinglotto, euromillions, eurodreams, keno, lotto), for every row that stored scores; a row without scores, such as `HybridStatisticalModel`, gets none. For MarkovBayesian and MarkovBayesianEnhanced, whose settle ticket is their top n, the sampled row is the source of variety.
 
 - The scores are shifted to be non-negative and a ticket is drawn without replacement with `p_i ∝ s_i^(1/T)`.
 - `T` is the row's temperature in `sampleTemperatures` (a map of row name to temperature), default 1. `T` at or below 0.01 gives the settle ticket; a high `T` approaches uniform.
@@ -542,7 +571,7 @@ A rebuild runs in two steps: the statistical step for all days in a pool of up t
 A rebuilt day is fitted as a live run of that day (`src/RebuildWindow.py`):
 
 - Its rows see the draws up to and including its own, the draws a live run of that day had. The newest rebuilt day sees every draw.
-- The rows that learn from stored days (the RL rows) read the day files up to and including the rebuilt day's own, whose played tickets are linked from the day before first; the files of later days are hidden. A day that follows a rebuilt one is linked to it as soon as that one is finished.
+- The rows that learn from stored days (the RL rows) read the day files up to and including the rebuilt day's own, whose played tickets are linked from the day before first; the files of later days are hidden. A day that follows a rebuilt one is linked to it as soon as that one is finished. Their stored policy has seen later days, so every rebuilt day but the newest trains its policy from zeros and leaves the stored one untouched (see `RL Ticket Model`).
 - Every day file records `fittedThrough`, the date of the newest draw its rows were fitted on: the file's own date. A file without the field is older than the field; a rebuilt one among those was fitted through the draw before its own.
 
 What a rebuild cannot give back: the values, weights and artifacts of the day itself (it runs with today's), the foundation rows, and for a day that is not the newest the history window of the deep-learning rows, which is counted back from the newest draw.
@@ -576,6 +605,8 @@ These rows run in the daily pipeline as tracked prediction rows or monitoring la
 
 Numbers are nodes in a co-occurrence graph built from the training history with exponential recency weighting (`gnn_decay`). Stacked graph-convolution layers (a GCN written in Keras, no extra dependency) learn per-number embeddings, and a window-conditioned readout turns them into the per-position softmax prediction. Keys `gnn_*`.
 
+On the positional games (pick3, Joker+, the market games) the readout keeps each value's slot: the slots' embeddings are placed side by side for each draw in the window, so a dependency on one position reaches the GRU. On the set games (lotto, EuroMillions, EuroDreams, Viking Lotto, keno) the draw is mean-pooled, because its order carries nothing. The positional readout has its own weights fingerprint (`positional_readout`), so weights of the pooled readout are not warm-started into it.
+
 ### Long-range temporal context: `Transformer Model` (`src/TransformerModel.py`)
 
 Sinusoidal positional encoding and pre-LN self-attention encoder blocks over a longer window (default 30 draws). Attention can weight any draw in the window regardless of distance. Same output head, NaN and checkpoint handling and fingerprinted weights as the other deep-learning rows. Keys `transformer_*`.
@@ -585,10 +616,12 @@ Sinusoidal positional encoding and pre-LN self-attention encoder blocks over a l
 The row does not predict numbers; it learns how to assemble a ticket from the day's other rows.
 
 - **Policy**: a linear score per candidate number, tickets sampled without replacement (Plackett-Luce), trained with REINFORCE and a mean-reward baseline in pure numpy. Pick3 gets one softmax per position, so digits may repeat.
-- **Features** per number: `voteShare` and `meanRank` over the day's other rows, `drawFrequency`, `drawsSinceSeen`, and a bias; z-scored within the day.
+- **Features** per number: `voteShare` and `meanRank` over the day's other rows, `drawFrequency`, `drawsSinceSeen`, and a bias; z-scored within the day. The other rows of a stored day are read without the variant rows, the Council rows and the RL rows themselves (`RLTicketModel.feature_rows`): the RL row joins a day only after the RL step, so it is never a feature when the policy serves.
 - **Reward**: the real payout on pick3 and keno (`Helpers.pick3_ticket_profit`, `keno_ticket_profit`), the main-ticket hit count elsewhere.
 - **Training data**: the stored day files (`currentPrediction` rows and the real draw). During a rebuild the days after the rebuilt day are hidden; its own file is read, as on a live day.
 - It runs after the vote rows, warm-starts from the policy in `data/models/rl_model`, and its training is wall-clock capped.
+- **Policy stamp**: each saved policy records `trainedThrough`, the newest history day it has seen. A run with a cutoff (a history rebuild, a hole fill, a tuner walk) warm-starts from a stored policy, and saves over it, only when that day is before the cutoff. Otherwise it starts from zeros and leaves the stored policy as it is; a policy without the stamp counts as not earlier. The daily run always warm-starts from the stored policy and stamps it. So in a rebuild each day before the newest trains from zeros on the days before it, unlike a live row; the newest day of a rebuild warm-starts. The same rule holds for `RL Position Model`.
+- The main ticket and the keno sub-selections are stored highest policy score first; each sub-selection is the head of the ticket. Without a trainable history the row falls back to the vote share, most-voted first.
 - The policy builds the main numbers only. The special column(s) are the values the day's other rows put there most often (`RLTicketModel.voted_specials`, one vote per row, ties to the smaller value). A ticket without its full special column is scored on hits only (see [scoring](scoring.md)).
 - Not built for Joker+. On the market games `RL Position Model` takes its place.
 
@@ -611,7 +644,7 @@ The market games' RL row learns how much to put on a call, not which bin to call
 - **Features**, in bin space: `upShare`, `consensus`, `garch`, `regime`, `vote`, `yesterday`, `recentAbs`, bias.
 - **Policy**: a linear softmax over the sizes, trained with REINFORCE on the stored day files. The reward is a concave utility of the paper money, `money − riskAversion × money²`, so an intermediate size can be the right answer for an uncertain call.
 - Without a trainable history and without a stored policy it falls back to size 1 where the vote is up and 0 where it is not.
-- Weights in `data/models/rl_position`. Self-check: `python3 -m src.RLPositionModel`.
+- Weights in `data/models/rl_position`, stamped with `trainedThrough` as the RL Ticket policy; a run with a cutoff uses a stored policy only when it was trained before the cutoff. Self-check: `python3 -m src.RLPositionModel`.
 
 | Key | Default |
 |---|---|

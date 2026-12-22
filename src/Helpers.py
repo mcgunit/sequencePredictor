@@ -212,6 +212,19 @@ class Helpers():
     # 43, 44 and 45 could not be drawn).
     GAME_ERA_START = {"keno": "2008-03-09", "lotto": "2011-10-01"}
 
+    # The first draw under today's rules for a game's special column(s), where
+    # those changed while the main numbers' did not (21 Dec 2026). The draws
+    # before it keep their main numbers everywhere; their special values reach
+    # no special-only fit (load_data with specialColumnCount > 0), no synthetic
+    # control (src/ControlHistories) and no random reference of the backtest
+    # record (BacktestRecord.game_context). Euromillions drew its two stars
+    # from 1-9 until 10 May 2011, from 1-11 until 23 Sep 2016 and from 1-12
+    # since 27 Sep 2016 (the first 12 in the data); VikingLotto drew its viking
+    # from 1-8 until 2 Jun 2021 and from 1-5 since 9 Jun 2021 (no viking above
+    # 5 since then). The whole-history star counts put 12 at 46% of a fair
+    # share and served the OrderStatistics star 9 where today's draws say 12.
+    SPECIAL_ERA_START = {"euromillions": "2016-09-27", "vikinglotto": "2021-06-09"}
+
     PAYOUT_TABLE_KENO = {
         10: { 0: 3, 5: 1, 6: 4, 7: 10, 8: 200, 9: 2000, 10: 250000 },
         9: { 0: 3, 5: 2, 6: 5, 7: 50, 8: 500, 9: 50000 },
@@ -266,12 +279,26 @@ class Helpers():
     # special is the zodiac sign, stored as its 0..11 code (see
     # encode_zodiac) - note this range is NOT a subset of the game's 0-9
     # digit range, unlike the other games' specials.
+    # This is the label set of a whole-history special load: VikingLotto keeps
+    # 1-8 here (21 Dec 2026) because a special-only fit whose newest draw
+    # predates 9 Jun 2021 (load_data) still reads vikings 6-8. Today's range
+    # is SPECIAL_ERA_LABELS / special_rule_labels; the deep-learning rows'
+    # special heads take their classes from there (src/SpecialEraTargets.py,
+    # 21 Dec 2026: five viking classes, windows before the era carry no
+    # special target).
     SPECIAL_UNIQUE_LABELS = {
         "euromillions": np.arange(1, 13),
         "eurodreams": np.arange(1, 6),
         "vikinglotto": np.arange(1, 9),
         "jokerplus": np.arange(0, 12),
     }
+
+    # Today's special range where it differs from SPECIAL_UNIQUE_LABELS (21 Dec
+    # 2026): what a special-only fit inside the game's SPECIAL_ERA_START is
+    # scored over, what a synthetic control draws, what a random ticket of
+    # the backtest record picks from and the deep-learning rows' special-head
+    # classes (special_rule_labels).
+    SPECIAL_ERA_LABELS = {"vikinglotto": np.arange(1, 6)}
 
     # Mirror of Predictor.py's / HyperoptDeepLearning.py's SPECIAL_COLUMN_COUNTS:
     # how many trailing values of a row belong to the special pool. Needed here
@@ -700,8 +727,9 @@ class Helpers():
 
         Next to the single-row ranking, each game gets a "combinations"
         section (_build_combination_report): the best SET of established
-        rows to play together, with a shuffled-history control run
-        combinationShuffles times (0 disables the control).
+        rows to play together, with a control run combinationShuffles times
+        (0 disables the control): fresh fair draws for a lottery game (since
+        21 Dec 2026), the days' own outcomes shuffled for a market game.
 
         Ranking metric per game:
         - keno/pick3/jokerplus (real payout tables exist): the profit bound
@@ -818,8 +846,8 @@ class Helpers():
             # the profit bound like the payout games (moneyRank); a draw
             # without one is scored on hits only, a game without any keeps
             # average hits. The combination search stays on hits for them
-            # (hasPayout): its shuffled-history control would need every
-            # ticket scored against every other draw's table.
+            # (hasPayout): on profit its control would need every fair draw
+            # scored against that day's prize table (not built; 21 Dec 2026).
             prizeGame = None if is_market_game(game) else PrizeTables.game_of(game)
             prizes = (PrizeTables.load(os.path.join(os.path.dirname(os.path.abspath(databaseDir)), "trainingData", game), prizeGame)
                       if prizeGame else {})
@@ -1356,8 +1384,9 @@ class Helpers():
                     print(f"row chance {game}: the test failed ({e.__class__.__name__}: {e}) - no chance fields for this game")
 
             # Portfolio search over the established rows (roadmap item 2):
-            # which SET of rows is worth playing together, with a shuffled-
-            # history control against the multiple-comparisons effect.
+            # which SET of rows is worth playing together, with a control
+            # against the multiple-comparisons effect (fair draws for a
+            # lottery game since 21 Dec 2026, shuffled days for a market).
             try:
                 report["games"][game]["combinations"] = self._build_combination_report(
                     game, dayTable, allDrawsOrder, hasPayout, minDraws, shuffles=combinationShuffles)
@@ -1855,7 +1884,7 @@ class Helpers():
         """
         {played: [net profit for 0..played matches]} for the playable 5-10
         number Keno tickets, probed from keno_ticket_profit itself with
-        synthetic tickets - so the vectorized shuffle control in
+        synthetic tickets - so the vectorized fair-draw control in
         _build_combination_report never carries a second copy of the payout
         table that could drift from the scalar function.
         """
@@ -1869,122 +1898,238 @@ class Helpers():
             lookup[played] = np.array(values)
         return lookup
 
-    def _combination_cross_scores(self, game, days, rowIndex, hasPayout, valid, value, betCount):
+    def _jokerplus_profit_lookup(self):
         """
-        Builds `score_under(perm)` for the shuffled-history control: the
-        (rows x days) value/bet matrices the portfolio search would see if
-        day d's tickets were scored against the real result of day perm[d].
-        Every ticket-vs-result score is computed once up front (hits by a
-        one-hot matrix product for the hit-scored games and Keno, whose
-        payout depends only on (played, matches); the positional payout
-        functions themselves for Pick3/Joker+, memoized per distinct
-        ticket), so each shuffle is an index lookup. The identity permutation
-        must reproduce the observed matrices - checked by the caller.
+        [left run, right run, sign matched] -> net profit of one Joker+
+        ticket, probed from jokerplus_ticket_profit itself (21 Dec 2026, for
+        the fair-draw control): a ticket of zeros against a result whose
+        matching positions are 0 and the others 1, so the vectorized control
+        never carries a second copy of the Joker+ payout table. A run pair
+        that cannot occur (left + right > 5 below a full match) stays NaN,
+        which the control's check on the real draws would catch.
         """
-        R, D = valid.shape
-        positional_payout = hasPayout and ("pick3" in game or is_jokerplus(game))
+        lookup = np.full((7, 7, 2), np.nan)
+        ticket = [0] * 6 + [0]
+        for left in range(7):
+            for right in range(7):
+                if (left == 6 and right != 0) or (left < 6 and left + right > 5):
+                    continue
+                digits = [0 if (i < left or i >= 6 - right) else 1 for i in range(6)]
+                for sign in (0, 1):
+                    lookup[left, right, sign] = float(self.jokerplus_ticket_profit(ticket, digits + [0 if sign else 1]))
+        return lookup
 
-        if positional_payout:
-            profitFn = self.pick3_ticket_profit if "pick3" in game else self.jokerplus_ticket_profit
-            results = [day["realResult"] for day in days]
+    @staticmethod
+    def _fair_draw_spec(game):
+        """
+        (kind, lowest, highest, numbers drawn) of a lottery game's fair draw:
+        src/RowChance.GAMES (whose self-check holds it to
+        HyperoptStatistics.GAME_CONFIG), the exact folder name first, else the
+        longest name inside it (vikinglotto is never lotto). None for a market
+        game, which has no fair draw, and for a game the table does not know.
+        """
+        try:
+            from src import RowChance
+        except ImportError:  # imported from within src/
+            import RowChance
+        text = str(game or "").lower()
+        spec = RowChance.GAMES.get(text)
+        if spec is None:
+            spec = next((RowChance.GAMES[name] for name in sorted(RowChance.GAMES, key=len, reverse=True) if name in text), None)
+        if spec is None or spec[0] == "market":
+            return None
+        return spec
+
+    def _combination_fair_scores(self, game, days, rowIndex, hasPayout, valid):
+        """
+        The fair-draw control of the combination search (21 Dec 2026), for a
+        lottery game: (real, draw, score).
+
+        - draw(rng): one fresh result per scored day under the game's own
+          rules and nothing else - the main numbers without replacement from
+          the game's range (as many as that day's real result had), pick3's
+          and Joker+'s digits uniform and independent, Joker+'s sign uniform
+          over Helpers.SPECIAL_UNIQUE_LABELS - the rule
+          src/ControlHistories.synthetic_row draws by, vectorized over the
+          days. The specials of the other games are not drawn: the search
+          scores their main hits only.
+        - score(results): the (rows x days) value matrix the search would see
+          with every stored ticket scored against `results`: main hits, or
+          for the payout games net profit (Keno by (played, matches),
+          Joker+ by (left run, right run, sign) - both probed from the scalar
+          payout functions - and Pick3 by pick3_ticket_profit itself against
+          all 1000 outcomes, once per distinct ticket).
+        - real: the real results in the same form; score(real) must
+          reproduce the observed matrix, checked by the caller.
+
+        Why not the real results shuffled across days (the control until
+        21 Dec 2026): a shuffle keeps every draw in the record, so a row that
+        keeps playing numbers the drum favours scores the same under every
+        shuffle - that control could see timing only, never the one edge a
+        lottery could have (src/RowChance.py rejected a permutation null for
+        the same reason). None when the game has no fair-draw rule.
+        """
+        spec = self._fair_draw_spec(game)
+        if spec is None:
+            return None
+        kind, low, high, _ = spec
+        R, D = valid.shape
+        cells = [(rowIndex[name], d, row) for d, day in enumerate(days) for name, row in day["rows"].items()
+                 if name in rowIndex and valid[rowIndex[name], d]]
+        if not cells:
+            return None
+        rIdx = np.array([r for r, _, _ in cells])
+        dIdx = np.array([d for _, d, _ in cells])
+
+        if kind == "pick3":
+            # pick3_ticket_profit itself against every outcome 000-999, once per distinct ticket
             uniqueTickets = {}
             ticketOf = np.zeros((R, D), dtype=int)
-            for d, day in enumerate(days):
-                for name, row in day["rows"].items():
-                    r = rowIndex.get(name)
-                    if r is None or not valid[r, d]:
-                        continue
-                    key = tuple(row["mainTicket"])
-                    ticketOf[r, d] = uniqueTickets.setdefault(key, len(uniqueTickets))
-            cross = np.zeros((max(len(uniqueTickets), 1), D))
+            for r, d, row in cells:
+                ticketOf[r, d] = uniqueTickets.setdefault(tuple(int(v) for v in row["mainTicket"]), len(uniqueTickets))
+            outcomes = [[o // 100, (o // 10) % 10, o % 10] for o in range(1000)]
+            table = np.zeros((len(uniqueTickets), 1001))     # column 1000: no valid result, scores 0
             for key, t in uniqueTickets.items():
                 ticket = list(key)
-                for e, result in enumerate(results):
-                    profit = profitFn(ticket, result)
-                    cross[t, e] = profit if profit is not None else 0.0
+                table[t, :1000] = [self.pick3_ticket_profit(ticket, outcome) or 0.0 for outcome in outcomes]
 
-            def score_under(perm):
-                permuted = np.where(valid, cross[ticketOf, perm[None, :]], 0.0)
-                return permuted, betCount
-            return score_under
+            def outcome_of(result):
+                digits = [int(v) for v in result]
+                return digits[0] * 100 + digits[1] * 10 + digits[2] if len(digits) == 3 and all(0 <= v <= 9 for v in digits) else 1000
 
-        if is_market_game(game):
-            # The market games' currency is the bin in the right slot, so the
-            # cross table is slot equality, never a one-hot intersection -
-            # the observed per-row hits above were counted the same way, and
-            # the caller's identity check holds only when this agrees.
-            slots = max((len(day["resultMains"]) for day in days), default=0)
-            resultDigits = np.full((D, max(slots, 1)), -1, dtype=int)
+            real = np.array([outcome_of(day["realResult"]) for day in days])
+
+            def draw(rng):
+                return rng.integers(0, 1000, size=D)
+
+            def score(results):
+                return np.where(valid, table[ticketOf, results[None, :]], 0.0)
+            return real, draw, score
+
+        if kind == "joker":
+            lookup = self._jokerplus_profit_lookup()
+            signs = np.asarray(self.SPECIAL_UNIQUE_LABELS["jokerplus"], dtype=int)
+            ticketDigits = np.array([[int(v) for v in row["mainTicket"][:6]] for _, _, row in cells])
+            ticketSign = np.array([self._zodiac_code_or_none(row["mainTicket"][6]) if len(row["mainTicket"]) > 6 else None
+                                   for _, _, row in cells], dtype=object)
+            ticketSign = np.array([-1 if s is None else int(s) for s in ticketSign])
+            realDigits = np.full((D, 6), -1)
+            realSign = np.full(D, -2)               # never equal to a ticket's -1 (no sign)
             for d, day in enumerate(days):
-                mains = list(day["resultMains"])
-                if len(mains) == slots:
-                    resultDigits[d, :] = mains
-            ticketRows, rIdx, dIdx, played = [], [], [], []
-            for d, day in enumerate(days):
-                for name, row in day["rows"].items():
-                    r = rowIndex.get(name)
-                    if r is None or not valid[r, d]:
-                        continue
-                    ticket = [int(v) for v in row["mains"]]
-                    if len(ticket) != slots:
-                        continue
-                    ticketRows.append(ticket)
-                    rIdx.append(r)
-                    dIdx.append(d)
-                    played.append(len(ticket))
-            if not ticketRows:
-                return None
-            ticketMatrix = np.array(ticketRows, dtype=int)
-            rIdx, dIdx, played = np.array(rIdx), np.array(dIdx), np.array(played)
-            # matches[t, e] = slots of ticket t equal to the real result of day e
-            matches = (ticketMatrix[:, None, :] == resultDigits[None, :, :]).sum(axis=2)
-        else:
-            # One-hot everything on the main number range.
-            maxNumber = 0
-            for day in days:
-                if day["resultMains"]:
-                    maxNumber = max(maxNumber, max(day["resultMains"]))
-                for row in day["rows"].values():
-                    tickets = row["playable"] if hasPayout else [row["mains"]]
-                    for ticket in tickets:
-                        if ticket:
-                            maxNumber = max(maxNumber, max(ticket))
-            width = maxNumber + 1
-            resultOneHot = np.zeros((D, width))
-            for d, day in enumerate(days):
-                resultOneHot[d, day["resultMains"]] = 1.0
+                result = day["realResult"]
+                if len(result) in (6, 7):
+                    realDigits[d] = [int(v) for v in result[:6]]
+                    if len(result) == 7:
+                        sign = self._zodiac_code_or_none(result[6])
+                        realSign[d] = -2 if sign is None else int(sign)
+            real = (realDigits, realSign)
 
-            ticketRows, rIdx, dIdx, played = [], [], [], []
-            for d, day in enumerate(days):
-                for name, row in day["rows"].items():
-                    r = rowIndex.get(name)
-                    if r is None or not valid[r, d]:
-                        continue
-                    tickets = row["playable"] if hasPayout else [row["mains"]]
-                    for ticket in tickets:
-                        oneHot = np.zeros(width)
-                        oneHot[list(ticket)] = 1.0
-                        ticketRows.append(oneHot)
-                        rIdx.append(r)
-                        dIdx.append(d)
-                        played.append(len(ticket))
-            if not ticketRows:
-                return None
-            ticketMatrix = np.array(ticketRows)
-            rIdx, dIdx, played = np.array(rIdx), np.array(dIdx), np.array(played)
-            # matches[t, e] = hits of ticket t against the real result of day e.
-            matches = np.rint(ticketMatrix @ resultOneHot.T).astype(int)
+            def draw(rng):
+                return rng.integers(low, high + 1, size=(D, 6)), rng.choice(signs, size=D)
 
-        if hasPayout:
-            lookup = self._keno_profit_lookup()
-            cross = np.zeros(matches.shape)
-            for size, table in lookup.items():
-                sel = played == size
-                if sel.any():
-                    cross[sel] = table[np.clip(matches[sel], 0, size)]
-        else:
-            cross = matches.astype(float)
+            def score(results):
+                digits, sign = results
+                match = ticketDigits == digits[dIdx]
+                left = np.cumprod(match, axis=1).sum(axis=1)
+                right = np.cumprod(match[:, ::-1], axis=1).sum(axis=1)
+                right = np.where(left == 6, 0, right)
+                vals = lookup[left, right, (ticketSign == sign[dIdx]).astype(int)]
+                scored = np.zeros((R, D))
+                scored[rIdx, dIdx] = vals
+                return scored
+            return real, draw, score
 
+        # The set games (lotto, EuroMillions, EuroDreams, Vikinglotto, Keno): a ticket's numbers as column indexes
+        # into a drawn/not-drawn table, padded with an always-empty column; Keno plays its 5-10 number subsets.
+        tickets, tRows, tDays, played = [], [], [], []
+        for r, d, row in cells:
+            for ticket in (row["playable"] if hasPayout else [row["mains"]]):
+                tickets.append(sorted({int(v) for v in ticket}))
+                tRows.append(r)
+                tDays.append(d)
+                played.append(len(ticket))
+        if not tickets:
+            return None
+        width = max([high] + [max(t) for t in tickets if t] + [max(day["resultMains"]) for day in days if day["resultMains"]]) + 1
+        index = np.full((len(tickets), max(len(t) for t in tickets) or 1), width)
+        for i, t in enumerate(tickets):
+            index[i, :len(t)] = t
+        tRows, tDays, played = np.array(tRows), np.array(tDays), np.array(played)
+        drawnPerDay = np.array([len(day["resultMains"]) for day in days])
+        span = high - low + 1
+        real = np.zeros((D, width + 1), dtype=bool)
+        for d, day in enumerate(days):
+            real[d, day["resultMains"]] = True
+        payout = self._keno_profit_lookup() if hasPayout else None
+
+        def draw(rng):
+            # a uniformly random subset of drawnPerDay[d] numbers per day: the ranks of iid uniform keys
+            ranks = rng.random((D, span)).argsort(axis=1).argsort(axis=1)
+            results = np.zeros((D, width + 1), dtype=bool)
+            results[:, low:high + 1] = ranks < drawnPerDay[:, None]
+            return results
+
+        def score(results):
+            matches = results[tDays[:, None], index].sum(axis=1)
+            if payout is not None:
+                vals = np.zeros(len(matches))
+                for size, values in payout.items():
+                    sel = played == size
+                    if sel.any():
+                        vals[sel] = values[np.clip(matches[sel], 0, size)]
+            else:
+                vals = matches.astype(float)
+            scored = np.zeros((R, D))
+            np.add.at(scored, (tRows, tDays), vals)
+            return scored
+        return real, draw, score
+
+    def _combination_cross_scores(self, game, days, rowIndex, hasPayout, valid, value, betCount):
+        """
+        Builds `score_under(perm)` for a MARKET game's shuffled control (the
+        lottery games are held to fair draws since 21 Dec 2026,
+        _combination_fair_scores): the (rows x days) value/bet matrices the
+        portfolio search would see if day d's tickets were scored against the
+        real result of day perm[d]. A market has no fair draw - its bins are
+        expanding-window deciles and a stretch's bin mix is not uniform - so
+        the days' own outcomes, reordered, are its null: bins a stretch
+        favours are not skill (src/RowChance.py holds the market rows to the
+        same kind of null). Every ticket-vs-result score is computed once up
+        front (slot equality), so each shuffle is an index lookup. The
+        identity permutation must reproduce the observed matrices - checked
+        by the caller. None for a lottery game or when no ticket fits.
+        """
+        if not is_market_game(game):
+            return None
+        R, D = valid.shape
+        # The market games' currency is the bin in the right slot, so the
+        # cross table is slot equality, never a one-hot intersection - the
+        # observed per-row hits were counted the same way, and the caller's
+        # identity check holds only when this agrees.
+        slots = max((len(day["resultMains"]) for day in days), default=0)
+        resultDigits = np.full((D, max(slots, 1)), -1, dtype=int)
+        for d, day in enumerate(days):
+            mains = list(day["resultMains"])
+            if len(mains) == slots:
+                resultDigits[d, :] = mains
+        ticketRows, rIdx, dIdx = [], [], []
+        for d, day in enumerate(days):
+            for name, row in day["rows"].items():
+                r = rowIndex.get(name)
+                if r is None or not valid[r, d]:
+                    continue
+                ticket = [int(v) for v in row["mains"]]
+                if len(ticket) != slots:
+                    continue
+                ticketRows.append(ticket)
+                rIdx.append(r)
+                dIdx.append(d)
+        if not ticketRows:
+            return None
+        ticketMatrix = np.array(ticketRows, dtype=int)
+        rIdx, dIdx = np.array(rIdx), np.array(dIdx)
+        # cross[t, e] = slots of ticket t equal to the real result of day e
+        cross = (ticketMatrix[:, None, :] == resultDigits[None, :, :]).sum(axis=2).astype(float)
         ticketIds = np.arange(len(rIdx))
 
         def score_under(perm):
@@ -2020,12 +2165,23 @@ class Helpers():
         Multiple comparisons: with ~20 rows there are ~1500 combinations, so
         a "best" one always exists by luck. `evaluated` is the number of
         combinations scored and `control` re-runs the identical search
-        `shuffles` times with the real results permuted across days (every
-        ticket keeps its day, the outcome it is scored against moves), and
-        reports where the observed best sits in that best-by-luck
-        distribution (`p_value` = share of shuffles that did at least as well,
-        with +1 smoothing). A p-value that is not small means the card shows
-        the winner of a lottery among combinations, not an edge.
+        `shuffles` times (the replicate count; the name is kept for the
+        callers) and reports where the observed best sits in that
+        best-by-luck distribution (`p_value` = share of replicates that did
+        at least as well, with +1 smoothing; `null` says against what):
+        - lottery games, "fair" (21 Dec 2026): every stored ticket scored
+          against a fresh fair draw per day under the game's rules
+          (_combination_fair_scores). A p-value that is not small means no
+          edge over a fair draw - neither timing nor numbers that come up
+          more often; the card shows the winner of a lottery among
+          combinations. Until 21 Dec 2026 the real results were permuted
+          across days instead, which keeps every draw in the record and so
+          could see timing only: a row playing the numbers the drum favours
+          read as luck (a 1-6 row against draws favouring 1-6 two to one:
+          p 0.56).
+        - market games, "shuffled": the real outcomes permuted across days
+          (_combination_cross_scores) - a market has no fair draw, and the
+          bins a stretch favours are not skill.
         """
         metric = "profit_per_draw" if hasPayout else "avg_best_hits"
         base = {
@@ -2233,30 +2389,48 @@ class Helpers():
 
         if shuffles and shuffles > 0:
             try:
-                score_under = self._combination_cross_scores(game, days, rowIndex, hasPayout, valid, value, betCount)
-                if score_under is None:
-                    raise ValueError("no tickets to shuffle")
-                identity, _ = score_under(np.arange(D))
-                if not np.allclose(identity, value):
-                    raise ValueError("identity permutation does not reproduce the observed scores")
                 rng = np.random.default_rng(seed)
-                shuffledBest = []
+                if is_market_game(game):
+                    null = "shuffled"
+                    score_under = self._combination_cross_scores(game, days, rowIndex, hasPayout, valid, value, betCount)
+                    if score_under is None:
+                        raise ValueError("no tickets to shuffle")
+                    identity, _ = score_under(np.arange(D))
+                    if not np.allclose(identity, value):
+                        raise ValueError("identity permutation does not reproduce the observed scores")
+
+                    def replicate():
+                        return score_under(rng.permutation(D))[0]
+                else:
+                    # a fresh fair draw per day (21 Dec 2026): sees an edge in the numbers as well as in the timing
+                    null = "fair"
+                    fair = self._combination_fair_scores(game, days, rowIndex, hasPayout, valid)
+                    if fair is None:
+                        raise ValueError(f"no fair-draw rule or no ticket for {game}")
+                    real, draw, score = fair
+                    if not np.allclose(score(real), value):
+                        raise ValueError("the fair-draw scorer does not reproduce the observed scores on the real draws")
+
+                    def replicate():
+                        return score(draw(rng))
+                replicateBest = []
                 for _ in range(int(shuffles)):
-                    val_s, bets_s = score_under(rng.permutation(D))
-                    best_s, _, _ = headline(evaluate_all(val_s, bets_s), val_s, bets_s)
+                    val_s = replicate()
+                    best_s, _, _ = headline(evaluate_all(val_s, betCount), val_s, betCount)
                     if best_s is not None:
-                        shuffledBest.append(best_s)
-                if shuffledBest:
-                    arr = np.array(shuffledBest)
+                        replicateBest.append(best_s)
+                if replicateBest:
+                    arr = np.array(replicateBest)
                     base["control"] = {
-                        "shuffles": int(len(arr)),
+                        "null": null,
+                        "replicates": int(len(arr)),
                         "observed": round(float(observedBest), 3),
                         "best_mean": round(float(arr.mean()), 3),
                         "best_p95": round(float(np.percentile(arr, 95)), 3),
                         "p_value": round(float((1 + (arr >= observedBest).sum()) / (len(arr) + 1)), 3),
                     }
             except Exception as e:
-                print(f"Shuffle control for {game} combinations skipped: {e}")
+                print(f"Combination control for {game} skipped: {e}")
                 base["control"] = {"error": str(e)}
 
         return base
@@ -2849,6 +3023,31 @@ class Helpers():
                 return parse(first)
         return None
 
+    def special_era_start(self, dataPath):
+        """
+        The first date of today's rules for the special column(s) of the game
+        behind dataPath (SPECIAL_ERA_START), or None. dataPath may be a bare
+        game name. Matched on a whole folder name, as era_start (21 Dec 2026).
+        """
+        parts = set(os.path.normpath(str(dataPath)).split(os.sep))
+        for game, first in self.SPECIAL_ERA_START.items():
+            if game in parts:
+                return parse(first)
+        return None
+
+    def special_rule_labels(self, dataPath):
+        """
+        The special values today's rules can draw for the game behind dataPath
+        (a path or a bare game name): SPECIAL_ERA_LABELS where the range
+        changed (VikingLotto 1-5), else SPECIAL_UNIQUE_LABELS (21 Dec 2026).
+        Also the deep-learning rows' special-head classes (src/SpecialEraTargets.py).
+        """
+        parts = set(os.path.normpath(str(dataPath)).split(os.sep))
+        for game, labels in self.SPECIAL_ERA_LABELS.items():
+            if game in parts:
+                return labels
+        return self.get_unique_labels(str(dataPath), special=True)
+
     # The memorise rows' recent window (src/RowVariants.py, 8 Nov 2026): while set, load_data keeps only the last
     # RECENT_ROWS draws of what it would return (after the history rebuild's skipRows). None = the whole window.
     RECENT_ROWS = None
@@ -2966,6 +3165,29 @@ class Helpers():
             #print("Length after skipping rows: ", len(numbers))
             #print("last entry: ", numbers[len(numbers)-1])
 
+        # A special-only fit reads the special values of today's rules only
+        # (SPECIAL_ERA_START, 21 Dec 2026): when the newest draw it is given
+        # lies inside the special era, the draws before the era start are left
+        # out of it and its labels are today's range (special_rule_labels).
+        # The main numbers of those draws stay in every main-number load. A
+        # history rebuild whose newest draw predates the era reads the whole
+        # history with SPECIAL_UNIQUE_LABELS, as before.
+        # A draw inside the era whose special value today's rules cannot draw
+        # is left out too (21 Dec 2026): a shuffled control history
+        # (src/ControlHistories) moves VikingLotto's old vikings of 6-8 onto
+        # dates after 9 Jun 2021, and the strict encoder below raised on them -
+        # every statistical row's special fit, and with it the row's whole
+        # ticket, failed on that control. The real history holds none.
+        special_labels = None
+        if specialColumnCount > 0:
+            special_since = self.special_era_start(dataPath)
+            if special_since is not None and len(dates) and dates[-1] >= special_since:
+                special_labels = self.special_rule_labels(dataPath)
+                inside = np.array([date >= special_since for date in dates], dtype=bool)
+                inside &= np.isin(numbers[:, -specialColumnCount:], special_labels).all(axis=1)
+                numbers = numbers[inside]
+                dates = dates[inside]
+
         recent = type(self).RECENT_ROWS
         if recent and recent > 0 and len(numbers) > recent:
             numbers = numbers[-recent:]
@@ -2985,6 +3207,8 @@ class Helpers():
 
         # Unique labels for one-hot encoding
         unique_labels = self.get_unique_labels(dataPath, special=specialColumnCount > 0)
+        if special_labels is not None:
+            unique_labels = special_labels
 
         #print("unique_labels: ", unique_labels)
 
@@ -3663,8 +3887,9 @@ class Helpers():
             sorted list of subset_size ints, or the full ticket_numbers list
             if there aren't enough numbers to form a subset.
         """
-        # dict.fromkeys: a ticket with a repeated number (the DL rows' per-slot
-        # argmax is not de-duplicated) must not weight that number twice
+        # dict.fromkeys: a ticket with a repeated number must not weight that
+        # number twice (set-game DL tickets are de-duplicated since 21 Dec 2026,
+        # src/DeepLearningDecode.py; kept as a guard for any other caller)
         candidates = list(dict.fromkeys(int(n) for n in ticket_numbers if n in number_scores))
         if len(candidates) < subset_size:
             candidates = list(dict.fromkeys(int(n) for n in ticket_numbers))
@@ -3812,6 +4037,7 @@ def _self_check():
     print("Helpers self-check passed: inclusion score is flat on a fair order-statistic table;"
           " a tilted number ranks first; top-k subsets nested and de-duplicated")
     _leap_day_check(helpers)
+    _special_era_check(helpers)
 
 
 def _leap_day_check(helpers):
@@ -3854,5 +4080,204 @@ def _leap_day_check(helpers):
           " (28 February in a year without one, as src/MarketData.years_back)")
 
 
+def _special_era_check(helpers):
+    """
+    The special columns' own era (SPECIAL_ERA_START, 21 Dec 2026), on small Euromillions and VikingLotto histories in
+    a temporary folder: a special-only fit reads the draws since the era start with today's labels, every main-number
+    load keeps the earlier draws, and a history rebuild whose newest draw predates the era reads the whole history as
+    before. The OrderStatistics Baseline served star 9 on the whole history where the current era's mode is 12.
+    """
+    import sys as _sys
+    import tempfile
+    from datetime import date as _date, timedelta as _timedelta
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # src/Baselines imports Helpers from src/
+    try:
+        from src.Baselines import ColumnFrequencyBaseline
+    except ImportError:  # run from within src/
+        from Baselines import ColumnFrequencyBaseline
+
+    def write_game(folder, game, header, rows):
+        os.makedirs(folder)
+        by_year = {}
+        for day, values in rows:
+            by_year.setdefault(day.year, []).append(";".join([day.isoformat()] + [str(v) for v in values]))
+        for year, lines in by_year.items():
+            with open(os.path.join(folder, f"{game}-gamedata-NL-{year}.csv"), "w", encoding="utf-8") as handle:
+                handle.write(header + "\n" + "\n".join(lines) + "\n")
+
+    assert str(helpers.special_era_start("data/trainingData/euromillions").date()) == "2016-09-27"
+    assert str(helpers.special_era_start("vikinglotto").date()) == "2021-06-09"
+    assert helpers.special_era_start("data/trainingData/lotto") is None and helpers.special_era_start("eurodreams") is None
+    assert list(helpers.special_rule_labels("vikinglotto")) == [1, 2, 3, 4, 5]
+    assert list(helpers.special_rule_labels("data/trainingData/euromillions")) == list(range(1, 13))
+    assert list(helpers.get_unique_labels("data/trainingData/vikinglotto", special=True)) == list(range(1, 9)), \
+        "a whole-history special load keeps the eight viking labels (the deep-learning heads read special_rule_labels)"
+
+    with tempfile.TemporaryDirectory() as root:
+        # Euromillions: 30 draws before 27 Sep 2016 with stars 2 and 9, 14 since (ten with 2 and 12, four with 1 and 5)
+        old = [(_date(2016, 1, 1) + _timedelta(days=7 * i), [1 + i % 10, 11 + i % 10, 21 + i % 10, 31 + i % 10, 41 + i % 10, 2, 9])
+               for i in range(30)]
+        new = [(_date(2016, 9, 27) + _timedelta(days=4 * i), [1 + i % 10, 11 + i % 10, 21 + i % 10, 31 + i % 10, 41 + i % 10]
+                + ([2, 12] if i % 7 < 5 else [1, 5])) for i in range(14)]
+        folder = os.path.join(root, "euromillions")
+        write_game(folder, "euromillions", "Datum;Nummer 1;Nummer 2;Nummer 3;Nummer 4;Nummer 5;Ster 1;Ster 2", old + new)
+        mains = helpers.load_data(folder, skipLastColumns=2)[5]
+        assert mains.shape == (44, 5), "the main numbers of the draws before the star era stay"
+        loaded = helpers.load_data(folder, specialColumnCount=2)
+        assert loaded[5].shape == (14, 2) and min(helpers.last_loaded_dates).date() == _date(2016, 9, 27), loaded[5].shape
+        assert list(loaded[7]) == list(range(1, 13)) and loaded[6] == 12
+        model = ColumnFrequencyBaseline()
+        model.setDataPath(folder)
+        ticket, _ = helpers.run_model_with_special_column(model, skipRows=0, specialColumnCount=2)
+        assert len(ticket) == 7 and ticket[-2:] == [2, 12], f"the current era's star modes are 2 and 12: {ticket}"
+        # a rebuild day before the star era: the whole history, as before (its stars were 2 and 9)
+        before = helpers.load_data(folder, skipRows=14, specialColumnCount=2)
+        assert before[5].shape == (30, 2) and list(before[7]) == list(range(1, 13))
+        ticket, _ = helpers.run_model_with_special_column(model, skipRows=14, specialColumnCount=2)
+        assert ticket[-2:] == [2, 9], ticket
+
+        # VikingLotto: vikings of 6-8 until 2 Jun 2021, 1-5 since 9 Jun 2021
+        rows = [(_date(2021, 3, 24) + _timedelta(days=7 * i), [1 + i % 8, 10 + i % 8, 20, 30, 40, 48]) for i in range(30)]
+        rows = [(day, values + [6 + i % 3 if day < _date(2021, 6, 9) else 1 + i % 5]) for i, (day, values) in enumerate(rows)]
+        folder = os.path.join(root, "vikinglotto")
+        write_game(folder, "vikinglotto", "Datum;Nummer 1;Nummer 2;Nummer 3;Nummer 4;Nummer 5;Nummer 6;Viking", rows)
+        loaded = helpers.load_data(folder, specialColumnCount=1)
+        assert loaded[5].shape == (19, 1) and int(loaded[5].max()) <= 5, loaded[5].ravel()
+        assert list(loaded[7]) == [1, 2, 3, 4, 5] and loaded[6] == 5, "a special-only fit is scored over today's 1-5"
+        whole = helpers.load_data(folder)[5]
+        assert whole.shape == (30, 7) and int(whole[:, -1].max()) == 8, "a whole-row load keeps every draw"
+        assert helpers.load_data(folder, skipRows=25, specialColumnCount=1)[5].shape == (5, 1), "a rebuild day before 9 Jun 2021"
+
+        # a shuffled control history (src/ControlHistories, 21 Dec 2026): the same rows in another order, so vikings
+        # of 6-8 land on dates after 9 Jun 2021 - the special-only fit leaves those draws out instead of raising
+        values = [v for _, v in rows]
+        order = np.random.default_rng(4).permutation(len(values))
+        shuffled = [(day, values[j]) for (day, _), j in zip(rows, order)]
+        folder = os.path.join(root, "shuffled", "vikinglotto")
+        write_game(folder, "vikinglotto", "Datum;Nummer 1;Nummer 2;Nummer 3;Nummer 4;Nummer 5;Nummer 6;Viking", shuffled)
+        in_era = [(day, v) for day, v in shuffled if day >= _date(2021, 6, 9)]
+        assert any(v[-1] > 5 for _, v in in_era), "the fixture puts an old viking inside the era"
+        loaded = helpers.load_data(folder, specialColumnCount=1)
+        kept = [(day, v[-1]) for day, v in in_era if v[-1] <= 5]
+        assert [int(v) for v in loaded[5].ravel()] == [v for _, v in kept], loaded[5].ravel()
+        assert [d.date() for d in helpers.last_loaded_dates] == [day for day, _ in kept], "the dates follow the rows kept"
+        assert helpers.load_data(folder)[5].shape == (30, 7), "a whole-row load of the shuffled history keeps every draw"
+    print("Helpers self-check passed: special-only fits read today's special era (Euromillions stars since"
+          " 27 Sep 2016, VikingLotto vikings 1-5 since 9 Jun 2021, a shuffled control's old vikings left out);"
+          " main numbers keep every draw")
+
+
+def _combination_control_check(helpers=None):
+    """
+    The combination search's control (21 Dec 2026): a lottery game's best set is held to fresh fair draws, not to
+    the real results shuffled across days. (1) A row that always plays 1-6 against draws that favour 1-6 two to one -
+    a frequency edge with no timing - must get a small p: the shuffled control gave it about 0.56, "luck". (2) Rows
+    with random tickets against fair draws keep p roughly uniform. (3) Every scorer reproduces the observed values on
+    the real draws (Keno, Pick3 and Joker+ payouts, the hit games) and a market game keeps its shuffled control.
+    """
+    from datetime import timedelta
+    helpers = helpers or Helpers()
+    start = datetime(2026, 1, 1)
+
+    def record(game, days_count, rng, row_names, ticket_of, result_of):
+        days = []
+        for d in range(days_count):
+            result = result_of(rng)
+            rows = {}
+            for name in row_names:
+                ticket = ticket_of(name, rng)
+                if game == "lotto":
+                    hits = len(set(ticket) & set(result[:6]))
+                    rows[name] = {"mainTicket": ticket, "mains": sorted(set(ticket)), "hits": hits, "bets": 0, "profit": None, "playable": []}
+                elif game == "keno":
+                    subsets = [ticket[:k] for k in (5, 7, 10)]
+                    profit = sum(helpers.keno_ticket_profit(s, result) for s in subsets)
+                    rows[name] = {"mainTicket": ticket, "mains": sorted(set(ticket)), "hits": len(set(ticket) & set(result)),
+                                  "bets": 3, "profit": profit, "playable": subsets}
+                elif game == "pick3":
+                    rows[name] = {"mainTicket": ticket, "mains": sorted(set(ticket)), "hits": len(set(ticket) & set(result)),
+                                  "bets": 1, "profit": helpers.pick3_ticket_profit(ticket, result), "playable": []}
+                elif game == "jokerplus":
+                    left, right = helpers.jokerplus_runs(ticket[:6], result[:6])
+                    rows[name] = {"mainTicket": ticket, "mains": sorted(set(ticket[:6])), "hits": left + right,
+                                  "bets": 1, "profit": helpers.jokerplus_ticket_profit(ticket, result), "playable": []}
+                else:   # a market: slot hits
+                    rows[name] = {"mainTicket": ticket, "mains": ticket, "hits": sum(int(a == b) for a, b in zip(ticket, result)),
+                                  "bets": 0, "profit": None, "playable": []}
+            mains = result[:6] if game in ("lotto", "jokerplus") else result
+            days.append({"file": f"{d}.json", "date": start + timedelta(days=d), "realResult": result, "resultMains": mains, "rows": rows})
+        payout = game in ("keno", "pick3", "jokerplus")
+        models = [{"name": name, "draws": days_count, "bets": days_count if payout else 0} for name in row_names]
+        return days, models, payout
+
+    names = ["A Model", "B Model", "C Model", "Hot Model"]
+    lotto_numbers = np.arange(1, 46)
+    favour = np.ones(45)
+    favour[:6] = 2.0
+    favour /= favour.sum()
+
+    def random_lotto(rng):
+        return sorted(int(v) for v in rng.choice(lotto_numbers, 6, replace=False))
+
+    def biased_lotto(rng):
+        drawn = rng.choice(lotto_numbers, 7, replace=False, p=favour)
+        return sorted(int(v) for v in drawn[:6]) + [int(drawn[6])]
+
+    def fair_lotto(rng):
+        drawn = rng.choice(lotto_numbers, 7, replace=False)
+        return sorted(int(v) for v in drawn[:6]) + [int(drawn[6])]
+
+    def lotto_ticket(name, rng):
+        return [1, 2, 3, 4, 5, 6] if name == "Hot Model" else random_lotto(rng)
+
+    # (1) the frequency edge
+    days, models, payout = record("lotto", 120, np.random.default_rng(0), names, lotto_ticket, biased_lotto)
+    hot = np.mean([day["rows"]["Hot Model"]["hits"] for day in days])
+    assert hot > 1.1, f"the biased draws must favour the hot row: {hot:.3f} hits against a fair 0.8"
+    report = helpers._build_combination_report("lotto", days, models, payout, 10, shuffles=99)
+    control = report["control"]
+    assert control.get("null") == "fair" and "Hot Model" in report["best"]["members"], report
+    assert control["p_value"] <= 0.02, f"a 1-6 row against draws favouring 1-6 must not read as luck: {control}"
+
+    # (2) fair draws: p roughly uniform over 60 records (a calibration of 400 records gave 5.2% at p <= 0.06)
+    rng = np.random.default_rng(1)
+    ps = []
+    for i in range(60):
+        days, models, payout = record("lotto", 40, rng, names, lotto_ticket, fair_lotto)
+        ps.append(helpers._build_combination_report("lotto", days, models, payout, 10, shuffles=19, seed=100 + i)["control"]["p_value"])
+    ps = np.array(ps)
+    assert 0.35 <= ps.mean() <= 0.65 and (ps <= 0.05).mean() <= 0.15, f"fair draws must keep p roughly uniform: {np.round(ps, 2)}"
+
+    # (3) each scorer reproduces the observed values on the real draws (else the control is an error), and the
+    # fair draws keep the game's rules
+    rng = np.random.default_rng(2)
+    cases = {
+        "keno": (lambda name, r: [int(v) for v in r.choice(np.arange(1, 81), 20, replace=False)],      # 71-80 cannot be drawn
+                 lambda r: sorted(int(v) for v in r.choice(np.arange(1, 71), 20, replace=False))),
+        "pick3": (lambda name, r: [int(v) for v in r.integers(0, 10, 3)], lambda r: [int(v) for v in r.integers(0, 10, 3)]),
+        "jokerplus": (lambda name, r: [int(v) for v in r.integers(0, 10, 6)] + [int(r.integers(0, 12))] if name != "C Model"
+                      else [int(v) for v in r.integers(0, 10, 6)],      # a digits-only ticket: the sign cannot match
+                      lambda r: [int(v) for v in r.integers(0, 10, 6)] + [int(r.integers(0, 12))]),
+        "crypto": (lambda name, r: [int(v) for v in r.integers(0, 10, 5)], lambda r: [int(v) for v in r.integers(0, 10, 5)]),
+    }
+    for game, (ticket_of, result_of) in cases.items():
+        days, models, payout = record(game, 30, rng, names, ticket_of, result_of)
+        control = helpers._build_combination_report(game, days, models, payout, 10, shuffles=9)["control"]
+        assert control and "error" not in control, f"{game}: {control}"
+        assert control["null"] == ("shuffled" if game == "crypto" else "fair"), f"{game}: {control}"
+    # Joker+ payouts probed from the scalar function: every reachable run pair is a number
+    lookup = helpers._jokerplus_profit_lookup()
+    assert not np.isnan(lookup[6, 0]).any() and not np.isnan(lookup[0, 5]).any() and np.isnan(lookup[0, 6]).all()
+    days, models, _ = record("lotto", 30, rng, names, lotto_ticket, fair_lotto)
+    valid = np.ones((len(names), len(days)), dtype=bool)
+    _, draw, _ = helpers._combination_fair_scores("lotto", days, {n: i for i, n in enumerate(sorted(names))}, False, valid)
+    drawn = draw(np.random.default_rng(3))
+    assert (drawn.sum(axis=1) == 6).all() and not drawn[:, 0].any() and not drawn[:, 46:].any(), "6 distinct numbers of 1-45 a day"
+    print("Helpers self-check passed: the combination control holds a lottery game's best set to fair draws"
+          f" (a 1-6 row on draws favouring 1-6: p {report['control']['p_value']}; fair records: mean p {ps.mean():.2f});"
+          " every scorer reproduces the real draws; a market keeps its shuffled control")
+
+
 if __name__ == "__main__":
     _self_check()
+    _combination_control_check()

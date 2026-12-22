@@ -120,7 +120,7 @@ const report = {
       combinations: { metric: 'avg_best_hits', minDrawsForRanking: 10, candidateRows: ['A Model', 'B Model', 'C Model'], evaluated: 4,
         best: { members: ['A Model', 'B Model'], size: 2, how: 'pair', draws: 14, avg_hits: 1.1, avg_best_hits: 1.9, best_hits: 3, value: 1.9 },
         ranking: [{ members: ['A Model', 'B Model'], size: 2, how: 'pair', draws: 14, avg_hits: 1.1, avg_best_hits: 1.9, best_hits: 3, value: 1.9 }],
-        bestSingle: { name: 'A Model', value: 1.3, draws: 14 }, beatsBestSingle: true, control: { shuffles: 100, observed: 1.9, best_mean: 1.77, best_p95: 2, p_value: 0.188 } },
+        bestSingle: { name: 'A Model', value: 1.3, draws: 14 }, beatsBestSingle: true, control: { null: 'fair', replicates: 100, observed: 1.9, best_mean: 1.77, best_p95: 2, p_value: 0.188 } },
       lagAnalysis: { 'A Model': lag([5, 5, 5, 7, 5]), 'Young Model': lag([3, 9]), 'Gone Model': lag([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
         // scanned on 21 Oct with no new draw (the same n): no run, its peak dates from the newest recorded run
         'Bygone Model': (() => { const l = lag([4, 4, 4]); return { ...l, peak: { ...l.peak, run: '2026-10-21' } }; })() },
@@ -346,6 +346,29 @@ ok(fread.rows.map((r) => r.row).join() === 'GARCH Model,Chronos Model,Regime HMM
   `the reading: the model rows as before (now with vs the frequencies), the scored baselines apart, the week-over-week state over the model rows: ${JSON.stringify(fread)}`);
 const oldRead = admin.weekReading({ crypto: { rows: { ...freqRecord, frequency_reference: undefined, rows: freqRecord.rows.map(({ vs_frequency, ...r }) => (r.kind === 'baseline' ? { ...r, log_score: null } : r)) } } }, report).games.crypto.rows;
 ok(oldRead.rows.length === 3 && oldRead.rows.every((r) => r.vsFrequency === undefined) && oldRead.baselines.length === 0, 'the reading of a report from before: no vsFrequency, no scored baselines');
+// 2026-12-21: frequencies that score below uniform (sharesweek, 20 Dec 2026). GARCH no different from uniform but
+// 'better' than the frequencies is not credited; a row above both is; the tile counts GARCH only where it beats both,
+// and counts the games whose frequencies sit below uniform.
+const weakRecord = { ...freqRecord, market: 'sharesweek', rows: [
+  { name: 'GARCH Model', kind: 'market', days: 237, log_score: -2.2957, vs_uniform: iv(0.007, -0.006, 0.02, 'no difference'), vs_reference: null, vs_frequency: iv(0.023, 0.005, 0.041, 'better') },
+  { name: 'Chronos Model', kind: 'base', days: 237, log_score: -2.31, vs_uniform: iv(-0.01, -0.03, 0.01, 'no difference'), vs_reference: iv(-0.01, -0.03, 0.01, 'no difference'), vs_frequency: iv(0.012, 0.002, 0.022, 'better') },
+  { name: 'Regime HMM Model', kind: 'market', days: 237, log_score: -2.28, vs_uniform: iv(0.02, 0.004, 0.036, 'better'), vs_reference: iv(0.01, -0.01, 0.03, 'no difference'), vs_frequency: iv(0.036, 0.012, 0.06, 'better') },
+  { name: 'random', kind: 'baseline', days: 237, log_score: -2.3026, vs_uniform: iv(0, 0, 0, 'no difference'), vs_reference: iv(-0.007, -0.02, 0.006, 'no difference'), vs_frequency: iv(0.0162, 0.0055, 0.0265, 'better') },
+  { name: 'column_frequency', kind: 'baseline', days: 237, log_score: -2.3188, vs_uniform: iv(-0.016, -0.027, -0.005, 'worse'), vs_reference: iv(-0.023, -0.041, -0.005, 'worse'), vs_frequency: null },
+] };
+const wr = admin.rowsOf(weakRecord);
+ok(wr.betterThanFrequency.join() === 'Regime HMM Model' && wr.referenceVsFrequency.verdict === 'better' && wr.referenceVsBaselines === 'no difference'
+  && wr.frequencyBelowUniform === true && wr.bootstrapBlock === null && fr.frequencyBelowUniform === false && fr.referenceVsBaselines === 'better',
+  `market rows, frequencies below uniform: only the row above uniform and the frequencies both is credited; the report is flagged: ${JSON.stringify(wr)}`);
+const wo = admin.controlsOverview({ crypto: { rows: freqRecord }, sharesweek: { rows: weakRecord } }, report).tiles.rows;
+ok(wo.frequencyGames === 2 && wo.referenceAboveFrequency === 1 && wo.frequencyBelowUniform === 1,
+  `the tile: GARCH beats uniform and the frequencies in 1 of 2 games (not in sharesweek, whose frequencies sit below uniform): ${JSON.stringify(wo)}`);
+ok(admin.rowsOf({ ...weakRecord, bootstrap_block: 4, frequency_below_uniform: true }).bootstrapBlock === 4, 'the bootstrap block of a 2026-12-21 report is passed on');
+// the number of comparisons per interval column is passed on (2026-12-21): the reference is held against both baselines
+// too, so 3 model rows there; 1 above both; 3 x 2.5% by chance alone
+ok(wr.comparisons && wr.comparisons.vsBaselines.rows === 3 && wr.comparisons.vsBaselines.better === 1 && wr.comparisons.vsBaselines.chanceBetter === 0.08
+  && wr.comparisons.vsFrequency.better === 3 && wr.comparisons.vsReference.rows === 2,
+  `market rows: the comparisons per interval column are passed on: ${JSON.stringify(wr.comparisons)}`);
 
 // models: the summary and one game
 const m = request(app, '/api/admin/models', ADMIN).body;
@@ -372,8 +395,13 @@ ok(all.rows.find((r) => r.row === 'Young Model').young === true && all.rows.ever
   'the young flag; no greying any more - each row its test line, a short row outside the family without a corrected p');
 ok(all.multiPick.rows.length === 2 && top.multiPick.rows.length === 1 && all.multiPick.chance[9] === 0.08395, 'multi-pick: the rows with extras, filtered by the scope; the exact chance');
 ok(all.combination.control.pValue === 0.188 && all.combination.control.consistentWithLuck === true && all.combination.beatsBestSingle === null, 'combination: the p value travels with the value; "beats" only for profit');
+// the combination control (21 Dec 2026): a lottery set held to fair draws carries the luck verdict; the keno fixture is
+// an older report's control (no null: the real draws shuffled), which sees timing only - no verdict, its count kept
+ok(all.combination.control.null === 'fair' && all.combination.control.replicates === 100, 'combination: the fair-draw control and its replicates');
 const kg = request(app, '/api/admin/models/keno', ADMIN).body;
 ok(kg.rows[0].bySize.length === 2 && kg.rows[0].bySize[0].size === 5 && kg.combination.measure.capped === false && kg.combination.beatsBestSingle === true, 'keno: per ticket size, the uncapped combination');
+ok(kg.combination.control.null === 'timing' && kg.combination.control.consistentWithLuck === false && kg.combination.control.replicates === 100
+  && kg.combination.control.pValue === 0.297, 'combination: an older report\'s shuffled lottery control is timing only, never "no edge"');
 
 // the learning check of the deep-learning rows (src/LearningCheck.py, 25 Oct 2026): every drawer row carries its
 // newest one with the losses, the input-blind fact and its day, or null; the summary names those of the best row
@@ -444,6 +472,25 @@ ok(JSON.stringify(plain.rows.map((r) => [r.rank, r.row, r.value, r.top, r.chance
   ok(t40.countsTicket.length === 32 && t40.topGap.length === 32, 'the lists stop at 32 positions');
   ok(JSON.stringify(tg.rows.map((r) => [r.rank, r.row, r.value, r.top])) === JSON.stringify(labelled.rows.map((r) => [r.rank, r.row, r.value, r.top])),
     'the training-draws label moves no row either');
+}
+// too few validation windows (21 Dec 2026, src/LearningCheck.check_predictions): 'unchecked' on the validation basis
+// with its losses and its window count (sharesmonth's 2 strict windows read counts-only and input-blind before);
+// never input-blind, whatever the stored flag says; the bare unchecked label keeps its nulls; no row moves
+{
+  const few = JSON.parse(JSON.stringify(report));
+  const byName = (n) => few.games.lotto.models.find((x) => x.name === n);
+  byName('A Model').learning_check = { valLoss: 2.01913, baselineLoss: 2.21024, margin: 1.29371, excessLoss: -0.19, verdict: 'unchecked',
+    reason: 'too few validation windows', sameTicket: 1.0, inputBlind: true, windows: 2, date: '2026-12-21' };
+  byName('C Model').learning_check = { verdict: 'unchecked', reason: 'no validation draws: the row trains on every draw', windows: 0, date: '2026-12-21' };
+  const fg = admin.modelsGame(few, 'lotto');
+  const fl = (name) => fg.rows.find((r) => r.row === name).learning;
+  ok(JSON.stringify(fl('A Model')) === JSON.stringify({ verdict: 'unchecked', valLoss: 2.0191, baselineLoss: 2.2102, margin: 1.2937, sameTicket: 1, inputBlind: false,
+    windows: 2, date: '2026-12-21', basis: 'validation', training: null }),
+  `too few validation windows: unchecked with its losses and window count, not input-blind: ${JSON.stringify(fl('A Model'))}`);
+  ok(fl('C Model').verdict === 'unchecked' && fl('C Model').windows === 0 && fl('C Model').valLoss === null && fl('C Model').training === null,
+    'the bare unchecked label (no validation draws) keeps its nulls');
+  ok(JSON.stringify(fg.rows.map((r) => [r.rank, r.row, r.value, r.top])) === JSON.stringify(labelled.rows.map((r) => [r.rank, r.row, r.value, r.top])),
+    'the too-few label moves no row either');
 }
 // the "manual" label (Admin > Parameters, 8 Nov 2026): the rows on a manual setting now, from config/paramOverrides.json; a
 // variant row is looked up by its parent; nothing is labelled without the file, and the ranking does not move

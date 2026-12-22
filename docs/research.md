@@ -57,7 +57,7 @@ The positional games (pick3, Joker+) leave out the base models that have no per-
 ```text
 Base-model score vectors
           |
-          +--> LogisticRegression            MetaLearner Model
+          +--> Scaler + LogisticRegression   MetaLearner Model
           +--> GradientBoostingClassifier    MetaLearnerV2 Model
           +--> Quantum kernel + SVC          QuantumMetaLearner Model
           +--> Variational quantum circuit   QuantumVQC Model
@@ -90,11 +90,18 @@ re-uploaded encodingLayers times (QuantumFeatureMap)
 
 ### The three classifiers
 
-All three are picklable sklearn-style classifiers (`fit` / `predict_proba`).
+All three are picklable sklearn-style classifiers (`fit` / `predict_proba` / `rank_scores`).
 
 - **`QuantumKernelClassifier`**: the fidelity kernel |<phi(x)|phi(y)>|^2 into an `SVC(kernel='precomputed', class_weight='balanced')`, on a class-balanced subsample capped at `maxTrainSamples`.
 - **`VariationalQuantumClassifier`**: trainable RZ+RY layers with a CNOT entangling ring, a Z readout on the last qubit (the ring's final control, whose Z depends on all four qubits) through a trainable affine and sigmoid, class-weighted cross-entropy, numpy Adam with exact parameter-shift gradients.
-- **`RbfKernelClassifier`**: the quantum-kernel classifier with the state-overlap kernel replaced by exp(-gamma |x - y|^2), on the same pipeline: same scaler, same PCA width, same class-balanced subsampling, same probability-calibrated, class-balanced SVC. `ClassicalSVM Model` and `QuantumMetaLearner Model` therefore differ in the kernel and in the settings each is tuned to, not in features, reduction or evaluation.
+- **`RbfKernelClassifier`**: the quantum-kernel classifier with the state-overlap kernel replaced by exp(-gamma |x - y|^2), on the same pipeline: same scaler, same PCA width, same class-balanced subsampling, same class-balanced SVC ranked by its decision function and calibrated by the same sigmoid. `ClassicalSVM Model` and `QuantumMetaLearner Model` therefore differ in the kernel and in the settings each is tuned to, not in features, reduction or evaluation.
+
+The rows rank, tune and gate on `rank_scores`: the SVM decision function for the two kernel rows, the readout logit for the VQC.
+
+- The kernel rows' `predict_proba` is a sigmoid of the decision value. It is fitted on the newest 20% of the training rows, using a twin of the model fitted on the older 80% (chronological, not shuffled).
+- A fitted slope that is not positive is recorded in the model's `calibration_` (`inverted` or `flat`) and replaced by a floor slope at the base rate. The probabilities then carry no information but keep the decision order, so every reader of `predict_proba` ranks as the SVM does.
+- Artifacts trained before 21 December 2026 apply their stored libsvm sigmoid to the decision values in the same way, without libsvm's pairwise coupling, floored where it is inverted.
+- The VQC's probability is its own trained readout sigmoid, so its order equals its logit's.
 
 `python3 -m src.QuantumModels` (part of `npm test`) checks the parameter-shift gradient of every RZ and RY angle and both readout parameters against central finite differences of the training loss, and asserts that every angle has a live gradient.
 
@@ -133,6 +140,7 @@ python3 RandomnessDiscrimination.py -g lotto,pick3,euromillions -w 10 -n 20 --dr
 
 - Windows of `-w` draws (default 10) become per-number relative counts; for pick3 and Joker+ the counts are kept per slot, so digit order survives.
 - The suite: logistic regression, RBF support-vector machine, random forest, gradient boosting, a small neural network, the quantum-kernel classifier and the variational quantum classifier. The quantum variants run on their defaults; `--skip-quantum` leaves them out.
+- The RBF support-vector machine is scored on its decision function (AUC) and on its own predictions at decision > 0 (balanced accuracy), not on libsvm's probability, whose internal cross-validated fit can flatten or invert the ranking. The others are scored on `predict_proba` with a 0.5 threshold.
 - The split is chronological: the newest 25% of the windows are the test set, for both classes.
 - `--draws` (default 1000) keeps only the most recent draws, where the rules have not changed. The window is cut before a history is shuffled, so the shuffled control keeps exactly the marginals of the draws it is compared on.
 
@@ -187,11 +195,13 @@ A synthetic history reproduces the current rules over the whole calendar, so any
 
 `src/ControlHistories.py` builds the histories behind every control, so the experiments cannot disagree about what a fair draw is. All are on the real calendar.
 
-- **Synthetic**: draws generated uniformly at random under the game's own rules. The main range and draw size come from `HyperoptStatistics.GAME_CONFIG`; the trailing columns (stars, dream number, super viking, zodiac, bonus) take their ranges from the real history. No structure of any kind exists to be found.
+- **Synthetic**: draws generated uniformly at random under the game's own rules. The main range and draw size come from `HyperoptStatistics.GAME_CONFIG`. The special columns use today's range (`Helpers.special_rule_labels`: stars 1-12, dream number 1-5, viking 1-5, zodiac sign 0-11); Lotto's bonus takes the range the history shows (`ControlHistories.trailing_ranges`). No structure of any kind exists to be found.
 - **Shuffled**: the real draws reordered. Every marginal survives (number frequencies, co-occurrence) and only time order dies. If performance stays similar after shuffling, a model is using marginal frequencies, range characteristics or sorted-position distributions, not next-draw dependence.
 - **Market games**: there is no drawing rule to simulate, so the fair history is a geometric random walk with each instrument's real mean and volatility, cut into bins by the game's own causal rule. The shuffled history reorders the real game days' returns and re-cuts the bins by the same rule, so the returns' marginal survives and the bin frequencies move a little. Details are on [markets](markets.md).
 
 Draws of an earlier version of a game are dropped from every control history (`current_era`): a draw dated before the game's era start (`Helpers.GAME_ERA_START`: keno 9 March 2008, lotto 1 October 2011) or with main numbers outside the configured range. The same table limits what the models load.
+
+The special columns have their own era start (`Helpers.SPECIAL_ERA_START`): EuroMillions stars 1-12 since 27 September 2016 (1-9 until 10 May 2011, 1-11 until 23 September 2016), the VikingLotto viking 1-5 since 9 June 2021 (1-8 until 2 June 2021). The draws before a special era start keep their main numbers in every control; the special-only fits read the current special era (see [models](models.md)).
 
 ### Seeds
 
@@ -273,9 +283,9 @@ python3 IrrelevantFeatureControl.py -g lotto,pick3 -r 3 -k 3
 - Every meta-learner variant `TrainMetaLearner.py` serves (`meta_learner_variants`, the same list with the same parameters) is refitted on the table the tuning chain cached, with the lockbox days removed first, exactly as the trainer removes them.
 - `-k` noise columns (default 3) are appended: shuffled copies of real base-model columns, so each has exactly a base model's marginal distribution and no relation to the label or the day.
 - `-r` repeats (default 3) with fresh noise, on the trainer's own chronological 80/20 day split.
-- Importance is **permutation importance** on both sides of the split: the ranking power lost when one column is scrambled, measured as the drop in |AUC - 0.5|. The unsigned form is used because a Platt-scaled SVM fitted on noise can come out with inverted probabilities, where a signed drop would read a column the model leans on as ignored.
+- Importance is **permutation importance** on both sides of the split: the ranking power lost when one column is scrambled, measured as the drop in |AUC - 0.5|. The unsigned form is used because a model fitted on noise can rank the wrong way round, where a signed drop would read a column the model leans on as ignored.
 - The table is never recollected. A cache up to `--tolerate-rows` draws (default 7) behind the data file is accepted and the shortfall recorded; a game without a cached table is skipped and says so.
-- A table stores the date of every draw of the history it was collected on. Its rows are placed in the data file by date before the lockbox days leave, so a draw inserted in the middle of the history does not move the lockbox. Inserted draws count in the tolerance like appended ones, and the log line gives both counts and the inserted dates. A table whose history holds a date the file no longer has (a removed or re-dated draw) is refused. A table without dates (collected before 20 December 2026) is dated by position, and the run says so.
+- A table stores the date of every draw of the history it was collected on. Its rows are placed in the data file by date before the lockbox days leave, so a draw inserted in the middle of the history does not move the lockbox. Inserted draws count in the tolerance like appended ones, and the log line gives both counts and the inserted dates. A table whose history holds a date the file no longer has (a removed or re-dated draw) is refused. A table without dates (collected before 20 December 2026) is dated by position, and the run says so. A table of another format (`META_TABLE_FORMAT`, 3 since 21 December 2026) is refused: the game is skipped until the weekly chain has written a new one.
 - The record's table carries `behind_file_by` (what the pages print as *N draws behind the data file*: the draws in the file after the table's newest row left outside the lockbox, plus, for a table placed by date, the draws inserted before that row since it was collected), `inserted_before` (that last count; null for a table dated by position) and `rows_dated_by` (`date` or `position`).
 
 ### Verdicts
@@ -314,7 +324,7 @@ The daily predictor is never subject to it. Who honours it, and how:
 | Script | Treatment |
 |---|---|
 | `TrainMetaLearner.py` | drops the period from its table before splitting and fitting; `--lockbox-report` scores the freshly fitted artifacts once on the lockbox days and writes `data/models/<game>/lockbox_report.json` |
-| `HyperoptQuantum.py` | drops the period from its score table before the 75/25 day split, so its holdout holds none of it |
+| `HyperoptQuantum.py` | drops the period from its score table before its day split, so its holdout holds none of it |
 | `IrrelevantFeatureControl.py` | drops the period from its table, as the trainer does; the rows are placed in the data file by date first |
 | `MarketRows.py` | withholds the period's days from every score |
 | `HyperoptStatistics.py`, `HyperoptBoost.py`, `HyperoptEnsemble.py`, `HyperoptRLTicket.py` (ticket and position studies) | withhold the days from selection (below) |
@@ -447,7 +457,7 @@ All quantum experiments remain subject to the repository's education and researc
 
 - **Q3, direct quantum scoring**: a quantum-assisted score for every candidate number, reusing ticket construction, special-column handling, Keno subsets, the Backtester and the tracking.
 - **Q4, candidate search**: a ticket-level score and threshold with a toy Grover oracle on a deliberately small candidate space, compared with direct classical ranking on cost (circuit depth, two-qubit gate count, noise sensitivity, data loading).
-- **Period-specific synthetic rules**: a synthetic history uses the current rules over the whole calendar; earlier eras are dropped or windowed out instead of simulated.
+- **Period-specific synthetic rules**: a synthetic history uses the current rules over the whole calendar, special columns included; earlier eras are dropped or windowed out instead of simulated.
 - **A full hyperopt on every control history** for all tuners: the tuning control covers the statistical tuner only and is run by hand.
 - **A wider quantum circuit** than four qubits, and a split of `src/QuantumModels.py` into a package with separate experiment scripts.
 

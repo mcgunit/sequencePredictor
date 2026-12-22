@@ -157,8 +157,50 @@ ok(withFrequency.rows.map((r) => r.name).join(',') === 'GARCH Model,global_frequ
   && withFrequency.betterThanFrequency.join() === 'GARCH Model' && withFrequency.betterThanReference.length === 0,
   'the scored baselines sort among the rows; the summary lists name model rows only (a baseline beating GARCH or the other baseline is read from its own row)');
 // the record lists Regime HMM before GARCH: the summary lists follow the sorted rows, best log-score first, not the file's order
-const twoAbove = markets.describeRows({ ...rowsRecord, frequency_reference: 'column_frequency', rows: rowsRecord.rows.map((r) => ({ ...r, vs_frequency: interval(0.02, 0.01, 0.03, 'better') })) });
+// (every row above uniform too: since 2026-12-21 a row is credited beyond the frequencies only above both, see below)
+const twoAbove = markets.describeRows({ ...rowsRecord, frequency_reference: 'column_frequency',
+  rows: rowsRecord.rows.map((r) => ({ ...r, vs_uniform: interval(0.05, 0.01, 0.09, 'better'), vs_frequency: interval(0.02, 0.01, 0.03, 'better') })) });
 ok(twoAbove.betterThanFrequency.join() === 'GARCH Model,Markov Model,Regime HMM Model', `the rows beating the frequencies, best log-score first: ${twoAbove.betterThanFrequency.join()}`);
+
+// 2026-12-21: the frequencies can score below uniform on non-stationary data (sharesweek, 20 Dec 2026: column_frequency
+// worse than uniform, GARCH no different from uniform yet 'better' than the frequencies). A row is credited beyond the
+// frequencies only above uniform AND the frequencies (vsBaselines); the weak bar is flagged. A record from before has no
+// vs_baselines and gets the same rule from its two intervals; a record with it is read as written.
+const weakRows = [
+  { name: 'GARCH Model', kind: 'market', days: 237, scored_days: 237, log_score: -2.2957, vs_reference: null,
+    vs_uniform: interval(0.007, -0.006, 0.02, 'no difference'), vs_frequency: interval(0.023, 0.005, 0.041, 'better') },
+  { name: 'Regime HMM Model', kind: 'market', days: 237, scored_days: 237, log_score: -2.28, vs_reference: interval(0.01, -0.01, 0.03, 'no difference'),
+    vs_uniform: interval(0.02, 0.004, 0.036, 'better'), vs_frequency: interval(0.036, 0.012, 0.06, 'better') },
+  { name: 'Markov Model', kind: 'base', days: 237, scored_days: 237, log_score: -2.31, vs_reference: interval(-0.02, -0.04, -0.001, 'worse'),
+    vs_uniform: interval(-0.01, -0.03, 0.01, 'no difference'), vs_frequency: interval(0.01, -0.01, 0.03, 'no difference') },
+  { name: 'random', kind: 'baseline', days: 237, scored_days: 237, log_score: -2.302585, vs_reference: interval(-0.007, -0.02, 0.006, 'no difference'),
+    vs_uniform: interval(0, 0, 0, 'no difference'), vs_frequency: interval(0.0162, 0.0055, 0.0265, 'better') },
+  { name: 'column_frequency', kind: 'baseline', days: 237, scored_days: 237, log_score: -2.3188, vs_reference: interval(-0.023, -0.041, -0.005, 'worse'),
+    vs_uniform: interval(-0.016, -0.027, -0.005, 'worse'), vs_frequency: null },
+];
+const weakOld = markets.describeRows({ ...rowsRecord, market: 'sharesweek', frequency_reference: 'column_frequency', frequency_smoothing: 1, rows: weakRows });
+ok(weakOld.betterThanFrequency.join() === 'Regime HMM Model' && weakOld.referenceAboveFrequency === false && weakOld.frequencyBelowUniform === true,
+  `frequencies below uniform: GARCH (no different from uniform) is not credited, the row above both is; the report is flagged: ${weakOld.betterThanFrequency.join()}`);
+const weakRow = (d, name) => d.rows.find((r) => r.name === name);
+ok(weakRow(weakOld, 'GARCH Model').vsBaselines === 'no difference' && weakRow(weakOld, 'Regime HMM Model').vsBaselines === 'better'
+  && weakRow(weakOld, 'Markov Model').vsBaselines === 'no difference' && weakRow(weakOld, 'random').vsBaselines === 'no difference'
+  && weakRow(weakOld, 'column_frequency').vsBaselines === null,
+  'vsBaselines from the two intervals on a record without it: better only above both, none for the frequency row itself');
+ok(markets.baselinesVerdict({ verdict: 'better' }, { verdict: 'worse' }) === 'worse' && markets.baselinesVerdict({ verdict: 'worse' }, { verdict: 'better' }) === 'worse'
+  && markets.baselinesVerdict(null, { verdict: 'better' }) === null && markets.baselinesVerdict({ verdict: 'better' }, { verdict: 'better' }) === 'better',
+  'the combined verdict: worse below either baseline, nothing without both intervals');
+// a record written with vs_baselines and the flag (MarketRows, 2026-12-21) is read as written
+const weakNew = markets.describeRows({ ...rowsRecord, market: 'sharesweek', frequency_reference: 'column_frequency', frequency_below_uniform: false,
+  bootstrap_block: 4, side_alpha: 0.025, rows: weakRows.map((r) => ({ ...r, vs_baselines: r.name === 'GARCH Model' ? 'better' : (r.name === 'column_frequency' ? null : 'no difference') })) });
+ok(weakNew.betterThanFrequency.join() === 'GARCH Model' && weakNew.referenceAboveFrequency === true && weakNew.frequencyBelowUniform === false && weakNew.bootstrapBlock === 4,
+  'the stored vs_baselines, flag and bootstrap block are read as written');
+ok(weakOld.bootstrapBlock === null && rep.frequencyBelowUniform === false && rep.rows.every((r) => r.vsBaselines === null),
+  'a report from before: no block (days resampled singly), no flag, no combined verdict without the frequencies');
+// the number of comparisons beside the 'better' counts (2026-12-21): model rows held against each interval column, and
+// how many 'better' readings chance alone gives at 2.5% a comparison
+ok(weakOld.comparisons.vsFrequency.rows === 3 && weakOld.comparisons.vsFrequency.better === 2 && weakOld.comparisons.vsBaselines.rows === 3
+  && weakOld.comparisons.vsBaselines.better === 1 && weakOld.comparisons.vsReference.rows === 2 && weakOld.comparisons.vsUniform.chanceBetter === 0.08,
+  `comparisons per interval column, model rows only: ${JSON.stringify(weakOld.comparisons)}`);
 const regimes = markets.describeRegimes(regimeRecord, ['BTC', 'ETH']);
 // the HMM rows' feature set travels with the results (14 Oct 2026): the report's hmm_features and the regime log's features
 ok(rep.hmmFeatures === null && markets.describeRows({ ...rowsRecord, hmm_features: 'returns' }).hmmFeatures === 'returns' && regimes[0].features === null

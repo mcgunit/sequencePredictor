@@ -146,11 +146,27 @@ def special_range(draws, mains):
     return (min(values), max(values)) if values else None
 
 
+def special_rule_range(game):
+    """
+    (lowest, highest) special value today's rules draw for a game with special column(s) - the range a random special is
+    drawn from - or None for a game without one (21 Dec 2026: Helpers.special_rule_labels). Until then the range was
+    special_range of the game's last 300 draws, which still held VikingLotto's vikings of 6-8 from before 9 Jun 2021:
+    the random players picked their viking from 1-8 while the draws used 1-5, and the reference every VikingLotto row
+    was compared with came out about a sixth too low.
+    """
+    from src.Helpers import Helpers
+    helpers = Helpers()
+    if game not in helpers.SPECIAL_COLUMN_COUNTS:
+        return None
+    labels = helpers.special_rule_labels(game)
+    return int(min(labels)), int(max(labels))
+
+
 def random_month(game, helpers, month, draws, config, prizes=None, typical=None, specials=None, sims=SIMS):
     """
     {play: [each random player's total for the month]} over the month's draws (each a full row in drawn order, with its
     ISO day first: (day, values)). Seeded by game and month, so a month is the same whenever it is simulated.
-    `config`: the game's GAME_CONFIG entry; `specials`: special_range of the game's recent draws.
+    `config`: the game's GAME_CONFIG entry; `specials`: special_rule_range of the game (today's rules).
     """
     import numpy as np
     rng = np.random.default_rng(zlib.crc32(f"{game}|{month}".encode()))
@@ -265,6 +281,12 @@ def _self_check():
     prand = random_month("lotto", helpers, "2026-10", [("2026-10-03", [1, 2, 3, 4, 5, 6, 7]), ("2026-10-07", [1, 2, 3, 4, 5, 6, 7])],
                          {"min": 1, "max": 45, "draw_size": 6}, prizes={"2026-10-03": table}, typical={}, sims=40)
     assert min(prand["ticket"]) >= -1.5, "the draw without a table is not played"
+    # a random special comes from today's rules (21 Dec 2026), whatever the recent draws held: VikingLotto's viking
+    # is 1-5 since 9 Jun 2021, though draws until 2 Jun 2021 had 6-8 and special_range of them says 1-8
+    assert special_rule_range("vikinglotto") == (1, 5) and special_range([[1, 2, 3, 4, 5, 6, 8], [1, 2, 3, 4, 5, 6, 3]], 6) == (3, 8)
+    assert special_rule_range("euromillions") == (1, 12) and special_rule_range("eurodreams") == (1, 5)
+    assert special_rule_range("jokerplus") == (0, 11)
+    assert all(special_rule_range(g) is None for g in ("lotto", "keno", "pick3")), "no special column, no special range"
 
     # the count over random players
     sims = {"2026-09": {"ticket": [1.0, -1.0, -1.0, -1.0]}, "2026-10": {"ticket": [1.0, 1.0, -1.0, -1.0]}}

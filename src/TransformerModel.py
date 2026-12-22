@@ -24,6 +24,7 @@ from Helpers import Helpers
 from SelectiveProgbarLogger import SelectiveProgbarLogger
 from TimeBudget import TimeBudgetCallback
 from LearningCheck import learning_check
+from SpecialEraTargets import special_loss, special_head_labels, special_head_targets, special_learning_check
 import ValidationSplit as validationSplit
 
 helpers = Helpers()
@@ -247,7 +248,7 @@ class TransformerModel:
             model = models.Model(inputs=input_layer, outputs=[main_output, special_output])
             loss = {
                 "main_output": losses.CategoricalCrossentropy(label_smoothing=self.labelSmoothing),
-                "special_output": losses.CategoricalCrossentropy(label_smoothing=self.labelSmoothing),
+                "special_output": special_loss(self.labelSmoothing),  # 21 Dec 2026: 0 on a masked window (src/SpecialEraTargets.py)
             }
             per_output_metrics = [
                 "accuracy",
@@ -329,6 +330,8 @@ class TransformerModel:
         train_data, val_data, max_value, train_labels, val_labels, numbers, num_classes, unique_labels = helpers.load_data(
             self.dataPath, skipLastColumns, maxRows=maxRows, skipRows=skipRows, years_back=years_back
         )
+        # the draw dates of `numbers`, for the special head's era (src/SpecialEraTargets.py, 21 Dec 2026)
+        loaded_dates = list(helpers.last_loaded_dates)
 
         # This model gets a brand-new weights folder (transformer_model), so
         # unlike the pre-existing model folders it won't exist on a fresh
@@ -343,7 +346,8 @@ class TransformerModel:
         special_num_classes = 0
         special_unique_labels = None
         if specialColumnCount > 0:
-            special_unique_labels = helpers.get_unique_labels(self.dataPath, special=True)
+            # today's special range (VikingLotto 1-5; src/SpecialEraTargets.py, 21 Dec 2026)
+            special_unique_labels = special_head_labels(helpers, self.dataPath)
             special_num_classes = len(special_unique_labels)
 
         # Normalize labels to 0-based - without this, a raw value equal to
@@ -367,9 +371,13 @@ class TransformerModel:
         y_main = np.array([to_categorical(draw, num_classes=num_classes) for draw in y[:, :mainDigits]])
         y_val_main = np.array([to_categorical(draw, num_classes=num_classes) for draw in y_val[:, :mainDigits]])
 
+        special_train_keep = special_val_keep = None
         if specialColumnCount > 0:
-            y_special = np.array([to_categorical(draw, num_classes=special_num_classes) for draw in y[:, mainDigits:]])
-            y_val_special = np.array([to_categorical(draw, num_classes=special_num_classes) for draw in y_val[:, mainDigits:]])
+            # a window whose target draw predates the special era (or holds a special value outside today's classes)
+            # gets an all-zero special target and zero special loss; the main head keeps it (21 Dec 2026)
+            y_special, y_val_special, special_train_keep, special_val_keep = special_head_targets(
+                helpers, self.dataPath, numbers, y, y_val, mainDigits, special_num_classes, self.window_size,
+                loaded_dates, label=name)
             train_targets = {"main_output": y_main, "special_output": y_special}
             val_targets = {"main_output": y_val_main, "special_output": y_val_special}
         else:
@@ -434,8 +442,9 @@ class TransformerModel:
         # The 'no better than the frequencies' label (src/LearningCheck.py,
         # 25 Oct 2026) - Predictor.py stores it on the row, nothing drops it.
         # Without validation windows it reads the training windows X and the served output (20 Dec 2026).
-        self.last_learning_check = learning_check(model, X_val, y, y_val, mainDigits, label=f"Transformer {name}",
-                                                  X_train=X, served=latest_raw_predictions, offset=int(min_label))
+        self.last_learning_check = special_learning_check(model, X_val, y, y_val, mainDigits, special_train_keep,
+                                                          special_val_keep, label=f"Transformer {name}",
+                                                          X_train=X, served=latest_raw_predictions, offset=int(min_label))
 
         if specialColumnCount > 0:
             main_prediction, special_prediction = latest_raw_predictions

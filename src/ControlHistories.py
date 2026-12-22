@@ -14,11 +14,13 @@ Three kinds of history, all with the real calendar:
              only the time order is destroyed.
 
 The synthetic rules come from HyperoptStatistics.GAME_CONFIG for the main
-numbers (the authoritative range and draw size) and from the real history for
-the trailing columns the config does not describe - the Euromillions stars,
-the EuroDreams dream number, the VikingLotto super viking, the Joker+ zodiac
-code, Lotto's unplayed bonus. Deriving those from the data is deliberate: it
-is the same rule the real draws demonstrably followed.
+numbers (the authoritative range and draw size), from today's special range
+(Helpers.special_rule_labels) for the special columns - the Euromillions
+stars, the EuroDreams dream number, the VikingLotto viking, the Joker+ zodiac
+code - and from the real history for Lotto's unplayed bonus. Until 21 Dec
+2026 the special columns took the range observed over the history too, which
+gave the VikingLotto viking 1-8 though it is drawn from 1-5 since 9 Jun 2021
+(Helpers.SPECIAL_ERA_START).
 
 CAVEAT the README's own interpretation list already names: a synthetic
 history reproduces TODAY's rules over the whole calendar, so where a game's
@@ -213,6 +215,20 @@ def column_ranges(rows, first, count):
     return ranges
 
 
+def trailing_ranges(game, rows, cfg):
+    """
+    [low, high] per trailing column of a synthetic draw: Lotto's bonus as observed over the real history
+    (column_ranges), the special columns from today's rules (Helpers.special_rule_labels, 21 Dec 2026). The observed
+    range gave the VikingLotto viking 1-8 - eleven draws until 2 Jun 2021 - while every draw since 9 Jun 2021 is 1-5.
+    """
+    skip_last, special_count = cfg["skip_last_columns"], cfg["special_column_count"]
+    ranges = column_ranges(rows, cfg["draw_size"], skip_last + special_count)
+    if special_count > 0:
+        labels = helpers.special_rule_labels(game)
+        ranges[skip_last:skip_last + special_count] = [(int(min(labels)), int(max(labels)))] * special_count
+    return ranges
+
+
 def synthetic_row(rng, cfg, positional, trailing, special_count, skip_last):
     """One draw under the game's own rules and nothing else."""
     low, high = cfg["min"], cfg["max"]
@@ -369,7 +385,7 @@ def control_draws(game, mode, seed, recent=None):
         rows = rows[-int(recent):]
     positional = helpers.is_positional_game(game)
     skip_last, special_count = cfg["skip_last_columns"], cfg["special_column_count"]
-    trailing = column_ranges(rows, cfg["draw_size"], skip_last + special_count)
+    trailing = trailing_ranges(game, rows, cfg)
     rng = np.random.default_rng(seed)
 
     if mode == "synthetic":
@@ -510,6 +526,24 @@ if __name__ == "__main__":
                 ("2011-10-15", ["25", "27", "29", "31", "42", "44", "3"])]
     assert [d for d, _ in current_era("lotto", era_rows)] == ["2011-10-01", "2011-10-15"], current_era("lotto", era_rows)
     assert ERA_START.get("vikinglotto") is None
+    # the special columns of a synthetic draw follow today's rules (21 Dec 2026): VikingLotto's history holds vikings
+    # of 6-8 until 2 Jun 2021 and the observed range says 3-8 on these rows, the synthetic vikings are 1-5 - all five
+    viking_rows = [("2021-05-26", ["1", "2", "3", "4", "5", "6", "7"]), ("2021-06-02", ["1", "2", "3", "4", "5", "6", "8"]),
+                   ("2021-06-09", ["1", "2", "3", "4", "5", "6", "3"])]
+    assert column_ranges(viking_rows, 6, 1) == [(3, 8)], "the observed range, what the synthetic viking was drawn from"
+    viking_cfg = GAME_CONFIG["vikinglotto"]
+    viking_trailing = trailing_ranges("vikinglotto", viking_rows, viking_cfg)
+    assert viking_trailing == [(1, 5)], viking_trailing
+    viking_rng = np.random.default_rng(11)
+    vikings = [synthetic_row(viking_rng, viking_cfg, False, viking_trailing, 1, 0)[-1] for _ in range(2000)]
+    assert set(vikings) == {1, 2, 3, 4, 5}, sorted(set(vikings))
+    # Euromillions' stars: 1-12 whatever the rows held (here 2-9 only); EuroDreams 1-5, Joker+'s sign 0-11; Lotto's
+    # bonus keeps the range the history shows
+    star_rows = [("2016-09-23", ["1", "2", "3", "4", "5", "2", "9"])]
+    assert trailing_ranges("euromillions", star_rows, GAME_CONFIG["euromillions"]) == [(1, 12), (1, 12)]
+    assert trailing_ranges("eurodreams", [("2026-01-01", ["1", "2", "3", "4", "5", "6", "2"])], GAME_CONFIG["eurodreams"]) == [(1, 5)]
+    assert trailing_ranges("jokerplus", [("2026-01-01", ["1", "2", "3", "4", "5", "6", "Ram"])], GAME_CONFIG["jokerplus"]) == [(0, 11)]
+    assert trailing_ranges("lotto", era_rows, GAME_CONFIG["lotto"]) == [(3, 7)]
     # the weekly seeds: a fresh block per ISO week, never shared; an integer stays itself
     from datetime import date as _d
     assert control_seed("weekly", _d(2026, 10, 17)) == 2026420001 and control_seed("weekly", _d(2026, 10, 18)) == 2026420001
@@ -522,4 +556,4 @@ if __name__ == "__main__":
     print("ControlHistories self-check OK: a market's synthetic control is a matched random walk with equiprobable bins and no "
           "volatility clustering, its shuffled control reorders whole days of returns and its bins are their causal re-cut, "
           "both carry their returns file; "
-          "lotto's controls start at the 6-of-45 game")
+          "lotto's controls start at the 6-of-45 game; synthetic specials follow today's rules (vikings 1-5)")

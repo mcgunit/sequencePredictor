@@ -19,6 +19,33 @@ from CouncilTicket import without_council
 
 helpers = Helpers()
 
+# The RL rows themselves are no features (21 Dec 2026): Predictor.py runs the RL step before the RL row joins the
+# day's rows, so a stored day's own 'RL Ticket Model' row (and, for symmetry, the market 'RL Position Model' row)
+# would be one extra voter in training that echoes the policy's earlier tickets and is absent when it serves.
+RL_ROW_NAMES = ("RL Ticket Model", "RL Position Model")
+
+
+def feature_rows(rows):
+    """The stored rows the policy reads as features: no variant rows, no Council rows, no RL rows."""
+    return [r for r in without_council(without_variants(rows or []))
+            if not (isinstance(r, dict) and r.get("name") in RL_ROW_NAMES)]
+
+
+def _day_key(value):
+    """'YYYY-MM-DD' of a datetime, a date or an ISO string."""
+    return str(value)[:10] if value is not None else None
+
+
+def policy_trained_before(stamp, cutoffDate):
+    """
+    True when a stored policy whose newest training day is `stamp` saw nothing on or after cutoffDate
+    (21 Dec 2026): a history rebuild or a tuner walk (cutoffDate set) may only warm-start from, and write over,
+    such a policy. A policy without the stamp (saved before 21 Dec 2026) is never taken as earlier.
+    """
+    if cutoffDate is None:
+        return True
+    return bool(stamp) and _day_key(stamp) < _day_key(cutoffDate)
+
 
 def voted_specials(rows, mainCount, specialCount):
     """
@@ -164,8 +191,9 @@ class RLTicketModel():
                 continue
             if mainCount:
                 realResult = realResult[:mainCount]
-            # the variant rows (src/RowVariants.py, 8 Nov 2026) are not features: kept out like today's rows
-            rows = without_council(without_variants(dayData.get("currentPrediction") or []))   # nor the Council rows (17 Nov 2026)
+            # the variant rows (src/RowVariants.py, 8 Nov 2026) are not features: kept out like today's rows; nor the
+            # Council rows (17 Nov 2026), nor the RL rows themselves (21 Dec 2026, feature_rows)
+            rows = feature_rows(dayData.get("currentPrediction") or [])
             entries.append((fileDate, rows, realResult))
 
         entries.sort(key=lambda entry: entry[0])
@@ -536,13 +564,24 @@ class RLTicketModel():
             print(f"RLTicketModel: could not load stored policy for {name}: {e}")
             return None
 
-    def _savePolicy(self, name, isPick3, theta, featureMean, featureStd, report):
+    def _policyStamp(self, name):
+        """The stored policy's trainedThrough ('YYYY-MM-DD' of its newest history day), None when it has none."""
+        try:
+            with open(self._policyPath(name), "r") as infile:
+                return json.load(infile).get("trainedThrough")
+        except Exception:
+            return None
+
+    def _savePolicy(self, name, isPick3, theta, featureMean, featureStd, report, trainedThrough=None):
         try:
             os.makedirs(self.modelPath, exist_ok=True)
             policy = {
                 "game": name,
                 "isPick3": isPick3,
                 "featureNames": self.featureNames,
+                # the newest history day this policy has seen (21 Dec 2026): a run with a cutoffDate warm-starts
+                # from it, and writes over it, only when it is before the cutoff (policy_trained_before)
+                "trainedThrough": trainedThrough,
                 "theta": theta.tolist(),
                 # The z-scoring itself is per-day (see _normalizeFeatures);
                 # these are the most recent day's raw stats, persisted so the
@@ -604,11 +643,11 @@ class RLTicketModel():
         # Sort by (-votes, number): deterministic, and unvoted numbers only
         # ever appear if fewer than drawSize numbers were voted on at all.
         ranked = sorted((int(n) for n in candidates), key=lambda n: (-votes.get(n, 0), n))
-        mainTicket = sorted(ranked[:drawSize])
+        # most-voted first, never sorted (21 Dec 2026, as the policy's decode in run())
+        mainTicket = ranked[:drawSize]
         predictions = [mainTicket]
         for subsetSize in kenoSubsetSizes or []:
-            subset = sorted(ranked[:min(subsetSize, len(ranked))])
-            predictions.append(subset)
+            predictions.append(ranked[:min(subsetSize, len(ranked))])
         return predictions
 
     # ------------------------------------------------------------------ #
@@ -616,20 +655,24 @@ class RLTicketModel():
     # ------------------------------------------------------------------ #
 
     lastScores = None     # {number: score} of the newest deterministic decode (None after a fallback)
+    lastReport = None     # the newest run's training report (None after a fallback)
 
     def run(self, name, listOfDecodedPredictions, historyDir, gameConfig):
-        self.lastScores = None
         """
         (Re)trains the policy on the game's stored day JSONs (warm-started
-        from the persisted policy) and returns this model's row for today:
+        from the persisted policy; with a cutoffDate only from one trained
+        before it, 21 Dec 2026) and returns this model's row for today:
 
             {"name": "RL Ticket Model", "predictions": [mainTicket, subsets...]}
 
         The output is deterministic: sampling only happens during training,
         the emitted ticket is the top-drawSize numbers by policy score (Pick3:
-        argmax per position). Never raises - any failure degrades to the
-        vote-share fallback so one broken day can't take the pipeline down.
+        argmax per position), stored highest score first. Never raises - any
+        failure degrades to the vote-share fallback so one broken day can't
+        take the pipeline down.
         """
+        self.lastScores = None
+        self.lastReport = None
         startTime = time.time()
         gameConfig = gameConfig or {}
         isPick3 = bool(gameConfig.get("isPick3"))
@@ -661,6 +704,16 @@ class RLTicketModel():
             expectedShape = (positions, featureCount) if isPick3 else (featureCount,)
 
             theta = self._loadPolicy(name, expectedShape)
+            # A history rebuild or hole fill (cutoffDate set, 21 Dec 2026) neither warm-starts from nor writes
+            # over a stored policy that may have trained on the cutoff day or later (or carries no
+            # trainedThrough stamp): it starts from zeros, and the live policy stays as it is. A stored
+            # policy trained only before the cutoff (the tuner's day-by-day walk, a forward rebuild from a
+            # stamped policy) is still the warm start and is still updated.
+            policyKept = theta is not None and not policy_trained_before(self._policyStamp(name), cutoffDate)
+            if policyKept:
+                print(f"RLTicketModel: the stored policy for {name} is not known to predate the cutoff "
+                      f"{_day_key(cutoffDate)} - starting from zeros and leaving it untouched")
+                theta = None
             warmStart = theta is not None
             if theta is None:
                 theta = np.zeros(expectedShape)
@@ -736,9 +789,13 @@ class RLTicketModel():
                 "firstEpochMeanReward": epochMeanRewards[0] if epochMeanRewards else None,
                 "lastEpochMeanReward": epochMeanRewards[-1] if epochMeanRewards else None,
                 "epochMeanRewards": epochMeanRewards,
+                "trainedThrough": _day_key(entries[-1][0]) if entries else None,
+                "storedPolicyKept": policyKept,
             }
-            if trainingDays:
-                self._savePolicy(name, isPick3, theta, featureMean, featureStd, report)
+            self.lastReport = report
+            if trainingDays and not policyKept:
+                self._savePolicy(name, isPick3, theta, featureMean, featureStd, report,
+                                 trainedThrough=report["trainedThrough"])
                 if epochMeanRewards:
                     rewardSummary = (f"mean reward {report['firstEpochMeanReward']:.4f} -> "
                                      f"{report['lastEpochMeanReward']:.4f}")
@@ -766,14 +823,15 @@ class RLTicketModel():
             # Stable sort on -scores: equal scores keep candidate (ascending
             # number) order, so ties never depend on rng state.
             ranked = candidates[np.argsort(-scores, kind="stable")]
-            mainTicket = sorted(int(n) for n in ranked[:drawSize])
+            # Stored most-probable-first by the policy's own scores (lastScores), never sorted (21 Dec 2026: the
+            # main ticket and the keno subsets were sorted small to large until then). The numbers are the same.
+            mainTicket = [int(n) for n in ranked[:drawSize]]
             predictions = [mainTicket]
             # Keno subsets mirror how the other rows emit theirs: a subset of
             # the main ticket, here just the greedy top scorers among it.
-            rankedMain = [int(n) for n in ranked[:drawSize]]
             for subsetSize in kenoSubsetSizes:
-                subsetSize = min(int(subsetSize), len(rankedMain))
-                predictions.append(sorted(rankedMain[:subsetSize]))
+                subsetSize = min(int(subsetSize), len(mainTicket))
+                predictions.append(mainTicket[:subsetSize])
             return {"name": "RL Ticket Model", "predictions": predictions}
 
         except Exception as e:
@@ -805,7 +863,173 @@ def _self_check():
     assert voted_specials([{"predictions": [[1, 2, 3, 4, 5, 6, 4]]}, {"predictions": [[1, 2, 3, 4, 5, 6, 4]]},
                            {"predictions": [[1, 2, 3, 4, 5, 6, 1]]}], 6, 1) == [4]
     assert voted_specials(rows, 5, 0) == []
+    _check_rl_rows_are_no_features()
+    _check_cutoff_leaves_the_policy_alone()
+    _check_ticket_most_probable_first()
     print("RLTicketModel self-check OK")
+
+
+def _check_ticket_most_probable_first():
+    """
+    21 Dec 2026: the row is stored most-probable-first, never sorted. The policy's ticket and keno subsets are in
+    the order of its own scores (lastScores), highest first, each subset the head of the ticket; the vote-share
+    fallback in the order of the votes. Until then both were sorted small to large.
+    """
+    import tempfile
+    with tempfile.TemporaryDirectory() as root:
+        historyDir = os.path.join(root, "database", "keno")
+        _lotto_fixture(historyDir, 30, withRlRow=False)
+        model = RLTicketModel()
+        model.setModelPath(os.path.join(root, "models"))
+        model.setSeed(3)
+        model.setEpochs(2)
+        model.setSamplesPerDay(4)
+        model.setMaxTrainSeconds(60)
+        today = [{"name": f"Voter {v}", "predictions": [[45 - v, 30 - v, 2 + v, 17, 9 + v, 40 - v]]} for v in range(4)]
+        row = model.run("kenoish", today, historyDir, {"numberRange": (1, 45), "drawSize": 6, "isPick3": False,
+                                                       "kenoSubsetSizes": [5, 3]})
+        ticket, subsets = row["predictions"][0], row["predictions"][1:]
+        scores = model.lastScores
+        assert scores and len(ticket) == 6 and all(type(n) is int for n in ticket), row
+        assert [scores[n] for n in ticket] == sorted((scores[n] for n in ticket), reverse=True), (ticket, scores)
+        assert set(ticket) == set(sorted(scores, key=lambda n: (-scores[n], n))[:6])
+        assert subsets == [ticket[:5], ticket[:3]], (ticket, subsets)
+        assert ticket != sorted(ticket) or len(set(scores[n] for n in ticket)) == 1, "a ticket sorted small to large"
+    # the fallback: most-voted first (17 four votes, 40 three, then by number)
+    votes = [{"predictions": [[40, 17, 3]]}, {"predictions": [[17, 40, 5]]}, {"predictions": [[17, 40, 2]]},
+             {"predictions": [[17, 1, 9]]}]
+    model = RLTicketModel()
+    model._mainCount = 3
+    assert model._voteShareFallback(votes, np.arange(1, 46), 3, False, 0, 0, [2]) == [[17, 40, 1], [17, 40]]
+
+
+def _lotto_fixture(root, days, withRlRow, seed=11):
+    """`days` lotto-like day files (6 of 1-45) under root; withRlRow adds the stored 'RL Ticket Model' row
+    (and a market 'RL Position Model' row) to every day's currentPrediction."""
+    rng = np.random.default_rng(seed)
+    os.makedirs(root, exist_ok=True)
+    dates = []
+    for i in range(days):
+        day = datetime(2026, 1 + i // 28, 1 + i % 28)
+        dates.append(day)
+        real = [int(v) for v in rng.choice(np.arange(1, 46), size=6, replace=False)]
+        rows = [{"name": f"Voter {v}", "predictions": [[int(x) for x in rng.choice(np.arange(1, 46), size=6, replace=False)]]}
+                for v in range(4)]
+        if withRlRow:
+            rows.append({"name": "RL Ticket Model", "predictions": [[1, 2, 3, 4, 5, 6]]})
+            rows.append({"name": "RL Position Model", "predictions": [[7, 8, 9, 10, 11, 12]]})
+        with open(os.path.join(root, f"{day.year}-{day.month}-{day.day}.json"), "w") as handle:
+            json.dump({"realResult": real + [40], "currentPrediction": rows}, handle)
+    return dates
+
+
+def _check_rl_rows_are_no_features():
+    """
+    21 Dec 2026: the stored RL rows are no features. A day file that holds the RL Ticket Model's own earlier row
+    (absent when the policy serves: Predictor.py runs the RL step before that row joins the day) gives the same
+    history rows and the same training features as the same day file without it. Before the fix the RL row was a
+    fifth voter, so the vote share of 1-6 differed between the two histories.
+    """
+    import tempfile
+    named = [{"name": "Markov Model"}, {"name": "RL Ticket Model"}, {"name": "RL Position Model"},
+             {"name": "Markov Model · Sampled"}, {"name": "Council (draws): qwen"}]
+    assert [r["name"] for r in feature_rows(named)] == ["Markov Model"], feature_rows(named)
+    with tempfile.TemporaryDirectory() as root:
+        model = RLTicketModel()
+        candidates = np.arange(1, 46)
+        swept = {}
+        for withRlRow in (False, True):
+            folder = os.path.join(root, "with" if withRlRow else "without")
+            _lotto_fixture(folder, 30, withRlRow)
+            entries = model._loadHistory(folder, mainCount=6)
+            assert all(len(rows) == 4 for _, rows, _ in entries), [len(rows) for _, rows, _ in entries]
+            swept[withRlRow] = model._sweepHistory(entries, candidates, False, 0, 0)[0]
+        assert len(swept[False]) == len(swept[True]) == 30
+        for a, b in zip(swept[False], swept[True]):
+            assert np.array_equal(a["phi"], b["phi"]) and a["real"] == b["real"]
+
+
+def _check_cutoff_leaves_the_policy_alone():
+    """
+    21 Dec 2026: a run with a cutoffDate (a history rebuild, a hole fill) does not warm-start from a stored policy
+    that may have trained on the cutoff day or later, nor from one without a trainedThrough stamp, and leaves that
+    file as it is: the row equals a run without any stored policy. A stored policy trained before the cutoff (the
+    tuner's day-by-day walk) is still the warm start and is updated; the daily run (no cutoff) takes any policy.
+    Before the fix the first two runs reported warmStart True and rewrote the file.
+    """
+    import tempfile
+    from datetime import date
+    config = {"numberRange": (1, 45), "drawSize": 6, "isPick3": False}
+    # the boundary: a policy trained through the cutoff day itself saw that day's file (in a rebuild the next draw)
+    # and is refused; the day before is taken; a date, a datetime or an ISO string read the same; None takes any
+    assert policy_trained_before("2026-01-20", datetime(2026, 1, 21)) is True
+    assert policy_trained_before("2026-01-21", datetime(2026, 1, 21)) is False
+    assert policy_trained_before("2026-01-21", date(2026, 1, 21)) is False
+    assert policy_trained_before("2026-01-20", "2026-01-21T00:00:00") is True
+    assert policy_trained_before(None, datetime(2026, 1, 21)) is False and policy_trained_before(None, None) is True
+
+    def fresh(modelPath):
+        model = RLTicketModel()
+        model.setModelPath(modelPath)
+        model.setSeed(5)
+        model.setEpochs(3)
+        model.setSamplesPerDay(4)
+        model.setMaxTrainSeconds(60)
+        return model
+
+    with tempfile.TemporaryDirectory() as root:
+        historyDir = os.path.join(root, "database", "lotto")
+        dates = _lotto_fixture(historyDir, 40, withRlRow=False)
+        today = [{"name": f"Voter {v}", "predictions": [[v + 1, v + 2, v + 3, v + 4, v + 5, v + 6]]} for v in range(4)]
+        cutoff = dates[20]
+        policyDir = os.path.join(root, "models")
+        reference = fresh(os.path.join(root, "empty")).run("lotto", today, historyDir, {**config, "cutoffDate": cutoff})
+
+        model = fresh(policyDir)
+        # the stored policy, first stamped with a day after the cutoff, then without a stamp: a theta with a strong
+        # meanRank weight that a warm start would carry into the decode
+        planted = np.zeros(len(model.featureNames))
+        planted[1] = -50.0
+        for stamp in (_day_key(dates[-1]), None):
+            policy = {"game": "lotto", "isPick3": False, "featureNames": model.featureNames, "theta": planted.tolist()}
+            if stamp:
+                policy["trainedThrough"] = stamp
+            os.makedirs(policyDir, exist_ok=True)
+            with open(model._policyPath("lotto"), "w") as handle:
+                json.dump(policy, handle)
+            with open(model._policyPath("lotto"), "rb") as handle:
+                before = handle.read()
+            row = model.run("lotto", today, historyDir, {**config, "cutoffDate": cutoff})
+            assert model.lastReport["warmStart"] is False and model.lastReport["storedPolicyKept"] is True, (stamp, model.lastReport)
+            assert model.lastReport["trainedThrough"] < _day_key(cutoff), model.lastReport["trainedThrough"]
+            assert row == reference, (stamp, row, reference)
+            with open(model._policyPath("lotto"), "rb") as handle:
+                assert handle.read() == before, f"the stored policy ({stamp}) was rewritten by a cutoff run"
+
+        # a stored policy trained before the cutoff is the warm start and is updated, stamped with the new day
+        with open(model._policyPath("lotto"), "w") as handle:
+            json.dump({"game": "lotto", "isPick3": False, "featureNames": model.featureNames, "theta": planted.tolist(),
+                       "trainedThrough": _day_key(dates[10])}, handle)
+        model.run("lotto", today, historyDir, {**config, "cutoffDate": cutoff})
+        assert model.lastReport["warmStart"] is True and model.lastReport["storedPolicyKept"] is False, model.lastReport
+        with open(model._policyPath("lotto"), "r") as handle:
+            assert json.load(handle)["trainedThrough"] == _day_key(dates[19])
+        # the daily run (no cutoff) warm-starts from any usable policy, an unstamped one included, and stamps it
+        with open(model._policyPath("lotto"), "w") as handle:
+            json.dump({"game": "lotto", "isPick3": False, "featureNames": model.featureNames, "theta": planted.tolist()}, handle)
+        model.run("lotto", today, historyDir, config)
+        assert model.lastReport["warmStart"] is True, model.lastReport
+        with open(model._policyPath("lotto"), "r") as handle:
+            assert json.load(handle)["trainedThrough"] == _day_key(dates[-1])
+
+        # the tuner's walk (HyperoptRLTicket: cutoffDate = each evaluation day, a fresh policy dir per trial) still
+        # chains day over day: the first day starts from zeros, every later day warm-starts from the one before it
+        walker = fresh(os.path.join(root, "walk"))
+        for number, day in enumerate(dates[25:29]):
+            walker.run("lotto", today, historyDir, {**config, "cutoffDate": day})
+            assert walker.lastReport["warmStart"] is (number > 0) and walker.lastReport["storedPolicyKept"] is False, \
+                (number, walker.lastReport)
+            assert walker._policyStamp("lotto") == _day_key(dates[24 + number]), walker._policyStamp("lotto")
 
 
 if __name__ == "__main__":

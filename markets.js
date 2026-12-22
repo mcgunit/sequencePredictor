@@ -87,20 +87,55 @@ const num = (x) => {
 // report from before has no vsFrequency (null) and baselines without a score.
 // The summary lists (betterThanReference, betterThanFrequency) name model
 // rows only: a baseline beating GARCH is read from its own row.
+// vsBaselines (2026-12-21) is the one verdict a row is credited on beyond the
+// frequencies: 'better' only above uniform AND the column frequencies, since
+// on non-stationary data the frequencies can score below uniform and a row
+// about as good as uniform then "beat" them. MarketRows writes it
+// (vs_baselines); a record from before gets it computed from the two
+// intervals here (baselinesVerdict, the same rule). betterThanFrequency and
+// referenceAboveFrequency read it; frequencyBelowUniform flags the weak bar.
+function baselinesVerdict(vsUniform, vsFrequency) {
+  if (!vsUniform || !vsFrequency) return null;
+  const a = vsUniform.verdict; const b = vsFrequency.verdict;
+  if (a === 'better' && b === 'better') return 'better';
+  if (a === 'worse' || b === 'worse') return 'worse';
+  return 'no difference';
+}
+const BASELINES_VERDICTS = ['better', 'worse', 'no difference'];
+// Per interval column (vsUniform, vsReference, vsFrequency, vsBaselines): the model rows held against it, how many
+// read 'better', and how many 'better' readings chance alone gives at 2.5% a comparison (2026-12-21). The verdicts
+// are not adjusted for the number of rows; the count says how many were read. Model rows only, as the lists above.
+const SIDE_ALPHA = 0.025;
+function comparisonsOf(record, rows) {
+  const models = rows.filter((r) => r.kind !== 'baseline');
+  const alpha = num(record.side_alpha) !== null ? num(record.side_alpha) : SIDE_ALPHA;
+  const out = {};
+  ['vsUniform', 'vsReference', 'vsFrequency', 'vsBaselines'].forEach((key) => {
+    const held = models.filter((r) => r[key]);
+    const better = held.filter((r) => (key === 'vsBaselines' ? r[key] : r[key].verdict) === 'better').length;
+    out[key] = { rows: held.length, better, chanceBetter: Math.round(held.length * alpha * 100) / 100 };
+  });
+  return out;
+}
 function describeRows(record) {
   if (!record) return null;
   const uniform = num(record.uniform_log_score);
   const interval = (x) => (x && num(x.mean) !== null ? { mean: num(x.mean), lo: num(x.lo), hi: num(x.hi), verdict: String(x.verdict || ''), days: num(x.days) } : null);
   const frequency = record.frequency_reference ? String(record.frequency_reference) : null;
-  const rows = (record.rows || []).map((r) => ({
-    name: String(r.name), kind: String(r.kind || 'base'), days: num(r.days), scoredDays: num(r.scored_days),
-    logScore: num(r.log_score), se: num(r.log_score_se),
-    vsReference: interval(r.vs_reference), vsUniform: interval(r.vs_uniform), vsFrequency: interval(r.vs_frequency),
-    exact: num(r.exact_rate), adjacent: num(r.adjacent_rate), direction: num(r.direction_rate),
-    trades: num(r.trades), pnl: num(r.pnl_return), pnlPerTrade: num(r.pnl_per_trade),
-    isReference: String(r.name) === String(record.reference),
-    isFrequency: frequency !== null && String(r.name) === frequency,
-  }));
+  const rows = (record.rows || []).map((r) => {
+    const vsUniform = interval(r.vs_uniform); const vsFrequency = interval(r.vs_frequency);
+    // the stored verdict when the record has one (MarketRows, 2026-12-21), else the same rule on the two intervals
+    const vsBaselines = BASELINES_VERDICTS.includes(r.vs_baselines) ? r.vs_baselines : baselinesVerdict(vsUniform, vsFrequency);
+    return {
+      name: String(r.name), kind: String(r.kind || 'base'), days: num(r.days), scoredDays: num(r.scored_days),
+      logScore: num(r.log_score), se: num(r.log_score_se),
+      vsReference: interval(r.vs_reference), vsUniform, vsFrequency, vsBaselines,
+      exact: num(r.exact_rate), adjacent: num(r.adjacent_rate), direction: num(r.direction_rate),
+      trades: num(r.trades), pnl: num(r.pnl_return), pnlPerTrade: num(r.pnl_per_trade),
+      isReference: String(r.name) === String(record.reference),
+      isFrequency: frequency !== null && String(r.name) === frequency,
+    };
+  });
   rows.sort((a, b) => {
     if ((a.logScore === null) !== (b.logScore === null)) return a.logScore === null ? 1 : -1;
     if (a.logScore !== null && b.logScore !== null && a.logScore !== b.logScore) return b.logScore - a.logScore;
@@ -109,17 +144,26 @@ function describeRows(record) {
   // the model rows, in the sorted order (the summary lists below name them best log-score first, as before)
   const models = rows.filter((r) => r.kind !== 'baseline');
   const reference = rows.find((r) => r.isReference) || null;
+  const frequencyRow = rows.find((r) => r.isFrequency) || null;
   return {
     market: record.market, generatedAt: record.generated_at || null, days: num(record.days_scored), requested: num(record.days_requested),
     firstDay: record.first_day || null, lastDay: record.last_day || null, uniform, reference: String(record.reference || ''),
     referenceRow: reference, floor: num(record.probability_floor), rows, lockboxWithheld: num(record.lockbox_days_withheld) || 0,
     hmmFeatures: record.hmm_features ? String(record.hmm_features) : null,   // the feature set the three Regime HMM rows ran on (MarketRows, 14 Oct 2026)
     // the baseline vsFrequency is taken against, its row, and the add-one the baselines' counts were smoothed with
-    frequency, frequencyRow: rows.find((r) => r.isFrequency) || null, frequencySmoothing: num(record.frequency_smoothing),
+    frequency, frequencyRow, frequencySmoothing: num(record.frequency_smoothing),
     betterThanReference: models.filter((r) => r.vsReference && r.vsReference.verdict === 'better').map((r) => r.name),
-    betterThanFrequency: models.filter((r) => r.vsFrequency && r.vsFrequency.verdict === 'better').map((r) => r.name),
+    // above uniform and the frequencies both (vsBaselines, 2026-12-21; the frequencies alone before)
+    betterThanFrequency: models.filter((r) => r.vsBaselines === 'better').map((r) => r.name),
     referenceAboveUniform: !!(reference && reference.vsUniform && reference.vsUniform.verdict === 'better'),
-    referenceAboveFrequency: !!(reference && reference.vsFrequency && reference.vsFrequency.verdict === 'better'),
+    referenceAboveFrequency: !!(reference && reference.vsBaselines === 'better'),
+    // the frequencies score below uniform: a weak bar, flagged (the record's flag, else read from the frequency row)
+    frequencyBelowUniform: typeof record.frequency_below_uniform === 'boolean' ? record.frequency_below_uniform
+      : !!(frequencyRow && frequencyRow.vsUniform && frequencyRow.vsUniform.verdict === 'worse'),
+    // the bootstrap's block in game days (null on a record from before 2026-12-21: days resampled singly) and, per
+    // interval column, the rows held against it with the 'better' readings chance alone gives (comparisonsOf)
+    bootstrapBlock: num(record.bootstrap_block),
+    comparisons: comparisonsOf(record, rows),
     errors: record.errors && typeof record.errors === 'object' ? record.errors : {},
   };
 }
@@ -551,7 +595,7 @@ function dayStatus(market, day, now) {
   return `${what} has already closed (${brusselsText(close)}); the verdict appears here after ${market === 'crypto' ? "the next morning's run" : "that evening's run"}`;
 }
 
-module.exports = { MARKETS, runName, loadMarket, loadRows, loadRegimes, describeMarket, describeRows, describeRegimes, describeDays, describeTrading,
+module.exports = { MARKETS, runName, loadMarket, loadRows, loadRegimes, describeMarket, describeRows, baselinesVerdict, describeRegimes, describeDays, describeTrading,
   pickPlan, pickWeek, MIN_PLAN_TRADES, MIN_WEEK_TRADES, dayStatusWeek, describeFollowed, describeGuarded, GUARD_SHOWN_FROM,
   describeOrders, ORDERS_SHOWN_FROM, ORDER_VARIANT_PRIMARY,
   nextGameDay, closeMoment, openMoment, brusselsText, dayStatus, EURONEXT_CLOSED, EURONEXT_HALF_DAYS, EURONEXT_PUBLISHED_YEARS, WEEK_GAMES, weekEnd, MIN_RANK_DAYS };

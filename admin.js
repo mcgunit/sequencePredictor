@@ -396,9 +396,17 @@ function rowsOf(record) {
     noDifferenceVsReference: scored.filter((r) => r.vsReference && r.vsReference.verdict === 'no difference').length,
     referenceVsUniform: interval(ref && ref.vsUniform),
     frequency: d.frequency,
-    betterThanFrequency: scored.filter((r) => r.vsFrequency && r.vsFrequency.verdict === 'better').map((r) => r.name),
+    // credited beyond the frequencies only above uniform too (markets.js vsBaselines, 2026-12-21): the frequencies can
+    // score below uniform, and a row about as good as uniform then "beats" them
+    betterThanFrequency: scored.filter((r) => r.vsBaselines === 'better').map((r) => r.name),
     referenceVsFrequency: interval(ref && ref.vsFrequency),
+    referenceVsBaselines: ref ? ref.vsBaselines : null,
     frequencyVsUniform: interval(freq && freq.vsUniform),
+    // the frequencies score below uniform (a weak bar, 2026-12-21); the bootstrap block in game days (null: days singly)
+    frequencyBelowUniform: d.frequencyBelowUniform, bootstrapBlock: d.bootstrapBlock,
+    // per interval column: the model rows held against it (the reference included), how many read 'better', and how
+    // many chance alone gives (markets.js comparisonsOf, 2026-12-21): the page's chance figure per column
+    comparisons: d.comparisons,
     errors: Object.keys(d.errors).length, hmmFeatures: d.hmmFeatures, at: isoUtc(d.generatedAt),
   };
 }
@@ -497,7 +505,10 @@ function controlsOverview(inputs, report, now = new Date()) {
       referenceAboveUniform: rows.filter((g) => g.rows.referenceVsUniform && g.rows.referenceVsUniform.verdict === 'better').length,
       // the games whose report holds the reference against the frequencies (26 Oct 2026 on), and in how many it beats them
       frequencyGames: rows.filter((g) => g.rows.referenceVsFrequency).length,
-      referenceAboveFrequency: rows.filter((g) => g.rows.referenceVsFrequency && g.rows.referenceVsFrequency.verdict === 'better').length,
+      // above uniform and the frequencies both (vsBaselines, 2026-12-21; the frequencies alone before), and the games
+      // whose frequencies score below uniform
+      referenceAboveFrequency: rows.filter((g) => g.rows.referenceVsBaselines === 'better').length,
+      frequencyBelowUniform: rows.filter((g) => g.rows.frequencyBelowUniform).length,
       windows: rows.map((g) => ({ game: g.game, window: g.rows.window, unit: g.unit })),
       missing: MARKET_GAMES.filter((g) => !games[g].rows),
       unreadable: MARKET_GAMES.filter((g) => !games[g].rows && games[g].errors.includes('rows')),
@@ -667,6 +678,12 @@ function learningOf(m) {
   // validation loss to check - said as such, so that the row's older verdict does not stay on the page; since
   // 20 Dec 2026 with what its training draws show, when that check could be made
   if (c.verdict === 'unchecked') {
+    // too few validation windows (21 Dec 2026, src/LearningCheck.check_predictions: under 20): no verdict and never
+    // input-blind, its losses and its window count passed on so the page can say why
+    if (basis === 'validation' && num(c.windows) > 0) {
+      return { verdict: 'unchecked', valLoss: r4(c.valLoss), baselineLoss: r4(c.baselineLoss), margin: r4(c.margin), sameTicket: r3(c.sameTicket),
+        inputBlind: false, windows: num(c.windows), date, basis, training: null };
+    }
     return { verdict: 'unchecked', valLoss: null, baselineLoss: null, margin: null, sameTicket: null, inputBlind: false, windows: 0, date, basis, training };
   }
   if (c.verdict !== 'learns' && c.verdict !== 'counts-only') return null;
@@ -792,9 +809,15 @@ function combinationOf(info) {
     bestSingle: combo.bestSingle ? { row: combo.bestSingle.name, value: num(combo.bestSingle.value), draws: combo.bestSingle.draws } : null,
     // "beats the best single row" only means something where the metric adds up (profit)
     beatsBestSingle: isProfit ? Boolean(combo.beatsBestSingle) : null,
-    // the control travels with the value it qualifies
+    // the control travels with the value it qualifies. null (21 Dec 2026): 'fair' = fresh fair draws (lottery), 'shuffled' =
+    // the days' own outcomes reordered (markets: no fair draw there); a report without one is older and its lottery
+    // control shuffled the real draws, which sees timing only - 'timing', and no luck verdict on it
     control: !c ? null : (c.p_value !== undefined
-      ? { shuffles: c.shuffles, bestMean: num(c.best_mean), bestP95: num(c.best_p95), pValue: num(c.p_value), consistentWithLuck: num(c.p_value) > 0.05 }
+      ? (() => {
+        const kind = c.null === 'fair' || c.null === 'shuffled' ? c.null : 'timing';
+        return { null: kind, replicates: c.replicates ?? c.shuffles ?? null, bestMean: num(c.best_mean), bestP95: num(c.best_p95), pValue: num(c.p_value),
+          consistentWithLuck: kind !== 'timing' && num(c.p_value) > 0.05 };
+      })()
       : { error: c.error || 'not available' }),
     ranking: (combo.ranking || []).map(line),
   };

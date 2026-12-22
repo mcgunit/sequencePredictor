@@ -568,7 +568,11 @@ def deep_learning_result(game, result, history, lockbox, share, helpers):
     tuning = dlt.day_score([day_excess[i] for i in keep], hits=totals["hits"] if totals else tuner_hits,
                            val_losses=[day_losses[i] for i in keep], verdicts=[verdicts[i] for i in keep],
                            same_tickets=[day_variety["sameTickets"][i] for i in keep],
-                           tickets=[day_variety["tickets"][i] for i in keep])
+                           tickets=[day_variety["tickets"][i] for i in keep],
+                           # each day's validation window count: no day scored for too few of them is said on the
+                           # record as tuning["reason"] (21 Dec 2026; a child without the counts gives none)
+                           windows=[(day_variety.get("windows") or [])[i] if i < len(day_variety.get("windows") or []) else None
+                                    for i in keep])
     if totals:
         tuning.update({key: totals[key] for key in ("hits_draws", "matched", "numbers", "matched_draws", "matched_chance", "matched_p")})
     else:

@@ -39,6 +39,16 @@ losses:
                 the most common one; inputBlind when that is 95% or more
   windows       the number of validation windows
 
+With fewer than MIN_WINDOWS validation windows (21 Dec 2026) nothing is read: the verdict is 'unchecked' with
+reason FEW_WINDOWS_REASON, inputBlind false and the numbers above kept. On 1-2 windows (sharesmonth's strict
+windows before 21 Dec 2026) the margin, the validation windows' own hindsight fit, was 1.3-2.1 nats, so 'learns' was
+out of reach, and one or two equal tickets made sameTicket 1.0: a row that beat the frequencies by 0.19 nats read
+counts-only and input-blind. Since 21 Dec 2026 strict windows under MIN_WINDOWS fall back to windows reaching back
+into the training draws when those give MIN_WINDOWS or more (src/ValidationSplit.strict_windows), so only a short
+history still gets here: 1-19 strict windows the fallback cannot lift to MIN_WINDOWS, or a split with fewer than
+MIN_WINDOWS held draws (the LSTM's windows, the tuner's 20% on a cryptomonth-sized history). Such a day is no
+evidence for the deep-learning tuner either (src/DeepLearningTuning.day_excess, 21 Dec 2026).
+
 Why that margin, and not zero or a fixed number: the frequencies drift
 between the training years and the validation years (pick3's 2016-2024
 frequencies score 2.3035 on its validation split, worse than uniform at
@@ -140,9 +150,9 @@ and DeepLearningTuning.day_excess reads only the validation excessLoss.
 import numpy as np
 
 try:
-    from ValidationSplit import UNCHECKED
+    from ValidationSplit import UNCHECKED, MIN_WINDOWS
 except ImportError:  # run as python3 -m src.LearningCheck
-    from src.ValidationSplit import UNCHECKED
+    from src.ValidationSplit import UNCHECKED, MIN_WINDOWS
 
 # Keras' backend epsilon: categorical_crossentropy clips the probabilities to
 # [EPS, 1 - EPS] before the log, so a class the training frequencies never
@@ -158,9 +168,10 @@ CHUNK = 1024
 # 'near the frequencies' (20 Dec 2026): within two standard errors of the counts on every window and class - a fact
 # beside the verdict, never the verdict
 NEAR_SE = 2.0
-# fewer training windows than this and nothing is read (20 Dec 2026): the 95% ticket line cannot be resolved (one
-# window is more than 5%) and the counts' standard errors are too wide to call anything near them
-MIN_WINDOWS = 20
+# MIN_WINDOWS (src/ValidationSplit.py): fewer training windows than this and nothing is read (20 Dec 2026): the 95%
+# ticket line cannot be resolved (one window is more than 5%) and the counts' standard errors are too wide to call
+# anything near them. The same on the validation windows since 21 Dec 2026 (check_predictions), with this reason:
+FEW_WINDOWS_REASON = "too few validation windows"
 # the loss rule's allowance (20 Dec 2026): float noise only - an output equal to the frequencies sits on the bar
 LOSS_TOLERANCE = 1e-9
 
@@ -234,7 +245,7 @@ def check_predictions(heads):
     # never negative: the validation frequencies are the best input-blind
     # output on those windows, the training frequencies one of the others
     margin = max(0.0, baseline - floor)
-    return {
+    result = {
         "valLoss": round(val_loss, 4),
         "baselineLoss": round(baseline, 4),
         "margin": round(margin, 4),
@@ -244,6 +255,11 @@ def check_predictions(heads):
         "inputBlind": bool(same_ticket >= INPUT_BLIND_SHARE),
         "windows": int(windows),
     }
+    if windows < MIN_WINDOWS:
+        # too few windows to read (21 Dec 2026): the hindsight margin and the 95% ticket line cannot be resolved -
+        # no verdict and no input-blind fact, the numbers kept
+        result.update(verdict="unchecked", reason=FEW_WINDOWS_REASON, inputBlind=False)
+    return result
 
 
 def _blocks(length):
@@ -449,6 +465,11 @@ def learning_check(model, X_val, train_targets, val_targets, main_digits, label=
             heads.append((outputs[1], train_targets[:, main_digits:], val_targets[:, main_digits:],
                           _loss_smoothing(model, "special_output")))
         result = check_predictions(heads)
+        if result["verdict"] == "unchecked":
+            print(f"Learning check ({label}): only {result['windows']} validation windows (under {MIN_WINDOWS}) - "
+                  f"unchecked; val_loss {result['valLoss']:.4f} against {result['baselineLoss']:.4f} for the training "
+                  f"frequencies (margin {result['margin']:.4f}), the same argmax ticket on {result['sameTicket']:.0%}")
+            return result
         print(f"Learning check ({label}): val_loss {result['valLoss']:.4f} against {result['baselineLoss']:.4f} for the "
               f"training frequencies (margin {result['margin']:.4f}) - {result['verdict']}; the same argmax ticket on "
               f"{result['sameTicket']:.0%} of {result['windows']} validation windows"
@@ -567,6 +588,32 @@ if __name__ == "__main__":
     check(learning_check(Model(Loss(s), overflow), None, train, val, positions, "non-finite") is None,
           "non-finite predictions -> None")
     json.dumps(collapsed)
+
+    # 7b. too few validation windows (21 Dec 2026): under MIN_WINDOWS no verdict and no input-blind fact, the numbers
+    #     kept. The collapsed row (one ticket on every window) at 2, 19 and 20 windows: before, counts-only and
+    #     input-blind at all three; and a row with 0.7 on the drawn value, which 2 windows cannot show
+    def few(probs, w):
+        return check_predictions([(np.broadcast_to(probs, (val_n, positions, K))[:w] if probs.ndim == 2 else probs[:w], train, val[:w], s)])
+    # 9 and 12 (21 Dec 2026): strict windows the fallback cannot lift to 20, and the tuner's 12 on cryptomonth's size
+    for w in (2, 9, 12, 19):
+        short = few(prior, w)
+        check(short["verdict"] == "unchecked" and short["reason"] == FEW_WINDOWS_REASON and short["inputBlind"] is False
+              and short["windows"] == w and short["sameTicket"] == 1.0 and short["margin"] > 0
+              and abs(short["valLoss"] - short["baselineLoss"]) < 1e-6 and "excessLoss" in short,
+              f"{w} validation windows: unchecked with its numbers, not input-blind: {short}")
+    enough = few(prior, MIN_WINDOWS)
+    check(enough["verdict"] == "counts-only" and enough["inputBlind"] is True and enough["windows"] == MIN_WINDOWS and "reason" not in enough,
+          f"{MIN_WINDOWS} validation windows: the verdict and the input-blind fact are read: {enough}")
+    more = few(prior, MIN_WINDOWS + 1)
+    check(more["verdict"] == "counts-only" and more["inputBlind"] is True and "reason" not in more,
+          f"{MIN_WINDOWS + 1} validation windows: read as well: {more}")
+    two_windows = few(informative, 2)
+    check(two_windows["verdict"] == "unchecked" and not two_windows["inputBlind"] and two_windows["valLoss"] < two_windows["baselineLoss"],
+          f"an informative row on 2 windows: unchecked, its losses kept: {two_windows}")
+    check(few(informative, MIN_WINDOWS)["verdict"] == "learns", "the informative row on 20 windows learns")
+    via = learning_check(Model(Loss(s), np.broadcast_to(prior, (val_n, positions, K))[:2]), None, train, val[:2], positions, "two windows")
+    check(via == few(prior, 2), f"learning_check passes the unchecked result on: {via}")
+    json.dumps([enough, two_windows])
 
     # 8. the check on the training draws (20 Dec 2026): a row with no validation windows. The fake row reads its
     #    input: X is the window's index, the output that window's row of a fixed table

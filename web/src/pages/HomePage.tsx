@@ -156,7 +156,7 @@ function GameSummary({ s }: { s: HomeSummary }) {
       <dd
         title={
           c
-            ? `as on Best combination per game: ${c.unit === 'EUR' ? 'total profit of playing every member' : 'the best line held per draw'} over the draws they share${c.pValue !== null ? `; luck control p ${fixed(c.pValue, 2)}${c.pValue > 0.05 ? ', no better than the best set luck finds' : ''}` : ''}`
+            ? `as on Best combination per game: ${c.unit === 'EUR' ? 'total profit of playing every member' : 'the best line held per draw'} over the draws they share${c.pValue !== null ? `; fair-draw control p ${fixed(c.pValue, 2)}${c.pValue > 0.05 ? ', no edge over a fair draw' : ''}` : ''}`
             : undefined
         }
       >
