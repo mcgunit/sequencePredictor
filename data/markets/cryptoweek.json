@@ -1,6 +1,6 @@
 {
  "market": "cryptoweek",
- "generated_at": "2026-12-21T00:21:10+00:00",
+ "generated_at": "2026-12-22T00:16:27+00:00",
  "k": 10,
  "fee": 0.001,
  "chance": {
@@ -17,13 +17,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 46442.97,
-   "last_date": "2026-12-20",
+   "last_close": 45047.52,
+   "last_date": "2026-12-21",
    "closes": [
-    [
-     "2025-12-21",
-     88658.86
-    ],
     [
      "2025-12-22",
      88620.79
@@ -1479,20 +1475,13 @@
     [
      "2026-12-20",
      46442.97
+    ],
+    [
+     "2026-12-21",
+     45047.52
     ]
    ],
    "edges": [
-    [
-     -0.091332,
-     -0.043696,
-     -0.021738,
-     -0.007666,
-     0.004341,
-     0.016792,
-     0.038271,
-     0.068289,
-     0.108612
-    ],
     null,
     null,
     null,
@@ -2376,10 +2365,10 @@
      0.033148,
      0.059486,
      0.098707
-    ]
+    ],
+    null
    ],
    "moves": [
-    0.00550459,
     null,
     null,
     null,
@@ -2743,7 +2732,8 @@
     null,
     null,
     null,
-    -0.02463307
+    -0.02463307,
+    null
    ],
    "course": {
     "Markov Model": [
@@ -2830,7 +2820,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -3111,7 +3100,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "MarkovMonteCarlo Model": [
      null,
@@ -3197,7 +3187,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -3478,7 +3467,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "PoissonMonteCarlo Model": [
      null,
@@ -3564,7 +3554,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -3845,7 +3834,8 @@
      null,
      null,
      null,
-     1
+     1,
+     null
     ],
     "LaplaceMonteCarlo Model": [
      null,
@@ -3931,7 +3921,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -4212,7 +4201,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "OrderStatistics Baseline": [
      null,
@@ -4298,7 +4288,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -4579,7 +4568,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "GARCH Model": [
      null,
@@ -4665,7 +4655,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -4946,7 +4935,8 @@
      null,
      null,
      null,
-     1
+     1,
+     null
     ],
     "Regime HMM Model": [
      null,
@@ -5032,7 +5022,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -5313,7 +5302,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "Regime HMM ZeroMean Model": [
      null,
@@ -5399,7 +5389,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -5680,7 +5669,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "Regime HMM Single Model": [
      null,
@@ -5766,7 +5756,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -6047,7 +6036,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "Transformer Model": [
      null,
@@ -6133,7 +6123,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -6414,7 +6403,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "GNN Model": [
      null,
@@ -6500,7 +6490,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -6781,7 +6770,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "Autoencoder Model": [
      null,
@@ -6867,7 +6857,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -7148,7 +7137,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "XGBoost Model": [
      null,
@@ -7234,7 +7224,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -7515,7 +7504,8 @@
      null,
      null,
      null,
-     6
+     6,
+     null
     ],
     "LightGBM Model": [
      null,
@@ -7601,7 +7591,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -7882,7 +7871,8 @@
      null,
      null,
      null,
-     6
+     6,
+     null
     ],
     "CatBoost Model": [
      null,
@@ -7968,7 +7958,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -8249,10 +8238,10 @@
      null,
      null,
      null,
-     7
+     7,
+     null
     ],
     "WeightedEnsemble Model": [
-     null,
      null,
      null,
      null,
@@ -8616,10 +8605,10 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "RL Position Model": [
-     null,
      null,
      null,
      null,
@@ -8983,7 +8972,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "LSTM Base Model": [
      null,
@@ -9279,7 +9269,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -9350,7 +9339,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "TCN Base Model": [
      null,
@@ -9646,7 +9636,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -9717,7 +9706,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "UnifiedLstmTcn Model": [
      null,
@@ -10013,7 +10003,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -10084,7 +10073,8 @@
      null,
      null,
      null,
-     1
+     1,
+     null
     ],
     "UnifiedLstmGruTcn Model": [
      null,
@@ -10380,7 +10370,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -10451,7 +10440,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "Chronos Model": [
      null,
@@ -10754,7 +10744,6 @@
      null,
      null,
      null,
-     null,
      2,
      null,
      null,
@@ -10818,7 +10807,8 @@
      null,
      null,
      null,
-     2
+     2,
+     null
     ],
     "TimesFM Model": [
      null,
@@ -11121,7 +11111,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -11185,7 +11174,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "MetaLearner Model": [
      null,
@@ -11488,7 +11478,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -11552,7 +11541,8 @@
      null,
      null,
      null,
-     1
+     1,
+     null
     ],
     "MetaLearnerV2 Model": [
      null,
@@ -11855,7 +11845,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -11919,7 +11908,8 @@
      null,
      null,
      null,
-     1
+     1,
+     null
     ],
     "QuantumMetaLearner Model": [
      null,
@@ -12222,7 +12212,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -12286,7 +12275,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "QuantumVQC Model": [
      null,
@@ -12589,7 +12579,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -12653,10 +12642,10 @@
      null,
      null,
      null,
-     0
+     0,
+     null
     ],
     "ClassicalSVM Model": [
-     null,
      null,
      null,
      null,
@@ -13020,10 +13009,10 @@
      null,
      null,
      null,
-     6
+     6,
+     null
     ],
     "SubsetEnsemble Model": [
-     null,
      null,
      null,
      null,
@@ -13387,7 +13376,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "LSTM Smoothed Model": [
      null,
@@ -13704,7 +13694,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -13754,7 +13743,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ]
    }
   },
@@ -13765,13 +13755,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 1541.58,
-   "last_date": "2026-12-20",
+   "last_close": 1487.46,
+   "last_date": "2026-12-21",
    "closes": [
-    [
-     "2025-12-21",
-     3002.02
-    ],
     [
      "2025-12-22",
      3009.49
@@ -15227,20 +15213,13 @@
     [
      "2026-12-20",
      1541.58
+    ],
+    [
+     "2026-12-21",
+     1487.46
     ]
    ],
    "edges": [
-    [
-     -0.112217,
-     -0.068925,
-     -0.034859,
-     -0.014307,
-     0.003163,
-     0.028453,
-     0.058756,
-     0.08709,
-     0.131561
-    ],
     null,
     null,
     null,
@@ -16124,10 +16103,10 @@
      0.047305,
      0.076944,
      0.128047
-    ]
+    ],
+    null
    ],
    "moves": [
-    -0.02027266,
     null,
     null,
     null,
@@ -16491,7 +16470,8 @@
     null,
     null,
     null,
-    0.04764071
+    0.04764071,
+    null
    ],
    "course": {
     "Markov Model": [
@@ -16578,7 +16558,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -16859,7 +16838,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "MarkovMonteCarlo Model": [
      null,
@@ -16945,7 +16925,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -17226,7 +17205,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "PoissonMonteCarlo Model": [
      null,
@@ -17312,7 +17292,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -17593,7 +17572,8 @@
      null,
      null,
      null,
-     1
+     1,
+     null
     ],
     "LaplaceMonteCarlo Model": [
      null,
@@ -17679,7 +17659,6 @@
      null,
      null,
      null,
-     null,
      2,
      null,
      null,
@@ -17960,7 +17939,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "OrderStatistics Baseline": [
      null,
@@ -18046,7 +18026,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -18327,7 +18306,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "GARCH Model": [
      null,
@@ -18413,7 +18393,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -18694,7 +18673,8 @@
      null,
      null,
      null,
-     2
+     2,
+     null
     ],
     "Regime HMM Model": [
      null,
@@ -18780,7 +18760,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -19061,7 +19040,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "Regime HMM ZeroMean Model": [
      null,
@@ -19147,7 +19127,6 @@
      null,
      null,
      null,
-     null,
      2,
      null,
      null,
@@ -19428,7 +19407,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "Regime HMM Single Model": [
      null,
@@ -19514,7 +19494,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -19795,7 +19774,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "Transformer Model": [
      null,
@@ -19881,7 +19861,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -20162,7 +20141,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "GNN Model": [
      null,
@@ -20248,7 +20228,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -20529,7 +20508,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "Autoencoder Model": [
      null,
@@ -20615,7 +20595,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -20896,7 +20875,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "XGBoost Model": [
      null,
@@ -20982,7 +20962,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -21263,10 +21242,10 @@
      null,
      null,
      null,
-     6
+     6,
+     null
     ],
     "LightGBM Model": [
-     null,
      null,
      null,
      null,
@@ -21630,10 +21609,10 @@
      null,
      null,
      null,
-     6
+     6,
+     null
     ],
     "CatBoost Model": [
-     null,
      null,
      null,
      null,
@@ -21997,7 +21976,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "WeightedEnsemble Model": [
      null,
@@ -22083,7 +22063,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -22364,7 +22343,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "RL Position Model": [
      null,
@@ -22450,7 +22430,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -22731,7 +22710,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "LSTM Base Model": [
      null,
@@ -23027,7 +23007,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -23098,7 +23077,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "TCN Base Model": [
      null,
@@ -23394,7 +23374,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -23465,7 +23444,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "UnifiedLstmTcn Model": [
      null,
@@ -23761,7 +23741,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -23832,7 +23811,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "UnifiedLstmGruTcn Model": [
      null,
@@ -24128,7 +24108,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -24199,7 +24178,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "Chronos Model": [
      null,
@@ -24502,7 +24482,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -24566,7 +24545,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "TimesFM Model": [
      null,
@@ -24869,7 +24849,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -24933,7 +24912,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "MetaLearner Model": [
      null,
@@ -25236,7 +25216,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -25300,10 +25279,10 @@
      null,
      null,
      null,
-     0
+     0,
+     null
     ],
     "MetaLearnerV2 Model": [
-     null,
      null,
      null,
      null,
@@ -25667,10 +25646,10 @@
      null,
      null,
      null,
-     2
+     2,
+     null
     ],
     "QuantumMetaLearner Model": [
-     null,
      null,
      null,
      null,
@@ -26034,10 +26013,10 @@
      null,
      null,
      null,
-     2
+     2,
+     null
     ],
     "QuantumVQC Model": [
-     null,
      null,
      null,
      null,
@@ -26401,10 +26380,10 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "ClassicalSVM Model": [
-     null,
      null,
      null,
      null,
@@ -26768,10 +26747,10 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "SubsetEnsemble Model": [
-     null,
      null,
      null,
      null,
@@ -27135,7 +27114,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "LSTM Smoothed Model": [
      null,
@@ -27452,7 +27432,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -27502,7 +27481,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ]
    }
   },
@@ -27513,13 +27493,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 451.3,
-   "last_date": "2026-12-20",
+   "last_close": 441.4,
+   "last_date": "2026-12-21",
    "closes": [
-    [
-     "2025-12-21",
-     858.64
-    ],
     [
      "2025-12-22",
      858.66
@@ -28975,20 +28951,13 @@
     [
      "2026-12-20",
      451.3
+    ],
+    [
+     "2026-12-21",
+     441.4
     ]
    ],
    "edges": [
-    [
-     -0.091716,
-     -0.050916,
-     -0.027169,
-     -0.013711,
-     0.002724,
-     0.025114,
-     0.050777,
-     0.077973,
-     0.111515
-    ],
     null,
     null,
     null,
@@ -29872,10 +29841,10 @@
      0.043763,
      0.072082,
      0.105776
-    ]
+    ],
+    null
    ],
    "moves": [
-    -0.02146507,
     null,
     null,
     null,
@@ -30239,7 +30208,8 @@
     null,
     null,
     null,
-    0.00468635
+    0.00468635,
+    null
    ],
    "course": {
     "Markov Model": [
@@ -30326,7 +30296,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -30607,7 +30576,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "MarkovMonteCarlo Model": [
      null,
@@ -30693,7 +30663,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -30974,7 +30943,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "PoissonMonteCarlo Model": [
      null,
@@ -31060,7 +31030,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -31341,7 +31310,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "LaplaceMonteCarlo Model": [
      null,
@@ -31427,7 +31397,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -31708,7 +31677,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "OrderStatistics Baseline": [
      null,
@@ -31794,7 +31764,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -32075,7 +32044,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "GARCH Model": [
      null,
@@ -32161,7 +32131,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -32442,7 +32411,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "Regime HMM Model": [
      null,
@@ -32528,7 +32498,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -32809,7 +32778,8 @@
      null,
      null,
      null,
-     2
+     2,
+     null
     ],
     "Regime HMM ZeroMean Model": [
      null,
@@ -32895,7 +32865,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -33176,7 +33145,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "Regime HMM Single Model": [
      null,
@@ -33262,7 +33232,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -33543,7 +33512,8 @@
      null,
      null,
      null,
-     2
+     2,
+     null
     ],
     "Transformer Model": [
      null,
@@ -33629,7 +33599,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -33910,7 +33879,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "GNN Model": [
      null,
@@ -33996,7 +33966,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -34277,7 +34246,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "Autoencoder Model": [
      null,
@@ -34363,7 +34333,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -34644,7 +34613,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "XGBoost Model": [
      null,
@@ -34730,7 +34700,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -35011,7 +34980,8 @@
      null,
      null,
      null,
-     6
+     6,
+     null
     ],
     "LightGBM Model": [
      null,
@@ -35097,7 +35067,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -35378,7 +35347,8 @@
      null,
      null,
      null,
-     6
+     6,
+     null
     ],
     "CatBoost Model": [
      null,
@@ -35464,7 +35434,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -35745,10 +35714,10 @@
      null,
      null,
      null,
-     8
+     8,
+     null
     ],
     "WeightedEnsemble Model": [
-     null,
      null,
      null,
      null,
@@ -36112,10 +36081,10 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "RL Position Model": [
-     null,
      null,
      null,
      null,
@@ -36479,7 +36448,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "LSTM Base Model": [
      null,
@@ -36775,7 +36745,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -36846,7 +36815,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "TCN Base Model": [
      null,
@@ -37142,7 +37112,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -37213,7 +37182,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "UnifiedLstmTcn Model": [
      null,
@@ -37509,7 +37479,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -37580,10 +37549,10 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "UnifiedLstmGruTcn Model": [
-     null,
      null,
      null,
      null,
@@ -37947,7 +37916,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "Chronos Model": [
      null,
@@ -38250,7 +38220,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -38314,7 +38283,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "TimesFM Model": [
      null,
@@ -38617,7 +38587,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -38681,7 +38650,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "MetaLearner Model": [
      null,
@@ -38984,7 +38954,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -39048,7 +39017,8 @@
      null,
      null,
      null,
-     1
+     1,
+     null
     ],
     "MetaLearnerV2 Model": [
      null,
@@ -39351,7 +39321,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -39415,7 +39384,8 @@
      null,
      null,
      null,
-     1
+     1,
+     null
     ],
     "QuantumMetaLearner Model": [
      null,
@@ -39718,7 +39688,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -39782,10 +39751,10 @@
      null,
      null,
      null,
-     0
+     0,
+     null
     ],
     "QuantumVQC Model": [
-     null,
      null,
      null,
      null,
@@ -40149,10 +40118,10 @@
      null,
      null,
      null,
-     0
+     0,
+     null
     ],
     "ClassicalSVM Model": [
-     null,
      null,
      null,
      null,
@@ -40516,7 +40485,8 @@
      null,
      null,
      null,
-     0
+     0,
+     null
     ],
     "SubsetEnsemble Model": [
      null,
@@ -40819,7 +40789,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -40883,7 +40852,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "LSTM Smoothed Model": [
      null,
@@ -41200,7 +41170,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -41250,7 +41219,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ]
    }
   },
@@ -41261,13 +41231,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 0.7783,
-   "last_date": "2026-12-20",
+   "last_close": 0.7544,
+   "last_date": "2026-12-21",
    "closes": [
-    [
-     "2025-12-21",
-     1.9223
-    ],
     [
      "2025-12-22",
      1.9043
@@ -42723,20 +42689,13 @@
     [
      "2026-12-20",
      0.7783
+    ],
+    [
+     "2026-12-21",
+     0.7544
     ]
    ],
    "edges": [
-    [
-     -0.122497,
-     -0.071332,
-     -0.051948,
-     -0.027523,
-     -0.008894,
-     0.020196,
-     0.042899,
-     0.07158,
-     0.137525
-    ],
     null,
     null,
     null,
@@ -43620,10 +43579,10 @@
      0.03778,
      0.062893,
      0.131214
-    ]
+    ],
+    null
    ],
    "moves": [
-    -0.02876605,
     null,
     null,
     null,
@@ -43987,7 +43946,8 @@
     null,
     null,
     null,
-    -0.00959025
+    -0.00959025,
+    null
    ],
    "course": {
     "Markov Model": [
@@ -44074,7 +44034,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -44355,7 +44314,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "MarkovMonteCarlo Model": [
      null,
@@ -44441,7 +44401,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -44722,7 +44681,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "PoissonMonteCarlo Model": [
      null,
@@ -44808,7 +44768,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -45089,7 +45048,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "LaplaceMonteCarlo Model": [
      null,
@@ -45175,7 +45135,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -45456,7 +45415,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "OrderStatistics Baseline": [
      null,
@@ -45542,7 +45502,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -45823,7 +45782,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "GARCH Model": [
      null,
@@ -45909,7 +45869,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -46190,7 +46149,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "Regime HMM Model": [
      null,
@@ -46276,7 +46236,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -46557,7 +46516,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "Regime HMM ZeroMean Model": [
      null,
@@ -46643,7 +46603,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -46924,7 +46883,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "Regime HMM Single Model": [
      null,
@@ -47010,7 +46970,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -47291,7 +47250,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "Transformer Model": [
      null,
@@ -47377,7 +47337,6 @@
      null,
      null,
      null,
-     null,
      2,
      null,
      null,
@@ -47658,7 +47617,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "GNN Model": [
      null,
@@ -47744,7 +47704,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -48025,7 +47984,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "Autoencoder Model": [
      null,
@@ -48111,7 +48071,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -48392,7 +48351,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "XGBoost Model": [
      null,
@@ -48478,7 +48438,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -48759,7 +48718,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "LightGBM Model": [
      null,
@@ -48845,7 +48805,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -49126,10 +49085,10 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "CatBoost Model": [
-     null,
      null,
      null,
      null,
@@ -49493,10 +49452,10 @@
      null,
      null,
      null,
-     8
+     8,
+     null
     ],
     "WeightedEnsemble Model": [
-     null,
      null,
      null,
      null,
@@ -49860,10 +49819,10 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "RL Position Model": [
-     null,
      null,
      null,
      null,
@@ -50227,7 +50186,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "LSTM Base Model": [
      null,
@@ -50523,7 +50483,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -50594,7 +50553,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "TCN Base Model": [
      null,
@@ -50890,7 +50850,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -50961,7 +50920,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "UnifiedLstmTcn Model": [
      null,
@@ -51257,7 +51217,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -51328,7 +51287,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "UnifiedLstmGruTcn Model": [
      null,
@@ -51624,7 +51584,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -51695,7 +51654,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "Chronos Model": [
      null,
@@ -51998,7 +51958,6 @@
      null,
      null,
      null,
-     null,
      2,
      null,
      null,
@@ -52062,7 +52021,8 @@
      null,
      null,
      null,
-     8
+     8,
+     null
     ],
     "TimesFM Model": [
      null,
@@ -52365,7 +52325,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -52429,7 +52388,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "MetaLearner Model": [
      null,
@@ -52732,7 +52692,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -52796,7 +52755,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "MetaLearnerV2 Model": [
      null,
@@ -53099,7 +53059,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -53163,7 +53122,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "QuantumMetaLearner Model": [
      null,
@@ -53466,7 +53426,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -53530,7 +53489,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "QuantumVQC Model": [
      null,
@@ -53833,7 +53793,6 @@
      null,
      null,
      null,
-     null,
      0,
      null,
      null,
@@ -53897,7 +53856,8 @@
      null,
      null,
      null,
-     8
+     8,
+     null
     ],
     "ClassicalSVM Model": [
      null,
@@ -54200,7 +54160,6 @@
      null,
      null,
      null,
-     null,
      2,
      null,
      null,
@@ -54264,7 +54223,8 @@
      null,
      null,
      null,
-     8
+     8,
+     null
     ],
     "SubsetEnsemble Model": [
      null,
@@ -54567,7 +54527,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -54631,7 +54590,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "LSTM Smoothed Model": [
      null,
@@ -54948,7 +54908,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -54998,7 +54957,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ]
    }
   },
@@ -55009,13 +54969,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 59.5,
-   "last_date": "2026-12-20",
+   "last_close": 58.03,
+   "last_date": "2026-12-21",
    "closes": [
-    [
-     "2025-12-21",
-     126.03
-    ],
     [
      "2025-12-22",
      125.93
@@ -56471,20 +56427,13 @@
     [
      "2026-12-20",
      59.5
+    ],
+    [
+     "2026-12-21",
+     58.03
     ]
    ],
    "edges": [
-    [
-     -0.162343,
-     -0.10412,
-     -0.063008,
-     -0.032973,
-     -0.005118,
-     0.045313,
-     0.074943,
-     0.121059,
-     0.226602
-    ],
     null,
     null,
     null,
@@ -57368,10 +57317,10 @@
      0.062158,
      0.114841,
      0.20949
-    ]
+    ],
+    null
    ],
    "moves": [
-    -0.02638841,
     null,
     null,
     null,
@@ -57735,7 +57684,8 @@
     null,
     null,
     null,
-    0.03471324
+    0.03471324,
+    null
    ],
    "course": {
     "Markov Model": [
@@ -57822,7 +57772,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -58103,7 +58052,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "MarkovMonteCarlo Model": [
      null,
@@ -58189,7 +58139,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -58470,7 +58419,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "PoissonMonteCarlo Model": [
      null,
@@ -58556,7 +58506,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -58837,7 +58786,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "LaplaceMonteCarlo Model": [
      null,
@@ -58923,7 +58873,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -59204,7 +59153,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "OrderStatistics Baseline": [
      null,
@@ -59290,7 +59240,6 @@
      null,
      null,
      null,
-     null,
      7,
      null,
      null,
@@ -59571,7 +59520,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "GARCH Model": [
      null,
@@ -59657,7 +59607,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -59938,7 +59887,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "Regime HMM Model": [
      null,
@@ -60024,7 +59974,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -60305,7 +60254,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "Regime HMM ZeroMean Model": [
      null,
@@ -60391,7 +60341,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -60672,7 +60621,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "Regime HMM Single Model": [
      null,
@@ -60758,7 +60708,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -61039,7 +60988,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "Transformer Model": [
      null,
@@ -61125,7 +61075,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -61406,7 +61355,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "GNN Model": [
      null,
@@ -61492,7 +61442,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -61773,7 +61722,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "Autoencoder Model": [
      null,
@@ -61859,7 +61809,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -62140,10 +62089,10 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "XGBoost Model": [
-     null,
      null,
      null,
      null,
@@ -62507,10 +62456,10 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "LightGBM Model": [
-     null,
      null,
      null,
      null,
@@ -62874,10 +62823,10 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "CatBoost Model": [
-     null,
      null,
      null,
      null,
@@ -63241,10 +63190,10 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "WeightedEnsemble Model": [
-     null,
      null,
      null,
      null,
@@ -63608,7 +63557,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "RL Position Model": [
      null,
@@ -63694,7 +63644,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -63975,7 +63924,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "LSTM Base Model": [
      null,
@@ -64271,7 +64221,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -64342,7 +64291,8 @@
      null,
      null,
      null,
-     3
+     3,
+     null
     ],
     "TCN Base Model": [
      null,
@@ -64638,7 +64588,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -64709,7 +64658,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "UnifiedLstmTcn Model": [
      null,
@@ -65005,7 +64955,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -65076,7 +65025,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "UnifiedLstmGruTcn Model": [
      null,
@@ -65372,7 +65322,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -65443,7 +65392,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "Chronos Model": [
      null,
@@ -65746,7 +65696,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -65810,7 +65759,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "TimesFM Model": [
      null,
@@ -66113,7 +66063,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -66177,7 +66126,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ],
     "MetaLearner Model": [
      null,
@@ -66480,7 +66430,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -66544,7 +66493,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "MetaLearnerV2 Model": [
      null,
@@ -66847,7 +66797,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -66911,7 +66860,8 @@
      null,
      null,
      null,
-     7
+     7,
+     null
     ],
     "QuantumMetaLearner Model": [
      null,
@@ -67214,7 +67164,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -67278,7 +67227,8 @@
      null,
      null,
      null,
-     7
+     7,
+     null
     ],
     "QuantumVQC Model": [
      null,
@@ -67581,7 +67531,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -67645,7 +67594,8 @@
      null,
      null,
      null,
-     2
+     2,
+     null
     ],
     "ClassicalSVM Model": [
      null,
@@ -67948,7 +67898,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -68012,7 +67961,8 @@
      null,
      null,
      null,
-     2
+     2,
+     null
     ],
     "SubsetEnsemble Model": [
      null,
@@ -68315,7 +68265,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -68379,7 +68328,8 @@
      null,
      null,
      null,
-     5
+     5,
+     null
     ],
     "LSTM Smoothed Model": [
      null,
@@ -68696,7 +68646,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -68746,7 +68695,8 @@
      null,
      null,
      null,
-     4
+     4,
+     null
     ]
    }
   }
@@ -98315,12 +98265,14 @@
    "live_weeks": 8,
    "live_positions": 9,
    "now": {
-    "running_day": "2026-12-21",
+    "running_day": "2026-12-22",
     "first_day": "2026-12-21",
     "last_day": false,
     "week_model": "PoissonMonteCarlo Model",
     "day_model": "RL Position Model",
-    "settled_days": [],
+    "settled_days": [
+     "2026-12-21"
+    ],
     "symbols": {
      "ETH": {
       "action": "out",
@@ -98361,7 +98313,7 @@
   "orders": {
    "market": "cryptoweek",
    "game": "week",
-   "generated_at": "2026-12-21T00:21:10+00:00",
+   "generated_at": "2026-12-22T00:16:27+00:00",
    "since": "2026-10-13",
    "rule": "buy at market when the week card appears if the week call is up and Monday's daily call is up, a sell limit at X (the bin's lower edge from Sunday's close), sold at the limit, at market when a daily card turns the coin flat or down (cancel the limit first), or at market when next Monday's week card appears (12:00 UTC Monday at the latest); one round trip per coin per week, no buy-back",
    "constants": {
@@ -101080,11 +101032,11 @@
        "live": true,
        "rolls": 0,
        "limits": [
-        1596.1816
+        1595.6616
        ],
        "status": "skip",
        "reason": "daily call not up",
-       "limit": 1596.1816,
+       "limit": 1595.6616,
        "entry_at": null,
        "entry_price": null,
        "exit_kind": null,
@@ -101118,11 +101070,11 @@
        "live": true,
        "rolls": 0,
        "limits": [
-        468.936
+        468.832
        ],
        "status": "skip",
        "reason": "daily call not up",
-       "limit": 468.936,
+       "limit": 468.832,
        "entry_at": null,
        "entry_price": null,
        "exit_kind": null,
@@ -101156,11 +101108,11 @@
        "live": true,
        "rolls": 0,
        "limits": [
-        61.62
+        61.5888
        ],
        "status": "skip",
        "reason": "daily call not up",
-       "limit": 61.62,
+       "limit": 61.5888,
        "entry_at": null,
        "entry_price": null,
        "exit_kind": null,
@@ -103882,11 +103834,11 @@
        "live": true,
        "rolls": 0,
        "limits": [
-        1596.1816
+        1595.6616
        ],
        "status": "skip",
        "reason": "daily call not up",
-       "limit": 1596.1816,
+       "limit": 1595.6616,
        "entry_at": null,
        "entry_price": null,
        "exit_kind": null,
@@ -103920,11 +103872,11 @@
        "live": true,
        "rolls": 0,
        "limits": [
-        468.936
+        468.832
        ],
        "status": "skip",
        "reason": "daily call not up",
-       "limit": 468.936,
+       "limit": 468.832,
        "entry_at": null,
        "entry_price": null,
        "exit_kind": null,
@@ -103958,11 +103910,11 @@
        "live": true,
        "rolls": 0,
        "limits": [
-        61.62
+        61.5888
        ],
        "status": "skip",
        "reason": "daily call not up",
-       "limit": 61.62,
+       "limit": 61.5888,
        "entry_at": null,
        "entry_price": null,
        "exit_kind": null,
@@ -104051,9 +104003,9 @@
      ],
      [
       "2026-12-20",
-      0,
-      0,
-      false
+      5,
+      -0.4114,
+      true
      ],
      [
       "2026-12-27",
@@ -104064,16 +104016,16 @@
     ],
     "stats": {
      "orders": 55,
-     "closed": 45,
-     "open": 10,
+     "closed": 50,
+     "open": 5,
      "pending": 0,
      "filled": 0,
      "early": 0,
-     "time_stop": 45,
+     "time_stop": 50,
      "skips": {},
      "not_followable": 0,
-     "total": -222.2299,
-     "wins": 11,
+     "total": -222.6413,
+     "wins": 13,
      "estimated": 0,
      "rolls": 0
     }
@@ -104215,33 +104167,33 @@
    "coverage": {
     "BTC": {
      "1h_first": "2026-10-14T07:00:00+00:00",
-     "1h_last": "2026-12-20T23:00:00+00:00",
-     "1h_bars": 1625,
-     "1m_bars": 12039
+     "1h_last": "2026-12-21T23:00:00+00:00",
+     "1h_bars": 1649,
+     "1m_bars": 12214
     },
     "ETH": {
      "1h_first": "2026-10-14T07:00:00+00:00",
-     "1h_last": "2026-12-20T23:00:00+00:00",
-     "1h_bars": 1625,
-     "1m_bars": 12039
+     "1h_last": "2026-12-21T23:00:00+00:00",
+     "1h_bars": 1649,
+     "1m_bars": 12214
     },
     "BNB": {
      "1h_first": "2026-10-14T07:00:00+00:00",
-     "1h_last": "2026-12-20T23:00:00+00:00",
-     "1h_bars": 1625,
-     "1m_bars": 12039
+     "1h_last": "2026-12-21T23:00:00+00:00",
+     "1h_bars": 1649,
+     "1m_bars": 12214
     },
     "XRP": {
      "1h_first": "2026-10-14T07:00:00+00:00",
-     "1h_last": "2026-12-20T23:00:00+00:00",
-     "1h_bars": 1625,
-     "1m_bars": 12039
+     "1h_last": "2026-12-21T23:00:00+00:00",
+     "1h_bars": 1649,
+     "1m_bars": 12214
     },
     "SOL": {
      "1h_first": "2026-10-14T07:00:00+00:00",
-     "1h_last": "2026-12-20T23:00:00+00:00",
-     "1h_bars": 1625,
-     "1m_bars": 12039
+     "1h_last": "2026-12-21T23:00:00+00:00",
+     "1h_bars": 1649,
+     "1m_bars": 12214
     }
    },
    "now": {
@@ -104254,7 +104206,7 @@
     "variant": "edge",
     "deadline_fallback": "2026-12-28T12:00:00+00:00",
     "deadline_text": "Mon 28 Dec 13:00",
-    "running_day": "2026-12-21",
+    "running_day": "2026-12-22",
     "day_model": "RL Position Model",
     "symbols": {
      "BTC": {
@@ -104323,7 +104275,29 @@
       "money": null
      }
     },
-    "late": {}
+    "late": {
+     "ETH": {
+      "shown": false,
+      "reason": "daily call not up",
+      "price": null,
+      "gap_pct": null,
+      "limit": 1539.50570859
+     },
+     "BNB": {
+      "shown": false,
+      "reason": "daily call not up",
+      "price": null,
+      "gap_pct": null,
+      "limit": 451.67251341
+     },
+     "SOL": {
+      "shown": false,
+      "reason": "daily call not up",
+      "price": null,
+      "gap_pct": null,
+      "limit": 59.08229329
+     }
+    }
    },
    "late_rule": "a late entry is shown on a day card Tuesday to Sunday when the week call is up, that day's daily call is up, the price is at least 1 % below the limit and the deadline is at least 24 h away; each showing is booked as its own position (the same limit, early exit and deadline) in a separate record",
    "late": {
@@ -104826,7 +104800,7 @@
       "rolls": 0
      },
      "refused": {
-      "daily call not up": 100,
+      "daily call not up": 103,
       "price within 1 % of the limit": 3,
       "less than 24 h left": 2
      }
@@ -105366,7 +105340,7 @@
       "rolls": 0
      },
      "refused": {
-      "daily call not up": 100,
+      "daily call not up": 103,
       "price within 1 % of the limit": 2,
       "less than 24 h left": 2
      }
@@ -105942,7 +105916,7 @@
       "rolls": 0
      },
      "refused": {
-      "daily call not up": 100,
+      "daily call not up": 103,
       "price within 1 % of the limit": 1,
       "less than 24 h left": 2
      }
@@ -106230,7 +106204,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": null
+    "traded_since": "2026-12-21"
    },
    "ETH": {
     "last_close": 1541.58,
@@ -106507,7 +106481,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": null
+    "traded_since": "2026-12-21"
    },
    "BNB": {
     "last_close": 451.3,
@@ -106784,7 +106758,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": null
+    "traded_since": "2026-12-21"
    },
    "XRP": {
     "last_close": 0.7783,
@@ -107061,7 +107035,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": null
+    "traded_since": "2026-12-21"
    },
    "SOL": {
     "last_close": 59.5,
@@ -107338,7 +107312,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": null
+    "traded_since": "2026-12-21"
    }
   }
  },
