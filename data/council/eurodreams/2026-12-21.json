@@ -1,0 +1,185 @@
+{
+  "game": "eurodreams",
+  "day": "2026-12-21",
+  "runs": [
+    {
+      "game": "eurodreams",
+      "day": "2026-12-21",
+      "askedAt": "2026-12-22T08:26:34+00:00",
+      "kinds": {
+        "record": {
+          "prompt": "Game: EuroDreams. Choose a ticket for the next draw.\n\nThe last 8 draws, oldest first (numbers + dream number):\n1 11 15 25 31 32 + 4\n2 23 27 30 36 37 + 5\n13 21 26 35 37 38 + 3\n6 32 34 36 37 38 + 1\n10 15 21 22 36 39 + 4\n6 12 16 20 30 37 + 1\n8 13 21 29 33 34 + 5\n1 6 11 20 32 38 + 1\n\nPrediction models, the best of the long record first. For each: how many numbers it had right on each of those draws (oldest first, - when it did not play), and what it plays for the next draw:\nQuantumMetaLearner Model | right on those draws: 2 1 1 0 3 1 1 0 | plays now: 35 36 37 38 39 40 + 3\nTransformer Model | right on those draws: 2 2 2 2 0 1 1 2 | plays now: 23 21 40 7 1 32 + 1\nLaplaceMonteCarlo Model | right on those draws: 1 1 1 1 0 0 2 1 | plays now: 35 4 10 15 30 24 + 2\nMetaLearnerV2 Model | right on those draws: 1 0 2 2 2 1 1 2 | plays now: 16 35 31 26 5 28 + 5\nXGBoost Model | right on those draws: 0 1 0 1 3 1 1 1 | plays now: 16 32 2 25 18 10 + 2\nPoissonMarkov Model | right on those draws: 2 0 0 1 2 1 1 2 | plays now: 22 38 3 4 32 31 + 1\nMarkovBayesian Model | right on those draws: 0 1 1 0 1 1 1 0 | plays now: 6 11 1 3 14 16 + 1\nLSTM Base Model | right on those draws: 1 1 1 1 0 0 1 1 | plays now: 23 19 37 7 33 1 + 3\nPoissonMonteCarlo Model | right on those draws: 1 0 1 1 2 1 2 2 | plays now: 22 7 3 26 39 20 + 3\nMarkovBayesianEnhanched Model | right on those draws: 0 0 0 0 0 2 1 1 | plays now: 6 37 38 1 21 11 + 1\n\nAnswer with one line: TICKET: followed by 6 different numbers from 1 to 40, the one you find most likely first, then a plus sign and 1 dream number from 1 to 5. That is exactly 7 numbers in all, no more and no fewer.\nFormat: TICKET: N N N N N N + S",
+          "members": {
+            "Gemma-4-26B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1567284914,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 35 36 37 38 39 40 + 3",
+                  "seconds": 340.2
+                }
+              ],
+              "seed": 1567284914,
+              "ticket": [
+                35,
+                36,
+                37,
+                38,
+                39,
+                40,
+                3
+              ]
+            }
+          },
+          "head": null
+        },
+        "draws": {
+          "prompt": "Game: EuroDreams. Choose a ticket for the next draw.\n\nThe last 30 draws, oldest first (numbers + dream number):\n3 6 12 24 38 40 + 4\n2 15 18 22 34 38 + 4\n8 10 13 17 20 27 + 4\n4 11 20 22 38 39 + 5\n6 13 14 18 20 32 + 4\n2 7 9 17 18 30 + 3\n6 9 12 21 36 37 + 3\n3 6 16 24 29 40 + 2\n6 13 20 27 35 38 + 4\n3 4 6 19 30 36 + 2\n4 19 27 31 34 39 + 5\n1 2 10 15 23 26 + 3\n6 7 13 14 25 30 + 1\n3 19 21 26 35 38 + 3\n3 8 11 13 34 40 + 5\n5 7 22 23 29 36 + 1\n15 18 21 31 33 34 + 3\n1 3 6 12 27 37 + 1\n5 10 15 18 19 37 + 1\n2 4 11 14 17 18 + 2\n5 8 18 24 27 39 + 2\n2 7 8 9 16 24 + 1\n1 11 15 25 31 32 + 4\n2 23 27 30 36 37 + 5\n13 21 26 35 37 38 + 3\n6 32 34 36 37 38 + 1\n10 15 21 22 36 39 + 4\n6 12 16 20 30 37 + 1\n8 13 21 29 33 34 + 5\n1 6 11 20 32 38 + 1\n\nAnswer with one line: TICKET: followed by 6 different numbers from 1 to 40, the one you find most likely first, then a plus sign and 1 dream number from 1 to 5. That is exactly 7 numbers in all, no more and no fewer.\nFormat: TICKET: N N N N N N + S",
+          "members": {
+            "Granite-4.2-8B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1626069663,
+                  "temperature": 0.7,
+                  "answer": "</think>TICKET: 4 11 20 22 38 39 + 5",
+                  "seconds": 127.0
+                }
+              ],
+              "seed": 1626069663,
+              "ticket": [
+                4,
+                11,
+                20,
+                22,
+                38,
+                39,
+                5
+              ]
+            },
+            "Gemma-4-26B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1677643800,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 6 13 20 38 37 34 + 4",
+                  "seconds": 47.2
+                }
+              ],
+              "seed": 1677643800,
+              "ticket": [
+                6,
+                13,
+                20,
+                38,
+                37,
+                34,
+                4
+              ]
+            },
+            "Nemotron-3.5-Bolt": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 633656028,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 12 20 27 34 38 39 + 4",
+                  "seconds": 387.2
+                }
+              ],
+              "seed": 633656028,
+              "ticket": [
+                12,
+                20,
+                27,
+                34,
+                38,
+                39,
+                4
+              ]
+            },
+            "gpt-oss-20b": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 31107281,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 6 12 20 38 24 3 + 4",
+                  "seconds": 404.8
+                }
+              ],
+              "seed": 31107281,
+              "ticket": [
+                6,
+                12,
+                20,
+                38,
+                24,
+                3,
+                4
+              ]
+            },
+            "Llama-3.1-8B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 120152083,
+                  "temperature": 0.7,
+                  "error": "request failed: timed out",
+                  "seconds": 600.1
+                },
+                {
+                  "seed": 1901367472,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 2 7 8 13 38 40 + 4",
+                  "seconds": 152.9
+                }
+              ],
+              "seed": 1901367472,
+              "ticket": [
+                2,
+                7,
+                8,
+                13,
+                38,
+                40,
+                4
+              ]
+            }
+          },
+          "head": {
+            "temperature": 0.0,
+            "attempts": [
+              {
+                "seed": 42,
+                "temperature": 0.0,
+                "answer": "TICKET: 38 20 6 12 13 34 + 4",
+                "seconds": 282.9
+              }
+            ],
+            "seed": 42,
+            "prompt": "Game: EuroDreams. Choose a ticket for the next draw.\n\nThe last 30 draws, oldest first (numbers + dream number):\n3 6 12 24 38 40 + 4\n2 15 18 22 34 38 + 4\n8 10 13 17 20 27 + 4\n4 11 20 22 38 39 + 5\n6 13 14 18 20 32 + 4\n2 7 9 17 18 30 + 3\n6 9 12 21 36 37 + 3\n3 6 16 24 29 40 + 2\n6 13 20 27 35 38 + 4\n3 4 6 19 30 36 + 2\n4 19 27 31 34 39 + 5\n1 2 10 15 23 26 + 3\n6 7 13 14 25 30 + 1\n3 19 21 26 35 38 + 3\n3 8 11 13 34 40 + 5\n5 7 22 23 29 36 + 1\n15 18 21 31 33 34 + 3\n1 3 6 12 27 37 + 1\n5 10 15 18 19 37 + 1\n2 4 11 14 17 18 + 2\n5 8 18 24 27 39 + 2\n2 7 8 9 16 24 + 1\n1 11 15 25 31 32 + 4\n2 23 27 30 36 37 + 5\n13 21 26 35 37 38 + 3\n6 32 34 36 37 38 + 1\n10 15 21 22 36 39 + 4\n6 12 16 20 30 37 + 1\n8 13 21 29 33 34 + 5\n1 6 11 20 32 38 + 1\n\n5 advisers who read the same each chose a ticket.\nNumbers the advisers chose (and how many of them chose it): 38 (5x), 20 (4x), 6 (2x), 12 (2x), 13 (2x), 34 (2x), 39 (2x), 2 (1x), 3 (1x), 4 (1x), 7 (1x), 8 (1x), 11 (1x), 22 (1x), 24 (1x), 27 (1x), 37 (1x), 40 (1x)\nFor the dream number the advisers chose: 4 (4x), 5 (1x)\n\nChoose the final ticket from these.\nAnswer with one line: TICKET: followed by 6 different numbers from 1 to 40, the one you find most likely first, then a plus sign and 1 dream number from 1 to 5. That is exactly 7 numbers in all, no more and no fewer.\nFormat: TICKET: N N N N N N + S",
+            "ticket": [
+              38,
+              20,
+              6,
+              12,
+              13,
+              34,
+              4
+            ],
+            "combines": [
+              "Granite-4.2-8B",
+              "Nemotron-3.5-Bolt",
+              "Llama-3.1-8B",
+              "Gemma-4-26B",
+              "gpt-oss-20b"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
