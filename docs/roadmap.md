@@ -12,6 +12,60 @@ This page lists what is open or partly open in the project: for each item, what 
 | Research | item 6: Q2 extensions, Q3, Q4; dead deep-learning settings; the deep-learning tuner's lockbox; the control readings; an experiment: tuning the Council's row models (item 14); two newer foundation rows, Chronos-3 and Timestral (item 18) |
 | Platform | item 8: notifications to a chat app (Telegram or similar), low priority; item 9: day files to SQLite; cleanup |
 
+## Research-first execution order (22 December 2026)
+
+This priority overlay **does not renumber, remove or replace any existing roadmap item**. The detailed lottery, market, user, research and platform work below remains valid. December fixes described in the documentation are treated as **implemented claims awaiting independent source/test review**, not automatically as unfinished coding work.
+
+| Priority | Milestone | Exit condition |
+|---|---|---|
+| **P0** | Trust measurements: leakage, game rules, legal tickets, nulls and scoring | Time-travel and rule-boundary fixtures pass; UI, API and backtest agree; invalid old metrics are flagged. |
+| **P1** | Preserve model information and diagnose Pick3 collapse | Named methods pass deterministic fixtures; raw scores and ticket decoders agree; UnifiedLstmTcn cause is identified. |
+| **P2** | Calibrate conclusions | Null, effective sample size, uncertainty, rule era and limitations accompany every verdict. |
+| **P3** | Prove self-learning | Adaptive selector beats appropriate fixed baselines on planted future signals without false discovery on null histories. |
+| **P4** | Explore new methods | Q2 extensions, Q3 and Q4 retained; each new method has positive/null controls. |
+| **P5** | Research-agent orchestration | Read-only audit and experiment ledger first; human-approved PRs before autonomous changes. |
+
+### P0: Verification and trustworthy history
+
+- [ ] Freeze pre/post Claude-fix Git SHAs, data snapshots, seeds and metric definitions. For each of the 22 audit findings record `reported → reproduced → fixed → regression-tested → independently reviewed`.
+- [ ] Verify Keno meta-learner fitted-day leakage, quantum holdout overlap, RL future-data rebuild and RL self-voting using `as_of` replay.
+- [ ] Verify legal DL tickets, Pick3 positional scoring, VikingLotto and EuroMillions rule-era boundaries and fair/null generators.
+- [ ] Check score consistency across Predictor, Backtester, profit calculations, controls, API and UI; distinguish fair synthetic from marginal-preserving shuffled controls.
+- [ ] Mark historical results affected by leakage, wrong rules or invalid tickets as invalid/non-comparable rather than quietly using them as a baseline.
+
+### P1: Method fidelity and Pick3 experiment
+
+- [ ] Independently test quantum/SVM `rank_scores` and calibration on the reported Keno 0.5000 case; inspect MarkovBayesian and Enhanced transition semantics and low-number bias.
+- [ ] Verify fold-local logistic scaling on new planted-signal seeds, Hybrid tie-breaking, Laplace spread, PoissonMarkov score weights, GNN Pick3 positions, Markov context pruning, Keno DL subset decoding and pruned-trial state isolation.
+- [ ] Instrument UnifiedLstmTcn raw positional probabilities, entropy, empirical priors and epoch/checkpoint monitoring. Compare 80/20, 100% no validation, overlapping diagnostic and rolling-origin refit on the same future targets (R002 in [research](research.md)).
+
+### P2: Evidence and UI
+
+- [ ] Replace unsupported `counts-only` conclusions on 1–2 windows with `insufficient evidence`; show sample sizes and uncertainty.
+- [ ] Verify market no-change/uniform baselines, blocked uncertainty and net trading costs (item 4 and item 11).
+- [ ] Audit UI labels, hit denominators, p-values, profit and null wording for contradictions; separate positional matches from distinct-digit counts.
+- [ ] Replay champion/challenger decisions prospectively (R001), controlling for repeated model and trial selection.
+
+### P3: Learning the learning mechanism
+
+- [ ] Build R003 synthetic known-signal suite: pure null, weak Markov, long memory, noisy periodicity, positional dependence, regime switch and disappearing signal.
+- [ ] Benchmark the adaptive selector against fixed, random/frequency, simple online and generator-aware oracle controls. Report false discoveries, detection power, adaptation delay, regret, future proper scores and runtime.
+
+### P4: Research frontier, preserved
+
+- [ ] **Q0/Q1:** preserve existing controls and quantum meta-learners; independently verify December fixes.
+- [ ] **Q2:** extend window lengths, feature families, chronological splits and period-specific synthetic rules.
+- [ ] **Q3:** **not built, retained**. Direct quantum candidate scores from draw history, with classical calibration/ranking comparisons.
+- [ ] **Q4:** **not built, retained, lower priority**. Toy Grover oracle, classical search baseline, data loading, circuit cost and noise sensitivity.
+- [ ] Keep item 14 Council tuning, item 18 Chronos-3/Timestral, the foundation fine-tuning possibility, and new information-theoretic, regime-switching, spectral and online-learning hypotheses.
+
+### P5: Later orchestration
+
+- [ ] Keep Claude as coding executor, independent research review as challenger, deterministic tests as judge. Preserve failed experiments and contradictory evidence.
+- [ ] Start with read-only GitHub audit and an experiment ledger; only later add human-approved branch/PR actions. Do not place time-critical orchestration on the DL360 Gen7 nightly Council worker.
+
+**All existing items remain below:** profit-based combination search and tuners; items 4, 7–14 and 18; the beginners' page; items 8–9 platform work; cleanup; and completed history. Their original details and decisions are preserved.
+
 ## Lottery
 
 ### Best-combination search on profit for the prize-table games

@@ -453,6 +453,49 @@ Rules that apply to every number on this page:
 
 All quantum experiments remain subject to the repository's education and research disclaimer.
 
+## Independent research programme (22 December 2026)
+
+**Charter.** We are not trying to convince ourselves that sequences are predictable. We are building a system that searches for reproducible predictive structure, tests whether it exists, and detects when its own evidence is unreliable. Two permanent questions govern this work: **How perfect is the randomness? Measure it, do not assume it.** And **which methods or technologies can challenge it? Keep proposing falsifiable experiments.** Statistical distinguishability, future prediction skill, and net economic utility are different claims.
+
+### December audit: verification, not a new bug list
+
+Claude's multi-agent audit reported 22 problems. Several corrections are **already documented as implemented** above: quantum/SVM `rank_scores` and calibration, logistic scaling, era-aware special numbers, and fair-draw controls. Do not implement these again blindly. The following are **independent verification targets** until the latest source and regression tests are inspected. Preserve pre/post commit SHAs and mark affected historical metrics invalid or non-comparable.
+
+| Priority | Reported issues grouped by subsystem | Required evidence |
+|---|---|---|
+| P0 | Keno meta-learner fitted-day scoring; quantum holdout/tuning overlap; RL future data during rebuild; RL self-voting | Time-travel replay with a strict `as_of` boundary, per-fold fit isolation, explicit holdout dates and leave-self-out features. |
+| P0 | Duplicate DL tickets in Lotto/Keno and other set games; VikingLotto 1–8 versus 1–5 after June 2021; EuroMillions star-era contamination | Legal ticket cardinality/range fixtures and period-specific rule-boundary tests in training, controls, serving and scoring. |
+| P1 | Quantum/SVM Keno probabilities flattened to 0.5000; MarkovBayesian previous-draw/low-number bias; MarkovBayesianEnhanced thresholds discarding transitions | Compare native decision scores with calibrated probabilities; hand-computed transition posteriors; accepted-transition counts. |
+| P1 | Logistic meta-learner unscaled inputs; Hybrid lowest-number vote ties; Laplace spread factor 2; PoissonMarkov weight not reflected in scores | Fold-local scaler test with independent planted signals (reported 0.53 to 0.62 needs replication); deterministic score-to-ticket fixtures. |
+| P1 | GNN Pick3 positions lost; Markov Pick3 contexts pruned; Keno DL subset uses only argmax ticket; pruned trial weights reused | Positional permutation tests, context-retention statistics, raw-score/decoded-ticket comparison and forced-prune state-isolation test. |
+| P2 | Combination shuffled null misses frequency advantages; sparse learning verdicts based on 1–2 windows; shares frequency baseline worse than random; market intervals too narrow | Separate fair synthetic and marginal-preserving shuffle nulls; `insufficient evidence` with sample size; market no-change/uniform controls and blocked uncertainty. |
+
+Track each of the 22 findings as **reported → reproduced → fixed → regression-tested → independently reviewed**, even if fixed together. An LLM's agreement is not independent verification. UI claims must include their null, denominator, sample size, uncertainty, data era and provenance.
+
+### R001: Does champion/challenger selection improve *future* performance?
+
+Replay historical weekly decisions with identical information available at each origin, the same search budget and rule era. Compare the accepted challenger, retained incumbent, untuned defaults and a simple online selector on **subsequent unseen draws**, not their tuning window. Apply the entire search-and-selection procedure to synthetic-null histories to measure selection bias. Report forward proper scores, positional hits, net profit where meaningful, turnover, uncertainty, regret and runtime. A better same-window score is not success.
+
+### R002: Pick3 UnifiedLstmTcn prediction collapse
+
+Owner observations: chronological 80/20 validation produced high losses and repetitive predictions; a smaller model improved then settled near `6 0 4`; full-data training without validation lowered training loss and memorized examples. First log per-position ten-class logits/probabilities, entropy, top-two margins, empirical positional priors, final ticket, random seed, train cutoff, epochs and checkpoint monitor. Determine whether probabilities collapse or only argmax decoding does. With validation share 0, test whether early stopping monitors a meaningful quantity.
+
+Then compare (A) chronological 80/20, (B) 100% training/no validation, (C) 100% training with overlapping **in-sample diagnostic only**, and (D) rolling-origin selection followed by refitting on all history available before the target. Match target dates, seeds, architecture, budget and decoder. Report held-out positional log loss, Brier score, calibration, diversity, hits and profit. Overlapping validation is never independent evidence. Chronological validation does not create gaps in the training history.
+
+### R003: Can sequencePredictor learn to learn?
+
+Use reproducible synthetic positive controls with weak Markov dependence, longer memory, noisy periodicity, positional dependence, regime changes and disappearing signal, plus fair-null controls. Pre-register strengths, seeds, chronological folds and criteria. Compare the **adaptive model selector** with fixed models, random/frequency baselines, a simple online selector and a generator-aware oracle. Measure detection power, false discoveries, adaptation delay, forward skill, regret and compute cost. This is a prerequisite for credible transfer to sensor and process-timing data.
+
+### R004: Continuous discovery of methods
+
+Maintain a hypothesis queue for conditional mutual information, entropy-rate estimators, hidden/semi-Markov models, change-point detection, spectral/wavelet features, online Bayesian updating, contextual bandits, calibrated probability forecasts and domain-specific sensor features. Every method must specify what new structure it could detect, a planted positive control, a null control, a matched classical baseline and prospective acceptance criteria. Preserve item 18's Chronos-3/Timestral exploration and the quantum programme.
+
+### Quantum continuity and independent research protocol
+
+**Q0/Q1/Q2 remain built as documented**, subject to verification of recent ranking, calibration, leakage and rule-era repairs. **Q3 remains not built:** history-conditioned direct quantum per-candidate scoring, not merely quantum stacking of base-model scores; evaluate calibration and ranking before tickets. **Q4 remains not built and lower priority:** a toy Grover ticket-score oracle with classical exhaustive comparison including state preparation, circuit depth, two-qubit gates, noise and wall-clock cost. Search cannot create predictive information.
+
+Claude implements bounded coding tasks; the independent research partner challenges hypotheses and contradictions; a deterministic evaluator judges tests and future results. Keep an experiment ledger with hypothesis, alternative explanation, baseline, SHA, data hash, train cutoff, seeds, acceptance criteria, result and decision. Retain failures. The existing Council can keep its nightly work without adding a time-critical workload to the DL360 Gen7.
+
 ## Not built
 
 - **Q3, direct quantum scoring**: a quantum-assisted score for every candidate number, reusing ticket construction, special-column handling, Keno subsets, the Backtester and the tracking.
