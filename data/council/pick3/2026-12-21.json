@@ -1,0 +1,151 @@
+{
+  "game": "pick3",
+  "day": "2026-12-21",
+  "runs": [
+    {
+      "game": "pick3",
+      "day": "2026-12-21",
+      "askedAt": "2026-12-22T08:26:34+00:00",
+      "kinds": {
+        "record": {
+          "prompt": "Game: Pick3. Choose a ticket for the next draw.\n\nThe last 8 draws, oldest first:\n0 1 9\n5 6 2\n7 6 3\n6 9 7\n4 5 4\n8 3 9\n9 9 1\n3 8 0\n\nPrediction models, the best of the long record first. For each: how many numbers it had right on each of those draws (oldest first, - when it did not play), and what it plays for the next draw:\nUnifiedLstmTcn Model | right on those draws: 1 0 0 0 0 0 0 0 | plays now: 6 7 9\nLSTM Base Model | right on those draws: 0 0 0 1 1 1 1 0 | plays now: 5 9 8\nTransformer Model | right on those draws: 0 0 0 0 0 0 0 0 | plays now: 1 5 6\nQuantumVQC Model | right on those draws: 1 0 1 0 0 1 0 0 | plays now: 8 0 3\nGNN Model | right on those draws: 0 0 0 1 1 0 0 0 | plays now: 6 0 4\nAutoencoder Model | right on those draws: 0 0 0 1 1 0 0 0 | plays now: 6 0 4\nQuantumMetaLearner Model | right on those draws: 0 2 0 0 0 2 0 0 | plays now: 3 4 6\nLightGBM Model | right on those draws: 0 0 0 0 0 0 1 0 | plays now: 5 0 3\nXGBoost Model | right on those draws: 0 1 0 0 0 0 1 0 | plays now: 0 0 2\nClassicalSVM Model | right on those draws: 0 1 0 0 0 2 0 0 | plays now: 5 3 6\n\nAnswer with one line: TICKET: followed by 3 digits from 0 to 9, one per position in the order drawn (a digit may repeat). That is exactly 3 numbers in all, no more and no fewer.\nFormat: TICKET: N N N",
+          "members": {
+            "Gemma-4-26B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 521168694,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 6 7 9",
+                  "seconds": 34.4
+                }
+              ],
+              "seed": 521168694,
+              "ticket": [
+                6,
+                7,
+                9
+              ]
+            }
+          },
+          "head": null
+        },
+        "draws": {
+          "prompt": "Game: Pick3. Choose a ticket for the next draw.\n\nThe last 30 draws, oldest first:\n4 4 9\n6 0 6\n0 7 1\n7 7 6\n7 2 4\n6 5 9\n3 9 5\n9 7 3\n0 1 9\n1 9 4\n5 2 1\n0 1 1\n5 3 7\n7 6 4\n9 4 1\n9 3 1\n9 1 2\n5 8 2\n9 2 8\n6 6 5\n6 9 8\n9 3 4\n0 1 9\n5 6 2\n7 6 3\n6 9 7\n4 5 4\n8 3 9\n9 9 1\n3 8 0\n\nAnswer with one line: TICKET: followed by 3 digits from 0 to 9, one per position in the order drawn (a digit may repeat). That is exactly 3 numbers in all, no more and no fewer.\nFormat: TICKET: N N N",
+          "members": {
+            "Granite-4.2-8B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1761051284,
+                  "temperature": 0.7,
+                  "answer": "</think>TICKET: 7 4 9",
+                  "seconds": 0.9
+                }
+              ],
+              "seed": 1761051284,
+              "ticket": [
+                7,
+                4,
+                9
+              ]
+            },
+            "Nemotron-3.5-Bolt": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1890605982,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 7 6 3",
+                  "seconds": 0.7
+                }
+              ],
+              "seed": 1890605982,
+              "ticket": [
+                7,
+                6,
+                3
+              ]
+            },
+            "Gemma-4-26B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1366142533,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 2 5 7",
+                  "seconds": 17.7
+                }
+              ],
+              "seed": 1366142533,
+              "ticket": [
+                2,
+                5,
+                7
+              ]
+            },
+            "Llama-3.1-8B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 514167644,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 5 8 2",
+                  "seconds": 1.6
+                }
+              ],
+              "seed": 514167644,
+              "ticket": [
+                5,
+                8,
+                2
+              ]
+            },
+            "gpt-oss-20b": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 842162570,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 4 6 9",
+                  "seconds": 121.0
+                }
+              ],
+              "seed": 842162570,
+              "ticket": [
+                4,
+                6,
+                9
+              ]
+            }
+          },
+          "head": {
+            "temperature": 0.0,
+            "attempts": [
+              {
+                "seed": 42,
+                "temperature": 0.0,
+                "answer": "TICKET: 7 6 9",
+                "seconds": 36.5
+              }
+            ],
+            "seed": 42,
+            "prompt": "Game: Pick3. Choose a ticket for the next draw.\n\nThe last 30 draws, oldest first:\n4 4 9\n6 0 6\n0 7 1\n7 7 6\n7 2 4\n6 5 9\n3 9 5\n9 7 3\n0 1 9\n1 9 4\n5 2 1\n0 1 1\n5 3 7\n7 6 4\n9 4 1\n9 3 1\n9 1 2\n5 8 2\n9 2 8\n6 6 5\n6 9 8\n9 3 4\n0 1 9\n5 6 2\n7 6 3\n6 9 7\n4 5 4\n8 3 9\n9 9 1\n3 8 0\n\n5 advisers who read the same each chose a ticket.\nPosition 1, the advisers chose: 7 (2x), 2 (1x), 4 (1x), 5 (1x)\nPosition 2, the advisers chose: 6 (2x), 4 (1x), 5 (1x), 8 (1x)\nPosition 3, the advisers chose: 9 (2x), 2 (1x), 3 (1x), 7 (1x)\n\nChoose the final ticket from these.\nAnswer with one line: TICKET: followed by 3 digits from 0 to 9, one per position in the order drawn (a digit may repeat). That is exactly 3 numbers in all, no more and no fewer.\nFormat: TICKET: N N N",
+            "ticket": [
+              7,
+              6,
+              9
+            ],
+            "combines": [
+              "Granite-4.2-8B",
+              "Nemotron-3.5-Bolt",
+              "Llama-3.1-8B",
+              "Gemma-4-26B",
+              "gpt-oss-20b"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
