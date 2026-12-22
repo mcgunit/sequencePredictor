@@ -271,6 +271,32 @@ class Helpers():
         "bet_cost": 1.50,          # stake per ticket
     }
 
+    # The main numbers of every lottery game under today's rules, (lowest,
+    # highest): the ONE table of the main range (2026-12-22). get_unique_labels
+    # reads it - the classes of every deep-learning head, the label range of
+    # the statistical rows (the support of the Dirichlet priors, the keys of
+    # the positional score tables) - main_number_labels reads it (the boosting
+    # rows), and the self-check (_label_range_check) holds every other copy of
+    # a range in the repository to it and to the draws of the current era in
+    # data/trainingData. Until 2026-12-22 it held EuroDreams alone, an
+    # override for the boosting rows, and get_unique_labels had no branch for
+    # the game: it answered 1-50 for a game that draws 6 of 1-40, so every
+    # deep-learning head carried ten classes no draw can show (the sampled
+    # rows played 41-50 on 5 of 117 days) and the Bayesian rows put prior
+    # pseudo-counts on ten impossible numbers. Decision 2026-12-22: corrected
+    # at the source; the weight fingerprints carry the class count, so the
+    # EuroDreams deep-learning weights train fresh once.
+    # A market game has no entry: its labels are the return bins 0..MARKET_BINS-1.
+    MAIN_NUMBER_RANGES = {
+        "lotto": (1, 45),
+        "euromillions": (1, 50),
+        "eurodreams": (1, 40),
+        "vikinglotto": (1, 48),
+        "keno": (1, 70),
+        "pick3": (0, 9),
+        "jokerplus": (0, 9),
+    }
+
     # The trailing special/bonus column(s)' own number range - distinct from
     # the main numbers' range (Euromillions stars 1-12, EuroDreams dream
     # number 1-5, VikingLotto viking number 1-8; observed directly from the
@@ -374,35 +400,48 @@ class Helpers():
         doesn't match a known special-column game (shouldn't happen in
         practice - callers only pass special=True for those games).
         """
+        game = self.game_of(dataPath)
         if special:
-            for game, labels in self.SPECIAL_UNIQUE_LABELS.items():
-                if game in dataPath:
-                    return labels
+            if game in self.SPECIAL_UNIQUE_LABELS:
+                return self.SPECIAL_UNIQUE_LABELS[game]
             return np.arange(1, 51)
 
-        # Euromillions are 50 numbers, Lotto are 45 numbers
-        unique_labels = np.arange(1, 51)  # This should create an array [1, 2, ..., 50]
-        if "lotto" in dataPath:
-            unique_labels = np.arange(1, 46)  # This should create an array [1, 2, ..., 45]
-        if "keno" in dataPath:
-            # 20 of 1-70 since 9 March 2008 (the 58 earlier draws of the 1-80
-            # game never reach a model: load_data drops them, GAME_ERA_START).
-            # Until 7 Oct 2026 this said 1-80, Markov's old default: ten dead
-            # softmax classes in the deep-learning and boosting rows (the
-            # meta-learner tables read GAME_CONFIG, fixed 5 Oct 2026).
-            unique_labels = np.arange(1, 71)
-        if "vikinglotto" in dataPath:
-            unique_labels = np.arange(1, 49)  # This should create an array [1, 2, ..., 49]
-        if "pick3" in dataPath:
-            unique_labels = np.arange(0, 10)  # This should create an array [0, 2, ..., 9]
-        if "jokerplus" in dataPath:
-            # Six digits 0-9; the zodiac sign is the game's special column
-            # (SPECIAL_UNIQUE_LABELS, codes 0-11), not a main label.
-            unique_labels = np.arange(0, 10)
-        if is_market_game(dataPath):
+        # The main range comes from the one table (MAIN_NUMBER_RANGES,
+        # 2026-12-22; branches on the text of the path until then, with none
+        # for EuroDreams, which fell through to 1-50). Keno is 20 of 1-70
+        # since 9 March 2008 (the 58 earlier draws of the 1-80 game never
+        # reach a model: load_data drops them, GAME_ERA_START; until 7 Oct
+        # 2026 this said 1-80, Markov's old default). Joker+'s six digits are
+        # 0-9; its zodiac sign is the special column (SPECIAL_UNIQUE_LABELS,
+        # codes 0-11), not a main label.
+        if game in self.MAIN_NUMBER_RANGES:
+            low, high = self.MAIN_NUMBER_RANGES[game]
+            return np.arange(low, high + 1)
+        if game in MARKET_GAMES:
             # return bins 0..9 per instrument (src/MarketGame.K_BINS)
-            unique_labels = np.arange(0, MARKET_BINS)
-        return unique_labels
+            return np.arange(0, MARKET_BINS)
+        # No game in the path (a temporary folder of a self-check): 1-50, as before.
+        return np.arange(1, 51)
+
+    def game_of(self, dataPath):
+        """
+        The game behind a data path or a bare game name (2026-12-22): the last
+        folder name of the path that is a game - a lottery game of
+        MAIN_NUMBER_RANGES or a market game - else the game name that ends
+        last in the text (the longest of those that end there), else None.
+        The folder name comes first, and the end of the text after it,
+        because a path may hold another game's name higher up (a scratch
+        copy, a worker's folder); the longest name wins at one place because
+        "vikinglotto" contains "lotto" and "cryptoweek" contains "crypto".
+        """
+        text = str(dataPath or "")
+        games = set(self.MAIN_NUMBER_RANGES) | set(MARKET_GAMES)
+        for part in reversed(os.path.normpath(text).split(os.sep)):
+            if part.lower() in games:
+                return part.lower()
+        lowered = text.lower()
+        found = [(lowered.rfind(game) + len(game), len(game), game) for game in games if game in lowered]
+        return max(found)[2] if found else None
 
     def run_model_with_special_column(self, model, generateSubsets=None, skipRows=0, skipLastColumns=0, specialColumnCount=0):
         """
@@ -2998,12 +3037,12 @@ class Helpers():
 
         
         
-    # Main-number ranges get_unique_labels has no branch for. It cannot get one: the deep-learning
-    # rows' weight fingerprints carry its class count (Predictor.py's RL row overrides eurodreams the same way).
-    MAIN_NUMBER_RANGES = {"eurodreams": (1, 40)}
-
     def main_number_labels(self, dataPath, unique_labels):
-        """The game's main-number labels: MAIN_NUMBER_RANGES for the game behind dataPath (a whole folder name), else unique_labels."""
+        """
+        The game's main-number labels: MAIN_NUMBER_RANGES (the one table, beside the other label tables above) for
+        the game behind dataPath (a whole folder name), else unique_labels. Since 2026-12-22 get_unique_labels reads
+        the same table, so for a lottery game this answers what load_data already gave; the boosting rows keep the call.
+        """
         parts = set(os.path.normpath(str(dataPath)).split(os.sep))
         for game, (low, high) in self.MAIN_NUMBER_RANGES.items():
             if game in parts:
@@ -3225,8 +3264,14 @@ class Helpers():
         # corrupt data and should still fail loudly.
         handle_unknown = "error"
         if specialColumnCount == 0 and skipLastColumns == 0:
-            gameSpecialCount = next(
-                (count for g, count in self.SPECIAL_COLUMN_COUNTS.items() if g in dataPath), 0)
+            # The game by its folder, as get_unique_labels reads it (game_of,
+            # 2026-12-22). A substring of the path until then: with the labels
+            # read by folder and this count by substring, a Lotto or Pick3
+            # history under a folder that carries a special-column game's
+            # name (a scratch copy "eurodreams-copy/data/trainingData/lotto")
+            # found a special count, no special labels inside its range, and
+            # lost the strict encoder - a 46 in a Lotto file was accepted.
+            gameSpecialCount = self.SPECIAL_COLUMN_COUNTS.get(self.game_of(dataPath), 0)
             if gameSpecialCount > 0:
                 specialLabels = set(int(v) for v in self.get_unique_labels(dataPath, special=True))
                 if not specialLabels <= set(int(v) for v in unique_labels):
@@ -4027,9 +4072,10 @@ def _self_check():
     assert all(set(a) <= set(b) for a, b in zip(subsets, subsets[1:])), subsets
     assert all(len(set(s)) == len(s) for s in subsets), subsets
     assert 35 in subsets[0], subsets[0]
-    # eurodreams' boosting labels are its 1-40 main range; every other game keeps what load_data gave
+    # eurodreams' boosting labels are its 1-40 main range, whatever load_data gave; a folder that is no game keeps it
     assert list(helpers.main_number_labels("data/trainingData/eurodreams", np.arange(1, 51))) == list(range(1, 41))
     assert list(helpers.main_number_labels("data/trainingData/lotto", np.arange(1, 46))) == list(range(1, 46))
+    assert list(helpers.main_number_labels("data/trainingData/elsewhere", np.arange(1, 51))) == list(range(1, 51))
     # the era of a game is found by its folder, not by a substring of the path
     assert str(helpers.era_start("data/trainingData/lotto").date()) == "2011-10-01"
     assert helpers.era_start("data/trainingData/vikinglotto") is None, "vikinglotto must not inherit lotto's era"
@@ -4038,6 +4084,151 @@ def _self_check():
           " a tilted number ranks first; top-k subsets nested and de-duplicated")
     _leap_day_check(helpers)
     _special_era_check(helpers)
+    _label_range_check(helpers)
+
+
+def _label_range_check(helpers):
+    """
+    The games' label ranges (2026-12-22). MAIN_NUMBER_RANGES is the one table of the main range:
+    (1) get_unique_labels answers it for every lottery game, by the game's folder and by a bare name - EuroDreams
+        1-40 (1-50 until 2026-12-22: ten classes no draw can show), Vikinglotto never Lotto's, a market game its ten
+        bins, a folder that is no game 1-50 - and a game's name higher up in the path does not change the answer;
+    (2) load_data on a small EuroDreams history gives 40 classes to the deep-learning rows and labels 1-40 to the
+        statistical rows, and refuses a main number above 40 as it refuses 46 in a Lotto file;
+    (3) every other copy of a range in the repository says the same: HyperoptStatistics.GAME_CONFIG and
+        HyperoptBoost.GAME_CONFIG (read from their source), src/RowChance.GAMES, src/CouncilTicket.GAMES (its special
+        ranges against special_rule_labels) and the number grid of the web pages (NUMBER_MAX);
+    (4) the draws of the current era in data/trainingData show exactly that range, main numbers and specials.
+    """
+    import ast
+    import re
+    import tempfile
+    try:
+        from src import RowChance, CouncilTicket
+    except ImportError:  # run from within src/
+        import RowChance, CouncilTicket
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    rules = helpers.MAIN_NUMBER_RANGES
+    span = lambda labels: (int(min(labels)), int(max(labels)))
+
+    # (1) the labels are the table's
+    assert list(helpers.get_unique_labels("data/trainingData/eurodreams")) == list(range(1, 41)), \
+        "EuroDreams draws 6 of 1-40: forty main labels"
+    assert list(helpers.get_unique_labels("data/trainingData/eurodreams", special=True)) == [1, 2, 3, 4, 5]
+    for game, (low, high) in rules.items():
+        for path in (os.path.join("data", "trainingData", game), os.path.join(os.sep, "x", "data", "hyperOptCache", "pinned", game), game,
+                     os.path.join(os.sep, "work", "eurodreams-copy", "data", "trainingData", game)):
+            assert list(helpers.get_unique_labels(path)) == list(range(low, high + 1)), (path, span(helpers.get_unique_labels(path)))
+            assert helpers.game_of(path) == game, (path, helpers.game_of(path))
+    assert span(helpers.get_unique_labels("data/trainingData/vikinglotto")) == (1, 48) != span(helpers.get_unique_labels("data/trainingData/lotto"))
+    for market in MARKET_GAMES:
+        assert list(helpers.get_unique_labels(os.path.join("data", "trainingData", market))) == list(range(MARKET_BINS)), market
+        assert helpers.game_of(os.path.join("data", "trainingData", market)) == market
+    assert helpers.game_of("/tmp/tmpab12") is None and list(helpers.get_unique_labels("/tmp/tmpab12")) == list(range(1, 51))
+    assert helpers.game_of("keno_twoYears") == "keno" and helpers.game_of("x/sharesweek-copy") == "sharesweek", "a name inside a text"
+    assert helpers.game_of("/x/lotto-controls/keno-synthetic") == "keno" and helpers.game_of("/x/eurodreams-copy/vikinglotto-b") == "vikinglotto", \
+        "no folder is a game: the name that ends last in the text, the longest at one place"
+    assert helpers.game_of(os.path.join("data", "controls", "eurodreams", "synthetic-seed1")) == "eurodreams", "a control history's folder"
+    # the special labels follow the game's folder too, whatever the path holds higher up
+    assert span(helpers.get_unique_labels("/work/eurodreams-copy/data/trainingData/euromillions", special=True)) == (1, 12)
+    assert span(helpers.get_unique_labels("/work/eurodreams-copy/data/trainingData/lotto", special=True)) == (1, 50), "no special column: as before"
+    assert set(helpers.SPECIAL_UNIQUE_LABELS) == set(helpers.SPECIAL_COLUMN_COUNTS) <= set(rules)
+    assert all(set(labels) <= set(helpers.SPECIAL_UNIQUE_LABELS[game]) for game, labels in helpers.SPECIAL_ERA_LABELS.items())
+
+    # (2) what the rows are given
+    with tempfile.TemporaryDirectory() as scratch:
+        def history(game, header, draws, under=""):
+            folder = os.path.join(scratch, under, game)
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, f"{game}-gamedata-NL-2026.csv"), "w", encoding="utf-8") as handle:
+                handle.write(header + "\n" + "".join(f"2026-01-{day + 1:02d};" + ";".join(str(v) for v in draw) + "\n"
+                                                     for day, draw in enumerate(draws)))
+            return folder
+
+        dreams_header = "Datum;Nummer 1;Nummer 2;Nummer 3;Nummer 4;Nummer 5;Nummer 6;DreamNumber"
+        draws = [[1 + d, 7 + d, 13 + d, 19 + d, 25 + d, 31 + d, 1 + d % 5] for d in range(10)]     # 1 ... 40, dream 1-5
+        folder = history("eurodreams", dreams_header, draws)
+        whole = helpers.load_data(folder)
+        assert whole[6] == 40 and list(whole[7]) == list(range(1, 41)) and whole[3].shape[2] == 40, \
+            f"the deep-learning rows' main head has forty classes: {whole[6]}"
+        assert list(helpers.load_data(folder, skipLastColumns=1)[7]) == list(range(1, 41)), "the statistical rows' label range"
+        assert list(helpers.load_data(folder, specialColumnCount=1)[7]) == [1, 2, 3, 4, 5]
+        # ... also under a folder that carries a special-column game's name (a scratch copy): the special count is
+        # read by the game's folder, as the labels are. Read as a substring of the path, with the labels by folder,
+        # such a Lotto history found EuroDreams' special count and lost the strict encoder (2026-12-22).
+        for under in ("", os.path.join("eurodreams-copy", "data", "trainingData"), os.path.join("jokerplus-x", "vikinglotto-y")):
+            for game, header, draw in (("eurodreams", dreams_header, [1, 2, 3, 4, 5, 41, 1]),
+                                       ("lotto", "Datum;Nummer 1;Nummer 2;Nummer 3;Nummer 4;Nummer 5;Nummer 6;Bonus", [1, 2, 3, 4, 5, 46, 7])):
+                try:
+                    helpers.load_data(history(game, header, draws + [draw], under))
+                    raise AssertionError(f"{game} under '{under}': a main number above the game's range must be refused")
+                except ValueError:
+                    pass
+        # Joker+ keeps its tolerant pooled encoder (the zodiac codes 10 and 11 lie outside the digits' 0-9), wherever it lies
+        joker_draws = [[(d + k) % 10 for k in range(6)] + [10 + d % 2] for d in range(10)]
+        for under in ("", "lotto-copy"):
+            joker = helpers.load_data(history("jokerplus", "Datum;C1;C2;C3;C4;C5;C6;Sign", joker_draws, under))
+            assert joker[6] == 10 and list(joker[7]) == list(range(10)), f"Joker+ under '{under}': ten digit classes, the sign tolerated"
+
+    # (3) the other tables of the repository
+    def source_table(file_name, name="GAME_CONFIG"):
+        with open(os.path.join(root, file_name)) as handle:
+            tree = ast.parse(handle.read())
+        return next(ast.literal_eval(node.value) for node in tree.body
+                    if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets))
+
+    bins = (0, MARKET_BINS - 1)
+    tuned = source_table("HyperoptStatistics.py")
+    for file_name in ("HyperoptStatistics.py", "HyperoptBoost.py"):
+        config = source_table(file_name)
+        assert set(config) - set(MARKET_GAMES) == set(rules), f"{file_name}: the lottery games of GAME_CONFIG are {sorted(rules)}"
+        for game, cfg in config.items():
+            expected = rules[game] if game in rules else bins
+            assert (cfg["min"], cfg["max"]) == expected, f"{file_name} GAME_CONFIG {game}: {cfg['min']}-{cfg['max']}, the rule is {expected}"
+            assert cfg["special_column_count"] == helpers.SPECIAL_COLUMN_COUNTS.get(game, 0), f"{file_name} GAME_CONFIG {game}: special columns"
+    for game, (kind, low, high, _) in RowChance.GAMES.items():
+        expected = bins if kind == "market" else rules.get(game)
+        assert (low, high) == expected and (kind == "market") == (game in MARKET_GAMES), f"RowChance.GAMES {game}: {low}-{high}, the rule is {expected}"
+    assert set(RowChance.GAMES) == set(rules) | set(MARKET_GAMES)
+    assert set(CouncilTicket.GAMES) == set(rules), "the council's games are the lottery games"
+    for game, spec in CouncilTicket.GAMES.items():
+        assert (spec["lo"], spec["hi"]) == rules[game], f"CouncilTicket.GAMES {game}: {spec['lo']}-{spec['hi']}, the rule is {rules[game]}"
+        count = helpers.SPECIAL_COLUMN_COUNTS.get(game, 0)
+        expected = (count,) + span(helpers.special_rule_labels(game)) if count else None
+        assert (spec["special"][:3] if spec["special"] else None) == expected, \
+            f"CouncilTicket.GAMES {game}: special {spec['special']}, today's rule is {expected}"
+    grid_path = os.path.join(root, "web", "src", "components", "draws", "text.ts")
+    grid_said = "the web number grid not found, skipped"
+    if os.path.exists(grid_path):
+        with open(grid_path, encoding="utf-8") as handle:
+            found = re.search(r"NUMBER_MAX[^=]*=\s*\{([^}]*)\}", handle.read())
+        assert found, f"{grid_path}: NUMBER_MAX is not where this check reads it"
+        grid = {game: int(top) for game, top in re.findall(r"(\w+)\s*:\s*(\d+)", found.group(1))}
+        assert grid and all(game in rules and top == rules[game][1] for game, top in grid.items()), f"NUMBER_MAX {grid}, the rules are {rules}"
+        grid_said = f"the web number grid ({len(grid)} games)"
+
+    # (4) the draws of the current era (load_data leaves an earlier game version out, main numbers and specials)
+    seen, missing = [], []
+    for game, (low, high) in rules.items():
+        folder = os.path.join(root, "data", "trainingData", game)
+        if not os.path.isdir(folder) or not any(name.endswith(".csv") for name in os.listdir(folder)):
+            missing.append(game)
+            continue
+        trailing = tuned[game]["skip_last_columns"] + tuned[game]["special_column_count"]
+        mains = helpers.load_data(folder, skipLastColumns=trailing)[5]
+        assert mains.shape[1] == tuned[game]["draw_size"] and span(mains.ravel()) == (low, high), \
+            f"{game}: the draws of the current era show {span(mains.ravel())}, the rule is {low}-{high}"
+        if tuned[game]["skip_last_columns"]:      # Lotto's bonus: the same pool
+            assert span(helpers.load_data(folder)[5][:, -1]) == (low, high), f"{game}: the bonus range"
+        count = tuned[game]["special_column_count"]
+        if count:
+            specials = helpers.load_data(folder, specialColumnCount=count)[5]
+            assert span(specials.ravel()) == span(helpers.special_rule_labels(game)), \
+                f"{game}: the specials of the current era show {span(specials.ravel())}, the rule is {span(helpers.special_rule_labels(game))}"
+        seen.append(f"{game} {low}-{high}" + (f" + {'-'.join(str(v) for v in span(helpers.special_rule_labels(game)))}" if count else ""))
+    print("Helpers self-check passed: one table of main ranges (EuroDreams 1-40) - get_unique_labels, both tuners' GAME_CONFIG,"
+          f" RowChance, CouncilTicket and {grid_said} agree; the current era's draws show it: " + ", ".join(seen)
+          + (f" (no data here for {', '.join(missing)}: not compared)" if missing else ""))
 
 
 def _leap_day_check(helpers):

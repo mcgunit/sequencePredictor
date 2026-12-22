@@ -42,6 +42,7 @@ from src import TuningResult as tres
 from src import DeepLearningTuning as dlt
 from src import BacktestBook as backtestBook
 from src import SearchRanges as sranges
+from src import StudyArchive as sarchive
 from src import DeepLearningDecode as dlDecode
 
 
@@ -822,8 +823,45 @@ def onInterrupt(signum, frame):
                 pass
     remove_lock()
     print("\nInterrupted - the finished trials are in db.sqlite3; run the same command again to resume this run "
-          "(--fresh starts over)")
+          "(--fresh archives and removes the studies' trials and starts over)")
     sys.exit(130)
+
+
+# --- History (2026-12-22, src/StudyArchive.py): continue the studies, or start them fresh ---
+# The decision: the tuner's old --fresh (a new run counter on the same study) and the page's "new, empty study" are one
+# switch now, the one every tuner has - a study started fresh has its trials archived and removed before the run. The
+# run's marker follows: the stamps its studies are started fresh for are part of its settings, so a fresh start is a
+# new run, and the same command after a stop still resumes it.
+STORAGE = "sqlite:///db.sqlite3"
+
+
+def history_stamps(history, root, games, models, aim, tag, name_of):
+    """{study key: stamp} for the studies of this run that are started fresh unless they already carry the stamp:
+    the run's own --fresh / --history-from and the row's mark of the Hyperopts page (config/hyperoptFresh.json)."""
+    history = history or {}
+    stamps = {name_of(game, model): sarchive.latest(history.get(""), history.get(model),
+                                                    sarchive.mark_for(root, "deeplearning", model, game, aim, tag))
+              for game in games for model in models}
+    return {key: stamp for key, stamp in stamps.items() if stamp}
+
+
+def with_history(settings, stamps):
+    """The run's settings with its fresh starts: another stamp is another run (src/DeepLearningTuning.open_run)."""
+    return dict(settings, historyFrom=dict(stamps)) if stamps else settings
+
+
+def forget_removed_trials(marker, key, numbers):
+    """
+    A resumed run whose study was removed since it first opened it (src/StudyArchive.py by hand): the trial numbers
+    the marker holds as "before this run" are no longer the study's, and the new trials - numbered from 0 again -
+    would be taken for them and never counted. True when the marker's entry was dropped: the study's trials count
+    from now.
+    """
+    known = marker.get("known", {}).get(key)
+    if known is None or set(known) <= set(numbers):
+        return False
+    marker["known"].pop(key, None)
+    return True
 
 
 def clearFolder(folderPath):
@@ -1101,6 +1139,44 @@ def _self_check():
     finally:
         runPredictInChild, tuned_keno_subset_sizes = realRun, realSizes
         shutil.rmtree(folder, ignore_errors=True)
+
+    # History (2026-12-22): a fresh start is part of the run's settings - the same stamp resumes, another one is a
+    # new run - and a marker whose study was removed forgets the trial numbers it held
+    root = tempfile.mkdtemp(prefix="dl-tuner-history-")
+    try:
+        nameOf = lambda game, model: f"{game}-{model}-variety"
+        assert history_stamps(None, root, ["pick3"], ["lstm_model"], "variety", None, nameOf) == {}
+        asked = {"": "20261222T101500Z", "gnn_model": "20261223T000000Z"}
+        stamps = history_stamps(asked, root, ["pick3"], ["lstm_model", "gnn_model"], "variety", None, nameOf)
+        assert stamps == {"pick3-lstm_model-variety": "20261222T101500Z", "pick3-gnn_model-variety": "20261223T000000Z"}, stamps
+        os.makedirs(os.path.join(root, "config"))
+        with open(os.path.join(root, sarchive.MARKS_FILE), "w") as f:
+            json.dump({sarchive.mark_key("deeplearning", "lstm_model", "pick3", "variety"): {"at": "20261224T000000Z"},
+                       sarchive.mark_key("deeplearning", "lstm_model", "pick3", "skill"): {"at": "20261225T000000Z"}}, f)
+        assert history_stamps(None, root, ["pick3"], ["lstm_model", "gnn_model"], "variety", None, nameOf) == {"pick3-lstm_model-variety": "20261224T000000Z"}
+        settings = dlt.run_settings(["pick3"], ["lstm_model"], 15, 3, 240, True, "variety", 0.025)
+        assert with_history(settings, {}) == settings and "historyFrom" not in settings
+        fresh = with_history(settings, {"pick3-lstm_model-variety": "20261222T101500Z"})
+        assert fresh["historyFrom"] == {"pick3-lstm_model-variety": "20261222T101500Z"} and fresh != settings
+        runs = os.path.join(root, "runs")
+        quiet = lambda *a, **k: None
+        first, resumed = dlt.open_run(runs, fresh, log=quiet)
+        assert not resumed
+        dlt.known_trials(runs, first, "pick3-lstm_model-variety", [])
+        again, resumed = dlt.open_run(runs, fresh, log=quiet)
+        assert resumed, "the same fresh start, asked again after a stop, resumes the run"
+        other, resumed = dlt.open_run(runs, with_history(settings, {"pick3-lstm_model-variety": "20261226T000000Z"}), log=quiet)
+        assert not resumed, "a later fresh start is a new run"
+        plain, resumed = dlt.open_run(runs, settings, log=quiet)
+        assert not resumed
+        marker = {"known": {"a": [0, 1, 2], "b": [0, 1]}, "done": []}
+        assert not forget_removed_trials(marker, "b", [0, 1, 2, 3]) and marker["known"]["b"] == [0, 1]
+        assert not forget_removed_trials(marker, "c", [])
+        assert forget_removed_trials(marker, "a", [0]) and "a" not in marker["known"]
+        assert dlt.remaining_trials([(0, "COMPLETE")], dlt.known_trials(runs, dict(marker, known=dict(marker["known"])), "a", []), 2) == 1, \
+            "the new trial 0 of a removed study counts toward the run"
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
     print("HyperoptDeepLearning self-check passed")
 
 
@@ -1205,9 +1281,9 @@ if __name__ == "__main__":
         '--study-tag', type=str, default='',
         help='Run the studies as <game>-<model>-<aim>-<tag> (letters and digits): studies of their own, so the '
              'trials of another search box do not steer this one.')
-    parser.add_argument(
-        '--fresh', action='store_true',
-        help='Start a new run even if an unfinished one with the same settings is on disk (default: resume it).')
+    # History (2026-12-22): --fresh / --history-from, every tuner's two arguments. --fresh was "a new run counter
+    # on the same study" until then; it now starts the studies themselves fresh, which starts a new run as well.
+    sarchive.add_arguments(parser)
     parser.add_argument(
         '-g', '--games',
         type=str,
@@ -1249,6 +1325,7 @@ if __name__ == "__main__":
     searchRanges = sranges.parse(args.ranges, args.choices)
     studyTag = args.study_tag or None
     studyNameOf = lambda game, model: sranges.study_name(dlt.study_name(game, model, scoreAim), studyTag)
+    history = sarchive.asked(args)
     if searchRanges:
         print(f"Search ranges of this run: {sranges.describe(searchRanges)}")
     if studyTag:
@@ -1313,9 +1390,10 @@ if __name__ == "__main__":
 
     # The run's marker (src/DeepLearningTuning.py A): the same command after a kill resumes it
     runFolder = os.path.join(path, "data", "hyperOptCache")
-    runMarker, resumed = dlt.open_run(runFolder, dlt.run_settings(
+    historyStamps = history_stamps(history, path, games, dl_model_types, scoreAim, studyTag, studyNameOf)
+    runMarker, resumed = dlt.open_run(runFolder, with_history(dlt.run_settings(
         games, dl_model_types, n_trials, daysToRebuild,
-        trainSeconds, gateEnabled, scoreAim, lossTolerance, searchRanges, studyTag), fresh=args.fresh)
+        trainSeconds, gateEnabled, scoreAim, lossTolerance, searchRanges, studyTag), historyStamps), fresh=args.fresh)
     studyKeys = [studyNameOf(d[0], d[1]) for d in datasets if d[0] in games]
     signal.signal(signal.SIGINT, onInterrupt)
     signal.signal(signal.SIGTERM, onInterrupt)
@@ -1438,9 +1516,13 @@ if __name__ == "__main__":
 
                 # Create an Optuna study object. The pruner (D) is not stored with
                 # the study: every run sets it.
+                # History (2026-12-22): a run asked to start fresh - or a row marked so on the Hyperopts page
+                # since this study's trials - has the study archived and removed before it is opened
+                sarchive.ensure(studyKey, STORAGE, history, tuner="deeplearning", game=dataset_name, row=model_type,
+                                aim=scoreAim, tag=studyTag, result_file=resultFile)
                 study = optuna.create_study(
                     direction='maximize',
-                    storage="sqlite:///db.sqlite3",  # Specify the storage URL here.
+                    storage=STORAGE,
                     study_name=studyKey,
                     load_if_exists=True,
                     pruner=(optuna.pruners.MedianPruner(n_startup_trials=dlt.PRUNE_STARTUP_TRIALS,
@@ -1452,6 +1534,8 @@ if __name__ == "__main__":
 
                 # A (resume): the trials the study had before this run, recorded
                 # the first time the run opened it, and how many it still needs.
+                if forget_removed_trials(runMarker, studyKey, [t.number for t in study.get_trials(deepcopy=False)]):
+                    print(f"{studyKey}: the study was removed since this run began - its trials are counted from now")
                 known = dlt.known_trials(runFolder, runMarker, studyKey,
                                          [t.number for t in study.get_trials(deepcopy=False)])
                 remaining = dlt.remaining_trials(

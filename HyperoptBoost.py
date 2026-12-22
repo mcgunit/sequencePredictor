@@ -26,6 +26,7 @@ from src.TuningScore import score_rows, attrs_for_trial, describe
 from src.TuningGate import challenge, make_defaults, prune_keno_flags, evaluate_reference
 import src.TuningResult as tres
 import src.SearchRanges as sranges
+import src.StudyArchive as sarchive
 from src.Lockbox import (load_or_warn as load_lockbox, split_rows as lockbox_split, window_counts as lockbox_window,
                          describe as describe_lockbox, describe_withheld as describe_lockbox_withheld)
 from src.Command import Command
@@ -1123,6 +1124,10 @@ if __name__ == "__main__":
             help='Run the studies as <game>_<strategy>-<tag> (letters and digits): a study of its own, so the trials '
                  'of another search box do not steer this one. The Hyperopts page passes one with changed ranges.')
 
+        # History (2026-12-22, src/StudyArchive.py): --fresh / --history-from - continue the studies (default)
+        # or archive and remove their trials first
+        sarchive.add_arguments(parser)
+
         args = parser.parse_args()
 
         print_intro()
@@ -1133,6 +1138,7 @@ if __name__ == "__main__":
         daysToRebuild = int(args.days)
         n_trials = int(args.trials)
         TRIAL_TIMEOUT_SECONDS = int(args.trial_timeout)
+        HISTORY = sarchive.asked(args)
         CATBOOST_BORDER_COUNT = int(args.catboost_border_count)
         REFIT_EVERY = max(1, int(args.refit_every)) if args.refit_every is not None \
             else max(7, -(-daysToRebuild // REFIT_BLOCKS))
@@ -1247,6 +1253,10 @@ if __name__ == "__main__":
                                            current=None, error=None, startedAt=tres.now_iso())
                     try:
                         parallel = parallel_trials_for(strategy["objective"].prefix, daysToRebuild)
+                        # History (2026-12-22): a run asked to start fresh - or a row marked so on the Hyperopts
+                        # page since this study's trials - has the study archived and removed before it is opened
+                        sarchive.ensure(studyName, optunaDatabase, HISTORY, tuner="boost", game=dataset_name,
+                                        row=strategy_name, tag=STUDY_TAG, result_file=RESULT_FILE)
                         study = open_study(studyName, optunaDatabase, parallel=parallel)
                         fail_stale_running_trials(study)
                         # Trials that exist before this run - the gate compares

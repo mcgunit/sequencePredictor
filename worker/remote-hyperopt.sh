@@ -17,7 +17,7 @@
 #    and - for the tuners that read the stored predictions (ensemble, RL ticket, quantum) - data/database to
 #    <dir>/hyperopt. What stays there between runs: db.sqlite3 (the Optuna studies - seeded once from this server's,
 #    a consistent copy, so the sampler keeps the studies' history) and data/hyperOptCache (the deep-learning run
-#    marker: the same settings after a stop resume the run, --fresh starts over);
+#    marker: the same settings after a stop resume the run; --fresh archives and removes the study first);
 # 2. starts the tuner there detached from the ssh session (a network blip does not kill a two-day run), with
 #    --save false (no commit, no push) and --result-file, under `timeout <budget>`;
 # 3. copies its result file back to config/hyperopts/<id>.result.json and its output into the run's log every 15 s,
@@ -99,7 +99,7 @@ stopping() {
     sleep 2
   done
   fetch
-  edit stopped "stopped by an administrator - the same settings without Fresh resume the run"
+  edit stopped "stopped by an administrator - the same settings with History on Continue resume the run"
   exit 130
 }
 trap stopping TERM INT
@@ -183,7 +183,7 @@ say "$TUNER on $WORD ended with status $status"
 case "$status" in
   0) edit done "" ;;
   124|137) edit "out of time" "over its budget of $(( BUDGET / 3600 )) h - the finished trials stay in the study; the same settings resume the run" ;;
-  130|143) edit stopped "stopped on $WORD - the same settings without Fresh resume the run" ;;
+  130|143) edit stopped "stopped on $WORD - the same settings with History on Continue resume the run" ;;
   *) edit failed "the tuner ended with status $status - see its log" ;;
 esac
 exit "$status"

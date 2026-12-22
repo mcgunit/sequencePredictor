@@ -75,7 +75,7 @@ Two shell scripts are the hand-run path of the scheduled jobs. Both `cd` into a 
 
 `test/jobs.test.js` fails when the commands, logs or order of `runHyperopt.sh` and the schedule drift apart.
 
-A single model file can be run directly for a quick test, for example `python3 src/LSTM.py`; its `__main__` section points to the data and sets the parameters. The statistical modules (`src.Markov`, `src.MarkovBayesian`, `src.MarkovBayesianEnhanched`, `src.HybridStatisticalModel`, `src.LaplaceMonteCarlo`, `src.PoissonMarkov`) run a self-check instead: `python3 -m src.<module>`, part of `npm test`.
+A single model file can be run directly for a quick test, for example `python3 src/LSTM.py`; its `__main__` section points to the data and sets the parameters. The statistical modules (`src.Markov`, `src.MarkovMonteCarlo`, `src.MarkovBayesian`, `src.MarkovBayesianEnhanched`, `src.HybridStatisticalModel`, `src.LaplaceMonteCarlo`, `src.PoissonMarkov`) run a self-check instead: `python3 -m src.<module>`, part of `npm test`.
 
 ## Run server
 
@@ -141,6 +141,46 @@ The server does not start or link the Optuna dashboard. Start it by hand when ne
 ```
 optuna-dashboard sqlite:///db.sqlite3
 ```
+
+### Where the studies are
+
+Each machine that tunes keeps its own Optuna studies. They are not synced.
+
+| Machine | Studies | Written by |
+|---|---|---|
+| this server | `db.sqlite3` in the checkout | the weekly tuning chain, a tuner started by hand |
+| GPU worker | `<dir>/hyperopt/db.sqlite3` | the deep-learning hyperopts of the Hyperopts page |
+| DL360 | `<dir>/hyperopt/db.sqlite3` | the other five tuners' hyperopts of the page |
+| this server, fallback | `<localDir>/hyperopt/db.sqlite3` | a page hyperopt that could not run on the DL360 |
+
+- A worker's file is copied from this server's `db.sqlite3` at the first hyperopt there, when the folder has none, and kept from then on. Trials of a page run stay on the worker; trials of the weekly chain stay here.
+- Archives of studies started fresh are in `data/hyperoptArchive/` beside each `db.sqlite3` (`<study>-<UTC stamp>.json.gz`). The folder ignores itself for git, and the copy to a worker replaces only `data/trainingData` and `data/database` under `data/`, so an archive stays on the machine that wrote it.
+- `config/hyperoptFresh.json` on this server holds the rows' fresh-start stamps. The History switch and the stamps are described in [tuning](tuning.md) (*What a rerun continues*).
+
+### Archiving studies by hand
+
+`src/StudyArchive.py` archives studies and removes them outside a run. It needs only Optuna and the standard library.
+
+```
+python3 src/StudyArchive.py                          # every study of this folder's db.sqlite3, by tuner, with its trial count
+python3 src/StudyArchive.py --all                    # dry run: what would be archived and removed
+python3 src/StudyArchive.py --tuner statistics       # statistics, boost, deeplearning, ensemble, quantum, rlticket, other
+python3 src/StudyArchive.py --study lotto_Markov     # by name; repeat it or separate names with commas
+python3 src/StudyArchive.py --all --write            # archive and remove
+```
+
+- Without `--write` nothing changes. One of `--study`, `--tuner` and `--all` is named per call.
+- `--storage sqlite:////path/to/db.sqlite3` names another file; its archive goes beside it (`--archive-dir` elsewhere).
+- `--write` shrinks the file afterwards (`VACUUM`; `--no-vacuum` leaves it).
+- `--write` is refused (status 3) while a job holds `process.lock`, a page hyperopt runs in the folder (`hyperopt.pid`), or the scheduler runs a tuner of the weekly chain. It looks again before every study: when a job starts meanwhile it stops, reports how many studies it removed and leaves the rest.
+- A study whose archive fails, or that changed while it was archived, is kept; the call then ends with status 1.
+- `bestParams_<game>.json` and the gate's records are never touched.
+- There is no restore command: an archive can be read, not loaded back into a study.
+- On a worker it runs in `<dir>/hyperopt` with the worker's Python (`<dir>/venv/bin/python src/StudyArchive.py ...`). The file reaches a worker with the next hyperopt's copy, or by `scp` before that; it also runs from standard input (`python - --all < src/StudyArchive.py`).
+- The DL360 is switched on first from Jobs & services. The call is made with `ssh -tt`: the machine's idle switch-off counts an active login, not a plain ssh command.
+- Each machine is cleaned on its own. Studies left on a worker keep steering the page runs there.
+
+Self-check: `python3 -m src.StudyArchive --self-check`, part of `npm test`.
 
 ## The web app (`web/`, served under `/app`)
 
@@ -417,6 +457,8 @@ Started when Saturday's lottery predictor finishes, in this order ([tuning](tuni
 
 The order is load-bearing: the quantum tuner runs before the retrain so the retrain sees fresh parameters, and the keno sub-selection step runs last because it scores the artifacts the retrain has just written.
 
+The chain's commands carry no history flag. A tuner of the chain reads `config/hyperoptFresh.json` itself: a row started fresh from the Hyperopts page has its study on this server archived and removed the first time the chain tunes that row afterwards, with one log line per study ([tuning](tuning.md), *What a rerun continues*).
+
 ### The weekly control experiments (Sunday)
 
 Started when Sunday's lottery predictor finishes, in this order ([research](research.md) documents each control):
@@ -430,7 +472,7 @@ Started when Sunday's lottery predictor finishes, in this order ([research](rese
 
 - The controls are measurements of the rows, never inputs to them, and take hours; that is why they have their own day instead of the tail of the chain.
 - The null band is monthly: it is queued only by the plan occurrence whose Sunday is day 1 to 7 of its month (`monthly` in `jobs.js`). A catch-up on Monday or Tuesday counts as the Sunday before. The scheduler log says when it is left out, dry run included.
-- The feature control reads the meta-learner table the Saturday chain caches and the market rows read the tuned market values, so the controls come after the chain. A table of an older format (`TrainMetaLearner.META_TABLE_FORMAT`, 3 since 21 December 2026) is refused, so a deploy between the Saturday chain and the Sunday control leaves that Sunday's feature control without games; the next chain writes new tables.
+- The feature control reads the meta-learner table the Saturday chain caches and the market rows read the tuned market values, so the controls come after the chain. A table of an older format (`TrainMetaLearner.META_TABLE_FORMAT`, 4 since 22 December 2026) is refused, so a deploy between the Saturday chain and the Sunday control leaves that Sunday's feature control without games; the next chain writes new tables. A table collected under other label ranges than the game has now is refused the same way, for that game only.
 - When the plan's last job (`marketRows`) finishes, whatever its exit code, the week's reading is written to `data/readings/<sunday>.json`. On a week without a fresh band the reading carries the latest band with its own date.
 - On a first Sunday the three weekly controls start only after the band, so they and the reading land later.
 - This week (`/app/admin`) expects the band only of a first Sunday's weekend; on the others it lists it as not due, with the Sunday it runs next. A step that carries `since` in `jobs.js` is expected only of the weekends from that day on.
@@ -575,7 +617,7 @@ Without a `gpu` entry the deep-learning rows cannot be backtested. Without a `cp
 | `modelDir` (cpu) | `/mnt/shared/llm_models` | the language models' folder on the share, as the CPU worker mounts it |
 | `modelDir` (gpu) | `/mnt/SharedData/llm_models` | the language models' folder on the share, as the GPU worker mounts it |
 
-On each worker, `<dir>/venv` holds the pipeline's Python packages (without TensorFlow on the CPU worker), `<dir>/app` the copy the backtests use, `<dir>/hyperopt` the copy and the Optuna studies of the hyperopts, and `<dir>/controls` the copy of the controls.
+On each worker, `<dir>/venv` holds the pipeline's Python packages (without TensorFlow on the CPU worker), `<dir>/app` the copy the backtests use, `<dir>/hyperopt` the copy, the Optuna studies and the study archives of the hyperopts, and `<dir>/controls` the copy of the controls.
 
 The CPU worker also needs the foundation libraries in `/root/.foundation-libs` ([models](models.md), *Foundation models*: the same install commands, run with the worker's Python) and, in its own Hugging Face cache, the weights of every foundation model whose meta-learner column is on:
 
@@ -616,7 +658,7 @@ No job downloads weights: they are fetched at 950 kB/s or copied from the main s
 The Hyperopts page ([tuning](tuning.md)) starts tuner runs through the same queues: the deep-learning tuner on the GPU worker, the other five on the CPU worker. `worker/remote-hyperopt.sh`:
 
 - copies the code with the served `bestParams_<game>.json` and `data/trainingData` to `<dir>/hyperopt`, and `data/database` for the tuners that score the stored predictions;
-- keeps the Optuna studies (`db.sqlite3`) and the run marker there between runs, so each machine has its own study history;
+- keeps the Optuna studies (`db.sqlite3`, seeded once from this server's and not synced afterwards), the run marker and the archives of studies started fresh (`data/hyperoptArchive/`) there between runs, so each machine has its own study history (see *Where the studies are*);
 - runs the tuner detached from the ssh session, with no commit and no push;
 - copies its output to `log/hyperopts/<id>.log` and its result to `config/hyperopts/<id>.result.json` every 15 seconds.
 
@@ -671,7 +713,7 @@ npm test
 `npm test` is the test suite. It runs, one after the other and stopping at the first failure:
 
 - the twenty-eight Node tests in `test/*.test.js`: announcements, jobs, jobs-remote, notifications, readings, council, controls, prizes, params, backtests, backtestGuide, llmManager, workers, hyperopts, traderRules, docs, markets, api, admin, workbench, lottery, backtestRecord, standing, phasewhatif, pipeline, system, server, switchover;
-- the Python self-checks: `python3 -m src.<Module>` for the modules that carry one (for example `src.TuningScore`, `src.TuningResult`, `src.TuningGate`, `src.Lockbox`, `src.PrizeTables`, `src.MarketSettle`, `src.MarketOrders`, `src.Markov`, `src.Helpers`), the `_self_check()` of `src.DataFetcher` and the `_self_check()` of the entry points `NullControls`, `RandomnessDiscrimination`, `HyperoptEnsemble`, `HyperoptStatistics`, `HyperoptBoost`, `HyperoptRLTicket`, `MarketRows` and `SwitchSharesEuronext`.
+- the Python self-checks: `python3 -m src.<Module>` for the modules that carry one (for example `src.TuningScore`, `src.TuningResult`, `src.TuningGate`, `src.Lockbox`, `src.PrizeTables`, `src.MarketSettle`, `src.MarketOrders`, `src.Markov`, `src.MarkovMonteCarlo`, `src.Helpers`; `src.StudyArchive` takes `--self-check`), the `_self_check()` of `src.DataFetcher` and the `_self_check()` of the entry points `NullControls`, `RandomnessDiscrimination`, `HyperoptEnsemble`, `HyperoptStatistics`, `HyperoptBoost`, `HyperoptRLTicket`, `MarketRows` and `SwitchSharesEuronext`.
 
 The full list is the `test` script in `package.json`. Each test can be run on its own, for example `node test/jobs.test.js` or `python3 -m src.TuningResult`.
 

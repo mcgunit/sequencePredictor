@@ -14,6 +14,7 @@ from src.Helpers import Helpers
 from src.HyperoptRunner import open_study, fail_stale_running_trials, install_sigterm_handler
 from src.TuningGate import challenge, make_defaults, evaluate_reference
 from src import TuningResult as tres
+from src import StudyArchive as sarchive
 from src.Lockbox import (load_or_warn as load_lockbox, split_by_date as lockbox_split_days, describe as describe_lockbox,
                          describe_withheld as describe_lockbox_withheld)
 from src.RowVariants import is_variant
@@ -149,6 +150,8 @@ VARIETY_LINE = tres.DEFAULT_VARIETY_LINE
 # is written per evaluated combination at most every RESULT_THROTTLE_SECONDS (an evaluation takes milliseconds, so it
 # carries the evaluation count, not a draw), and per gate reference ("incumbent" / "default").
 RESULT_THROTTLE_SECONDS = 5.0
+# History (2026-12-22, src/StudyArchive.py): the run's --fresh / --history-from, None = continue the studies
+HISTORY = None
 
 
 def is_running():
@@ -868,6 +871,10 @@ def _tune_game(dataset_name, path, evaluationDayCount, maxEvaluations, recordLim
     # The study is the record of this run's ranking (best first,
     # no duplicates); older runs' trials stay as history and
     # RUNNING leftovers of a killed run are marked failed.
+    # History (2026-12-22, src/StudyArchive.py): a run asked to start fresh - or a game marked so on the Hyperopts
+    # page since this study's trials - has the earlier runs' rankings archived and removed before this one is added
+    sarchive.ensure(studyName, optunaDatabase, HISTORY, tuner="ensemble", game=dataset_name, row="",
+                    result_file=result_file)
     study = open_study(studyName, optunaDatabase, quiet=True)
     fail_stale_running_trials(study)
     known_trials = {t.number for t in study.get_trials(deepcopy=False)}   # before this run's ranking is added
@@ -1121,11 +1128,13 @@ def _self_check():
     _self_check_lockbox()
     _self_check_keno_slicing()
     _self_check_variety_and_result()
+    _self_check_history()
     print("HyperoptEnsemble self-check OK: the gate's references, objective and decisions on hand-made data; a dominated "
           "weighted pair is infeasible; market ties go to the middle; weighted = flat is recorded; on a market XGBoost "
           "and LightGBM are one voter and the weights are the members' own scores; the lockbox draws leave the window "
           "before anything is chosen; keno is served with the slicing it was gated with; a stuck vote is input-blind "
-          "and never written; the result file goes running -> done with what the decision wrote")
+          "and never written; the result file goes running -> done with what the decision wrote; a fresh start "
+          "archives and removes the study's trials once per stamp and leaves what is served")
 
 
 def _self_check_variety_and_result():
@@ -1354,6 +1363,77 @@ def _self_check_keno_slicing():
         assert served == ["softmax", 0.9] and record == {"mode": "softmax", "temperature": 0.9, "from": "own"}, (served, record)
 
 
+def _self_check_history():
+    """
+    History: continue or start fresh (2026-12-22, src/StudyArchive.py), through tune_game on a scratch lotto root:
+    a rerun adds its ranking to the study's trials; a run asked to start fresh has them archived and removed first -
+    once per stamp, the same stamp again continues; the Hyperopts page's mark (config/hyperoptFresh.json), which the
+    weekly chain reads without an argument, does the same; what is served and the gate's record stay.
+    """
+    import contextlib
+    import io
+    import tempfile
+    global HISTORY
+
+    rng = np.random.RandomState(11)
+    draw = lambda: sorted(int(n) for n in rng.choice(np.arange(1, 46), 6, replace=False))
+    was = HISTORY
+    with tempfile.TemporaryDirectory() as root:
+        historyDir = os.path.join(root, "data", "database", "lotto")
+        os.makedirs(historyDir)
+        for day in range(1, 31):
+            rows = [{"name": name, "predictions": [draw()]} for name in ("A Model", "B Model", "C Model")]
+            with open(os.path.join(historyDir, f"2026-1-{day}.json"), "w") as handle:
+                json.dump({"currentPrediction": rows, "realResult": draw() + [7]}, handle)
+        storage = f"sqlite:///{os.path.join(root, 'db.sqlite3')}"
+        resultPath = os.path.join(root, "result.json")
+        archiveDir = os.path.join(root, sarchive.ARCHIVE_DIR)
+        archives = lambda: sorted(n for n in os.listdir(archiveDir) if n.endswith(".json.gz")) if os.path.isdir(archiveDir) else []
+        trials = lambda: dict(sarchive.list_studies(storage)).get(study_name("lotto"))
+
+        def run():
+            with contextlib.redirect_stdout(io.StringIO()):
+                tune_game("lotto", root, 0, DEFAULT_MAX_EVALUATIONS, 4, DEFAULT_CONFIDENCE_PENALTY, storage, "self-check",
+                          result_file=resultPath)
+            with open(resultPath) as handle:
+                return json.load(handle)["studies"][study_name("lotto")]
+
+        try:
+            HISTORY = None
+            run()
+            first = trials()
+            assert first and first > 0, first
+            entry = run()
+            assert trials() == 2 * first and not archives() and "history" not in entry, "continue: the study keeps its trials"
+            with open(os.path.join(root, "bestParams_lotto.json")) as handle:
+                servedBefore = handle.read()
+
+            HISTORY = {"": "20261222T101500Z"}
+            entry = run()
+            assert trials() == first and len(archives()) == 1, (trials(), archives())
+            assert entry["history"]["from"] == "20261222T101500Z" and entry["history"]["archivedTrials"] == 2 * first \
+                and entry["history"]["archive"] == archives()[0], entry["history"]
+            assert sarchive.read_archive(os.path.join(archiveDir, archives()[0]))["trialCount"] == 2 * first
+            entry = run()
+            assert trials() == 2 * first and len(archives()) == 1, "the same stamp again continues the fresh study"
+            with open(os.path.join(root, "bestParams_lotto.json")) as handle:
+                served = json.load(handle)
+            assert ROW_NAME in served["tuningGate"] and json.loads(servedBefore).keys() == served.keys(), "what is served stays"
+
+            # no argument, the page's mark of the game: the weekly chain's path
+            HISTORY = None
+            os.makedirs(os.path.join(root, "config"))
+            with open(os.path.join(root, sarchive.MARKS_FILE), "w") as handle:
+                json.dump({sarchive.mark_key("ensemble", "", "lotto"): {"at": "20261223T000000Z", "by": "self-check"},
+                           sarchive.mark_key("ensemble", "", "keno"): {"at": "20261231T000000Z"}}, handle)
+            run()
+            assert trials() == first and len(archives()) == 2, (trials(), archives())
+            run()
+            assert trials() == 2 * first and len(archives()) == 2, "the mark is honoured once"
+        finally:
+            HISTORY = was
+
+
 if __name__ == "__main__":
     if is_running():
         print("Another instance is already running. Exiting.")
@@ -1423,10 +1503,12 @@ if __name__ == "__main__":
             default=",".join(GAMES),
             help='Comma-separated list of games, e.g. "keno,lotto"'
         )
+        sarchive.add_arguments(parser)   # --fresh / --history-from (2026-12-22)
 
         args = parser.parse_args()
 
         print_intro()
+        HISTORY = sarchive.asked(args)
 
         evaluationDayCount = int(args.days)
         maxEvaluations = max(4, int(args.max_evaluations))

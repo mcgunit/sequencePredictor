@@ -142,7 +142,9 @@ The ranking is each row's own `{number: score}`:
 | Vote rows | their weighted votes |
 | RL Ticket Model | the scores of its decode |
 
-For the sampling rows (Markov, the Monte Carlo rows, PoissonMarkov) the ranking is the model's distribution estimated by `score_numbers` sampling, a larger sample than the single ticket it played. A played number can therefore rank below an unplayed one: the played numbers stay the ticket.
+On these games the Markov row's ticket is the top of its `score_numbers`, and MarkovMonteCarlo's ranking is the votes its ticket was served on, so for both the stored order is the order the ticket was made in.
+
+For the other sampling rows (PoissonMonteCarlo, LaplaceMonteCarlo, PoissonMarkov) the ranking is the model's distribution estimated by `score_numbers`, which is not what the ticket was cut from: a larger sample than the single ticket played, or for PoissonMarkov a blend of scores where the ticket is a blend of two tickets. A played number can therefore rank below an unplayed one: the played numbers stay the ticket.
 
 When the game has a meta-learner artifact (`data/models/<game>/meta_learner*.joblib`), the base rows' rankings come from the scoring that artifact needs anyway. Without one, `Predictor.py` computes them itself and says so in the log.
 

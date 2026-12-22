@@ -17,6 +17,7 @@ from src.TuningScore import score_bets_by_day, attrs_for_trial, describe
 from src.TuningGate import challenge, make_defaults, evaluate_reference
 from src import TuningResult as tres
 from src import SearchRanges as sranges
+from src import StudyArchive as sarchive
 from src.Lockbox import (load_or_warn as load_lockbox, covers as lockbox_covers, split_by_date as lockbox_split_days,
                          describe as describe_lockbox, describe_withheld as describe_lockbox_withheld)
 from src.Helpers import Helpers
@@ -128,6 +129,8 @@ VARIETY_LINE = tres.DEFAULT_VARIETY_LINE
 # globals like VARIETY_LINE: the trial processes inherit them through the fork.
 RANGES = {}
 STUDY_TAG = None
+# History (2026-12-22, src/StudyArchive.py): the run's --fresh / --history-from, None = continue the studies
+HISTORY = None
 # The Hyperopts page's result file (--result-file, 12 Nov 2026): "current" per walk-forward day of a trial or a gate
 # reference (a day retrains the policy for up to rlTicketMaxTrainSeconds / rlPositionMaxTrainSeconds), at most every
 # RESULT_THROTTLE_SECONDS per process plus the last day. CURRENT_ROLE is set in the parent before the gate forks a
@@ -632,6 +635,10 @@ def _tune_position(dataset_name, path, policyDir, evaluationDayCount, n_trials, 
     plain = plain_rule_score(dataset_name, evaluation_days, returns, modelScores, lockbox)
     print(f"  plain rule (size 1 where the vote is up): {describe(plain)}")
     shutil.rmtree(policyDir, ignore_errors=True)
+    # History (2026-12-22): a run asked to start fresh - or a row marked so on the Hyperopts page since this
+    # study's trials - has the study archived and removed before it is opened
+    sarchive.ensure(studyName, optunaDatabase, HISTORY, tuner="rlticket", game=dataset_name, row="", tag=STUDY_TAG,
+                    result_file=result_file)
     study = open_study(studyName, optunaDatabase, parallel=parallel)
     fail_stale_running_trials(study)
     known_trials = {t.number for t in study.get_trials(deepcopy=False)}
@@ -742,22 +749,23 @@ def _tune_ticket(dataset_name, game_cfg, path, policyDir, evaluationDayCount, n_
                                                        f"bestParams_{dataset_name}.json, nothing to score profit on")
         return
 
-    # Same numberRange derivation as addRLTicketPrediction:
-    # get_unique_labels only pattern-matches on the path string, and
-    # eurodreams gets the 1-40 override because get_unique_labels
-    # has no branch for it (changing it there would invalidate the
-    # saved DL weight fingerprints for the game).
+    # Same numberRange derivation as addRLTicketPrediction: the game's main
+    # range from Helpers.MAIN_NUMBER_RANGES (get_unique_labels). Until
+    # 2026-12-22 eurodreams was overridden to 1-40 here, because
+    # get_unique_labels answered 1-50 for it; the table is corrected at the
+    # source since, and the range the policy is tuned on is unchanged.
     dataPath = os.path.join(path, "data", "trainingData", dataset_name)
     mainLabels = helpers.get_unique_labels(dataPath)
     numberRange = (int(min(mainLabels)), int(max(mainLabels)))
-    if "eurodreams" in dataset_name:
-        numberRange = (1, 40)
 
     maxTrainSeconds = existingData.get("rlTicketMaxTrainSeconds", 60)
 
     # Scratch policy dirs of trials a killed run left behind.
     shutil.rmtree(policyDir, ignore_errors=True)
 
+    # History (2026-12-22): as in _tune_position - archived and removed before it is opened when asked for
+    sarchive.ensure(studyName, optunaDatabase, HISTORY, tuner="rlticket", game=dataset_name, row="", tag=STUDY_TAG,
+                    result_file=result_file)
     study = open_study(studyName, optunaDatabase, parallel=parallel)
     fail_stale_running_trials(study)
     known_trials = {t.number for t in study.get_trials(deepcopy=False)}
@@ -1269,6 +1277,7 @@ if __name__ == "__main__":
             '--study-tag', type=str, default='',
             help='Run the studies under their name with -<tag> added (letters and digits): studies of their own, so '
                  'the trials of another search box do not steer this one.')
+        sarchive.add_arguments(parser)   # --fresh / --history-from (2026-12-22)
         args = parser.parse_args()
         GATE_ENABLED = not args.no_gate
         GATE_MARGIN = float(args.gate_margin)
@@ -1281,6 +1290,7 @@ if __name__ == "__main__":
         print_intro()
         RANGES = sranges.parse(args.ranges, args.choices)
         STUDY_TAG = args.study_tag or None
+        HISTORY = sarchive.asked(args)
         sranges.study_name("check", STUDY_TAG)
         if RANGES:
             print(f"Search ranges of this run: {sranges.describe(RANGES)}")

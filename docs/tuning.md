@@ -112,7 +112,7 @@ Tunes each statistical row per game through `src/Backtester.py`: for every draw 
 python3 HyperoptStatistics.py -g lotto,keno -s Markov,PoissonMonteCarlo -d 90 -t 15
 ```
 
-- Flags: `-g` games, `-s` strategies, `-d` window (90), `-t` trials (15), `--trial-timeout` (1200 s), `--gate-margin`, `--gate-se-margin` (1), `--gate-revert-margin` (0), `--no-gate`, `--save` (commit and push the result), `--result-file`, `--variety-line`.
+- Flags: `-g` games, `-s` strategies, `-d` window (90), `-t` trials (15), `--trial-timeout` (1200 s), `--gate-margin`, `--gate-se-margin` (1), `--gate-revert-margin` (0), `--no-gate`, `--save` (commit and push the result), `--result-file`, `--variety-line`, `--fresh`, `--history-from` (see *What a rerun continues*).
 - Strategies: `Markov`, `MarkovMonteCarlo`, `MarkovBayesian`, `MarkovBayesianEnhanced`, `PoissonMonteCarlo`, `PoissonMarkov`, `LaPlaceMonteCarlo`, `HybridStatistical`, `Garch`, `RegimeHmm`, `KenoSubsetTuning`.
 - Studies are named `<game>_<strategy>`.
 - The positional games (Pick3, Joker+, the market games) skip `MarkovBayesian`, `MarkovBayesianEnhanced`, `PoissonMarkov` and `HybridStatistical`: these pool number frequencies over all positions.
@@ -122,9 +122,17 @@ python3 HyperoptStatistics.py -g lotto,keno -s Markov,PoissonMonteCarlo -d 90 -t
 
 ### The Markov transition mode
 
-`markovTransitionMode` is a tuned knob of the `Markov Model`: `column` (the default: one table per column, from the number in a column to the number in the same column of the next draw) or `within` (one table over the game, from each number to the next inside the same sorted draw, read as a chain from a start state, `Markov.WITHIN_START`). The tuner offers both for the set games and scores them on the same days; the positional games have only `column`. How each mode builds a ticket is in [models](models.md).
+`markovTransitionMode` is a tuned knob of the `Markov Model`: `column` (the default: one table per column, from the number in a column to the number in the same column of the next draw) or `within` (the pairs of neighbouring numbers inside the same sorted draw, read upward from a start state, `WITHIN_START`, and downward from an end state, `WITHIN_END`). The tuner offers both for the set games and scores them on the same days; the positional games have only `column`. How each mode builds a ticket is in [models](models.md).
 
 After a Markov study the tuner also writes `markovSortedPrediction`, `markovUsePairScoring` and, for the set games, `markovPairScoringWeight` 0.
+
+On the set games the search still holds settings that the rows do not read there:
+
+- `markovSoftMaxTemperature` and `markovPairDecayFactor` do not change the Markov row;
+- `markovAlpha` and `markovBlendMode` are not read in `within` mode, and `markovAlpha` only under the `linear` blend;
+- `markovMcPairDecayFactor` does not change the MarkovMonteCarlo row.
+
+A trial that differs only in such a setting scores the same. `markovMcSoftMaxTemperature` is read: it sharpens the simulated tickets.
 
 ### The market rows
 
@@ -164,7 +172,7 @@ python3 HyperoptStatistics.py -g keno -s KenoSubsetTuning
 
 The same structure as the statistical tuner, for six strategies: `XGBoost`, `XGBoostMultiLabel`, `LightGBM`, `LightGBMMultiLabel`, `CatBoost`, `CatBoostMultiLabel`, on the seven lottery games. The MultiLabel strategies skip Pick3 and Joker+ (set membership cannot express digit order or repeats).
 
-- Flags: `-g`, `-s`, `-d` (90), `-t` (15), `--trial-timeout` (1200 s), `--refit-every`, `--prune-percentile` (75), `--catboost-border-count` (254), `--parallel-trials` (0 = auto), `--memory-reserve-gb` (2), `--gate-margin`, `--gate-se-margin` (1), `--no-gate`, `--save`, `--result-file`, `--variety-line`.
+- Flags: `-g`, `-s`, `-d` (90), `-t` (15), `--trial-timeout` (1200 s), `--refit-every`, `--prune-percentile` (75), `--catboost-border-count` (254), `--parallel-trials` (0 = auto), `--memory-reserve-gb` (2), `--gate-margin`, `--gate-se-margin` (1), `--no-gate`, `--save`, `--result-file`, `--variety-line`, `--fresh`, `--history-from`.
 - Studies are named `<game>_<strategy>`; the gate's defaults come from `src/BoostingBase.py`.
 - All six share one search space with prefixed keys (`xgBoost*`, `xgBoostMl*`, `lightGbm*`, `lightGbmMl*`, `catBoost*`, `catBoostMl*`), so the libraries are compared on equal terms.
 - CatBoost's tree depth is searched over 1-7 (its symmetric trees cost 2^depth); XGBoost and LightGBM over 1-10.
@@ -184,7 +192,7 @@ The same structure as the statistical tuner, for six strategies: `XGBoost`, `XGB
 
 The game decides the row: RL Ticket on the lottery games (euromillions, lotto, eurodreams, keno, pick3, vikinglotto), RL Position on the four market games. Both walk forward over the game's stored day files (`data/database/<game>`): each evaluated day is re-predicted with training limited to strictly earlier days. A game needs at least 10 scoreable days.
 
-- Flags: `-g`, `-d` (40), `-t` (20), `--parallel-trials` (0 = auto, one per core within the memory gate), `-s` (save), `--gate-margin`, `--gate-se-margin` (1), `--gate-revert-margin` (0), `--no-gate`, `--result-file`, `--variety-line`.
+- Flags: `-g`, `-d` (40), `-t` (20), `--parallel-trials` (0 = auto, one per core within the memory gate), `-s` (save), `--gate-margin`, `--gate-se-margin` (1), `--gate-revert-margin` (0), `--no-gate`, `--result-file`, `--variety-line`, `--fresh`, `--history-from`.
 - Per-trial policies live in `data/hyperOptCache/rl_model`; the live policy in `data/models/rl_model` is never touched.
 - The lockbox days stay in the walk-forward (the policy trains through them as in production) but are never scored.
 - A trial reads each walked day from the rows the pipeline hands the RL step live: no RL, variant or Council rows. Its walk starts from zeros on the first day and warm-starts each later day from the day before (the policy stamp, see [models](models.md)).
@@ -209,7 +217,7 @@ The game decides the row: RL Ticket on the lottery games (euromillions, lotto, e
 
 Selects the member rows of the `SubsetEnsemble Model` on the stored day files, the only place where every tracked row exists side by side for the same draws. Games: the seven lottery games and the four market games. Joker+ is tuned only when `bestParams_jokerplus.json` sets `useJokerplusEnsemble`.
 
-- Flags: `-g`, `-d` (120), `-t` / `--max-evaluations` (16384), `--record` (256), `--confidence-penalty` (1), `-s`, `--gate-margin`, `--gate-se-margin` (1), `--gate-revert-margin` (0), `--no-gate`, `--result-file`, `--variety-line`.
+- Flags: `-g`, `-d` (120), `-t` / `--max-evaluations` (16384), `--record` (256), `--confidence-penalty` (1), `-s`, `--gate-margin`, `--gate-se-margin` (1), `--gate-revert-margin` (0), `--no-gate`, `--result-file`, `--variety-line`, `--fresh`, `--history-from`.
 - **Candidates:** rows present on at least 80% of the window's scoreable days and on at least three of the last five. Never the two vote rows, the RL rows or a variant row.
 - **A combination:** one include flag per candidate plus `subsetEnsembleWeighted` (vote with the weights, or count every member once).
 - **Feasible:** at least two rows, members coexisting on at least 60% of the window (at least 10 days), and not a weighted vote that one member outweighs. Every scored combination then sits on nearly the same draws.
@@ -236,8 +244,8 @@ The selection is made on the rows' stored history, so on the day it is written i
 
 Tunes the two quantum meta-learners and their classical control (`quantumKernel_*`, `quantumVqc_*`, `classicalSvm_*` keys). The rows themselves are described in [research](research.md).
 
-- Flags: `-g` (default: every game except the week games), `-v` / `--variants` (`quantum_kernel`, `quantum_vqc`, `classical_svm`; default all three), `-d` (300), `-t` (15), `--parallel-trials`, `--trial-timeout` (1800 s), `-s`, `--gate-margin`, `--gate-se-margin` (2.5), `--no-gate`, `--result-file`, `--variety-line`.
-- Per game the backtest score table is collected once and cached in `data/hyperOptCache/meta_score_table_<game>.joblib` (positional games: `meta_position_table_<game>.joblib`). `TrainMetaLearner.py` reuses it when no draw and no base-model parameter changed. The table stores the dates of the history it was collected on (`history_dates`): the trainer and the quantum tuner recollect it when the number of draws differs, and also when the number is equal but the dates are not. A table without dates is reused on the count alone. A table of another format (`TrainMetaLearner.META_TABLE_FORMAT`, 3 since 21 December 2026, raised when a base model's scores change) is refused and collected again.
+- Flags: `-g` (default: every game except the week games), `-v` / `--variants` (`quantum_kernel`, `quantum_vqc`, `classical_svm`; default all three), `-d` (300), `-t` (15), `--parallel-trials`, `--trial-timeout` (1800 s), `-s`, `--gate-margin`, `--gate-se-margin` (2.5), `--no-gate`, `--result-file`, `--variety-line`, `--fresh`, `--history-from`.
+- Per game the backtest score table is collected once and cached in `data/hyperOptCache/meta_score_table_<game>.joblib` (positional games: `meta_position_table_<game>.joblib`). `TrainMetaLearner.py` reuses it when no draw and no base-model parameter changed. The table stores the dates of the history it was collected on (`history_dates`): the trainer and the quantum tuner recollect it when the number of draws differs, and also when the number is equal but the dates are not. A table without dates is reused on the count alone. A table of another format (`TrainMetaLearner.META_TABLE_FORMAT`, 4 since 22 December 2026, raised when a base model's scores change) is refused and collected again. A table also carries the label ranges it was collected under (`label_ranges`: the main range and the special range): a reader refuses a table whose ranges differ from the game's current ones and says so in one line. A table without the stamp is read as collected under the ranges of before 22 December 2026, so an unstamped EuroDreams table (main 1-50) is refused and every other game's is read as before.
 - After the lockbox days leave, the table's days are split chronologically. Each trial fits the variant (scaler and PCA included) on the first 55% of the days and is scored on the days from 55% to 80%. The newest 20% are neither fitted nor scored: they are the days `TrainMetaLearner.py` reports the three rows on, so that report is never read on days their parameters were selected on (`HyperoptQuantum._self_check_split` holds the two splits against each other). At least 10 collected days are needed.
 - The rows rank, and are scored, on their ranking score (`rank_scores`): the SVM decision function for the kernel and SVM rows, the readout logit for the VQC.
 - **Set games:** mean per-day hits of the top-`draw_size` ranked numbers, the ticket that is played, plus 0.01 × AUC of the ranking score as a tie-breaker; the margin unit is the standard error of the per-day hits.
@@ -257,7 +265,7 @@ Tunes seven model types per lottery game, each in its own study writing prefixed
 python3 HyperoptDeepLearning.py -g pick3 --models transformer_model,gnn_model,autoencoder_model
 ```
 
-- Flags: `-g` (default the seven lottery games), `-m` / `--models` (default all), `-d` rebuilt draws per trial (3), `-t` trials per run (15), `--trial-timeout` (7200 s), `--train-seconds` (240; 0 = unlimited), `--prune-after-days` (2; 0 = off), `--gate` (true), `--gate-se-margin` (1), `--aim` (`variety` or `skill`), `--loss-tolerance` (0.025), `--fresh`, `-s` / `--save`, `--result-file`, `--variety-line`.
+- Flags: `-g` (default the seven lottery games), `-m` / `--models` (default all), `-d` rebuilt draws per trial (3), `-t` trials per run (15), `--trial-timeout` (7200 s), `--train-seconds` (240; 0 = unlimited), `--prune-after-days` (2; 0 = off), `--gate` (true), `--gate-se-margin` (1), `--aim` (`variety` or `skill`), `--loss-tolerance` (0.025), `--fresh`, `--history-from`, `-s` / `--save`, `--result-file`, `--variety-line`.
 - Every rebuilt draw is a retrain capped at `--train-seconds`, the daily predictor's budget per model (see [models](models.md)), so parameters are chosen for the way production trains them.
 - Trials run one at a time on the GPU, each in a spawned child with the `--trial-timeout` budget.
 - A `MedianPruner` stops a trial whose running score after `--prune-after-days` draws is below the median of the study's earlier trials at that draw; the first 3 trials are never pruned.
@@ -268,7 +276,10 @@ python3 HyperoptDeepLearning.py -g pick3 --models transformer_model,gnn_model,au
 
 ### Resuming a run
 
-A run keeps a marker in `data/hyperOptCache/deeplearning-run.json`. The same command after an interruption skips the studies it finished and runs only the trials a study still lacks. A run is defined by its games, models, trials, days, training seconds, gate, aim and loss tolerance; other settings start a new run. `--fresh` resets the marker.
+A run keeps a marker in `data/hyperOptCache/deeplearning-run.json`. The same command after an interruption skips the studies it finished and runs only the trials a study still lacks. A run is defined by its games, models, trials, days, training seconds, gate, aim, loss tolerance, search ranges, study tag and the stamps its studies are started fresh for; other settings start a new run.
+
+- The same `--history-from` stamp resumes a stopped run. A later stamp, or `--fresh`, is a new run: it starts the studies fresh (see *What a rerun continues*).
+- A marker whose study was removed since the run began (by the hand tool) forgets the trial numbers it held: that study's trials count from then.
 
 ### The aim
 
@@ -315,9 +326,47 @@ Every tuner except the ensemble tuner (in-process evaluation) and the deep-learn
 
 Every tuner opens its study with `load_if_exists`: a second run of the same game and row (and, for deep learning, the same aim) adds its trials to the same study, and the sampler sees every earlier trial. The gate only lets a trial of the current run be the challenger; earlier runs' trials were scored on another window and are not compared.
 
-*Fresh* on the deep-learning form (`--fresh`) only restarts the count of the run's own trials, the resume marker; it does not start an empty study. Every form but the ensemble tuner's can start one, and gives changed search ranges a study of their own (see *Search ranges* under the Hyperopts page).
+The studies live in `db.sqlite3` of the folder a run works in. Each machine has its own: this server's checkout (the weekly chain), the GPU worker, the DL360 and this server's fallback folder. A worker's file is copied once from this server's and never synced afterwards, so the runs of the Hyperopts page and the weekly chain do not see each other's trials (see [operations](operations.md), *Where the studies are*).
 
-The studies live in `db.sqlite3` of the folder a run works in. The GPU worker, the DL360 and this server's fallback folder each have their own study history (see [operations](operations.md)), separate from the checkout the weekly chain uses.
+Changed search ranges get a study of their own (see *Search ranges* under the Hyperopts page).
+
+### History: continue or start fresh
+
+Every start on the Hyperopts page has one *History* switch, and every tuner takes the same choice on the command line.
+
+- **Continue** (the default): the study keeps its trials.
+- **Start fresh** (`--fresh`): the study's trials are archived and removed before its first trial. This run and every later one learn from the new trials only.
+- What is served (`bestParams_<game>.json`) and the gate's records are never touched.
+
+**The archive** (`src/StudyArchive.py`):
+
+- One file per study, `data/hyperoptArchive/<study>-<UTC stamp>.json.gz`, beside the `db.sqlite3` the run works in. It holds the study's attributes and directions, and per trial its number, state, value, parameters, distributions, times, attributes and intermediate values.
+- The file is written under a temporary name, read back, compared and moved into place. Only then is the study deleted.
+- The study is looked at again right before the delete: when a trial was added or finished while the file was written, the file is discarded and nothing is deleted.
+- A fresh start whose archive fails stops that study and removes nothing; a run asked to start fresh never continues on the old trials. In the weekly chain that row is not tuned that week.
+- A study without trials is removed without a file.
+- The folder carries its own `.gitignore`: the archives stay on the machine and out of git.
+- An archive can be read (`StudyArchive.read_archive`). No command loads one back into a study.
+
+**A stamp per row.** Each machine has its own studies, so a fresh start from the page is a stamp on the row: `config/hyperoptFresh.json` on this server, key `<tuner>/<row>/<game>/<aim>/<tag>`, with `at` (a UTC stamp such as `20261222T101500Z`), `by`, `hyperopt` and `before` (the entry it replaced).
+
+- The run receives the stamp as `--history-from <stamp>`, and every later run of the row receives it again.
+- The weekly chain's tuners read the file themselves; the chain's commands carry no flag.
+- A study started fresh carries its stamp as the user attribute `historyFrom`. A tuner that opens a study of a stamped row archives and removes it when the study lacks the stamp or carries an older one; a study with the stamp or a later one continues. The row's study is therefore started fresh once on each machine, the first time it is opened there after the stamp.
+- A fresh start of all three quantum rows is one stamp for the three; a row started fresh on its own afterwards has its own (`--history-from <stamp>,<row>,<stamp>`).
+- A fresh start that still waits in the queue does not count for the weekly chain: until the run has started, the chain acts on the stamp it replaced.
+- Cancelling a queued fresh start withdraws its stamp and puts the replaced one back. When a run queued behind it already carries the stamp, the stamp stays and the answer names that run; the stamp is withdrawn when that run is cancelled too.
+- A fresh start that stopped or failed before its tuner opened the study keeps its stamp: the next run of the row starts the study fresh.
+- The audit entry `hyperopt.started` records `history fresh <stamp>` or `history continue`. A run's drawer shows per study *Started fresh: N earlier trials archived and removed*.
+
+**After a fresh start:**
+
+- the sampler's first ten trials of the study are random draws from the ranges (a weekly run is 15 trials);
+- the boosting tuner no longer knows which configurations ran out of time;
+- the deep-learning pruner waits for its startup trials again;
+- the gate is unaffected: it compares the run's own trials with re-scored references.
+
+The hand tool that archives and removes studies outside a run is in [operations](operations.md) (*Archiving studies by hand*).
 
 ## The weekly tuning chain
 
@@ -348,14 +397,14 @@ The schedule, the queue and the Jobs page are in [operations](operations.md).
 
 | Tuner | Choice | Games | Form defaults |
 |---|---|---|---|
-| Deep learning | one model type | lottery | 15 trials, 3 draws, 240 s training, prune after 2, trial limit 7200 s, gate margin 1 SE, aim, loss tolerance, fresh |
+| Deep learning | one model type | lottery | 15 trials, 3 draws, 240 s training, prune after 2, trial limit 7200 s, gate margin 1 SE, aim, loss tolerance |
 | Statistics | one strategy | lottery, markets and the two month games | 15 trials, 90 draws, trial limit 1200 s, margin 1 SE |
 | Boosting | one strategy | lottery | 15 trials, 90 draws, trial limit 1200 s, margin 1 SE |
 | Ensemble | the row | lottery | 16384 evaluations, 120 days, margin 1 SE |
 | Quantum | one row or all three | lottery, crypto, shares | 15 trials, 300 days, trial limit 1800 s, margin 2.5 SE |
 | RL | the game decides the row | lottery and markets | 20 trials, 40 days, margin 1 SE |
 
-Every form also has the variety line (50-100%, the setting by default). The page offers a strategy only on the games it applies to.
+Every form also has the variety line (50-100%, the setting by default) and *History* (*Continue* by default, or *Start fresh*: see *What a rerun continues*). *Run again* opens with *History* on *Continue*. The page offers a strategy only on the games it applies to.
 
 ### Search ranges
 
@@ -370,13 +419,15 @@ Every form but the ensemble tuner's has a folded *Search ranges* block: every nu
 
 **Study.** Trials found in one box would steer the search in another, so changed ranges never share a study with the tuner's own:
 
-| Choice on the form | Study on the worker |
+| The run | Study on the worker |
 |---|---|
-| ranges unchanged, *Continue the row's study* | the row's own study on that worker |
+| ranges unchanged | the row's own study on that worker |
 | ranges changed | the row's study name with `-r<hash>`: one study per set of ranges, continued by a later run with the same ranges |
-| *Start a new, empty study* | the row's study name with `-n<start time>`; *Run again* on that run continues it |
+| *Run again* on a run that started a study of its own before 22 December 2026 | that study (`-n<start time>`), continued |
 
-For the deep-learning tuner the ranges and the study are also part of what makes two runs the same run: a stopped run resumes only with the same ones.
+- *History: Start fresh* with changed ranges empties the study of those ranges only. The row's own study, the one the weekly chain uses, keeps its trials. The same holds for *Run again* on a `-n<start time>` run.
+- A list held to other values cannot share a study: Optuna refuses a list whose choices changed inside one study.
+- For the deep-learning tuner the ranges and the study are also part of what makes two runs the same run: a stopped run resumes only with the same ones.
 
 `hyperoptSpaces.json` is the list the form is built from: per tuner, row and game the settings with their kind, minimum, maximum, step and log scale. It is read from the tuners' objectives (`python3 -m src.SearchRanges --write`, nothing is fitted) and a test fails when it no longer matches them, so it is regenerated after a range changes in a tuner.
 
@@ -398,7 +449,7 @@ The machines, lanes, copies and power handling are in [operations](operations.md
 
 Statuses: queued, running, done, failed, out of time, stopped, lost, cancelled, ended. The list shows the newest 100 runs; its last column, *Requested*, is the time of the request.
 
-The result file (`src/TuningResult.py`) holds per study: `tuner`, `game`, `row`, `status`, `wanted`, `days`, `progress` (trials done), `current` (what is scored now), `decision`, `reason`, `summary`, `params` (the values the decision would write, with the keys the tuner derives from them), `remove` (keys it would remove), `modelScores`, `rows`, `record` (the gate record) and `challengerParams`. A game a tuner cannot tune is recorded as *skipped* with its reason. A run with several studies shows and applies each on its own.
+The result file (`src/TuningResult.py`) holds per study: `tuner`, `game`, `row`, `status`, `wanted`, `days`, `progress` (trials done), `current` (what is scored now), `decision`, `reason`, `summary`, `params` (the values the decision would write, with the keys the tuner derives from them), `remove` (keys it would remove), `modelScores`, `rows`, `record` (the gate record), `challengerParams` and, when the run started the study fresh, `history` (`from`, `archivedTrials`, `archive`). A game a tuner cannot tune is recorded as *skipped* with its reason. A run with several studies shows and applies each on its own.
 
 ### Record only, and Apply
 
@@ -424,13 +475,13 @@ Nothing a run finds is served by itself. The page shows each study's progress, t
 | `POST /api/admin/hyperopts/:id/delete` | delete a run | `hyperopt.deleted` |
 | `POST /api/admin/hyperopts/settings` | the variety line | `hyperopt.settings` |
 
-A stopped run's finished trials stay in the study.
+A stopped run's finished trials stay in the study; the same settings with *History* on *Continue* resume it. A start that still sends the fields of before 22 December 2026 removes nothing: `fresh: true` is ignored and `newStudy` is refused with a pointer to *History*.
 
 ### Deleting a run
 
-*Delete* removes a run's record, result, served snapshot and log. It is refused while the run is queued or running (stop or cancel it first). It does not remove the run's trials from the study on the worker, and values applied from it stay in `bestParams_<game>.json`.
+*Delete* removes a run's record, result, served snapshot and log. It is refused while the run is queued or running (stop or cancel it first). It does not remove the run's trials from the study on the worker (*History: Start fresh* or `src/StudyArchive.py` does), and values applied from it stay in `bestParams_<game>.json`.
 
-Tests: `node test/hyperopts.test.js`, `python3 -m src.TuningResult`.
+Tests: `node test/hyperopts.test.js`, `python3 -m src.TuningResult`, `python3 -m src.StudyArchive --self-check`.
 
 ## Parameters page and manual overrides
 

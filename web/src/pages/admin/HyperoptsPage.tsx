@@ -340,8 +340,8 @@ function HyperoptTable({ d, onOpen, onStop, onAgain, onDelete }: {
                   gate {h.gate ? `${h.gateSeMargin} SE` : 'off'}
                   {h.varietyLine !== null ? ` · variety ${h.varietyLine}%` : ''}
                   {h.aim ? ` · ${aimText(h)}` : ''}
-                  {h.fresh ? <> <Chip>fresh</Chip></> : null}
-                  {h.ranges.length ? <> <Chip>{`${h.ranges.length} range${h.ranges.length === 1 ? '' : 's'} changed`}</Chip></> : h.studyTag ? <> <Chip>new study</Chip></> : null}
+                  {h.fresh ? <> <Chip>{h.historyFrom ? 'started fresh' : 'fresh'}</Chip></> : null}
+                  {h.ranges.length ? <> <Chip>{`${h.ranges.length} range${h.ranges.length === 1 ? '' : 's'} changed`}</Chip></> : h.studyTag ? <> <Chip>own study</Chip></> : null}
                 </span>
               </td>
               <td data-l="Status">
@@ -397,7 +397,7 @@ const AIM_ABOUT: Record<string, string> = {
 };
 // Behind the "?" beside each number field's name (18 Dec 2026). Draws per trial has none of its own: its name says it.
 const HELP: Record<string, string> = {
-  trials: 'Trials of this run. They join the study of this row on the worker: every earlier trial stays there and guides the sampler. A rerun never starts an empty study.',
+  trials: 'Trials of this run. They join the study of this row on the worker: every earlier trial stays there and guides the sampler, unless History is set to start fresh.',
   trainSeconds: 'Training budget of each retrain. 240 is what the daily run gives each model.',
   pruneAfterDays: 'A trial stops when its score after this many draws is below the median of the earlier trials (the first 3 never are).',
   trialTimeout: 'Wall-clock limit of one trial: a trial over it is recorded as pruned.',
@@ -428,8 +428,11 @@ function Field({ id, label, help, more, note, children }: { id: string; label: s
   );
 }
 
-// The form: the tuner's own arguments, with its defaults. `from` prefills it (Run again: the same settings, Fresh off,
-// so a stopped run resumes).
+// The form: the tuner's own arguments, with its defaults. `from` prefills it (Run again: the same settings, History
+// on "continue", so a stopped run resumes and nothing is removed twice).
+// History (22 Dec 2026): one switch for every tuner - continue the row's study, or start it fresh (its trials are
+// archived and removed before the run). It replaces the deep-learning form's Resume / Fresh and the ranges' Study
+// choice with its "new, empty study".
 function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Partial<Hyperopt>; sender: Sender; onDone: () => void }) {
   const [tuner, setTuner] = useState(from.tuner ?? (d.gpu.configured ? 'deeplearning' : 'statistics'));
   const t = d.tuners[tuner];
@@ -455,9 +458,8 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
   const [picks, setPicks] = useState<Record<string, string[]>>(
     Object.fromEntries((from.ranges ?? []).filter((r) => r.choices).map((r) => [r.key, (r.choices ?? []).map(choiceName)])),
   );
-  // Run again on a run that started a new study carries that study on unless another is picked
+  // Run again on a run that started a new study (until 22 Dec 2026) carries that study on
   const keptTag = from.studyTag?.startsWith('n') ? from.studyTag : null;
-  const [study, setStudy] = useState<'same' | 'new' | 'kept'>(keptTag ? 'kept' : 'same');
   // The row's remembered ranges (7 Dec 2026): a new run of a row on a game opens with them; Run again keeps the
   // ranges of the run it repeats. "Remember" keeps what this run uses for the row, or removes it when nothing is changed.
   const [saved, setSaved] = useState<HyperoptSaved | null>(null);
@@ -534,15 +536,22 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
   const wake = t && t.lane === 'cpu' ? 1800 : 0;
   const budget = !t ? 0 : t.fixedBudget !== null ? Math.min(d.budgetMaxSeconds, t.fixedBudget + wake)
     : Math.min(d.budgetMaxSeconds, (Number(v.trials) + (gate ? t.references : 0)) * Number(v.trialTimeout) + 3600 + wake);
+  // What "start fresh" removes (22 Dec 2026): changed ranges - and a run again of a run with a study of its own - have
+  // their own study, so only that one's trials go; the row's own study, the weekly tuning's, stays.
+  const ownStudy = changed.length > 0 || Boolean(keptTag && repeats);
+  const freshLine = changed.length
+    ? 'Start fresh: the past trials run with these ranges are archived, then removed. Those of the tuner’s own ranges stay.'
+    : ownStudy
+      ? 'Start fresh: the past trials of the repeated run’s own study are archived, then removed. Those of the row’s study stay.'
+      : `Start fresh: the past trials of ${tuner === 'quantum' && !model ? 'all three rows' : 'this row'} are archived, then removed.`;
   const start = async () => {
     if (bad) return;
-    const body: Record<string, unknown> = { tuner, model, game, gate, varietyLine: vn, ...(tuner === 'deeplearning' ? { fresh, aim, ...(isVariety ? { lossTolerance: tn } : {}) } : {}) };
+    const body: Record<string, unknown> = { tuner, model, game, gate, varietyLine: vn, history: fresh ? 'fresh' : 'continue', ...(tuner === 'deeplearning' ? { aim, ...(isVariety ? { lossTolerance: tn } : {}) } : {}) };
     Object.entries(v).forEach(([k, s]) => { body[k] = Number(s); });
     if (ranged) {
       if (changed.length) body.ranges = Object.fromEntries(changed.map((k) => [k.key, k.choices ? { choices: keptOf(k) } : { low: Number(rangeOf(k).low), high: Number(rangeOf(k).high) }]));
       if (remember && (changed.length || saved)) body.rememberRanges = true;
-      body.newStudy = study === 'new';
-      if (study === 'kept' && keptTag) body.studyTag = keptTag;
+      if (keptTag && repeats) body.studyTag = keptTag;
     }
     const done = await sender.send<{ ok: true; message: string; id?: string }>('/api/admin/hyperopts/start', body);
     if (done) onDone();
@@ -587,6 +596,7 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
       lines={[
         'Nothing is served until you apply the result.',
         `At most ${hours(budget)}. The ${t && t.lane === 'cpu' ? 'statistical and boosting' : 'deep-learning'} backtests wait behind it.`,
+        ...(fresh ? [freshLine] : []),
       ]}
     >
       <label className="field">
@@ -720,42 +730,6 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
           ) : null}
         </details>
       ) : null}
-      {ranged ? (
-        <Field
-          id={`${uid}study`}
-          label="Study"
-          help={
-            <>
-              {keptTag ? (
-                <p>
-                  <b>Continue that run’s study</b>: the new study the repeated run started. Its trials so far steer the search.
-                </p>
-              ) : null}
-              {changed.length ? (
-                <p>
-                  <b>The study of these ranges</b>: new if these ranges were not run before. Changed ranges never share a study with the tuner’s own: earlier trials from
-                  another box would steer the search.
-                </p>
-              ) : (
-                <p>
-                  <b>Continue the row’s study</b>: its earlier trials steer the search.
-                </p>
-              )}
-              <p>
-                <b>Start a new, empty study</b>: it learns nothing from earlier trials.
-              </p>
-            </>
-          }
-          more={{ to: `${WIKI}#search-ranges`, label: 'Studies and ranges in the wiki' }}
-        >
-          {/* the option names the wiki quotes (docs/tuning.md, Search ranges) stay as they are */}
-          <select id={`${uid}study`} value={study} onChange={(e) => setStudy(e.target.value as 'same' | 'new' | 'kept')}>
-            {keptTag ? <option value="kept">Continue that run’s study</option> : null}
-            <option value="same">{changed.length ? 'The study of these ranges' : 'Continue the row’s study'}</option>
-            <option value="new">Start a new, empty study</option>
-          </select>
-        </Field>
-      ) : null}
       {tuner === 'deeplearning' ? (
         <Field
           id={`${uid}aim`}
@@ -789,30 +763,30 @@ function HyperoptStart({ d, from, sender, onDone }: { d: HyperoptList; from: Par
           <input id={`${uid}tolerance`} value={tolerance} onChange={(e) => setTolerance(e.target.value)} inputMode="decimal" autoComplete="off" />
         </Field>
       ) : null}
-      {tuner === 'deeplearning' ? (
-        <Field
-          id={`${uid}resume`}
-          label="Resume"
-          help={
-            <>
-              <p>
-                <b>Resume</b>: an unfinished run with these settings on the GPU worker carries on. <b>Fresh</b>: this run’s trials are counted from zero even if one with
-                these settings is unfinished.
-              </p>
-              <p>
-                This is about the run’s trial count only: either way the trials go to the same study, which keeps every earlier trial of this row and aim. Only the latest
-                run can be resumed; a hyperopt with other settings starts a new run.
-              </p>
-            </>
-          }
-          more={{ to: `${WIKI}#resuming-a-run`, label: 'Resuming a run in the wiki' }}
-        >
-          <select id={`${uid}resume`} value={fresh ? 'fresh' : 'resume'} onChange={(e) => setFresh(e.target.value === 'fresh')}>
-            <option value="resume">Resume an unfinished run</option>
-            <option value="fresh">Fresh: trials from zero</option>
-          </select>
-        </Field>
-      ) : null}
+      <Field
+        id={`${uid}history`}
+        label="History"
+        help={
+          <>
+            <p>
+              <b>Continue</b>: the earlier trials of this row steer the search.
+              {changed.length ? ' These ranges have a study of their own: its trials, not those of the tuner’s own ranges.' : keptTag && repeats ? ' Here: the separate study the repeated run started.' : ''}
+              {tuner === 'deeplearning' ? ' An unfinished run with these settings carries on where it stopped.' : ''}
+            </p>
+            <p>
+              <b>Start fresh</b>: {ownStudy ? 'that study’s' : 'the row’s'} past trials are archived on the machine that runs it and removed before the run. This run and every
+              later one learn from the new trials only{tuner === 'deeplearning' || ownStudy ? '' : '; the weekly tuning follows the first time it tunes this row'}.
+              {ownStudy ? ' The trials of the row’s own study stay.' : ''} What is served and the gate’s records stay.
+            </p>
+          </>
+        }
+        more={{ to: `${WIKI}#what-a-rerun-continues`, label: 'Continue or start fresh in the wiki' }}
+      >
+        <select id={`${uid}history`} value={fresh ? 'fresh' : 'continue'} onChange={(e) => setFresh(e.target.value === 'fresh')}>
+          <option value="continue">Continue</option>
+          <option value="fresh">Start fresh</option>
+        </select>
+      </Field>
     </Confirm>
   );
 }
@@ -877,12 +851,12 @@ function DrawerBody({ h, onChanged }: { h: Hyperopt; onChanged: () => void }) {
           {h.trialTimeout ? `, ${Math.round(h.trialTimeout / 60)} min a trial at most` : ''}, gate {h.gate ? `on (${h.gateSeMargin} SE)` : 'off'}
           {h.varietyLine !== null ? `, variety line ${h.varietyLine}%` : ''}
           {h.aim ? `, ${aimText(h)}` : ''}
-          {h.fresh ? ', fresh' : ''} · budget {hours(h.budget)}
+          {h.fresh ? (h.historyFrom ? ', history: start fresh' : ', fresh') : ''} · budget {hours(h.budget)}
         </p>
         {h.ranges.length || h.studyTag ? (
           <p className="line mut">
             {h.ranges.length ? `Search ranges changed: ${h.ranges.map((r) => (r.choices ? `${r.key} from ${r.choices.map(choiceName).join(' / ')} (tuner’s own ${(r.defaultChoices ?? []).map(choiceName).join(' / ')})` : `${r.key} ${r.low} to ${r.high} (tuner’s own ${r.defaultLow} to ${r.defaultHigh})`)).join(', ')}. ` : ''}
-            {h.studyTag ? (h.studyTag.startsWith('n') ? 'A new study, started empty with this run.' : 'In the study of these ranges.') : ''}
+            {h.studyTag ? (h.studyTag.startsWith('n') ? 'In a study of its own, started empty by a run before 22 Dec 2026.' : 'In the study of these ranges.') : ''}
           </p>
         ) : null}
         {h.status === 'running' && nowText(h) ? (
@@ -937,6 +911,13 @@ function StudySection({ h, s, many, onChanged }: { h: Hyperopt; s: HyperoptStudy
           {s.progress?.best ? ` · best trial ${s.progress.best.trial} at ${s.progress.best.score === null ? 'no score' : fixed(s.progress.best.score, 4)}` : ''}
           {s.error ? <span className="mut"> · {s.error}</span> : null}
         </p>
+        {/* History (22 Dec 2026): this run found the study due a fresh start - its own, or one asked for since the study's trials */}
+        {s.history ? (
+          <p className="line">
+            Started fresh: {s.history.archivedTrials ? `${s.history.archivedTrials} earlier trials archived and removed` : 'no earlier trials'}
+            {s.history.archive ? <span className="mut"> · {s.history.archive}</span> : null}
+          </p>
+        ) : null}
         {s.status === 'done' ? (
           <>
             <p className="line">

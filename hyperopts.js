@@ -20,6 +20,16 @@
 // (src/TuningResult.load_variety_line), and every run from this page passes its own (--variety-line, the form's field,
 // the setting by default).
 //
+// History (2026-12-22; src/StudyArchive.py, docs/tuning.md): every start says "continue" (the default: the row's
+// study keeps its trials) or "start fresh" - the study's trials are archived (data/hyperoptArchive/ on the machine
+// that runs it) and removed before the run, and what is served and the gate's records stay. Each machine that tunes
+// has its own db.sqlite3 (this server for the weekly chain, the GPU worker, the DL360, the fallback folder), so a
+// fresh start is a stamp on the row: config/hyperoptFresh.json {"<tuner>/<row>/<game>/<aim>/<tag>": {at, by}}. The run
+// gets it as --history-from, every later run of the row gets it again, and the weekly chain's tuners read the file
+// themselves: the row's study is started fresh once on each machine, the first time it is opened there after the
+// stamp. This one switch replaces the deep-learning form's "Fresh" (a new run counter on the same study) and the
+// "new, empty study" of the search ranges (a study beside the old one, named n<time>).
+//
 // Files (all gitignored, under config/hyperopts/): <id>.json the request and its status (the server writes it,
 // remote-hyperopt.sh marks running/done/failed/stopped), <id>.result.json the tuner's result, <id>.served.json the
 // served file when the run was queued. The run's output: log/hyperopts/<id>.log.
@@ -77,8 +87,11 @@ const num = (v) => String(v);
 // on each game ({tuner: {row: {game: [{key, kind, low, high, step?, log?} | {key, kind: 'choice', choices}]}}}, written by
 // python3 -m src.SearchRanges --write and checked against the tuners by the tests). A run may name another minimum and
 // maximum for the number knobs (--ranges) and, since 6 Dec 2026, the values to keep of a list knob (--choices); such a run gets a study of its own, one per set of ranges (--study-tag
-// r<hash>), and "new study" starts an empty one (n<time>). A tuner without an entry there offers neither: the ensemble
-// tuner, whose search is over which rows to include, not over numbers.
+// r<hash>). Kept on 2026-12-22, when "new study" (an empty one, n<time>) gave way to "History: start fresh": a list
+// held to other values cannot share a study at all (Optuna refuses a categorical whose choices changed), and the
+// remembered ranges of a row continue their own study run after run. A run again of an old n<time> run still carries
+// that study on. A tuner without an entry there offers no ranges: the ensemble tuner, whose search is over which
+// rows to include, not over numbers.
 const SPACES_FILE = path.join(__dirname, 'hyperoptSpaces.json');
 const RANGE_MAX = 1e9;
 // A list value as the command line names it (src/SearchRanges.py _same): a number, true, false, none or a word
@@ -139,6 +152,8 @@ const rangeArgs = (p) => [
   ...(p.studyTag ? ['--study-tag', p.studyTag] : []),
 ];
 const tagged = (name, p) => (p.studyTag ? `${name}-${p.studyTag}` : name);
+// History (2026-12-22): the stamp(s) the run's studies are started fresh for unless they already carry them
+const historyArgs = (p) => (p.historyFrom ? ['--history-from', p.historyFrom] : []);
 const gateArgs = (p) => (p.gate ? ['--gate-se-margin', num(p.gateSeMargin)] : ['--no-gate']);
 const varietyArg = (p) => ['--variety-line', num(Math.round(p.varietyLine * 10) / 1000)];
 // The tuners (test/hyperopts.test.js checks the rows and games against the Python files). Per tuner: its script, its
@@ -152,7 +167,7 @@ const TUNERS = {
     args: (p) => ['-g', p.game, '-m', p.model, '-t', num(p.trials), '-d', num(p.days), '--train-seconds', num(p.trainSeconds),
       '--prune-after-days', num(p.pruneAfterDays), '--trial-timeout', num(p.trialTimeout), '--gate', p.gate ? 'true' : 'false',
       '--gate-se-margin', num(p.gateSeMargin), ...varietyArg(p),
-      '--aim', aimOf(p), ...(aimOf(p) === 'variety' ? ['--loss-tolerance', num(p.lossTolerance ?? TOLERANCE.default)] : []), ...(p.fresh ? ['--fresh'] : []), ...rangeArgs(p)],
+      '--aim', aimOf(p), ...(aimOf(p) === 'variety' ? ['--loss-tolerance', num(p.lossTolerance ?? TOLERANCE.default)] : []), ...rangeArgs(p), ...historyArgs(p)],
     studyKeys: (p) => [tagged(studyKey(p.game, p.model, aimOf(p)), p)],
   },
   statistics: {
@@ -169,7 +184,7 @@ const TUNERS = {
       ...Object.fromEntries(['MarkovBayesian', 'MarkovBayesianEnhanced', 'PoissonMarkov', 'HybridStatistical'].map((r) => [r, GAMES.filter((g) => !POSITIONAL.includes(g))])),
     },
     fields: common(15, 90, 1200, 1), references: 2,
-    args: (p) => ['-g', p.game, '-s', p.model, '-t', num(p.trials), '-d', num(p.days), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p)],
+    args: (p) => ['-g', p.game, '-s', p.model, '-t', num(p.trials), '-d', num(p.days), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p), ...historyArgs(p)],
     studyKeys: (p) => [tagged(`${p.game}_${p.model}`, p)],
   },
   boost: {
@@ -181,7 +196,7 @@ const TUNERS = {
     games: GAMES,
     rowGames: Object.fromEntries(['XGBoostMultiLabel', 'LightGBMMultiLabel', 'CatBoostMultiLabel'].map((r) => [r, GAMES.filter((g) => !POSITIONAL.includes(g))])),
     fields: common(15, 90, 1200, 1), references: 2,
-    args: (p) => ['-g', p.game, '-s', p.model, '-t', num(p.trials), '-d', num(p.days), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p)],
+    args: (p) => ['-g', p.game, '-s', p.model, '-t', num(p.trials), '-d', num(p.days), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p), ...historyArgs(p)],
     studyKeys: (p) => [tagged(`${p.game}_${p.model}`, p)],
   },
   ensemble: {
@@ -190,7 +205,7 @@ const TUNERS = {
     fields: { trials: { default: 16384, min: 16, max: 100000, integer: true }, days: { default: 120, min: 10, max: 1000, integer: true },
       gateSeMargin: { default: 1, min: 0, max: 5, integer: false } },
     budget: () => 6 * 3600,
-    args: (p) => ['-g', p.game, '-t', num(p.trials), '-d', num(p.days), ...gateArgs(p), ...varietyArg(p)],
+    args: (p) => ['-g', p.game, '-t', num(p.trials), '-d', num(p.days), ...gateArgs(p), ...varietyArg(p), ...historyArgs(p)],
     studyKeys: null,   // every study in the result file
   },
   quantum: {
@@ -198,7 +213,7 @@ const TUNERS = {
     rows: { '': 'all three rows', quantum_kernel: 'QuantumMetaLearner Model', quantum_vqc: 'QuantumVQC Model', classical_svm: 'ClassicalSVM Model' },
     games: [...GAMES, 'crypto', 'shares'], rowGames: {},
     fields: common(15, 300, 1800, 2.5), references: 2,
-    args: (p) => ['-g', p.game, ...(p.model ? ['-v', p.model] : []), '-t', num(p.trials), '-d', num(p.days), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p)],
+    args: (p) => ['-g', p.game, ...(p.model ? ['-v', p.model] : []), '-t', num(p.trials), '-d', num(p.days), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p), ...historyArgs(p)],
     studyKeys: null,
   },
   rlticket: {
@@ -208,7 +223,7 @@ const TUNERS = {
     fields: { trials: { default: 20, min: 1, max: 500, integer: true }, days: { default: 40, min: 5, max: 1000, integer: true },
       gateSeMargin: { default: 1, min: 0, max: 5, integer: false } },
     budget: () => 6 * 3600,
-    args: (p) => ['-g', p.game, '-t', num(p.trials), '-d', num(p.days), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p)],
+    args: (p) => ['-g', p.game, '-t', num(p.trials), '-d', num(p.days), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p), ...historyArgs(p)],
     studyKeys: null,
   },
 };
@@ -280,6 +295,83 @@ function rememberRanges(root, p, user, now = new Date()) {
     by: String(user || 'admin').slice(0, 64), at: now.toISOString() };
   writeJson(file, all);
   return 'kept';
+}
+// A row's fresh starts (2026-12-22): config/hyperoptFresh.json {"<tuner>/<row>/<game>/<aim>/<tag>": {at, by, hyperopt, before}},
+// `at` a UTC stamp of letters and digits (20261222T101500Z: remote-hyperopt.sh passes nothing else) - the key is
+// src/StudyArchive.mark_key, and the tuners of the weekly chain read the file on this server themselves (load_marks:
+// a fresh start whose record still says queued does not count for them yet, the entry `before` it does).
+const FRESH_FILE = path.join('config', 'hyperoptFresh.json');
+const STAMP = /^\d{8}T\d{6}Z$/;
+const stampOf = (now) => now.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+const freshKey = (p, model = p.model) => `${p.tuner}/${model}/${p.game}/${aimOf(p) || ''}/${p.studyTag || ''}`;
+function freshMarks(root) {
+  const all = readJson(path.join(root, FRESH_FILE));
+  return all && typeof all === 'object' && !Array.isArray(all) ? all : {};
+}
+const markAt = (all, key) => (all[key] && STAMP.test(String(all[key].at || '')) ? all[key].at : null);
+const later = (a, b) => (a && b ? (a > b ? a : b) : a || b || null);
+// What a run of the row passes as --history-from: the stamp of its last fresh start - its own or one of every row of
+// the tuner on the game - and, for a run of every row (quantum's three), behind it the rows started fresh on their
+// own since (row,stamp pairs: src/StudyArchive.parse_history). null: the row was never started fresh from the page.
+function historyOf(root, p) {
+  const all = freshMarks(root);
+  const whole = markAt(all, freshKey(p, ''));
+  if (p.model) return later(whole, markAt(all, freshKey(p)));
+  const rows = Object.keys(TUNERS[p.tuner].rows).filter((r) => r && markAt(all, freshKey(p, r)) && markAt(all, freshKey(p, r)) > (whole || ''));
+  const parts = [...(whole ? [whole] : []), ...rows.flatMap((r) => [r, markAt(all, freshKey(p, r))])];
+  return parts.length ? parts.join(',') : null;
+}
+// The stamp a fresh start replaces is kept behind it (`before`), so a cancel puts it back: the earlier fresh start ran
+// (or still waits), and a machine that has not opened the study since - this server's weekly chain - still owes it.
+// Decided 2026-12-22; until then a cancel removed the row's key, and the earlier fresh start with it.
+function markFresh(root, p, stamp, user, id) {
+  const file = path.join(root, FRESH_FILE);
+  const all = freshMarks(root);
+  const key = freshKey(p);
+  let before = markAt(all, key) ? all[key] : null;
+  // what stands behind the replaced one matters only while that one can still be cancelled
+  if (before && before.before && (readRecord(root, before.hyperopt) || {}).status !== 'queued') { const { before: gone, ...own } = before; before = own; }
+  writeJson(file, { ...all, [key]: { at: stamp, by: String(user || 'admin').slice(0, 64), hyperopt: id, ...(before ? { before } : {}) } });
+}
+// the other runs that were handed this fresh start's stamp when they were queued: their arguments carry it
+function carriers(root, rec) {
+  if (!STAMP.test(String(rec.historyFrom || ''))) return [];
+  const mine = allRecords(root).filter((r) => r.id !== rec.id && r.status !== 'cancelled' && (r.tuner || 'deeplearning') === (rec.tuner || 'deeplearning') && r.game === rec.game
+    && String(r.historyFrom || '').split(',').includes(rec.historyFrom));
+  // the one still to run first: it is what will remove the trials
+  return [...mine.filter((r) => r.status === 'queued' || r.status === 'running'), ...mine.filter((r) => r.status !== 'queued' && r.status !== 'running')];
+}
+// A fresh start cancelled while it waited never ran: its stamp leaves the row - the one it replaced counts again -
+// unless another run carries it. 'withdrawn': the row's stamp changed; 'carried': it stays, <by> will honour it;
+// false: the row's stamp was not this run's (a later fresh start replaced it; this one is taken out from behind it).
+function unmarkFresh(root, rec) {
+  const all = freshMarks(root);
+  const key = freshKey(rec);
+  const chain = [];
+  for (let e = all[key]; e && typeof e === 'object' && chain.length < 64; e = e.before) chain.push(e);
+  const at = chain.findIndex((e) => e.hyperopt === rec.id);
+  if (at < 0) return false;
+  const by = carriers(root, rec);
+  if (by.length) return { state: 'carried', by: by[0].id, waiting: by[0].status === 'queued' || by[0].status === 'running' };
+  chain.splice(at, 1);
+  const rebuilt = chain.reduceRight((before, e) => { const { before: gone, ...own } = e; return before ? { ...own, before } : own; }, null);
+  if (rebuilt && markAt({ [key]: rebuilt }, key)) all[key] = rebuilt; else delete all[key];
+  writeJson(path.join(root, FRESH_FILE), all);
+  return at === 0 ? { state: 'withdrawn' } : false;
+}
+// The last run that carried a cancelled fresh start's stamp is cancelled too: nothing will honour the stamp on a
+// worker, so it leaves the row as well. True when a stamp was withdrawn.
+function releaseCarried(root, rec) {
+  const stamps = String(rec.historyFrom || '').split(',').filter((x) => STAMP.test(x));
+  let withdrawn = false;
+  for (const [key, top] of Object.entries(freshMarks(root))) {
+    if (!key.startsWith(`${rec.tuner || 'deeplearning'}/`) || key.split('/')[2] !== rec.game) continue;
+    for (let e = top, n = 0; e && typeof e === 'object' && n < 64; e = e.before, n += 1) {
+      const owner = stamps.includes(e.at) && typeof e.hyperopt === 'string' ? readRecord(root, e.hyperopt) : null;
+      if (owner && owner.status === 'cancelled' && unmarkFresh(root, owner).state === 'withdrawn') withdrawn = true;
+    }
+  }
+  return withdrawn;
 }
 function allRecords(root) {
   let names = [];
@@ -426,8 +518,17 @@ function parse(body, root = null) {
   if (!Number.isFinite(vl) || vl < VARIETY.min || vl > VARIETY.max) return { ok: false, status: 400, message: `the variety line is a percentage from ${VARIETY.min} to ${VARIETY.max}` };
   p.varietyLine = Math.round(vl * 10) / 10;
   p.gate = b.gate === undefined ? true : b.gate === true || b.gate === 'true';
+  // History (2026-12-22): continue (the default) or start fresh - every tuner's one switch. Only `history` asks for
+  // it: the deep-learning form's `fresh` of before meant a new run counter, and a page still open from then must
+  // not have a study removed by it.
+  if (b.history !== undefined && b.history !== null && b.history !== '' && b.history !== 'continue' && b.history !== 'fresh') {
+    return { ok: false, status: 400, message: 'history is continue or fresh' };
+  }
+  p.fresh = b.history === 'fresh';
+  if (b.newStudy === true || b.newStudy === 'true') {
+    return { ok: false, status: 400, message: 'a new, empty study is "History: start fresh" since 22 Dec 2026 - reload the page' };
+  }
   if (tuner === 'deeplearning') {
-    p.fresh = b.fresh === true || b.fresh === 'true';
     p.aim = b.aim === undefined || b.aim === null || b.aim === '' ? AIM_DEFAULT : String(b.aim);
     if (!(p.aim in AIMS)) return { ok: false, status: 400, message: 'the aim is variety or skill' };
     if (p.aim === 'variety') {
@@ -441,12 +542,11 @@ function parse(body, root = null) {
     const r = rangesOf(tuner, model, game, b.ranges);
     if (r.error) return { ok: false, status: 400, message: r.error };
     if (r.ranges.length) p.ranges = r.ranges;
-    p.newStudy = b.newStudy === true || b.newStudy === 'true';
     p.remember = b.rememberRanges === true || b.rememberRanges === 'true';
-    // Run again on a run that started a new study: its tag, to carry that study on
-    if (!p.newStudy && /^n\d{12}$/.test(String(b.studyTag || ''))) p.studyTag = String(b.studyTag);
-  } else if ((b.ranges && Object.keys(b.ranges).length) || b.newStudy === true || b.newStudy === 'true') {
-    return { ok: false, status: 400, message: `the ${t.label.toLowerCase()} tuner does not take search ranges or a study of its own from this page` };
+    // Run again on a run that started a new study (until 22 Dec 2026): its tag, to carry that study on
+    if (/^n\d{12}$/.test(String(b.studyTag || ''))) p.studyTag = String(b.studyTag);
+  } else if (b.ranges && Object.keys(b.ranges).length) {
+    return { ok: false, status: 400, message: `the ${t.label.toLowerCase()} tuner does not take search ranges from this page` };
   }
   return { ok: true, params: p };
 }
@@ -463,12 +563,15 @@ function start(root, body, user, workers, now = new Date()) {
   const slug = `${p.game}-${p.tuner === 'deeplearning' ? p.model : `${p.tuner}${p.model ? `-${p.model}` : ''}`}`.replace(/_/g, '-').toLowerCase();
   const id = `${slug}-${now.toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}`;
   if (readRecord(root, id)) return { ok: false, status: 409, message: 'a hyperopt of this row was started this very second - try again' };
-  // a study of its own: an empty one when asked for, else one per set of changed ranges (the same ranges continue it)
-  if (p.newStudy) p.studyTag = `n${now.toISOString().replace(/[-:.TZ]/g, '').slice(2, 14)}`;
-  else if (!p.studyTag && p.ranges) p.studyTag = rangeTag(p.ranges);
-  delete p.newStudy;
+  // a study of its own for changed ranges, one per set of them (the same ranges continue it)
+  if (!p.studyTag && p.ranges) p.studyTag = rangeTag(p.ranges);
   const remember = p.remember;
   delete p.remember;
+  // History: a fresh start stamps the row now; a run that continues passes the row's last stamp, so a machine that
+  // has not opened the study since starts it fresh there too
+  const stamp = stampOf(now);
+  const history = p.fresh ? stamp : historyOf(root, p);
+  if (history) p.historyFrom = history;
   const rec = { id, ...p, row: t.rows[p.model], budget: budgetOf(p), by: String(user || 'admin').slice(0, 64),
     requestedAt: now.toISOString(), status: 'queued', worker: t.lane };
   writeJson(fileOf(root, id), rec);
@@ -478,12 +581,13 @@ function start(root, body, user, workers, now = new Date()) {
     ['', 'served'].forEach((k) => { try { fs.unlinkSync(fileOf(root, id, k)); } catch (e) { /* gone */ } });
     return queued;
   }
+  if (p.fresh) markFresh(root, p, stamp, rec.by, id);
   const what = p.tuner === 'deeplearning' ? MODELS[p.model].replace(/ Model$/, '') : `${t.label}${p.model ? ` (${t.rows[p.model]})` : ''}`;
   const remembered = remember ? rememberRanges(root, p, rec.by, now) : null;
   const rememberText = remembered === 'kept' ? ' The ranges are remembered for this row.' : remembered === 'removed' ? ' The remembered ranges of this row are removed.' : '';
   return { ok: true, status: 200, id,
-    message: `${what} on ${p.game}, ${p.trials} trials of ${p.days} draws${p.aim ? `, aim ${p.aim}` : ''}${p.fresh ? ', fresh' : ''}${p.ranges ? `, ${p.ranges.length} search range${p.ranges.length === 1 ? '' : 's'} changed` : ''}${p.studyTag ? `, in ${p.studyTag[0] === 'n' ? 'a new study' : 'the study of these ranges'}` : ''}${local ? ' (on this server: no DL360 is set up)' : ''}: ${queued.message}${rememberText}`,
-    detail: `${p.tuner} ${p.game} ${p.model || 'all'} t${p.trials} d${p.days}${p.trainSeconds ? ` s${p.trainSeconds}` : ''} gate ${p.gate ? p.gateSeMargin : 'off'} variety ${p.varietyLine}%${p.aim ? ` aim ${p.aim}${p.aim === 'variety' ? ` tol ${p.lossTolerance}` : ''}` : ''}${p.fresh ? ' fresh' : ''}${p.ranges ? ` ranges ${p.ranges.map(rangeText).join(' ')}` : ''}${p.studyTag ? ` study ${p.studyTag}` : ''}${remembered ? ` ranges ${remembered === 'kept' ? 'remembered' : 'forgotten'}` : ''}` };
+    message: `${what} on ${p.game}, ${p.trials} trials of ${p.days} draws${p.aim ? `, aim ${p.aim}` : ''}${p.ranges ? `, ${p.ranges.length} search range${p.ranges.length === 1 ? '' : 's'} changed` : ''}${p.studyTag ? `, in ${p.studyTag[0] === 'n' ? 'the study an earlier run started' : 'the study of these ranges'}` : ''}${p.fresh ? ', starting fresh (the past trials are archived and removed first)' : ''}${local ? ' (on this server: no DL360 is set up)' : ''}: ${queued.message}${rememberText}`,
+    detail: `${p.tuner} ${p.game} ${p.model || 'all'} t${p.trials} d${p.days}${p.trainSeconds ? ` s${p.trainSeconds}` : ''} gate ${p.gate ? p.gateSeMargin : 'off'} variety ${p.varietyLine}%${p.aim ? ` aim ${p.aim}${p.aim === 'variety' ? ` tol ${p.lossTolerance}` : ''}` : ''} history ${p.fresh ? `fresh ${stamp}` : 'continue'}${p.ranges ? ` ranges ${p.ranges.map(rangeText).join(' ')}` : ''}${p.studyTag ? ` study ${p.studyTag}` : ''}${remembered ? ` ranges ${remembered === 'kept' ? 'remembered' : 'forgotten'}` : ''}` };
 }
 
 function cancel(root, id, user, workers) {
@@ -500,7 +604,11 @@ function cancel(root, id, user, workers) {
   if (rec.status !== 'queued') return { ok: false, status: 409, message: `that hyperopt is ${rec.status}, not queued` };
   const r = lane.cancel(id, user);
   writeJson(fileOf(root, id), { ...rec, status: 'cancelled', finishedAt: new Date().toISOString(), error: `cancelled by ${String(user || 'admin').slice(0, 64)}` });
-  return r.ok ? { ...r, message: 'Hyperopt cancelled' } : { ok: true, status: 200, message: 'Hyperopt cancelled' };
+  // a fresh start that never ran removed nothing: its stamp goes with it, unless a run queued since carries it
+  const unmarked = rec.fresh ? unmarkFresh(root, rec) : releaseCarried(root, rec) && { state: 'withdrawn' };
+  const message = `Hyperopt cancelled${!unmarked ? '' : unmarked.state === 'carried' ? `: its fresh start stays - ${unmarked.by}, started after it, ${unmarked.waiting ? 'carries it and starts the study fresh' : 'ran with it'}`
+    : ': the fresh start is withdrawn, the past trials stay'}`;
+  return r.ok ? { ...r, message } : { ok: true, status: 200, message };
 }
 
 // Delete (14 Nov 2026): the run's record, its result, the served snapshot and its log. Refused while the run is
@@ -524,7 +632,7 @@ function remove(root, id, user, workers) {
   files.forEach((f) => { try { fs.unlinkSync(f); gone += 1; } catch (e) { /* not there */ } });
   const applied = rec.applied || (rec.appliedStudies && Object.keys(rec.appliedStudies).length);
   return { ok: true, status: 200,
-    message: `Hyperopt deleted (${gone} files)${applied ? ' - what was applied from it stays in bestParams' : ''}. Its trials stay in the study on the worker.`,
+    message: `Hyperopt deleted (${gone} files)${applied ? ' - what was applied from it stays in bestParams' : ''}. Its trials stay in the study on the worker (History: start fresh removes those).`,
     detail: `${rec.id} ${rec.tuner || 'deeplearning'} ${rec.game} ${rec.model || 'all'} ${rec.status}${applied ? ' applied' : ''}` };
 }
 
@@ -660,4 +768,4 @@ function install(app, { root, workers = null, guard, jsonBody, csrf, safe, json,
   }));
 }
 
-module.exports = { DIR, GAMES, MARKETS, MONTHS, MODELS, FIELDS, TUNERS, VARIETY, STATUSES, AIMS, TOLERANCE, budgetOf, argsOf, parse, spaces, spaceOf, rangesOf, savedRanges, rememberRanges, studyKey, studiesOf, readRecord, list, viewOf, start, cancel, remove, apply, settings, saveSettings, logTail, lockHolder, install };
+module.exports = { DIR, GAMES, MARKETS, MONTHS, MODELS, FIELDS, TUNERS, VARIETY, STATUSES, AIMS, TOLERANCE, FRESH_FILE, freshKey, historyOf, budgetOf, argsOf, parse, spaces, spaceOf, rangesOf, savedRanges, rememberRanges, studyKey, studiesOf, readRecord, list, viewOf, start, cancel, remove, apply, settings, saveSettings, logTail, lockHolder, install };

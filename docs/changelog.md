@@ -2,6 +2,180 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 22 December 2026
+
+### Markov and MarkovMonteCarlo serve set-game tickets without a lean
+
+*Pages: [models](models.md), [tuning](tuning.md), [scoring](scoring.md)*
+
+**Found.** On uniform histories at the production settings (the fair level is the middle of the range):
+
+- Column mode sampled column after column, each from its distribution cut to the values above the previous pick, then sharpened. A high pick forced every later column higher and a low pick pulled nothing down. Lotto-size histories (6 of 45): ticket mean 24.59 ± 0.13 against 23.0 over 400 histories, mirrored histories 24.57. Keno-size (20 of 70): 41.38 against 35.5.
+- Within mode sampled one successor per number of the last draw, sharpened toward the next number up: Lotto 21.68 against 23.0, Keno 36.43 against 35.5.
+- `MarkovMonteCarlo` voted over those tickets, and the votes piled up on the few high numbers the forced last columns could still take. Lotto ticket mean 38.08 against 23.0, with number 45 on 88% of tickets. EuroMillions-size histories: 46.69 against 25.5. Keno tickets held 1 and 70 every time.
+- A planted dependency was missed on 7% of samples: the cut made the number unreachable.
+- The ticket and `score_numbers` were two separate samples: 7 to 9 of 20 Keno numbers agreed.
+- The 33 oldest EuroMillions rows are stored in drawn order, which put numbers in the wrong sorted columns.
+
+**Built.**
+
+- On set games the Markov ticket is the n best numbers of a per-number score, most-probable-first, and `score_numbers` returns that score. Nothing is sampled. Column mode sums each sorted position's transition row per number and blends the sum with the number's frequency. Within mode takes the mean of the upward read and a new downward read of the within-draw pairs.
+- `MarkovMonteCarlo` draws its simulated tickets from those scores without repeats, sharpened by its temperature, serves most-voted-first, and draws the votes once per fit, so `score_numbers` returns the votes of the served ticket.
+- Equal scores follow a random order drawn once per fit. Keno sub-selections are the ticket's first numbers. A single special column is the top-scored value, no longer a sampled one.
+- Set-game rows are read in ascending order. The pair table is no longer counted on set games: a Keno fit takes 0.5 s instead of 1.3 s.
+- `META_TABLE_FORMAT` 4: the Markov, MarkovMonteCarlo and PoissonMarkov score columns changed on the set games.
+- `python3 -m src.MarkovMonteCarlo` is a new self-check in `npm test`.
+
+**Decided.** The set-game Markov ticket is deterministic, as MarkovBayesian's since 21 December; variety is the `· Sampled` row's. Two alternatives were rejected on numbers: tempering each column before summing puts 1 and 45 on about 60% of uniform Lotto tickets, the exact joint over increasing tickets on about 77%. Within mode with the upward read alone still leaned high (25.5 against 23.0), so it reads both directions.
+
+**Found in review.** The first build blended per position. Under the `log` blend (served on Lotto, EuroDreams and Keno) that scored the lowest and highest numbers lower even on a chain without information: Keno's 1 and 70 at 0.2715 against 0.2859 for the middle numbers, Lotto 0.1299 against 0.1337.
+
+- On uniform 20-of-70 histories of 6,279 draws the ticket held 1 on 9% and 70 on 4% of the histories (chance 29%); Lotto's 1-3 and 43-45 on 7-8% (chance 13.3%). The `harmonic` blend leaned the other way: Vikinglotto's 1 and 48 on 18-20% against 12.5%.
+- On the production Keno history 1 and 70 were each served on 8% of 60 days. With the blend per number: 1 on 28%, 70 on 18%.
+- The blend is now taken per number, after the sum over the positions. The `linear` blend gives the same tickets either way. Per-number inclusion on uniform histories, chi²/df at production settings and history sizes, first build to now: Lotto 4.3 to 2.4, EuroDreams 2.2 to 1.3, Vikinglotto 2.9 to 1.3, Keno 3.1 to 1.6.
+
+**Checked.**
+
+- The acceptance checks fail on the old code and pass now. Over 100 uniform Lotto-size histories: column mean 24.77 (z 6.2) to 22.85, within mean 21.4 (z −3.4) to 23.7 ± 1.1, the ticket of the mirrored history equal to the mirrored ticket on 0 of 100 to 100 of 100, a planted number served first on 0 of 200 to 200 of 200.
+- Uniform histories, first build (unchanged by the review for within mode and MarkovMonteCarlo): Lotto column 23.28 ± 0.22, within 22.95 ± 0.57; Keno column 35.45 ± 0.19, within 34.43 ± 0.55. MarkovMonteCarlo: Lotto 23.08 ± 0.22, Keno 35.33 ± 0.20, EuroMillions size 25.63 ± 0.34; its per-number inclusion reads chi²/df 0.7 to 1.5.
+- Mirroring each real history gives the mirrored Markov ticket on 60 of 60 days on all five games.
+- The positional paths give byte-identical output under fixed seeds, old against new: Pick3 (also with the within knob set), and histories shaped like Joker+, a week game and a single column.
+- 60 production days with production's parameters, old → new: ticket mean; share of the ticket repeated from the last draw; distinct tickets. The Markov column is the code after the review.
+
+| Game (draw mean; chance of a repeat) | Markov | MarkovMonteCarlo | PoissonMarkov |
+|---|---|---|---|
+| Lotto (23.08; 0.133) | 25.66 → 23.62; 0.164 → 0.119; 60 → 60 | 39.78 → 22.16; 0.128 → 0.144; 54 → 60 | 24.77 → 22.88; 0.128 → 0.128; 60 → 60 |
+| EuroMillions (25.54; 0.100) | 25.38 → 27.05; 0.120 → 0.093; 60 → 60 | 46.57 → 26.47; 0.140 → 0.117; 31 → 60 | 27.30 → 24.77; 0.070 → 0.100; 60 → 60 |
+| EuroDreams (20.35; 0.150) | 23.15 → 20.17; 0.167 → 0.194; 60 → 60 | 28.94 → 18.82; 0.158 → 0.158; 59 → 58 | 22.41 → 20.64; 0.172 → 0.150; 60 → 60 |
+| Vikinglotto (24.82; 0.125) | 28.45 → 26.59; 0.136 → 0.119; 60 → 60 | 30.27 → 28.93; 0.164 → 0.175; 5 → 24 | 28.57 → 24.88; 0.111 → 0.125; 60 → 60 |
+| Keno (35.49; 0.286) | 41.79 → 35.64; 0.317 → 0.285; 60 → 60 | 36.97 → 36.37; 0.295 → 0.287; 60 → 60 | 39.68 → 35.80; 0.296 → 0.277; 60 → 60 |
+
+A sixty-day mean carries ± 0.4 to 0.6 (EuroMillions Markov ± 1.8), so what remains is within noise or follows the data. Vikinglotto's MarkovMonteCarlo stays close to a frequency row (order 3, minimum 9, 317 draws).
+
+**Series break.** From the first run on this code, on the five set games only:
+
+- Markov and MarkovMonteCarlo: settle, memorise and sampled rows, main numbers, Keno sub-selections and special columns.
+- PoissonMarkov (at the served weights, all below 0.5, its ticket is its Markov part's ticket; its score column changes) and Hybrid (two of its voters change).
+- Every reader of these rows: the vote rows, SubsetEnsemble, RL Ticket, the quantum rows, and the meta-learner columns Markov, MarkovMonteCarlo and PoissonMarkov.
+- Markov's `score_numbers` changes scale: votes out of 2,000 tickets become masses that sum to the draw size. Until the weekly retrain the served meta-learner artifacts standardise that column with a scaler fitted on vote counts, so the column is near constant for them.
+- The tuned `markov*` and `markovMc*` values, their studies and the Markov rows' sample temperatures come from the old sampler.
+- Pick3, Joker+ and the market games: no break. No Markov state is stored, so nothing can fail to load.
+
+**Not done.**
+
+- Within mode (served on EuroMillions only) has no lean in the mean, but its top-n prefers the outer numbers more than the sampler it replaces. Uniform 5-of-50 histories, production settings, 2,008 draws, 600 histories: numbers 2-7 on 16-19% of tickets, numbers 17-34 on 5-7% (chance 10%), chi²/df 10.6 against 2.3 for the old sampler (which read 7-15% with a mean lean of −0.6). The share repeated from the last draw is 0.080 against 0.100. On real EuroMillions the day-to-day ticket mean has a standard deviation of 13.7. Ranking each number against its own past scores read chi²/df 1.0 against 4.3 in a trial on 300 histories; it changes the meaning of `score_numbers` and is not built. Whether the mode stays a tuner knob is open.
+- Column mode keeps a smaller symmetric residual: Lotto's three lowest and three highest numbers on 10% of tickets against 13.3% (chi²/df 2.4). An order-1 chain on Keno-size histories reads 18-22% against 29%; the production Keno settings (order 2) 27% against 29%.
+- `PoissonMarkov`'s blend: its ticket is the ticket of whichever part has the larger weight. On 30 of 30 production days on Lotto, EuroMillions, EuroDreams and Keno it equals its internal Markov part's ticket; that part runs on default settings, and the Poisson part plays no role below a weight of 0.5. The ticket is the top of the row's own `score_numbers` on 0 to 38 of 60 days. Serving the top n of the normalised blend is proposed, not built.
+- Dead knobs in the set-game search: the statistical tuner still searches `markovSoftMaxTemperature` and `markovPairDecayFactor` (not read by the Markov row on set games), `markovAlpha` and `markovBlendMode` in within mode, and `markovMcPairDecayFactor`. Dropping them needs `hyperoptSpaces.json` regenerated. Whether set games keep all three blend modes is open.
+- The 33 EuroMillions rows in drawn order are sorted on read by Markov only; the per-position boosting rows, the Laplace and Poisson rows and the deep-learning rows still read them as stored.
+
+### EuroDreams main numbers are 1-40; one table of main ranges
+
+*Pages: [models](models.md), [tuning](tuning.md), [research](research.md)*
+
+**Found.**
+
+- `Helpers.get_unique_labels` had no branch for EuroDreams and answered 1-50 for a game that draws 6 of 1-40. Every deep-learning main head carried ten classes no draw can show. Stored sampled deep-learning tickets held a number of 41-50 on 5 of 117 production day files (12, 23 and 30 November, 7 and 21 December 2026). The 21 December entry counted 116 days; production holds 117.
+- The MarkovBayesian rows put prior pseudo-counts on ten impossible numbers.
+- The meta-learner features, the boosting rows and the RL ticket already read 1-40.
+- `CouncilTicket.GAMES` accepted a Viking number of 1-8; the draws use 1-5 since 9 June 2021. A member's answer of 6-8 was accepted though no draw can show it.
+
+**Built.**
+
+- `Helpers.MAIN_NUMBER_RANGES` is the one table of main ranges for the seven lottery games, and `get_unique_labels` reads it. `Helpers.game_of` names the game by its folder. The overrides in `Predictor.addRLTicketPrediction` and `HyperoptRLTicket` are removed; the RL range stays 1-40.
+- Cached score tables carry the label ranges they were collected under (`label_ranges`). A table without the stamp is read as written before this date, so the EuroDreams table (main 1-50) is refused once and the other games' unstamped tables are read as before.
+- The Council's Viking range is 1-5: an answer of 6-8 is refused and asked again. `SPECIAL_UNIQUE_LABELS` keeps Vikinglotto 1-8 for whole-history loads, as decided on 21 December.
+- The self-check of `src/Helpers.py` holds the tuners' `GAME_CONFIG`, `RowChance.GAMES`, `CouncilTicket.GAMES` and the web number grid to the table, and the table to the current-era draws in `data/trainingData`. It fails on the old code at its first assertion.
+
+**Decided.**
+
+- The range is corrected at the source, not by the mask on the sampled scores proposed on 21 December. The weight fingerprints carry the class count, so the EuroDreams weights train fresh once.
+- A stamp on the tables and not a format number for this change: the next change of a range refuses that game's table without anyone raising a number, and the other games keep theirs.
+
+**Found in review.** With the labels read by folder, `load_data` still read the special-column count as a substring of the path. A Lotto or Pick3 history under a folder named after a special-column game lost its range check: a 46 in a Lotto file was accepted. Both are read by folder now. No production path was affected.
+
+**Checked.**
+
+- All seven deep-learning classes on scratch copies of the production EuroDreams weights (LSTM Base and GNN for two epochs, the other five for one): each trains fresh, writes 40 classes in its fingerprint, gives a 7 × 45 output and decodes mains in 1-40 with a dream number in 1-5.
+- The two Bayesian rows over 100 rebuilt days with the served parameters: the same six numbers on 100 of 100 days, the order differs on 1 day per row, and the scores of 1-40 move by at most 0.70% and 0.52%. The Hybrid row was not measured.
+- The ranges match the rules and the production data: Lotto 1-45, EuroMillions 1-50 and 1-12, EuroDreams 1-40 and 1-5, Vikinglotto 1-48 and 1-5, Keno 1-70, Pick3 0-9, Joker+ 0-9 and 0-11. EuroDreams' largest main number over 327 draws is 40.
+
+**Series break.**
+
+- The EuroDreams deep-learning rows have 40-class heads from the first run on this code. All 15 weight files train fresh once (eight row folders and seven memorise folders; the fingerprint carries the class count), also in the tuner's cache and on the workers.
+- A EuroDreams row with a main number above 40 now fails the load, as 46 does in a Lotto file.
+- A backtest *Run again* of a EuroDreams deep-learning or Bayesian row first run before this date passes the data fingerprint check but runs on other labels.
+- New EuroDreams day files store 45 labels per row instead of 55. Stored days are not rebuilt: the five day files with 41-50 stay as history.
+- Boosting labels and the RL Ticket policy are unchanged.
+
+**Open.**
+
+- EuroDreams deep-learning studies on the GPU worker, if any, hold trials scored on 50-class heads and are to be started fresh; production's `db.sqlite3` holds none. The deep-learning keys in `bestParams_eurodreams.json` were set on 50-class heads and still load.
+- The three EuroDreams studies `MarkovBayesian`, `MarkovBayesianEnhanced` and `HybridStatistical` (240 trials each) were scored with the prior on 1-50. The measurement above says a restart is not needed.
+- Other path lookups in `Helpers.py` (`era_start`, `special_era_start`, `special_rule_labels`, `main_number_labels`, `is_jokerplus`, `is_market_game`) still match a game name anywhere in the path. Only a path with two game names is affected; none sets the main label count.
+
+### History: continue or start fresh
+
+*Pages: [tuning](tuning.md), [operations](operations.md)*
+
+**Found.** The Optuna studies are not one store, and they are never synced.
+
+- This server's `db.sqlite3` holds 172 studies with 61,788 trials: the weekly chain's.
+- The GPU worker's holds 175 studies with 34,508 trials (84 MB): a copy of this server's from mid November plus its own deep-learning studies, last written on 30 November. The DL360's was not inspected; the fallback folder does not exist yet.
+- So a run from the Hyperopts page and the weekly chain never learned from each other.
+- The deep-learning form's *Fresh* only restarted the run counter on the same study. *Start a new, empty study* made a second study beside the old one.
+
+**Decided.**
+
+- One switch on every tuner start: *History: Continue* (the default) or *Start fresh*. A fresh start archives the study's trials and removes them. It replaces *Fresh* and *Start a new, empty study*.
+- A fresh start from the page is a stamp on the row (`config/hyperoptFresh.json`). Each machine archives and removes its copy of the study once, the first time it opens it after the stamp, the weekly chain included. Deleting on this server at the start of a page run was rejected: it would be refused whenever a job holds `process.lock` and would leave the other machines on old trials.
+- A fresh start whose archive fails stops that study; it never continues on the old trials.
+- The archives stay on the machine and out of git (`data/hyperoptArchive/` ignores itself).
+- The study per set of changed ranges stays: a list held to other values cannot share a study.
+- The deep-learning "new run counter on the same study" is dropped without replacement: a stopped run resumes on *Continue*, a finished one starts a new run by itself.
+
+**Built.**
+
+- `src/StudyArchive.py`: the archive (`data/hyperoptArchive/<study>-<UTC stamp>.json.gz`, written, read back and compared before the delete), `--fresh` and `--history-from` on all six tuners, and the hand tool with a dry run.
+- `hyperopts.js` and the Hyperopts page: the *History* field on every form, the stamp file, `history fresh <stamp>` or `history continue` in the audit detail, and *Started fresh: N earlier trials archived and removed* per study in a run's drawer.
+- `worker/remote-hyperopt.sh`: a stopped run's text reads *the same settings with History on Continue resume the run*.
+- `python3 -m src.StudyArchive --self-check` is in `npm test`; `test/hyperopts.test.js` has 200 checks.
+
+**Found in review.** Five defects, fixed before release:
+
+1. A study could be deleted with a trial that finished while its archive was written (up to 22 s for a study of 4,252 trials). The study's trial counts are read again right before the delete; a difference discards the file and deletes nothing.
+2. The hand tool looked for a running job once, before a loop of a quarter of an hour. It now looks before every study and stops when a job has started.
+3. Cancelling a queued fresh start removed the row's earlier stamp as well. The replaced stamp is kept (`before`) and put back.
+4. Cancel said *withdrawn* while a run queued behind it still carried the stamp. The stamp now stays, the answer names that run, and the stamp is withdrawn when that run is cancelled too.
+5. The weekly chain acted on the stamp of a fresh start that still waited in the queue. It now waits until the run has started.
+
+Also: the archive's file name is synced to disk before the delete, and the page states that a fresh start with changed ranges empties only the study of those ranges.
+
+**Measured.** On a scratch copy of this server's studies, `--all --write` archived and removed 172 studies with 61,788 trials in 15 min 40 s. The archives take 11 MB; `db.sqlite3` went from 155 MB to 0.1 MB. All 172 archives were compared with production read-only: 61,788 trials, 556,843 parameter values, every state and value equal.
+
+**Consequences of a fresh start.** No served series changes: `bestParams_<game>.json`, the gate records and `hyperoptSpaces.json` are untouched. The study's first ten trials are random draws from the ranges, and a weekly run is 15 trials. The boosting tuner forgets which configurations hit the 20-minute trial limit, and the deep-learning pruner waits for its startup trials again.
+
+**Not checked.** The page in a browser. The statistics, boosting, quantum and deep-learning tuners end to end (the ensemble and RL tuners ran on a scratch copy; the others are covered by the wiring test and their self-checks). Anything on the DL360, whose path and Python are the defaults of `workers.js`.
+
+**Open.**
+
+- No restore command: an archive is a complete, verified record, but nothing loads it back into a study.
+- No study has been archived yet. The cleanup is run by hand on each machine; if only this server is cleaned, page runs of the five CPU tuners keep learning from the DL360's November copy. Whether the GPU worker's own deep-learning studies are kept (Pick3 LSTM variety 43 trials, LSTM skill 50, Transformer variety 4) is open, and so is running the cleanup before or after new default search ranges.
+- A fresh start that stopped or failed before its tuner opened the study keeps its stamp, so the next *Continue* run of the row starts it fresh.
+- After a page fresh start the weekly chain removes its copy of the row's study unattended on the next Saturday, with one log line and one archive file per study.
+- `Helpers.cleanupDatabase` (unused) and `SwitchSharesEuronext.delete_studies` (after a database backup) delete studies without an archive.
+
+### What the first production run on this code does
+
+*Pages: [models](models.md), [tuning](tuning.md), [operations](operations.md)*
+
+- **Deploy.** A server restart (`hyperopts.js`) and a web rebuild. The GPU lane's queue is empty at deploy, or a deep-learning hyperopt queued with the old `--fresh` is cancelled and queued again: it would archive and remove its study instead of restarting its run counter. `fresh: true` from a page still open is ignored.
+- **The daily runs** serve the new Markov, MarkovMonteCarlo, PoissonMarkov and Hybrid tickets on the five set games at once. The first EuroDreams morning trains every deep-learning row from new weights inside its usual time budget, so that morning's rows may be less converged. Until the weekly retrain the served meta-learner artifacts read the Markov column on the scale they were fitted on (vote counts), so it is near constant for them.
+- **The weekly chain** recollects every cached score table (format 4; production's tables are still format 2) and refits the meta-learners. The studies continue unless a row carries a fresh-start stamp. The `markov*` and `markovMc*` studies hold trials of the old sampler; their gates re-score the served values with the new code.
+- **The Sunday feature control** skips every game when the deploy falls between the chain and the control.
+- **Stored days** are not rebuilt and keep their old tickets.
+- **New on disk.** `config/hyperoptFresh.json` with the first fresh start from the page, `data/hyperoptArchive/` with the first archive. A worker gets the code with the copy of its next run.
+
 ## 21 December 2026
 
 ### The MarkovBayesian rows read a chain and a posterior; the Hybrid vote breaks ties on scores

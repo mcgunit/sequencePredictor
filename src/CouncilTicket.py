@@ -35,7 +35,10 @@ ATTEMPTS = 3
 # What the games' tickets are. mains: how many numbers, lo..hi; distinct: a set game (False: positional digits that
 # may repeat); special: (count, lo, hi, what it is called) for the trailing columns; ask: how many main numbers the
 # LLM is asked for (lotto: its 6 and the 3 extra numbers of the multi-pick; keno: the ranking of 20, whose first
-# 5-10 are the tickets). The ranges are those of HyperoptStatistics.GAME_CONFIG and Helpers.SPECIAL_UNIQUE_LABELS.
+# 5-10 are the tickets). The main ranges are those of Helpers.MAIN_NUMBER_RANGES, the special ranges today's rules
+# (Helpers.special_rule_labels); Helpers' self-check holds this table to both. Decision 2026-12-22: the Viking number
+# is 1-5, the range drawn since 9 Jun 2021 (1-8 until then: a member could answer a viking of 6-8, which no draw can
+# show, and the answer was accepted).
 GAMES = {
     "euromillions": {"label": "EuroMillions", "mains": 5, "lo": 1, "hi": 50, "distinct": True, "special": (2, 1, 12, "stars")},
     "lotto":        {"label": "Lotto", "mains": 6, "lo": 1, "hi": 45, "distinct": True, "special": None, "ask": 9, "drawn_mains": 6},
@@ -43,7 +46,7 @@ GAMES = {
     "jokerplus":    {"label": "Joker+", "mains": 6, "lo": 0, "hi": 9, "distinct": False, "special": (1, 0, 11, "zodiac sign as a number 0-11")},
     "keno":         {"label": "Keno", "mains": 20, "lo": 1, "hi": 70, "distinct": True, "special": None},
     "pick3":        {"label": "Pick3", "mains": 3, "lo": 0, "hi": 9, "distinct": False, "special": None},
-    "vikinglotto":  {"label": "Vikinglotto", "mains": 6, "lo": 1, "hi": 48, "distinct": True, "special": (1, 1, 8, "Viking number")},
+    "vikinglotto":  {"label": "Vikinglotto", "mains": 6, "lo": 1, "hi": 48, "distinct": True, "special": (1, 1, 5, "Viking number")},
 }
 KENO_SIZES = (5, 6, 7, 8, 9, 10)
 
@@ -363,7 +366,7 @@ def _self_check():
     assert ok("euromillions", "TICKET: 1 2 3 4 5 + 3 3")[1] == "the same stars twice"
     assert ok("euromillions", "TICKET: 1 2 3 4 5 + 3 13")[1] == "a stars outside 1-12"
     assert ok("eurodreams", "TICKET: 1 2 3 4 5 40 + 5")[0] and ok("eurodreams", "TICKET: 1 2 3 4 5 41 + 5")[1]
-    assert ok("vikinglotto", "TICKET: 1 2 3 4 5 48 + 8")[0] and ok("vikinglotto", "TICKET: 1 2 3 4 5 48 + 9")[1]
+    assert ok("vikinglotto", "TICKET: 1 2 3 4 5 48 + 5")[0] and ok("vikinglotto", "TICKET: 1 2 3 4 5 48 + 6")[1] == "a Viking number outside 1-5"
     assert ok("jokerplus", "TICKET: 3 3 3 0 9 1 + 11")[0] == [3, 3, 3, 0, 9, 1, 11] and ok("jokerplus", "TICKET: 3 3 3 0 9 1 + 12")[1]
     assert ok("lotto", "TICKET: 1 2 3 4 5 6 7 8 9")[0] and ok("lotto", "TICKET: 1 2 3 4 5 6")[1] and ok("lotto", "TICKET: 1 2 3 4 5 6 7 8 46")[1]
     keno = list(range(1, 21))

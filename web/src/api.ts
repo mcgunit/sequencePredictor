@@ -3315,11 +3315,15 @@ export type HyperoptStudy = {
   record: Record<string, unknown> | null; rows: Record<string, Record<string, unknown>> | null; summary: string | null; startedAt: string | null; finishedAt: string | null;
   // what is scored now (since 11 Nov 2026): a trial (its study-wide number) or one of the gate's references, and its draws done (null: per trial only)
   current: { role: string; trial: number | null; day: number | null; days: number | null; at: string | null } | null;
+  // History (22 Dec 2026): set when this run started the study fresh - the stamp, the trials archived and removed, the archive's file name
+  history: { from: string; archivedTrials: number; archive: string | null } | null;
 };
 export type Hyperopt = {
   id: string; tuner: string; tunerLabel: string; worker: 'gpu' | 'cpu'; where: string | null;
   game: string; model: string; row: string; trials: number; days: number; trainSeconds: number; pruneAfterDays: number; trialTimeout: number;
-  gate: boolean; gateSeMargin: number; fresh: boolean; varietyLine: number | null;
+  // fresh: History "start fresh" - with historyFrom, the stamp(s) the run's studies are started fresh for (a run that continues carries
+  // the row's last one). A record from before 22 Dec 2026 with fresh and no stamp is the deep-learning form's old "new run counter".
+  gate: boolean; gateSeMargin: number; fresh: boolean; historyFrom: string | null; varietyLine: number | null;
   // the deep-learning tuner's aim (null for the other tuners; a record from before 14 Nov 2026 is skill) and, for variety, its loss tolerance
   aim: 'variety' | 'skill' | null; lossTolerance: number | null;
   // search ranges this run changed (1 Dec 2026) with the tuner's own, and the tag of its own study (r…: these ranges, n…: a new one)
@@ -3387,6 +3391,7 @@ function normStudy(v: unknown, key = ''): HyperoptStudy {
     rows: has(s.rows) ? (Object.fromEntries(Object.entries(o(s.rows)).filter(([, x]) => has(x)).map(([k, x]) => [k, o(x)])) as Record<string, Record<string, unknown>>) : null,
     summary: ostr(s.summary), startedAt: ostr(s.startedAt), finishedAt: ostr(s.finishedAt),
     current: c ? { role: str(c.role), trial: opt(c.trial), day: opt(c.day), days: opt(c.days), at: ostr(c.at) } : null,
+    history: has(s.history) && str(o(s.history).from) ? { from: str(o(s.history).from), archivedTrials: num(o(s.history).archivedTrials, 0), archive: ostr(o(s.history).archive) } : null,
   };
 }
 function normHyperopt(v: unknown): Hyperopt {
@@ -3395,7 +3400,7 @@ function normHyperopt(v: unknown): Hyperopt {
   return {
     id: str(h.id), tuner: str(h.tuner) || 'deeplearning', tunerLabel: str(h.tunerLabel) || 'Deep learning', worker: h.worker === 'cpu' ? 'cpu' : 'gpu', where: ostr(h.where),
     game: str(h.game), model: str(h.model), row: str(h.row), trials: num(h.trials, 0), days: num(h.days, 0), trainSeconds: num(h.trainSeconds, 0),
-    pruneAfterDays: num(h.pruneAfterDays, 0), trialTimeout: num(h.trialTimeout, 0), gate: h.gate !== false, gateSeMargin: num(h.gateSeMargin, 1), fresh: bool(h.fresh),
+    pruneAfterDays: num(h.pruneAfterDays, 0), trialTimeout: num(h.trialTimeout, 0), gate: h.gate !== false, gateSeMargin: num(h.gateSeMargin, 1), fresh: bool(h.fresh), historyFrom: ostr(h.historyFrom),
     varietyLine: opt(h.varietyLine),
     aim: (str(h.tuner) || 'deeplearning') !== 'deeplearning' ? null : h.aim === 'variety' ? 'variety' : 'skill', lossTolerance: h.aim === 'variety' ? opt(h.lossTolerance) : null,
     ranges: arr(h.ranges as unknown[]).filter(has).map((x) => ({ key: str(o(x).key), low: num(o(x).low, 0), high: num(o(x).high, 0), defaultLow: num(o(x).defaultLow, 0), defaultHigh: num(o(x).defaultHigh, 0), choices: choices(o(x).choices), defaultChoices: choices(o(x).defaultChoices) })),

@@ -217,8 +217,9 @@ class BoostingPredictorBase:
             specialColumnCount=specialColumnCount
         )
         if specialColumnCount == 0:
-            # the game's own main range where Helpers.get_unique_labels has no branch for it (eurodreams: 1-40, not
-            # the 1-50 default - ten classes that are never drawn, and a fallback ticket full of 41-50; 13 Oct 2026)
+            # the game's own main range (Helpers.MAIN_NUMBER_RANGES; 13 Oct 2026 for eurodreams, whose labels were 1-50
+            # then - ten classes that are never drawn, and a fallback ticket full of 41-50). Since 2026-12-22
+            # get_unique_labels reads the same table, so this answers what load_data gave
             unique_labels = helpers.main_number_labels(self.dataPath, unique_labels)
         return numbers, unique_labels
 

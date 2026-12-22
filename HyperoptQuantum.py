@@ -22,6 +22,7 @@ from src.Lockbox import load as load_lockbox, split_rows as lockbox_split, descr
 from src.TuningGate import challenge, make_defaults, evaluate_reference
 from src import TuningResult as tres
 from src import SearchRanges as sranges
+from src import StudyArchive as sarchive
 from src.TuningScore import score_bets_by_day, attrs_for_trial
 
 # Reuse the per-game min/max/draw_size/skip_last_columns/special_column_count
@@ -254,6 +255,8 @@ VARIETY_LINE = tres.DEFAULT_VARIETY_LINE
 # globals like VARIETY_LINE: the trial processes inherit them through the fork.
 RANGES = {}
 STUDY_TAG = None
+# History (2026-12-22, src/StudyArchive.py): the run's --fresh / --history-from, None = continue the studies
+HISTORY = None
 # What the trial processes and the gate's reference children report as "current" in the result file (12 Nov 2026):
 # set in the parent before a reference is forked (the child inherits it), "trial" otherwise. A quantum fit takes
 # seconds to minutes on a fixed table, so "current" is per trial / per reference, without a draw (day/days None);
@@ -762,6 +765,10 @@ def tune_variant(dataset_name, variant_name, fit_func, suggest_func, studyName, 
     """One variant's study, its gate and the write (tune_game's loop body until 12 Nov 2026)."""
     global CURRENT_ROLE
     suggest_func = sranges.with_ranges(suggest_func, RANGES)   # the run's own search ranges (--ranges)
+    # History (2026-12-22): a run asked to start fresh - or a row marked so on the Hyperopts page since this
+    # study's trials - has the study archived and removed before it is opened
+    sarchive.ensure(studyName, optunaDatabase, HISTORY, tuner="quantum", game=dataset_name, row=variant_name,
+                    tag=STUDY_TAG, result_file=result_file)
     study = open_study(studyName, optunaDatabase, parallel=parallel)
     fail_stale_running_trials(study)
     # the trials that existed before this run: the gate judges only this run's (TuningGate.run_trials)
@@ -1209,11 +1216,13 @@ if __name__ == "__main__":
             '--study-tag', type=str, default='',
             help='Run the studies under their name with -<tag> added (letters and digits): studies of their own, so '
                  'the trials of another search box do not steer this one.')
+        sarchive.add_arguments(parser)   # --fresh / --history-from (2026-12-22)
         args = parser.parse_args()
 
         print_intro()
         RANGES = sranges.parse(args.ranges, args.choices)
         STUDY_TAG = args.study_tag or None
+        HISTORY = sarchive.asked(args)
         sranges.study_name("check", STUDY_TAG)
         if RANGES:
             print(f"Search ranges of this run: {sranges.describe(RANGES)}")

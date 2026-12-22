@@ -1566,15 +1566,13 @@ def addRLTicketPrediction(listOfDecodedPredictions, dataPath, path, name,
         rlTicket.setTrainDays(bestParams_json_object.get("rlTicketTrainDays", 120))
         rlTicket.setMaxTrainSeconds(bestParams_json_object.get("rlTicketMaxTrainSeconds", 60))
 
+        # The game's main range (Helpers.MAIN_NUMBER_RANGES). Until 2026-12-22
+        # eurodreams was overridden to 1-40 here, because get_unique_labels
+        # answered 1-50 for it: candidates 41-50 would be forever-unseen
+        # numbers with a maximal staleness feature, which noisy REINFORCE can
+        # rank into the published ticket. The table is corrected at the
+        # source since, so the override is gone and the range is unchanged.
         mainLabels = helpers.get_unique_labels(dataPath)
-        # get_unique_labels has no eurodreams branch and falls through to
-        # 1-50, but the game draws mains from 1-40 - candidates 41-50 would
-        # be forever-unseen numbers with a maximal staleness feature, which
-        # noisy REINFORCE can happily rank into the published ticket. Fixed
-        # here rather than in get_unique_labels: changing num_classes there
-        # would invalidate every saved DL weight fingerprint for the game.
-        if "eurodreams" in name:
-            mainLabels = np.arange(1, 41)
         # Main-ticket size from an existing row (rows append special columns
         # after the mains); fall back to the caller's draw-derived size. The
         # RL policy builds the main numbers only - specials have their own

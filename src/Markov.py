@@ -1,4 +1,4 @@
-import os, sys, json, itertools
+import os, sys, json, itertools, zlib
 import numpy as np
 import scipy.special
 from collections import defaultdict
@@ -29,6 +29,11 @@ helpers = Helpers()
 # (about a tenth of its share under the served 'log' blend). Negative, so it
 # can never collide with a drawn number (the positional games draw 0).
 WITHIN_START = -1
+# The mirror of the start state (2026-12-22): every sorted draw is also read
+# downward, END -> its largest number -> the one below -> ..., into
+# within_back_matrix. See Markov.number_scores_from_chain for why the
+# within-draw mode reads both directions.
+WITHIN_END = -2
 
 
 class Markov():
@@ -51,7 +56,7 @@ class Markov():
         self.markov_order = 1
         self.use_pair_scoring = False
         self.pair_scoring_weight = 1.0
-        self.sorted_prediction = False # NEW: Replaces Deltas. Enforces X > Prev_X.
+        self.sorted_prediction = False   # a set game: the ticket is the n best-scored numbers (2026-12-22, _set_game_path)
         # Which transition the chain learns (markovTransitionMode, 5 Oct 2026):
         #   "column": per column, the number in that column in the previous
         #             draw(s) -> the number in the same column in the next
@@ -65,9 +70,17 @@ class Markov():
         # the column path and says so once.
         self.transition_mode = "column"
         self.within_matrix = {}
+        self.within_back_matrix = {}      # number -> the number below it in the same draw (2026-12-22)
         self._within_note_printed = False
         # {number: mass} of the last run() - the ranking its keno subsets are cut by
         self._last_number_scores = None
+        # The set games' ranking state (2026-12-22): the chain's own scores of
+        # the last fit (second key of a vote ranking), the random order that
+        # breaks equal scores (drawn once per fit, on first use) and the fit's
+        # fingerprint (history + settings; MarkovMonteCarlo keys its votes on it).
+        self._last_chain_scores = None
+        self._tie_rank = {}
+        self._fit_key = None
         
         # Data Structures
         self.transition_matrices = []
@@ -112,7 +125,11 @@ class Markov():
         self._pair_total = 0.0
         self._pair_cells = 1
         self.within_matrix = {}
+        self.within_back_matrix = {}
         self._last_number_scores = None
+        self._last_chain_scores = None
+        self._tie_rank = {}
+        self._fit_key = None
         self.col_frequencies = []
         self.global_frequencies = defaultdict(int)
         self.pair_counts = defaultdict(lambda: defaultdict(int))
@@ -151,10 +168,27 @@ class Markov():
     
     def setSortedPrediction(self, use):
         """
-        Enable for Keno, Lotto, EuroMillions.
-        Enforces that the predicted sequence is strictly increasing.
+        Enable for the set games (Keno, Lotto, EuroMillions, EuroDreams,
+        Vikinglotto): the ticket is a set of distinct numbers, served
+        most-probable-first by the chain's per-number score (2026-12-22, see
+        number_scores_from_chain). Until then the ticket was sampled column
+        by column, each pick above the previous one.
         """
         self.sorted_prediction = bool(use)
+
+    def _set_game_path(self):
+        """
+        True when the ticket is a set of distinct numbers ranked by the
+        per-number score: sorted prediction on, or the within-draw mode of a
+        game without pair scoring (that mode always served a set). A
+        positional game (sorted off) keeps its per-column / pair-scored
+        sampling untouched.
+        """
+        return bool(self.sorted_prediction) or self._within_mode()
+
+    def _within_mode(self):
+        """The within-draw tables are read (set games only: pair scoring marks a positional game)."""
+        return self.transition_mode == "within" and not self.use_pair_scoring
 
     def load_numbers(self, skipRows=0, skipLastColumns=0, years_back=None, specialColumnCount=0):
         _, _, _, _, _, numbers, num_classes, unique_labels = helpers.load_data(
@@ -200,8 +234,30 @@ class Markov():
                 blended[num] = self.alpha * mp + (1 - self.alpha) * freq
         return blended
 
+    def _as_sets(self, draws):
+        """
+        A set game's draws with every row in ascending order (2026-12-22): a
+        set has no order, and the chain's columns are the sorted positions.
+        The 33 oldest EuroMillions rows are stored in drawn order
+        ([32, 16, 29, 41, 36], ...); read as they were, they put a draw's
+        numbers in the wrong columns and gave the within-draw tables
+        successors below the number. Other games, and rows already in order,
+        are returned as they are.
+        """
+        if not self._set_game_path() or len(draws) == 0:
+            return draws
+        try:
+            arr = np.asarray(draws)
+            if arr.ndim != 2 or arr.shape[1] < 2 or not (arr[:, 1:] < arr[:, :-1]).any():
+                return draws
+            return np.sort(arr, axis=1)
+        except (TypeError, ValueError):
+            return draws
+
     def build_markov_chain(self, numbers):
         self.clear()
+        self._fit_key = self._fingerprint(numbers)
+        numbers = self._as_sets(numbers)
 
         # Range of the columns actually loaded for this call: pick3 digits
         # 0-9, lotto mains 1-45, euromillions stars 1-12 on the special-only
@@ -221,6 +277,11 @@ class Markov():
         self.col_frequencies = [defaultdict(int) for _ in range(num_columns)]
         
         total_draws = len(numbers)
+        # The pair table is read by the pair-scored joint only (positional
+        # games). On a set game its last reader was the within-draw sampler's
+        # fill, gone on 2026-12-22, so it is not counted there: 190 pairs a
+        # draw made up most of a Keno fit (1.3 s -> 0.5 s on 6,279 draws).
+        count_pairs = not self._set_game_path()
 
         for t in range(self.markov_order, total_draws):
             target_draw = numbers[t]
@@ -245,7 +306,7 @@ class Markov():
                 self.col_frequencies[col_idx][v] += weight
 
             # 2. Pairwise Counts 
-            for i in range(len(target_draw)):
+            for i in range(len(target_draw) if count_pairs else 0):
                 for j in range(i + 1, len(target_draw)):
                     n1, n2 = int(target_draw[i]), int(target_draw[j])
                     k1, k2 = sorted((n1, n2))
@@ -257,7 +318,10 @@ class Markov():
 
         # 4. Within-draw transitions (the 2025 definition): number -> the next
         #    number of the same draw, every draw, the same recency weight.
+        #    The same pairs read downward (2026-12-22): number -> the number
+        #    below it, END -> the largest - the mirror table.
         within_raw = defaultdict(lambda: defaultdict(float))
+        within_back_raw = defaultdict(lambda: defaultdict(float))
         for t, draw in enumerate(numbers):
             if self.recency_mode == "linear":
                 weight = 1 + (self.recency_weight * t / total_draws)
@@ -267,9 +331,12 @@ class Markov():
                 weight = 1.0
             if len(draw):
                 within_raw[WITHIN_START][int(draw[0])] += weight
+                within_back_raw[WITHIN_END][int(draw[-1])] += weight
             for i in range(len(draw) - 1):
                 within_raw[int(draw[i])][int(draw[i + 1])] += weight
+                within_back_raw[int(draw[i + 1])][int(draw[i])] += weight
         self.within_matrix = self._normalize_table(within_raw, support_for=self._within_support)
+        self.within_back_matrix = self._normalize_table(within_back_raw, support_for=self._within_back_support)
 
         self._normalize_matrices()
 
@@ -282,6 +349,28 @@ class Markov():
         """
         low = self.min_number if ctx == WITHIN_START else max(self.min_number, int(ctx) + 1)
         return range(int(low), int(self.max_number) + 1)
+
+    def _within_back_support(self, ctx):
+        """The mirror of _within_support: every number of the range below the state (the end state reaches the whole range)."""
+        high = self.max_number if ctx == WITHIN_END else min(self.max_number, int(ctx) - 1)
+        return range(int(self.min_number), int(high) + 1)
+
+    def _fingerprint(self, numbers):
+        """
+        The fit's identity: the history's bytes and every setting the tables
+        or the scores read (2026-12-22). Two fits with the same fingerprint
+        hold the same chain, so MarkovMonteCarlo draws its votes once per
+        fingerprint - run() and score_numbers() then read the same votes.
+        None when the history cannot be read as one array (no reuse then).
+        """
+        try:
+            arr = np.ascontiguousarray(np.asarray(numbers), dtype=np.int64)
+        except (TypeError, ValueError):
+            return None
+        return (zlib.crc32(arr.tobytes()), arr.shape, self.markov_order, self.min_occurrences, self.alpha,
+                self.recency_weight, self.recency_mode, self.pair_decay_factor, self.smoothing_factor, self.blend_mode,
+                self.transition_mode, bool(self.sorted_prediction), bool(self.use_pair_scoring),
+                self.pair_scoring_weight, self._game_range_explicit and (self.min_number, self.max_number))
 
     def _smoothed_rows(self, raw, support_for):
         """
@@ -443,19 +532,35 @@ class Markov():
         self._row_cache[key] = dense
         return dense
 
+    def _within_states(self, last_draw):
+        """
+        The states the within-draw mode reads for the next draw (2026-12-22):
+        upward, the start state and every number of the last draw but its
+        largest; downward, the end state and every number but its smallest.
+        A draw's largest number has no successor in its own draw (and its
+        smallest no predecessor), so each direction reads as many rows as the
+        draw has numbers. Returns (upward states, downward states).
+        """
+        ordered = sorted(int(v) for v in last_draw)
+        return [WITHIN_START] + ordered[:-1], [WITHIN_END] + ordered[1:]
+
     def context_coverage(self, history_draws):
         """
         How many of the next draw's lookups find a kept table (21 Dec 2026):
         column mode - one per column, its context in the last markov_order
-        draws; within mode - the start state and every number of the last
-        draw. Returns {"states", "withContext", "fallbackShare"}; a state
-        without a table is served from the frequencies.
+        draws; within mode - the states of both directions (_within_states,
+        2026-12-22: twice the draw's size). Returns {"states", "withContext",
+        "fallbackShare"}; a state without a table is served from the
+        frequencies.
         """
         if history_draws is None or len(history_draws) == 0 or len(history_draws[0]) == 0:
             return {"states": 0, "withContext": 0, "fallbackShare": None}
-        if self.transition_mode == "within" and not self.use_pair_scoring:
-            states = [WITHIN_START] + [int(v) for v in history_draws[-1]]
-            found = sum(1 for s in states if self.within_matrix.get(s))
+        history_draws = self._as_sets(history_draws)
+        if self._within_mode():
+            up, down = self._within_states(history_draws[-1])
+            states = up + down
+            found = (sum(1 for s in up if self.within_matrix.get(s))
+                     + sum(1 for s in down if self.within_back_matrix.get(s)))
         else:
             relevant = history_draws[-self.markov_order:]
             states = list(range(len(relevant[0])))
@@ -469,18 +574,21 @@ class Markov():
         return {"states": total, "withContext": found,
                 "fallbackShare": (total - found) / total if total else None}
 
-    def _column_distribution(self, relevant_history, col_idx, temperature, min_val_constraint=None):
+    def _column_distribution(self, relevant_history, col_idx, temperature):
         """
         One column's next-value distribution: the Markov transition row for
         this column's context blended with the column's own frequencies (the
-        frequencies alone when the context was never seen), optionally
-        filtered to values above min_val_constraint (sorted games chain each
-        slot on the previous one), then softmax-tempered. Returns
-        (candidates, probabilities), or ([], []) when nothing is left to
-        choose from so the caller can apply its own fallback. One
-        implementation shared by predict_next_numbers (samples from it), the
-        pair-scored joint (takes its top candidates) and score_positions
-        (reads it out whole), so all three see the exact same distribution.
+        frequencies alone when the context was never seen), then
+        softmax-tempered. Returns (candidates, probabilities), or ([], [])
+        when nothing is left to choose from so the caller can apply its own
+        fallback. One implementation shared by predict_next_numbers (a
+        positional game samples from it), the pair-scored joint (takes its top
+        candidates) and score_positions (reads it out whole), so all see the
+        exact same distribution. The positional games' path: a set game reads
+        the transition rows per number (_set_column_scores, 2026-12-22).
+        Until 2026-12-22 a set game passed the previous slot's pick and the
+        distribution was cut to the values above it - see
+        number_scores_from_chain for what that did to the tickets.
         """
         context = tuple(int(draw[col_idx]) for draw in relevant_history)
         markov_dist = self._transition_row(col_idx, context)
@@ -497,28 +605,6 @@ class Markov():
 
         candidates = list(blended.keys())
         probs = list(blended.values())
-
-        # --- FILTERING FOR SORTED PREDICTION ---
-        if min_val_constraint is not None:
-            # We need number > min_val_constraint
-            filtered_cands = []
-            filtered_probs = []
-            for c, p in zip(candidates, probs):
-                if c > min_val_constraint:
-                    filtered_cands.append(c)
-                    filtered_probs.append(p)
-
-            if not filtered_cands:
-                # Soft fallback: if no valid candidates, return empty to trigger hard fallback
-                return [], []
-
-            candidates = filtered_cands
-            probs = filtered_probs
-
-            # Re-normalize sums to 1
-            total_p = sum(probs)
-            if total_p > 0:
-                probs = [p / total_p for p in probs]
 
         if not candidates:
              return [], []
@@ -576,6 +662,14 @@ class Markov():
         return all_combinations, final_probs
 
     def predict_next_numbers(self, history_draws, temperature=0.7):
+        if self._set_game_path():
+            # A set game (2026-12-22): the n best-scored numbers, most-probable-first.
+            # Nothing is sampled, so the temperature plays no part here.
+            width = len(history_draws[0]) if len(history_draws) > 0 else int(self.draw_size or 0)
+            scores = self.number_scores_from_chain(history_draws[-self.markov_order:], temperature)
+            self._last_chain_scores = scores
+            return self.top_ticket(scores, width)
+
         if len(history_draws) < self.markov_order:
             # Fallback
             width = len(history_draws[0]) if history_draws and len(history_draws[0]) > 0 else 3
@@ -584,55 +678,33 @@ class Markov():
         relevant_history = history_draws[-self.markov_order:]
         num_columns = len(relevant_history[0])
 
-        if self.transition_mode == "within":
-            if self.use_pair_scoring:
-                if not self._within_note_printed:
-                    print("Markov: transition mode 'within' is for the sorted set games - a positional game takes the column path")
-                    self._within_note_printed = True
-            else:
-                return self._within_prediction(relevant_history[-1], temperature)
+        if self.transition_mode == "within" and not self._within_note_printed:
+            print("Markov: transition mode 'within' is for the sorted set games - a positional game takes the column path")
+            self._within_note_printed = True
 
         # --- SAFETY SWITCH FOR PAIR SCORING ---
         local_use_pair_scoring = self.use_pair_scoring
         if local_use_pair_scoring and num_columns > 6:
             print(f"Warning: Disabling Pair Scoring. Too many columns ({num_columns}).")
             local_use_pair_scoring = False
-            
+
         prediction = []
-        last_pred_val = -1 # Keno numbers are > 0
 
         if not local_use_pair_scoring:
-            # Independent Column Prediction
+            # Independent Column Prediction (positional games: one digit per slot, repeats allowed)
             for col in range(num_columns):
-                constraint = last_pred_val if self.sorted_prediction else None
-                
-                cands, p = self._column_distribution(relevant_history, col, temperature, min_val_constraint=constraint)
-                
+                cands, p = self._column_distribution(relevant_history, col, temperature)
+
                 if not cands:
-                    # Hard Fallback: Last val + 1 (or 1 if first)
-                    remaining_slots = num_columns - col
-
-                    if self.sorted_prediction:
-                        min_allowed = last_pred_val + 1 if last_pred_val >= self.min_number else self.min_number
-                        max_allowed = self.max_number - remaining_slots + 1
-
-                        if min_allowed <= max_allowed:
-                            pred = int(np.random.randint(min_allowed, max_allowed + 1))
-                        else:
-                            pred = min(self.max_number, last_pred_val + 1)
-                    else:
-                        pred = int(np.random.randint(self.min_number, self.max_number + 1))
+                    pred = int(np.random.randint(self.min_number, self.max_number + 1))
                 else:
                     # Ensure sum 1.0
                     p = p / p.sum()
                     pred = int(np.random.choice(cands, p=p))
-                
+
                 prediction.append(pred)
-                last_pred_val = pred
         else:
             # Pair Scoring (Pick3 only)
-            # Note: Pair scoring with 'sorted_prediction' is complex. 
-            # We assume Pair Scoring is only used for Pick3 where sorted_prediction=False.
             all_combinations, final_probs = self._pair_scored_joint(relevant_history, temperature)
 
             idx = np.random.choice(len(all_combinations), p=final_probs)
@@ -640,103 +712,197 @@ class Markov():
 
         return prediction
 
-    def number_scores_from_chain(self, history_draws, temperature):
+    def number_scores_from_chain(self, history_draws, temperature=None):
         """
         {number: mass} the chain puts on every number for the next draw, in
-        the mode in use - the ranking the keno subsets are cut by. Column
-        mode sums each column's blended distribution (_column_distribution,
-        no sorted constraint): over sorted positions that sum is the chain's
-        probability that the number is drawn at all. Within mode sums the
-        successor tables of the last draw's numbers and adds the blended
-        frequency fill, as _within_prediction does. Untempered on purpose:
-        the temperature shapes the sampled ticket, and a sharpened first
-        column would put all its mass on 1 and rank 1 and 70 into every
-        subset; `temperature` is accepted for the call sites and ignored.
+        the mode in use. On a set game it is the row's score: the ticket is
+        its n best numbers (top_ticket), score_numbers returns it, the keno
+        subsets are cut by it and MarkovMonteCarlo samples its tickets from
+        it. The masses sum to the draw's size.
+
+        Column mode, set games (_set_column_scores): a number is drawn in
+        exactly one sorted position, so the sum of the positions' transition
+        rows is the chain's probability that the number is drawn at all,
+        whatever the dependence between the columns; that sum is blended per
+        number with the number's frequency. Untempered on purpose: a
+        sharpened first column would put its mass on 1 and a sharpened last
+        column on the top of the range; `temperature` is accepted for the
+        call sites and ignored. A positional game keeps the sum of its
+        columns' blended distributions (_column_distribution), which only its
+        fallback subset ranking reads.
+
+        Within mode (set games) reads the within-draw tables in both
+        directions (2026-12-22) and takes the mean: upward, the successor row
+        of the start state and of every number of the last draw but its
+        largest; downward, the predecessor row of the end state and of every
+        number but its smallest (_within_states). A state without a kept
+        table adds the game's frequency share instead. markovAlpha and
+        markovBlendMode are not read in this mode.
+
+        Why (2026-12-22). Until then a set game's ticket was sampled: column
+        mode drew column after column, each from its distribution cut to the
+        values above the previous pick and then sharpened. A pick that landed
+        high forced every later column higher and a pick that landed low
+        pulled nothing down, so tickets leaned high: on uniform 6-of-45
+        histories the ticket mean was 24.6 against 23.0 (400 histories, the
+        Lotto settings) and on 20-of-70 histories 41.4 against 35.5.
+        MarkovMonteCarlo voted over those tickets and the votes piled up on
+        the few numbers the forced last columns could still take: its Lotto
+        ticket averaged 38.1 and held 45 on 88% of the histories. Within mode
+        sampled one successor per number of the last draw - always a larger
+        number - and the sharpening pulled each successor down to the next
+        number up: 21.7 against 23.0, and upward-only scores without the
+        sampling read 25.5. The scores here have no direction: mirroring a
+        history (n -> max + min - n) mirrors every score exactly, in both
+        modes, so the ticket of the mirrored history is the mirrored ticket.
         """
         if history_draws is None or len(history_draws) == 0 or len(history_draws[0]) == 0:   # a numpy slice, not a list
             return {}
-        temperature = 1.0
+        history_draws = self._as_sets(history_draws)
         scores = defaultdict(float)
-        if self.transition_mode == "within" and not self.use_pair_scoring:
-            last = [int(v) for v in history_draws[-1]]
-            for num in [WITHIN_START] + last:     # the start state first: the next draw's smallest number
-                successors = self.within_matrix.get(num)
-                if not successors:
-                    continue
-                probs = np.asarray(self.softmax_with_temperature(list(successors.values()), temperature), dtype=float)
-                for cand, p in zip(successors.keys(), probs):
+        if self._within_mode():
+            freq_total = float(sum(self.global_frequencies.values()))
+            fallback = ({int(k): float(v) / freq_total for k, v in self.global_frequencies.items()} if freq_total > 0 else {})
+            up, down = self._within_states(history_draws[-1])
+            for table, states in ((self.within_matrix, up), (self.within_back_matrix, down)):
+                for state in states:
+                    row = table.get(state) or fallback
+                    for cand, p in row.items():
+                        scores[int(cand)] += 0.5 * float(p)
+        elif self._set_game_path():
+            scores.update(self._set_column_scores(history_draws[-self.markov_order:]))
+        else:
+            relevant = history_draws[-self.markov_order:]
+            for col in range(len(relevant[0])):
+                cands, probs = self._column_distribution(relevant, col, 1.0)
+                for cand, p in zip(cands, probs):
                     scores[int(cand)] += float(p)
-            blended = self.blended_probability(self.within_matrix.get(last[-1], {}), self.global_frequencies)
-            total = sum(blended.values()) or 1.0
-            for cand, value in blended.items():
-                scores[int(cand)] += float(value) / total
-            return dict(scores)
-        relevant = history_draws[-self.markov_order:]
-        for col in range(len(relevant[0])):
-            cands, probs = self._column_distribution(relevant, col, temperature)
-            for cand, p in zip(cands, probs):
-                scores[int(cand)] += float(p)
+        if self._set_game_path():
+            for num in range(int(self.min_number), int(self.max_number) + 1):
+                scores.setdefault(num, 0.0)       # the whole range is ranked; a number never drawn scores nothing
         return dict(scores)
 
-    def _within_prediction(self, last_draw, temperature):
+    def _set_column_scores(self, relevant):
         """
-        The 2025 Markov row's ticket: for the start state (WITHIN_START - the
-        next draw's smallest number, since 13 Oct 2026) and every number of
-        the last draw, a successor sampled (tempered) from that state's
-        within-draw table, up to the draw's size;
-        short tickets are filled, as then, from the last number's successors
-        blended with the game's frequencies, best first, then from pair
-        affinity (both directions of the stored pair table), then from the
-        range. A sorted set of the draw's size.
+        A set game's column-mode scores (review, 2026-12-22): per number, the
+        chain's inclusion probability M - the sum over the sorted positions of
+        the position's transition row, its frequency share where the context
+        was not kept - blended with the number's frequency F, the same sum
+        over the positions' frequency shares (the draw's size times the
+        number's share of the history):
+            linear    alpha * M + (1 - alpha) * F
+            log       log1p(M) + log1p(F)
+            harmonic  2 * M * F / (M + F)
+        scaled to sum to the draw's size. The blend is taken per number, after
+        the sum over the positions, and not per position before it (the first
+        build of this day; the linear blend reads the same either way).
+        Why: a per-position log or harmonic blend treats a position that
+        concentrates on few values (the first and the last: keno's first
+        position holds 1 in 29% of the draws) differently from the middle
+        positions, whose mass is spread thin, so the score depended on where
+        in the range a number lies even when the chain said nothing. With
+        every transition row equal to its position's frequencies - a chain
+        without information - the per-position log blend scored keno's 1 and
+        70 at 0.271 against 0.286 for the middle numbers, a gap of more than
+        two standard errors of a score on 6,279 draws that widens with every
+        draw added: on uniform 20-of-70 histories of that length the served
+        ticket held 1 on 9% and 70 on 4% of them (chance 29%; Lotto's 1-3 and
+        43-45 on 8% against 13%), and the harmonic blend leaned the other way
+        (Vikinglotto's 1 and 48 on 18-20% against 12.5%). Per number, M and F
+        are both near size / range for every number of the range, so each
+        blend treats all of them alike: the same chain scores every number
+        size / range exactly, and the same histories give 16-38% per number on
+        keno (sampling error 3%).
+        What remains (not removed here): a number's M is noisier where its
+        positions' contexts are rarer - the middle of the range - and a top-n
+        of noisier scores holds those numbers a little more often (Lotto's
+        three lowest and three highest numbers on 10% against 13.3%).
         """
-        n = len(last_draw)
-        picks = []
-        # the start state first (the smallest number of the next draw), then a successor per number of the
-        # last draw - n + 1 sources for n slots, so the ticket stops at n
-        for num in [WITHIN_START] + [int(v) for v in last_draw]:
-            if len(picks) >= n:
-                break
-            successors = self.within_matrix.get(num)
-            if not successors:
-                continue
-            cands = list(successors.keys())
-            probs = np.asarray(self.softmax_with_temperature(list(successors.values()), temperature), dtype=float)
-            probs = probs / probs.sum()
-            pick = int(np.random.choice(cands, p=probs))
-            if pick not in picks:
-                picks.append(pick)
-        if len(picks) < n:
-            blended = self.blended_probability(self.within_matrix.get(int(last_draw[-1]), {}), self.global_frequencies)
-            for cand in sorted(blended, key=blended.get, reverse=True):
-                if len(picks) >= n:
-                    break
-                cand = int(cand)
-                if cand not in picks:
-                    picks.append(cand)
-        while len(picks) < n:
-            partner = None
-            if picks:
-                # pair_counts keeps each pair once, under its smaller number;
-                # the 2025 table was symmetric, so look both ways
-                last = picks[-1]
-                affinity = dict(self.pair_counts.get(last) or {})
-                for lower, partners in self.pair_counts.items():
-                    if last in partners:
-                        affinity[lower] = affinity.get(lower, 0) + partners[last]
-                if affinity:
-                    partner = int(max(affinity, key=affinity.get))
-            if partner is None or partner in picks:
-                pool = [v for v in range(self.min_number, self.max_number + 1) if v not in picks]
-                if not pool:
-                    break
-                partner = int(np.random.choice(pool))
-            picks.append(partner)
-        return sorted(picks[:n])
+        chain, freq = defaultdict(float), defaultdict(float)
+        width = len(relevant[0])
+        for col in range(width):
+            base = self.column_bases[col] if col < len(self.column_bases) else {}
+            context = tuple(int(draw[col]) for draw in relevant)
+            row = self._transition_row(col, context)
+            if row is None:
+                row = base
+            for cand, p in row.items():
+                chain[int(cand)] += float(p)
+            for cand, p in base.items():
+                freq[int(cand)] += float(p)
+        blended = {}
+        for num in set(chain) | set(freq):
+            mp, f = chain.get(num, 0.0), freq.get(num, 0.0)
+            if self.blend_mode == "log":
+                blended[num] = float(np.log1p(mp) + np.log1p(f))
+            elif self.blend_mode == "harmonic":
+                blended[num] = 2 * mp * f / (mp + f + 1e-8)
+            else:  # linear
+                blended[num] = self.alpha * mp + (1 - self.alpha) * f
+        total = float(sum(blended.values()))
+        if total <= 0:
+            return {}
+        return {int(num): width * value / total for num, value in blended.items()}
+
+    def tie_key(self, num):
+        """
+        The tie-break part of a ranking key (2026-12-22, as MarkovBayesian's):
+        a random order of the game's range drawn once per fit (from np.random,
+        on first use, so a positional game's random stream is untouched), then
+        the number for a value outside the range. Equal scores to the smaller
+        number would lean a ticket low: with constant recency weights the
+        frequency fallback holds whole counts and ties at the cut.
+        """
+        if not self._tie_rank:
+            order = np.random.permutation(np.arange(int(self.min_number), int(self.max_number) + 1))
+            self._tie_rank = {int(n): rank for rank, n in enumerate(order)}
+        num = int(num)
+        return (self._tie_rank.get(num, len(self._tie_rank)), num)
+
+    def top_ticket(self, scores, n):
+        """
+        The n best-scored numbers of the game's range, most-probable-first,
+        equal scores by the fit's random tie order - a set game's ticket
+        (2026-12-22). Numbers the scores lack count as 0.
+        """
+        pool = set(int(k) for k in scores) | set(range(int(self.min_number), int(self.max_number) + 1))
+        ranked = sorted(pool, key=lambda v: (-float(scores.get(v, 0.0)),) + self.tie_key(v))
+        return [int(v) for v in ranked[:max(0, int(n))]]
+
+    def sample_set_tickets(self, scores, n_tickets, size, temperature):
+        """
+        n_tickets sets of `size` distinct numbers drawn from the per-number
+        scores (2026-12-22, MarkovMonteCarlo's simulated tickets): number
+        after number without repeats, each with probability proportional to
+        its score share raised to 1 / temperature (1 = the shares, below 1
+        sharper). Drawn in one pass (Gumbel keys: the top `size` of
+        log-weight + Gumbel noise is exactly that draw). Every number is
+        treated alike, so the tickets have no lean of their own: on flat
+        scores each is a uniform random set. Returns sorted tuples.
+        """
+        labels = sorted(set(int(k) for k in scores) | set(range(int(self.min_number), int(self.max_number) + 1)))
+        size = max(0, min(int(size), len(labels)))
+        if n_tickets <= 0 or size == 0:
+            return [tuple() for _ in range(max(0, int(n_tickets)))]
+        s = np.array([max(0.0, float(scores.get(v, 0.0))) for v in labels])
+        t = max(float(temperature if temperature is not None else 1.0), 1e-3)
+        log_w = np.full(len(labels), -1e6)               # a number without mass comes after every number with some
+        positive = s > 0
+        if positive.any():
+            scaled = np.log(s[positive] / s[positive].sum()) / t
+            log_w[positive] = np.maximum(scaled - scaled.max(), -1e5)
+        keys = log_w[None, :] + np.random.gumbel(size=(int(n_tickets), len(labels)))
+        picked = np.argpartition(-keys, size - 1, axis=1)[:, :size]
+        label_arr = np.asarray(labels)
+        return [tuple(sorted(int(v) for v in label_arr[row])) for row in picked]
 
     def generate_best_subset(self, predicted_numbers, nSubset):
         """
-        The keno subset: the ticket's numbers ranked by the chain's own mass
-        on them (number_scores_from_chain, set by run()), the top nSubset.
+        The keno subset: the ticket's numbers ranked by the row's own mass on
+        them (_last_number_scores, set by run(); MarkovMonteCarlo puts its
+        votes there), the top nSubset, most-probable-first (2026-12-22: it was
+        returned sorted by value). Equal masses go by the chain's score, then
+        the fit's tie order.
         Until 7 Oct 2026 the ranking was the global frequency; the frequency
         stays as the fallback when no masses exist (a caller that built the
         chain without run()). The markovSubsetSelectionMode knob was tuned
@@ -749,35 +915,41 @@ class Markov():
         unique_numbers = list(dict.fromkeys(map(int, predicted_numbers)))
         scores = self._last_number_scores or {}
         if scores:
-            ranked_prediction = sorted(unique_numbers, key=lambda n: (-scores.get(n, 0.0), n))
+            chain = self._last_chain_scores or {}
+            ranked_prediction = sorted(unique_numbers, key=lambda n: (-scores.get(n, 0.0), -chain.get(n, 0.0)) + self.tie_key(n))
         else:
             # Rank the predicted numbers by their global historical frequency (highest first)
             ranked_prediction = sorted(unique_numbers, key=lambda x: self.global_frequencies.get(x, 0), reverse=True)
-        
+
         if len(ranked_prediction) < nSubset:
             # Fallback to global frequent numbers
             sorted_freq = sorted(self.global_frequencies, key=self.global_frequencies.get, reverse=True)
             for f in sorted_freq:
                 if f not in ranked_prediction:
                     ranked_prediction.append(f)
-                if len(ranked_prediction) >= nSubset: 
+                if len(ranked_prediction) >= nSubset:
                     break
-                
+
             # Random fallback if still empty
             while len(ranked_prediction) < nSubset:
                 r = np.random.randint(self.min_number, self.max_number + 1)   # the game's range (a 1-80 literal until 5 Oct 2026)
                 if r not in ranked_prediction:
                     ranked_prediction.append(r)
-        
-        # Slice the top N most historically frequent numbers from our prediction
-        best_subset = ranked_prediction[:nSubset]
-        
-        # Return them sorted numerically (standard for lottery tickets)
-        return sorted(best_subset)
-    
+
+        return ranked_prediction[:nSubset]
+
     def generate_candidate_tickets(self, history_draws, n_tickets=1000, temperature=None):
         if temperature is None:
             temperature = self.softMaxTemperature
+
+        if self._set_game_path():
+            # A set game (2026-12-22): tickets drawn from the per-number scores,
+            # not column by column above the previous pick.
+            if len(history_draws) == 0:
+                return []
+            scores = self.number_scores_from_chain(history_draws[-self.markov_order:], temperature)
+            self._last_chain_scores = scores
+            return self.sample_set_tickets(scores, n_tickets, len(history_draws[0]), temperature)
 
         tickets = []
 
@@ -786,13 +958,7 @@ class Markov():
                 history_draws,
                 temperature=temperature
             )
-
-            if self.sorted_prediction:
-                ticket = sorted(dict.fromkeys(map(int, ticket)))
-            else:
-                ticket = list(map(int, ticket))
-
-            tickets.append(tuple(ticket))
+            tickets.append(tuple(map(int, ticket)))
 
         return tickets
 
@@ -814,7 +980,14 @@ class Markov():
             for ticket, count in ranked
         ]
     def generate_voted_ticket(self, history_draws, n_tickets=10000, ticket_size=None, temperature=None):
-
+        """
+        Votes over n_tickets simulated tickets: ({number: tickets that hold
+        it}, the ticket_size most-voted numbers). On a set game the ticket is
+        returned most-voted-first (2026-12-22; it was sorted by value), equal
+        votes by the chain's score and then the fit's tie order, and filled
+        from the chain's ranking when fewer numbers got a vote. A positional
+        caller reads only the votes.
+        """
         if temperature is None:
             temperature = self.softMaxTemperature
 
@@ -833,6 +1006,13 @@ class Markov():
             unique_ticket = set(ticket)
             for n in unique_ticket:
                 votes[int(n)] += 1
+
+        if self._set_game_path():
+            chain = self._last_chain_scores or {}
+            ranked_numbers = sorted(votes, key=lambda n: (-votes[n], -chain.get(n, 0.0)) + self.tie_key(n))
+            if ticket_size is not None and len(ranked_numbers) < ticket_size:
+                ranked_numbers += [n for n in self.top_ticket(chain, len(chain) + len(self._tie_rank)) if n not in votes]
+            return [int(n) for n in ranked_numbers[:ticket_size]], dict(votes)
 
         ranked_numbers = sorted(
             votes,
@@ -867,14 +1047,19 @@ class Markov():
         # skipRows > 0 and would print a line per day per trial; they keep the
         # numbers in last_context_coverage.
         if coverage["states"] and int(skipRows or 0) == 0:
-            unit = "states" if (self.transition_mode == "within" and not self.use_pair_scoring) else "columns"
+            unit = "states" if self._within_mode() else "columns"
             print(f"Markov: transition table found for {coverage['withContext']} of {coverage['states']} {unit}, "
                   f"{coverage['fallbackShare']:.0%} fall back to the frequencies")
         self._last_number_scores = self.number_scores_from_chain(history_context, self.softMaxTemperature)
-        predicted_numbers = self.predict_next_numbers(
-            history_context,
-            temperature=self.softMaxTemperature
-        )
+        if self._set_game_path():
+            # the ticket is the top of the very scores stored above (2026-12-22)
+            self._last_chain_scores = self._last_number_scores
+            predicted_numbers = self.top_ticket(self._last_number_scores, len(numbers[-1]))
+        else:
+            predicted_numbers = self.predict_next_numbers(
+                history_context,
+                temperature=self.softMaxTemperature
+            )
 
         subsets = {}
         for subset_size in generateSubsets:
@@ -884,10 +1069,14 @@ class Markov():
 
     def score_numbers(self, skipRows=0, skipLastColumns=0, specialColumnCount=0, n_tickets=2000):
         """
-        Per-number score for stacking (Phase 1): builds the same Monte Carlo
-        voted-ticket distribution run() draws its single ticket from, but
-        returns the full {number: votes} dict instead of collapsing it to one
-        ticket - reuses generate_voted_ticket, no new prediction logic.
+        Per-number score for stacking (Phase 1). On a set game it is the
+        chain's per-number score itself (number_scores_from_chain), the one
+        run() ranks its ticket by, over the whole range (2026-12-22): the
+        ticket is exactly the top of what this returns. Until then it was the
+        vote over n_tickets sampled tickets while run() served one further
+        sample, so the ticket and its scores were two different draws. A
+        positional caller (a single special column) still gets the votes of
+        n_tickets sampled tickets.
         """
         numbers, _, _ = self.load_numbers(
             skipRows=skipRows,
@@ -900,6 +1089,12 @@ class Markov():
 
         self.build_markov_chain(numbers)
         history_context = numbers[-self.markov_order:]
+
+        if self._set_game_path():
+            scores = self.number_scores_from_chain(history_context, self.softMaxTemperature)
+            self._last_number_scores = scores
+            self._last_chain_scores = scores
+            return dict(scores)
 
         _, votes = self.generate_voted_ticket(
             history_context,
@@ -1004,27 +1199,37 @@ if __name__ == "__main__":
     w.setTransitionMode("within"); w.build_markov_chain(draws)
     assert w.within_matrix[7] and max(w.within_matrix[7], key=w.within_matrix[7].get) == 8, w.within_matrix.get(7)
     assert abs(sum(w.within_matrix[7].values()) - 1.0) < 1e-9
+    # the mirror table (2026-12-22): 8 -> 7 read downward, each row sums to 1
+    assert max(w.within_back_matrix[8], key=w.within_back_matrix[8].get) == 7, w.within_back_matrix.get(8)
+    assert abs(sum(w.within_back_matrix[8].values()) - 1.0) < 1e-9
     ticket = w.predict_next_numbers(draws[-1:], temperature=0.5)
-    assert len(ticket) == 5 and ticket == sorted(set(ticket)) and all(1 <= v <= 30 for v in ticket), ticket
+    assert len(ticket) == 5 and len(set(ticket)) == 5 and all(1 <= v <= 30 for v in ticket), ticket
+    # 7 and 8 are in every draw: 8 follows 7 upward and 7 follows 8 downward, so both lead the ticket
+    assert set(ticket[:2]) == {7, 8}, ticket
     with_eight = sum(1 for _ in range(50) if 8 in w.predict_next_numbers(draws[-1:], temperature=0.5))
-    assert with_eight >= 45, with_eight          # 7 is in every draw, so 8 follows nearly every time
+    assert with_eight == 50, with_eight          # nothing is sampled: the same ticket every time
     voted, votes = w.generate_voted_ticket(draws[-1:], n_tickets=200, ticket_size=5)
-    assert len(voted) == 5 and votes.get(8, 0) >= 180, (voted, votes.get(8))
+    assert len(voted) == 5 and set(voted[:2]) == {7, 8} and votes.get(8, 0) >= 120, (voted, votes.get(8))
     w._last_number_scores = w.number_scores_from_chain(draws[-1:], 0.5)
-    assert w._last_number_scores.get(8, 0) > 0 and 8 in w.generate_best_subset(ticket if 8 in ticket else ticket[:4] + [8], 2), "the subset must follow the chain's masses"
-    w.setSubsetSelectionMode("softmax")      # the retired knob changes nothing: the subset stays the top k
-    assert w.generate_best_subset(ticket if 8 in ticket else ticket[:4] + [8], 2) == sorted(sorted(ticket if 8 in ticket else ticket[:4] + [8], key=lambda n: (-w._last_number_scores.get(n, 0.0), n))[:2])
+    assert w._last_number_scores.get(8, 0) > 0 and set(w.generate_best_subset(ticket, 2)) == {7, 8}, "the subset must follow the chain's masses"
+    w.setSubsetSelectionMode("softmax")      # the retired knob changes nothing: the subset stays the top k, most-probable-first
+    assert w.generate_best_subset(ticket, 2) == ticket[:2] and w.generate_best_subset(ticket[::-1], 3) == ticket[:3]
 
     # hand count on a tiny history: constant weights, no smoothing, no pruning; the start state counts the smallest numbers
     t = Markov(); t.setMinOccurrences(1); t.setSmoothingFactor(0.0); t.setRecencyMode("constant"); t.setTransitionMode("within")
     t.build_markov_chain([[1, 2, 5], [1, 3, 5], [2, 3, 5]])
     assert t.within_matrix[1] == {2: 0.5, 3: 0.5} and t.within_matrix[2] == {3: 0.5, 5: 0.5} and t.within_matrix[3] == {5: 1.0}, t.within_matrix
+    assert t.within_back_matrix[5] == {2: 1 / 3, 3: 2 / 3} and t.within_back_matrix[3] == {1: 0.5, 2: 0.5} and t.within_back_matrix[2] == {1: 1.0} \
+        and t.within_back_matrix[WITHIN_END] == {5: 1.0}, t.within_back_matrix
+    # the scores after the draw [2, 3, 5]: upward START + 2 + 3, downward END + 3 + 5, half each; they sum to the draw's size
+    hand = t.number_scores_from_chain([[2, 3, 5]])
+    expect_hand = {1: 0.5 * (2 / 3 + 0.5), 2: 0.5 * (1 / 3 + 0.5 + 1 / 3), 3: 0.5 * (0.5 + 2 / 3), 5: 0.5 * (0.5 + 1.0 + 1.0)}
+    assert all(abs(hand.get(k, 0.0) - v) < 1e-12 for k, v in expect_hand.items()) and abs(sum(hand.values()) - 3.0) < 1e-12, hand
     assert abs(t.within_matrix[WITHIN_START][1] - 2 / 3) < 1e-12 and abs(t.within_matrix[WITHIN_START][2] - 1 / 3) < 1e-12, t.within_matrix[WITHIN_START]
 
     # number 1 is reachable (13 Oct 2026): 6-of-45 draws, 1 in about one draw in seven. Before the start state the
     # within row never played 1 (0 votes) and the chain mass held it only through the frequency fill (rank 42 of 45
-    # here); the start state gives it real mass, and the votes reach at least its share (tempering at 0.5 sharpens
-    # the start state toward 1)
+    # here); the start state gives it real mass, and the votes reach about its share
     lot = [sorted(int(v) for v in rng.choice(np.arange(1, 46), size=6, replace=False)) for _ in range(600)]
     lw = Markov(); lw.setGameRange(1, 45); lw.setDrawSize(6); lw.setSortedPrediction(True); lw.setMinOccurrences(1); lw.setRandomSeed(2)
     lw.setTransitionMode("within"); lw.build_markov_chain(lot)
@@ -1032,7 +1237,7 @@ if __name__ == "__main__":
     assert lw.within_matrix[WITHIN_START].get(1, 0.0) > 0.0 and sorted(one_scores, key=one_scores.get, reverse=True).index(1) < 30, \
         "the start state must give number 1 real mass"
     _, lot_votes = lw.generate_voted_ticket(lot[-1:], n_tickets=400, ticket_size=6)
-    assert lot_votes.get(1, 0) >= 20, lot_votes.get(1, 0)      # at least its share (about 53 of 400); 0 before the fix
+    assert lot_votes.get(1, 0) >= 20, lot_votes.get(1, 0)      # about its share (53 of 400); 0 before the fix
     assert all(len(lw.predict_next_numbers(lot[-1:], temperature=0.5)) == 6 for _ in range(20)), "the ticket keeps the draw's size"
 
     # the column path is the default and untouched; the within table exists in both modes
@@ -1040,7 +1245,7 @@ if __name__ == "__main__":
     c.build_markov_chain(draws)
     assert c.transition_mode == "column" and c.within_matrix[7] and len(c.transition_matrices) == 5
     col_ticket = c.predict_next_numbers(draws[-1:], temperature=0.5)
-    assert len(col_ticket) == 5 and all(1 <= v <= 30 for v in col_ticket), col_ticket
+    assert len(col_ticket) == 5 and len(set(col_ticket)) == 5 and all(1 <= v <= 30 for v in col_ticket), col_ticket
 
     # a positional game (pair scoring on) takes the column path whatever the knob says, and says so once
     p = Markov(); p.setGameRange(0, 9); p.setDrawSize(3); p.setUsePairScoring(True); p.setMinOccurrences(1); p.setTransitionMode("within")
@@ -1177,9 +1382,179 @@ if __name__ == "__main__":
         for y in d0.pair_counts[x]:
             assert abs(d0.pair_probability(x, y) - d0.normalized_pairs[x][y]) < 1e-15
 
+    # --- the set games' ticket has no lean (2026-12-22) ---------------------------------------------------------------
+    # Until then: column mode sampled column after column above the previous pick (uniform 6-of-45 histories, 400 of
+    # them, the Lotto settings: ticket mean 24.6 against 23.0, the mirrored histories 24.6 too - their sum 49.2, not
+    # 46), within mode one successor per number (21.7, sum 43.5). Now the ticket is the top of a per-number score that
+    # mirrors exactly with the history.
+    def uniform_history(seed, top, size, draws_count):
+        g = np.random.default_rng(seed)
+        return np.sort(np.array([g.choice(np.arange(1, top + 1), size=size, replace=False) for _ in range(draws_count)]), axis=1)
+
+    def set_row(top, size, mode, min_occ=17, smoothing=0.185, blend="log", recency="log", order=1):
+        m = Markov(); m.setGameRange(1, top); m.setDrawSize(size); m.setSortedPrediction(True); m.setTransitionMode(mode)
+        m.setMinOccurrences(min_occ); m.setSmoothingFactor(smoothing); m.setBlendMode(blend); m.setRecencyMode(recency)
+        m.setRecencyWeight(0.168); m.setAlpha(0.371); m.setSoftMAxTemperature(0.51); m.setMarkovOrder(order)
+        return m
+
+    def stub_history(model, history, top):
+        model.load_numbers = lambda skipRows=0, skipLastColumns=0, specialColumnCount=0, years_back=None: (
+            np.asarray(history[:len(history) - skipRows]), top, list(range(1, top + 1)))
+
+    tilt_report = {}
+    for mode in ("column", "within"):
+        means, mirrored_exact = [], 0
+        for seed in range(100):
+            hist = uniform_history(5000 + seed, 45, 6, 500)
+            np.random.seed(seed)
+            a = set_row(45, 6, mode); a.build_markov_chain(hist)
+            ticket_a = a.predict_next_numbers(hist[-1:], temperature=0.51)
+            b = set_row(45, 6, mode); b.build_markov_chain(np.sort(46 - hist, axis=1))
+            ticket_b = b.predict_next_numbers(np.sort(46 - hist, axis=1)[-1:], temperature=0.51)
+            assert len(set(ticket_a)) == 6 and all(1 <= v <= 45 for v in ticket_a), ticket_a
+            mirrored_exact += sorted(46 - v for v in ticket_b) == sorted(ticket_a)
+            means.append(float(np.mean(ticket_a)))
+            # the scores themselves mirror, number by number, and sum to the draw's size
+            sa, sb = a.number_scores_from_chain(hist[-1:]), b.number_scores_from_chain(np.sort(46 - hist, axis=1)[-1:])
+            assert abs(sum(sa.values()) - 6.0) < 1e-9 and max(abs(sa[v] - sb[46 - v]) for v in range(1, 46)) < 1e-9, (mode, seed)
+            # most-probable-first
+            assert all(sa[x] >= sa[y] for x, y in zip(ticket_a, ticket_a[1:])), (ticket_a, [sa[v] for v in ticket_a])
+        se = float(np.std(means, ddof=1) / np.sqrt(len(means)))
+        assert mirrored_exact == 100, (mode, mirrored_exact)       # the mirror test: 0 of 100 on the sampled tickets
+        assert abs(np.mean(means) - 23.0) < 3 * se, (mode, np.mean(means), se)
+        tilt_report[mode] = (float(np.mean(means)), se)
+
+    # keno size (20 of 70, order 2, the Keno settings): the same mirror, ticket by ticket
+    for seed in range(6):
+        hist = uniform_history(7000 + seed, 70, 20, 500)
+        flipped = np.sort(71 - hist, axis=1)
+        for mode in ("column", "within"):
+            np.random.seed(seed)
+            a = set_row(70, 20, mode, min_occ=8, smoothing=0.648, recency="linear", order=2); a.build_markov_chain(hist)
+            b = set_row(70, 20, mode, min_occ=8, smoothing=0.648, recency="linear", order=2); b.build_markov_chain(flipped)
+            ta, tb = a.predict_next_numbers(hist[-2:], 0.8), b.predict_next_numbers(flipped[-2:], 0.8)
+            assert len(set(ta)) == 20 and sorted(71 - v for v in tb) == sorted(ta), (mode, seed, ta, tb)
+
+    # a planted dependency is still served, first (column mode): whenever the third number of a draw was 20, the
+    # third number of the next draw is 25; the last draw has 20 there
+    p_rng = np.random.default_rng(11)
+    planted = []
+    for _ in range(2500):
+        if planted and planted[-1][2] == 20:
+            low = [int(v) for v in p_rng.choice(np.arange(1, 25), size=2, replace=False)]
+            high = [int(v) for v in p_rng.choice(np.arange(26, 46), size=3, replace=False)]
+            planted.append(sorted(low + [25] + high))
+        else:
+            planted.append(sorted(int(v) for v in p_rng.choice(np.arange(1, 46), size=6, replace=False)))
+    planted.append([3, 11, 20, 31, 38, 44])
+    seen_context = sum(1 for d in planted[:-1] if d[2] == 20)
+    for blend in ("log", "linear", "harmonic"):
+        pl = set_row(45, 6, "column", blend=blend); pl.build_markov_chain(planted)
+        planted_ticket = pl.predict_next_numbers(planted[-1:], 0.51)
+        assert planted_ticket[0] == 25, (blend, planted_ticket, seen_context)
+
+    # a chain without information scores every number alike, in every blend mode (review, 2026-12-22). Every position's
+    # frequencies are the exact shares of a uniform 20-of-70 draw and every transition row is its position's
+    # frequencies: each number's score is 20 / 70. Blended per position, the log blend scored 1 and 70 at 0.2715 and
+    # the middle numbers at 0.2859 (6-of-45: 0.1299 against 0.1337) - the first and the last position concentrate on
+    # few values and log1p took more off them.
+    from math import comb
+    for top, size in ((70, 20), (45, 6)):
+        exact = [{v: comb(v - 1, k) * comb(top - v, size - 1 - k) / comb(top, size) for v in range(k + 1, top - size + k + 2)}
+                 for k in range(size)]
+        last_draw = list(range(5, 5 + size))
+        for blend in ("log", "linear", "harmonic"):
+            flat_chain = set_row(top, size, "column", blend=blend)
+            flat_chain.col_frequencies = [dict(b) for b in exact]; flat_chain.column_bases = [dict(b) for b in exact]
+            flat_chain.transition_matrices = [{(last_draw[k],): dict(exact[k])} for k in range(size)]
+            flat_chain.transition_floors = [{} for _ in range(size)]; flat_chain._row_cache = {}
+            flat_scores = flat_chain.number_scores_from_chain([last_draw])
+            assert set(flat_scores) == set(range(1, top + 1)), (top, blend, len(flat_scores))
+            assert max(abs(v - size / top) for v in flat_scores.values()) < 1e-7, (top, blend, flat_scores[1], flat_scores[top // 2])
+    # the same on a fitted chain: with every kept row replaced by its position's frequencies, a number drawn more often
+    # scores higher, in every blend mode (the per-position log blend ranked 1 at place 59 of 70 on this history, where
+    # its count is the 41st)
+    freq_hist = uniform_history(9300, 70, 20, 800)
+    drawn_count = Counter(int(v) for v in freq_hist[1:].ravel())
+    for blend in ("log", "linear", "harmonic"):
+        nf = set_row(70, 20, "column", min_occ=1, smoothing=0.5, blend=blend, recency="constant"); nf.build_markov_chain(freq_hist)
+        for col in range(20):
+            for ctx in nf.transition_matrices[col]:
+                nf.transition_matrices[col][ctx] = {}
+                nf.transition_floors[col][ctx] = 1.0
+        nf._row_cache = {}
+        assert nf.context_coverage(freq_hist[-1:])["withContext"] == 20
+        nf_scores = nf.number_scores_from_chain(freq_hist[-1:])
+        out_of_order = [(u, v) for u in range(1, 71) for v in range(1, 71)
+                        if drawn_count[u] > drawn_count[v] and not nf_scores[u] > nf_scores[v]]
+        assert not out_of_order, (blend, len(out_of_order), out_of_order[:3])
+
+    # score_numbers ranks as the ticket is served (it was a vote over 2000 other samples), the keno subsets are the
+    # ticket's first numbers, and the temperature no longer moves a set game's ticket
+    for mode in ("column", "within"):
+        hist = uniform_history(9001, 70, 20, 400)
+        sr = set_row(70, 20, mode, min_occ=8, smoothing=0.648, recency="linear", order=2); stub_history(sr, hist, 70)
+        np.random.seed(4)
+        served, served_subsets = sr.run(generateSubsets=[5, 10], skipRows=3)
+        row_scores = sr.score_numbers(skipRows=3)
+        assert set(row_scores) == set(range(1, 71)), len(row_scores)
+        by_score = sorted(row_scores, key=lambda v: -row_scores[v])[:20]
+        assert served == by_score, (mode, served, by_score)
+        assert served_subsets[5] == served[:5] and served_subsets[10] == served[:10], served_subsets
+        sr.setSoftMAxTemperature(0.1)
+        assert sr.run(skipRows=3)[0] == served, "the temperature shapes sampled tickets only"
+
+    # a set game's rows are read in ascending order whatever order they are stored in (the oldest EuroMillions rows
+    # are in drawn order): the same tables, scores and ticket as the sorted history
+    shuffle_rng = np.random.default_rng(21)
+    in_order = uniform_history(9100, 45, 6, 300)
+    drawn_order = in_order.copy()
+    for i in range(0, 300, 3):
+        shuffle_rng.shuffle(drawn_order[i])
+    drawn_order[-1] = in_order[-1][::-1]
+    for mode in ("column", "within"):
+        so = set_row(45, 6, mode); so.build_markov_chain(in_order)
+        un = set_row(45, 6, mode); un.build_markov_chain(drawn_order)
+        assert un.within_matrix == so.within_matrix and un.within_back_matrix == so.within_back_matrix and un.transition_matrices == so.transition_matrices
+        assert un.number_scores_from_chain(drawn_order[-1:]) == so.number_scores_from_chain(in_order[-1:]), mode
+        assert un.context_coverage(drawn_order[-1:]) == so.context_coverage(in_order[-1:])
+    kept_order = Markov(); kept_order.setRecencyMode("constant"); kept_order.setMinOccurrences(1); kept_order.build_markov_chain([[3, 1], [2, 0], [3, 1]])
+    assert (3,) in kept_order.transition_matrices[0] and (1,) in kept_order.transition_matrices[1], "a positional game keeps its drawn order"
+    # the pair table is the positional games' (the pair-scored joint): counted there, not on a set game
+    assert kept_order.pair_counts and not so.pair_counts and not un.pair_counts
+
+    # equal scores: a random order per fit, not the smaller number (a history too short to build a chain scores nothing)
+    tie_means = []
+    for seed in range(60):
+        np.random.seed(seed)
+        tie = set_row(45, 6, "column"); tie.build_markov_chain([[1, 2, 3, 4, 5, 6]])
+        tie_ticket = tie.predict_next_numbers([[1, 2, 3, 4, 5, 6]], 0.5)
+        assert len(set(tie_ticket)) == 6 and tie.predict_next_numbers([[1, 2, 3, 4, 5, 6]], 0.5) == tie_ticket, tie_ticket
+        tie_means.append(float(np.mean(tie_ticket)))
+    assert abs(np.mean(tie_means) - 23.0) < 3 * np.std(tie_means, ddof=1) / np.sqrt(60), np.mean(tie_means)   # 3.5 by number order
+
+    # the simulated tickets (MarkovMonteCarlo's votes): flat scores give uniform random sets, and the temperature
+    # sharpens the shares (a share twice as large is drawn first four times as often at 0.5)
+    np.random.seed(8)
+    flat = set_row(45, 6, "column")
+    flat_tickets = flat.sample_set_tickets({v: 1.0 for v in range(1, 46)}, 6000, 6, 0.5)
+    assert all(len(set(tk)) == 6 and list(tk) == sorted(tk) for tk in flat_tickets)
+    held = Counter(v for tk in flat_tickets for v in tk)
+    flat_se = np.sqrt((6 / 45) * (39 / 45) / 6000)
+    assert max(abs(held[v] / 6000 - 6 / 45) for v in range(1, 46)) < 4.5 * flat_se, held
+    assert abs(np.mean([np.mean(tk) for tk in flat_tickets]) - 23.0) < 0.25
+    three = Markov(); three.setGameRange(1, 3); three.setSortedPrediction(True)
+    first_half = Counter(tk[0] for tk in three.sample_set_tickets({1: 2.0, 2: 1.0, 3: 1.0}, 6000, 1, 0.5))[1] / 6000
+    first_one = Counter(tk[0] for tk in three.sample_set_tickets({1: 2.0, 2: 1.0, 3: 1.0}, 6000, 1, 1.0))[1] / 6000
+    assert abs(first_half - 4 / 6) < 0.03 and abs(first_one - 2 / 4) < 0.03, (first_half, first_one)
+
     print(f"Markov self-check OK: within-draw chain learns 7 -> 8 (ticket carries 8 in {with_eight} of 50 draws, "
-          f"{votes.get(8)} of 200 votes), hand-counted table matches, number 1 reachable ({lot_votes.get(1, 0)} of 400 within tickets), "
-          f"column path unchanged, positional games keep the column path; contexts kept on their total with Dirichlet "
+          f"{votes.get(8)} of 200 votes), hand-counted tables match, number 1 reachable ({lot_votes.get(1, 0)} of 400 within tickets), "
+          f"set tickets have no lean (uniform 6-of-45 histories: column {tilt_report['column'][0]:.2f} +/- {tilt_report['column'][1]:.2f}, "
+          f"within {tilt_report['within'][0]:.2f} +/- {tilt_report['within'][1]:.2f} against 23.0; mirrored history = mirrored ticket on "
+          f"100 of 100, keno size too; a chain without information scores every number alike in every blend mode), "
+          f"planted dependency served first, score_numbers ranks as served, "
+          f"positional games keep the column path; contexts kept on their total with Dirichlet "
           f"smoothing toward the column frequency (hand count, 100 of 100 pick3 contexts at min 15, no tilt on sorted "
           f"keno-like columns), coverage line on the served day only, smoothed pair term (unseen pair "
           f"{np.log(expect_unseen):.1f} nats, was -20.7), memorise settings keep the old tables")

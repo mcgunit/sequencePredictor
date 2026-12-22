@@ -437,7 +437,44 @@ BASE_PARAM_PREFIXES = ("markov", "poisson", "laplace", "xgBoost", "foundation", 
 # other base models. Every reader refuses it: the trainer and HyperoptQuantum.py recollect, the feature control (which
 # never collects) skips the game until the chain has written a new one. (The quantum rows' ranking is not in the
 # table: HyperoptQuantum.py scores its trials on the table in memory, every run.)
-META_TABLE_FORMAT = 3
+# 4 (22 Dec 2026): the Markov, MarkovMonteCarlo and PoissonMarkov columns changed again on the set games - their
+# score_numbers is a per-number mass (the sorted-column tilt was removed), no longer votes out of sampled tickets -
+# so a format-3 table written between the two changes holds the old scale.
+META_TABLE_FORMAT = 4
+
+# The label ranges a table's columns were collected under (2026-12-22). The base models take the game's label range
+# from Helpers - get_unique_labels for the main numbers (the support of the Bayesian rows' Dirichlet prior, the keys
+# of the positional score tables), special_rule_labels for the special columns - and such a range can change without
+# a parameter changing: EuroDreams' main labels were 1-50 until 2026-12-22 and are 1-40 since (Helpers
+# .MAIN_NUMBER_RANGES), which moves the MarkovBayesian, MarkovBayesianEnhanced and Hybrid columns. The writers stamp
+# the ranges on the table ("label_ranges") and every reader refuses a table stamped with other ranges than the game
+# has now, with one line that says so. A table without a stamp was written before 2026-12-22 and is read as stamped
+# with the ranges of that day (UNSTAMPED_LABEL_RANGES over today's): the EuroDreams table is refused once, every other
+# game's table is read as before. Decision 2026-12-22: a stamp and not a format number, so that the next change of a
+# range refuses that game's table without anyone raising a number, and the other games keep theirs.
+UNSTAMPED_LABEL_RANGES = {"eurodreams": {"main": [1, 50]}}
+
+
+def table_label_ranges(dataset_name):
+    """{"main": [lowest, highest], "special": [lowest, highest] or None}: the label ranges the game's base models read today."""
+    span = lambda labels: [int(np.min(labels)), int(np.max(labels))]
+    game = helpers.game_of(dataset_name) or str(dataset_name)
+    special = span(helpers.special_rule_labels(game)) if game in helpers.SPECIAL_COLUMN_COUNTS else None
+    return {"main": span(helpers.get_unique_labels(game)), "special": special}
+
+
+def _ranges_text(ranges):
+    """'main 1-40, special 1-5' of a label_ranges stamp, for a printed line; '?' where the stamp does not hold a range."""
+    pair = lambda value: "{}-{}".format(*value) if isinstance(value, (list, tuple)) and len(value) == 2 else "?"
+    return f"main {pair(ranges.get('main'))}" + (f", special {pair(ranges['special'])}" if ranges.get("special") is not None else "")
+
+
+def stored_label_ranges(cache, dataset_name):
+    """The label ranges a cached table was collected under: its stamp, or those of a table written before the stamp existed."""
+    stamp = cache.get("label_ranges")
+    if isinstance(stamp, dict):
+        return stamp
+    return {**table_label_ranges(dataset_name), **UNSTAMPED_LABEL_RANGES.get(helpers.game_of(dataset_name), {})}
 
 
 def meta_table_history_floor(total_rows):
@@ -497,6 +534,7 @@ def save_meta_score_table(path, dataset_name, results, model_names, days_back, t
             "total_rows": total_rows,
             "base_params": base_param_subset(bestParams),
             "format": META_TABLE_FORMAT,
+            "label_ranges": table_label_ranges(dataset_name),
         }
         if dates is not None:
             days = iso_days(dates)
@@ -599,6 +637,12 @@ def load_meta_score_table(path, dataset_name, days_back, total_rows, bestParams,
     if cache.get("base_params") != base_param_subset(bestParams):
         return None
     if cache.get("format") != META_TABLE_FORMAT:
+        return None
+    # the label ranges the columns were collected under (2026-12-22, see UNSTAMPED_LABEL_RANGES)
+    collected_ranges, ranges = stored_label_ranges(cache, dataset_name), table_label_ranges(dataset_name)
+    if collected_ranges != ranges:
+        print(f"{dataset_name}: the cached {table_kind} table was collected under other label ranges ({_ranges_text(collected_ranges)}; "
+              f"the game's are {_ranges_text(ranges)}) - the table of other base models, not used")
         return None
     results = cache["results"]
     # a table that starts below the history floor (an old builder's) is recollected; the floor, not the full start
@@ -1267,7 +1311,8 @@ def _self_check():
         save_meta_score_table(undated, "lotto", table_rows(), names, 6, 12, params)
         was = os.path.join(scratch, "was.joblib")
         joblib.dump({"results": table_rows(), "model_names": names, "days": 6, "total_rows": 12,
-                     "base_params": {"markovOrder": 2}, "format": META_TABLE_FORMAT}, was)
+                     "base_params": {"markovOrder": 2}, "format": META_TABLE_FORMAT,
+                     "label_ranges": {"main": [1, 45], "special": None}}, was)
         with open(was, "rb") as a, open(meta_table_cache_path(undated, "lotto"), "rb") as b:
             assert a.read() == b.read(), "without dates the writer writes the file it always wrote, byte for byte"
         save_meta_score_table(dated, "lotto", table_rows(), names, 6, 12, params, dates=history)
@@ -1465,6 +1510,7 @@ def _self_check():
             assert load_meta_score_table(root, "lotto", 6, 12, params, model_names=names, tolerate_rows=7, dates=history) is None, \
                 "and the feature control does not read it either"
 
+    _self_check_label_ranges()
     _self_check_standardized()
     _self_check_subset_copies()
     _self_check_calibration_flags()
@@ -1473,6 +1519,61 @@ def _self_check():
           "before the scoring fixes of 21 Dec 2026 is refused; the logistic meta-learner is standardized, so a column at "
           "Chronos' scale keeps its effect, and an older bare artifact still serves; keno writes out-of-sample copies "
           "whose training days precede every day KenoSubsetTuning ranks with them")
+
+
+def _self_check_label_ranges():
+    """
+    The label ranges on the cached tables (2026-12-22). (1) The writer stamps the ranges the game's base models read
+    today: EuroDreams main 1-40 and dream number 1-5, VikingLotto's viking 1-5, a market's ten bins. (2) A EuroDreams
+    table without a stamp - every one written before 2026-12-22, when the game's main labels were 1-50 - is refused
+    by the strict readers and by the feature control, with one line that says why; so is a table stamped with another
+    range. (3) An unstamped table of any other game is read as before, and a stamped one of today's ranges is reused.
+    """
+    import contextlib, io, tempfile
+    names, params = ["A Model", "B Model"], {"markovOrder": 2}
+    history = _check_history(datetime(2026, 6, 3), 12)
+    rows = [{"index": i, "actual": [i]} for i in range(6, 12)]
+
+    assert table_label_ranges("eurodreams") == {"main": [1, 40], "special": [1, 5]}, table_label_ranges("eurodreams")
+    assert table_label_ranges("vikinglotto") == {"main": [1, 48], "special": [1, 5]} and table_label_ranges("lotto") == {"main": [1, 45], "special": None}
+    assert table_label_ranges("jokerplus") == {"main": [0, 9], "special": [0, 11]} and table_label_ranges("cryptoweek") == {"main": [0, 9], "special": None}
+    for game, cfg in GAME_CONFIG.items():
+        assert table_label_ranges(game)["main"] == [cfg["min"], cfg["max"]], f"{game}: the stamp's main range is GAME_CONFIG's"
+        assert (table_label_ranges(game)["special"] is not None) == (cfg["special_column_count"] > 0), game
+
+    def read(root, game, kind="score", tolerate=0):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            out = load_meta_score_table(root, game, 6, 12, params, kind, model_names=names, tolerate_rows=tolerate, dates=history)
+        return out, said.getvalue()
+
+    with tempfile.TemporaryDirectory() as root:
+        for game in ("eurodreams", "euromillions", "pick3"):
+            kind = meta_table_kind(game)
+            save_meta_score_table(root, game, rows, names, 6, 12, params, kind, dates=history)
+            path = meta_table_cache_path(root, game, kind)
+            table = joblib.load(path)
+            assert table["label_ranges"] == table_label_ranges(game), table["label_ranges"]
+            out, said = read(root, game, kind)
+            assert out is not None and "label ranges" not in said, f"{game}: a table stamped with today's ranges is reused"
+
+            # the table as it was written before the stamp existed
+            joblib.dump({key: value for key, value in table.items() if key != "label_ranges"}, path)
+            for tolerate in (0, 7):
+                out, said = read(root, game, kind, tolerate)
+                if game == "eurodreams":
+                    assert out is None, "a EuroDreams table collected under labels 1-50 must not be reused"
+                    assert said.strip() == ("eurodreams: the cached score table was collected under other label ranges (main 1-50, special 1-5; "
+                                            "the game's are main 1-40, special 1-5) - the table of other base models, not used"), said
+                else:
+                    assert out is not None and "label ranges" not in said, f"{game}: a table without a stamp is read as before"
+
+            # a table stamped with another range than the game has now
+            joblib.dump({**table, "label_ranges": {"main": [table["label_ranges"]["main"][0], 99], "special": table["label_ranges"]["special"]}}, path)
+            out, said = read(root, game, kind, tolerate=7)
+            assert out is None and "collected under other label ranges (main" in said and "-99" in said, (game, said)
+    print("TrainMetaLearner self-check OK: the cached tables carry the label ranges they were collected under; a EuroDreams "
+          "table from before 22 Dec 2026 (main labels 1-50) is refused, every other game's unstamped table is read as before")
 
 
 def _self_check_standardized():

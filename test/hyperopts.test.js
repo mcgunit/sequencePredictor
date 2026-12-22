@@ -63,10 +63,12 @@ writeServed(served0);
   ok(!hyperopts.parse({ game: 'lotto', model: 'gnn_model', trials: 101 }).ok, 'at most 100 trials');
   ok(!hyperopts.parse({ game: 'lotto', model: 'gnn_model', days: 3, pruneAfterDays: 4 }).ok, 'pruning after more days than a trial has is refused');
   ok(!hyperopts.parse({ game: 'lotto', model: 'gnn_model', trainSeconds: '240; rm -rf /' }).ok, 'not a number: refused');
-  const q = hyperopts.parse({ game: 'pick3', model: 'transformer_model', trials: '4', days: '5', pruneAfterDays: 0, gate: false, fresh: true, gateSeMargin: '0.5' });
+  const q = hyperopts.parse({ game: 'pick3', model: 'transformer_model', trials: '4', days: '5', pruneAfterDays: 0, gate: false, history: 'fresh', gateSeMargin: '0.5' });
   ok(q.ok && q.params.trials === 4 && q.params.gate === false && q.params.fresh === true && q.params.gateSeMargin === 0.5, 'strings from the form are read');
   ok(JSON.stringify(hyperopts.argsOf(q.params)) === JSON.stringify(['-g', 'pick3', '-m', 'transformer_model', '-t', '4', '-d', '5', '--train-seconds', '240',
-    '--prune-after-days', '0', '--trial-timeout', '7200', '--gate', 'false', '--gate-se-margin', '0.5', '--variety-line', '0.95', '--aim', 'variety', '--loss-tolerance', '0.025', '--fresh']), `the tuner's arguments: ${hyperopts.argsOf(q.params).join(' ')}`);
+    '--prune-after-days', '0', '--trial-timeout', '7200', '--gate', 'false', '--gate-se-margin', '0.5', '--variety-line', '0.95', '--aim', 'variety', '--loss-tolerance', '0.025']), `the tuner's arguments: ${hyperopts.argsOf(q.params).join(' ')}`);
+  // History (22 Dec 2026): fresh is a stamp the start gives the run, never the tuner's own --fresh (which would start fresh on every resume)
+  ok(hyperopts.argsOf({ ...q.params, historyFrom: '20261222T101500Z' }).join(' ').endsWith('--loss-tolerance 0.025 --history-from 20261222T101500Z') && !hyperopts.argsOf({ ...q.params, historyFrom: '20261222T101500Z' }).includes('--fresh'), 'a fresh start reaches the tuner as --history-from');
   ok(hyperopts.argsOf(q.params).every((a) => /^[A-Za-z0-9,._-]+$/.test(a)), 'every argument passes remote-hyperopt.sh\'s check');
   // the aim (14 Nov 2026): variety by default with its tolerance, each aim its own study; a record without one is skill
   ok(p.params.aim === 'variety' && p.params.lossTolerance === 0.025 && /AIM = "variety"/.test(fs.readFileSync(path.join(__dirname, '..', 'src', 'DeepLearningTuning.py'), 'utf-8'))
@@ -341,7 +343,7 @@ writeServed(served0);
     ok(alpha && alpha.kind === 'float' && alpha.low === 0.1 && alpha.high === 1 && hyperopts.spaceOf('statistics', 'Markov', 'nope').length === 0, 'a knob carries the tuner\'s own minimum and maximum');
     const base = { tuner: 'statistics', game: 'lotto', model: 'Markov' };
     const plain = hyperopts.parse(base);
-    ok(plain.ok && !plain.params.ranges && plain.params.newStudy === false && !hyperopts.argsOf(plain.params).includes('--ranges') && hyperopts.TUNERS.statistics.studyKeys(plain.params)[0] === 'lotto_Markov', 'without ranges: the tuner\'s own study and arguments');
+    ok(plain.ok && !plain.params.ranges && plain.params.fresh === false && !('newStudy' in plain.params) && !hyperopts.argsOf(plain.params).includes('--ranges') && hyperopts.TUNERS.statistics.studyKeys(plain.params)[0] === 'lotto_Markov', 'without ranges: the tuner\'s own study and arguments');
     const same = hyperopts.parse({ ...base, ranges: { markovAlpha: { low: 0.1, high: 1 }, markovOrder: { low: '1', high: '3' } } });
     ok(same.ok && !same.params.ranges, 'a range left at the tuner\'s own is not a change');
     const ch = hyperopts.parse({ ...base, ranges: { markovAlpha: { low: 0.2, high: 0.8 }, markovOrder: { low: 2, high: 2 } } });
@@ -352,7 +354,9 @@ writeServed(served0);
       ok(!r.ok && r.status === 400 && why.test(r.message), `refused: ${r.message}`);
     }
     ok(/log scale/.test(hyperopts.parse({ tuner: 'boost', game: 'lotto', model: 'XGBoost', ranges: { xgBoostLearningRate: { low: 0, high: 1 } } }).message), 'a log-scale knob needs a minimum above 0');
-    ok(/does not take search ranges/.test(hyperopts.parse({ tuner: 'ensemble', game: 'lotto', model: '', newStudy: true }).message) && hyperopts.parse({ tuner: 'ensemble', game: 'lotto', model: '' }).ok, 'a tuner without a knob list takes neither ranges nor a study of its own');
+    ok(/does not take search ranges/.test(hyperopts.parse({ tuner: 'ensemble', game: 'lotto', model: '', ranges: { x: { low: 1, high: 2 } } }).message) && hyperopts.parse({ tuner: 'ensemble', game: 'lotto', model: '' }).ok, 'a tuner without a knob list takes no ranges');
+    // "new, empty study" gave way to "History: start fresh" (22 Dec 2026): a form from before is told so, on every tuner
+    ok([{ ...base, newStudy: true }, { tuner: 'ensemble', game: 'lotto', model: '', newStudy: 'true' }, { game: 'lotto', model: 'gnn_model', newStudy: true }].every((body) => { const r = hyperopts.parse(body); return !r.ok && r.status === 400 && /History: start fresh/.test(r.message); }), 'a new, empty study is no longer started');
     const queuedArgs = [];
     const lane = { config: () => ({ host: 'x' }), queue: (id, by, days, o) => { queuedArgs.push(o.hyperopt.args); return { ok: true, message: 'queued' }; }, backtestState: () => ({ current: null, queued: [] }) };
     const W = { lane: () => lane };
@@ -360,16 +364,16 @@ writeServed(served0);
     const a = hyperopts.start(root, { ...base, ranges: { markovAlpha: { low: 0.2, high: 0.8 } } }, 'tester', W, t0);
     const b2 = hyperopts.start(root, { ...base, ranges: { markovAlpha: { low: 0.2, high: 0.8 } } }, 'tester', W, new Date('2026-12-01T10:00:01Z'));
     const c2 = hyperopts.start(root, { ...base, ranges: { markovAlpha: { low: 0.3, high: 0.8 } } }, 'tester', W, new Date('2026-12-01T10:00:02Z'));
-    const n = hyperopts.start(root, { ...base, newStudy: true }, 'tester', W, new Date('2026-12-01T10:00:03Z'));
+    const n = hyperopts.start(root, { ...base, studyTag: 'n261201100003' }, 'tester', W, new Date('2026-12-01T10:00:03Z'));
     const d0 = hyperopts.start(root, base, 'tester', W, new Date('2026-12-01T10:00:04Z'));
     const k = hyperopts.start(root, { ...base, studyTag: 'n261201100003', ranges: { markovAlpha: { low: 0.2, high: 0.8 } } }, 'tester', W, new Date('2026-12-01T10:00:05Z'));
     ok(hyperopts.readRecord(root, k.id).studyTag === 'n261201100003' && !hyperopts.parse({ ...base, studyTag: 'r0123456789' }).params.studyTag && !hyperopts.parse({ ...base, studyTag: 'n1; rm' }).params.studyTag, 'run again carries a new study on by its tag; no other tag is taken from the form');
     const [ra, rb, rc, rn, rd] = [a, b2, c2, n, d0].map((r) => hyperopts.readRecord(root, r.id));
     ok(a.ok && /^r[0-9a-f]{10}$/.test(ra.studyTag) && ra.studyTag === rb.studyTag && rc.studyTag !== ra.studyTag, `the same ranges share a study, other ranges get another: ${ra.studyTag} ${rc.studyTag}`);
-    ok(rn.studyTag === 'n261201100003' && !rn.ranges && !('newStudy' in rn) && rd.studyTag === undefined, `a new study is named after its start, a plain run has none: ${rn.studyTag}`);
+    ok(rn.studyTag === 'n261201100003' && !rn.ranges && !('newStudy' in rn) && rd.studyTag === undefined, `a run again of a run that started a new study (until 22 Dec 2026) continues it, a plain run has no tag: ${rn.studyTag}`);
     ok(queuedArgs[0].join(' ').endsWith(`--ranges markovAlpha,0.2,0.8 --study-tag ${ra.studyTag}`) && queuedArgs[3].join(' ').endsWith('--study-tag n261201100003') && !queuedArgs[4].includes('--study-tag'), `the tuner gets them: ${queuedArgs[0].join(' ')}`);
     ok(queuedArgs.every((args) => args.every((x) => /^[A-Za-z0-9,._-]+$/.test(x))), 'in characters remote-hyperopt.sh lets through');
-    ok(/1 search range changed, in the study of these ranges/.test(a.message) && /in a new study/.test(n.message) && /ranges markovAlpha 0.2..0.8 study r/.test(a.detail), `the message and the audit line say so: ${a.message}`);
+    ok(/1 search range changed, in the study of these ranges/.test(a.message) && /in the study an earlier run started/.test(n.message) && /ranges markovAlpha 0.2..0.8 study r/.test(a.detail), `the message and the audit line say so: ${a.message}`);
     fs.writeFileSync(path.join(root, 'config', 'hyperopts', `${ra.id}.result.json`), JSON.stringify({ studies: { [`lotto_Markov-${ra.studyTag}`]: { status: 'running' }, lotto_Markov: { status: 'done' } } }));
     // a list knob held to some of its values (6 Dec 2026): the tuner's order, its own study, --choices key,count,values
     const li = hyperopts.parse({ tuner: 'deeplearning', game: 'pick3', model: 'lstm_model', aim: 'variety',
@@ -413,6 +417,140 @@ writeServed(served0);
       && /not a setting/.test(hyperopts.parse({ tuner: 'rlticket', game: 'lotto', model: '', ranges: { rlPositionRiskAversion: { low: 0, high: 0.2 } } }).message), 'the quantum tuner (all three rows) and the RL tuner (the game decides the knobs) take them too');
     const others = ['HyperoptQuantum.py', 'HyperoptRLTicket.py', 'HyperoptDeepLearning.py'].map((f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf-8'));
     ok(others.every((src) => /'--ranges'/.test(src) && /'--study-tag'/.test(src) && /sranges\.study_name\(/.test(src) && /sranges\.(with_ranges|RangedTrial)\(/.test(src)), 'the other three tuners take the two arguments as well');
+    // --- History: continue or start fresh (22 Dec 2026; src/StudyArchive.py) ---
+    {
+      const freshFile = path.join(root, hyperopts.FRESH_FILE);
+      const marks = () => JSON.parse(fs.readFileSync(freshFile, 'utf-8'));
+      const argsNow = () => queuedArgs[queuedArgs.length - 1].join(' ');
+      const at = (sec) => new Date(`2026-12-22T10:15:${String(sec).padStart(2, '0')}Z`);
+      ok(hyperopts.parse(base).params.fresh === false && hyperopts.parse({ ...base, history: 'continue' }).params.fresh === false && hyperopts.parse({ ...base, history: 'fresh' }).params.fresh === true
+        && hyperopts.parse({ ...base, fresh: 'true' }).params.fresh === false && hyperopts.parse({ game: 'lotto', model: 'gnn_model', fresh: true }).params.fresh === false && hyperopts.parse({ ...base, history: 'continue', fresh: true }).params.fresh === false
+        && /continue or fresh/.test(hyperopts.parse({ ...base, history: 'new' }).message), 'the form\'s one switch: continue by default, fresh when asked - never by the Fresh tick of a page from before, which meant a new run counter');
+      ok(['ensemble', 'quantum', 'rlticket'].every((t) => hyperopts.parse({ tuner: t, game: 'lotto', model: '', history: 'fresh' }).params.fresh === true)
+        && hyperopts.parse({ tuner: 'boost', game: 'lotto', model: 'XGBoost', history: 'fresh' }).params.fresh === true && hyperopts.parse({ game: 'lotto', model: 'gnn_model', history: 'fresh' }).params.fresh === true, 'every tuner has it');
+      ok(!fs.existsSync(freshFile) && !queuedArgs.some((args) => args.includes('--history-from')), 'a row never started fresh passes no stamp');
+      const servedThen = fs.readFileSync(path.join(root, 'bestParams_lotto.json'), 'utf-8');
+      const f1 = hyperopts.start(root, { ...base, history: 'fresh' }, 'tester', W, at(0));
+      const rf1 = hyperopts.readRecord(root, f1.id);
+      ok(f1.ok && rf1.fresh === true && rf1.historyFrom === '20261222T101500Z' && argsNow().endsWith('--history-from 20261222T101500Z') && !argsNow().includes('--fresh'), `a fresh start stamps the run: ${argsNow()}`);
+      ok(JSON.stringify(marks()) === JSON.stringify({ 'statistics/Markov/lotto//': { at: '20261222T101500Z', by: 'tester', hyperopt: f1.id } }), `and the row, for the weekly chain and the other machines: ${JSON.stringify(marks())}`);
+      ok(/starting fresh \(the past trials are archived and removed first\)/.test(f1.message) && / history fresh 20261222T101500Z/.test(f1.detail) && / history continue/.test(a.detail), `the message and the audit line say which: ${f1.detail}`);
+      ok(fs.readFileSync(path.join(root, 'bestParams_lotto.json'), 'utf-8') === servedThen, 'what is served is not touched');
+      const c1 = hyperopts.start(root, base, 'tester', W, at(1));
+      const rc1 = hyperopts.readRecord(root, c1.id);
+      ok(rc1.fresh === false && rc1.historyFrom === '20261222T101500Z' && argsNow().endsWith('--history-from 20261222T101500Z') && marks()['statistics/Markov/lotto//'].hyperopt === f1.id,
+        'a later run that continues passes the row\'s stamp again: a machine that has not opened the study since starts it fresh once');
+      hyperopts.start(root, { ...base, model: 'MarkovMonteCarlo' }, 'tester', W, at(2));
+      ok(!argsNow().includes('--history-from'), 'another row is not started fresh');
+      hyperopts.start(root, { ...base, game: 'keno' }, 'tester', W, at(3));
+      ok(!argsNow().includes('--history-from'), 'nor the same row on another game');
+      // changed ranges have a study of their own: its fresh start is its own
+      const fr = hyperopts.start(root, { ...base, history: 'fresh', ranges: { markovAlpha: { low: 0.2, high: 0.8 } } }, 'tester', W, at(4));
+      ok(fr.ok && marks()[`statistics/Markov/lotto//${ra.studyTag}`].at === '20261222T101504Z' && marks()['statistics/Markov/lotto//'].at === '20261222T101500Z' && argsNow().endsWith(`--study-tag ${ra.studyTag} --history-from 20261222T101504Z`), `the study of these ranges: ${argsNow()}`);
+      // deep learning: each aim's study is its own, and the tuner's old --fresh is gone from the page
+      const dlBase = { tuner: 'deeplearning', game: 'lotto', model: 'gnn_model' };
+      hyperopts.start(root, { ...dlBase, aim: 'variety', history: 'fresh' }, 'tester', W, at(5));
+      ok(marks()['deeplearning/gnn_model/lotto/variety/'].at === '20261222T101505Z' && argsNow().endsWith('--history-from 20261222T101505Z') && !argsNow().includes('--fresh'), `the deep-learning tuner: ${argsNow()}`);
+      hyperopts.start(root, { ...dlBase, aim: 'skill' }, 'tester', W, at(6));
+      ok(!argsNow().includes('--history-from'), 'the other aim\'s study continues');
+      hyperopts.start(root, { ...dlBase, aim: 'variety' }, 'tester', W, at(7));
+      ok(argsNow().endsWith('--history-from 20261222T101505Z'), 'the same stamp again: the tuner resumes or continues, it does not start fresh twice');
+      // quantum: all three rows, or one of them
+      const qBase = { tuner: 'quantum', game: 'lotto' };
+      hyperopts.start(root, { ...qBase, model: '', history: 'fresh' }, 'tester', W, at(8));
+      hyperopts.start(root, { ...qBase, model: 'quantum_kernel', history: 'fresh' }, 'tester', W, at(9));
+      ok(marks()['quantum//lotto//'].at === '20261222T101508Z' && marks()['quantum/quantum_kernel/lotto//'].at === '20261222T101509Z', 'a run of every row stamps them together, a run of one row that row');
+      hyperopts.start(root, { ...qBase, model: 'quantum_vqc' }, 'tester', W, at(10));
+      ok(argsNow().endsWith('--history-from 20261222T101508Z'), `a row continues from the fresh start of all three: ${argsNow()}`);
+      hyperopts.start(root, { ...qBase, model: 'quantum_kernel' }, 'tester', W, at(11));
+      ok(argsNow().endsWith('--history-from 20261222T101509Z'), 'or from its own, when that is later');
+      hyperopts.start(root, { ...qBase, model: '' }, 'tester', W, at(12));
+      ok(argsNow().endsWith('--history-from 20261222T101508Z,quantum_kernel,20261222T101509Z'), `a run of every row names the row started fresh on its own since: ${argsNow()}`);
+      ok(queuedArgs.every((args) => args.every((x) => /^[A-Za-z0-9,._-]+$/.test(x))), 'the stamps pass remote-hyperopt.sh\'s check');
+      // a fresh start cancelled while it waited removed nothing: its stamp goes; one that a later start replaced stays
+      const laneQ = { ...lane, backtestState: () => ({ current: null, queued: [] }), cancel: () => ({ ok: true, status: 200, message: 'cancelled' }) };
+      const WQ = { lane: () => laneQ };
+      const bBase = { tuner: 'boost', game: 'lotto', model: 'XGBoost' };
+      const x1 = hyperopts.start(root, { ...bBase, history: 'fresh' }, 'tester', WQ, at(13));
+      ok(marks()['boost/XGBoost/lotto//'].hyperopt === x1.id, 'queued, stamped');
+      const cx = hyperopts.cancel(root, x1.id, 'tester', WQ);
+      ok(cx.ok && /the fresh start is withdrawn/.test(cx.message) && !('boost/XGBoost/lotto//' in marks()), `cancelled before it ran: ${cx.message}`);
+      const x2 = hyperopts.start(root, { ...bBase, history: 'fresh' }, 'tester', WQ, at(14));
+      const x3 = hyperopts.start(root, { ...bBase, history: 'fresh' }, 'tester', WQ, at(15));
+      const cx2 = hyperopts.cancel(root, x2.id, 'tester', WQ);
+      ok(cx2.ok && !/withdrawn/.test(cx2.message) && marks()['boost/XGBoost/lotto//'].hyperopt === x3.id, 'the stamp of a later fresh start is not withdrawn with an earlier one');
+      const cx3 = hyperopts.cancel(root, c1.id, 'tester', WQ);
+      ok(cx3.ok && !/withdrawn/.test(cx3.message) && marks()['statistics/Markov/lotto//'].hyperopt === f1.id, 'cancelling a run that continues leaves the row\'s stamp');
+      // a cancelled fresh start gives the row the stamp it replaced back (22 Dec 2026): the earlier fresh start ran, and
+      // this server's weekly chain - which has not opened the study since - still owes it
+      const setStatus = (id, status) => { const f = path.join(root, 'config', 'hyperopts', `${id}.json`); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf-8')), status })); };
+      setStatus(f1.id, 'done');
+      const f2 = hyperopts.start(root, { ...base, history: 'fresh' }, 'tester', WQ, at(16));
+      ok(marks()['statistics/Markov/lotto//'].at === '20261222T101516Z' && marks()['statistics/Markov/lotto//'].before.at === '20261222T101500Z', 'a second fresh start of the row keeps the stamp it replaces behind it');
+      const cf2 = hyperopts.cancel(root, f2.id, 'tester', WQ);
+      ok(cf2.ok && /the fresh start is withdrawn/.test(cf2.message) && marks()['statistics/Markov/lotto//'].at === '20261222T101500Z' && marks()['statistics/Markov/lotto//'].hyperopt === f1.id && !('before' in marks()['statistics/Markov/lotto//']),
+        `cancelled: the row is back at its earlier fresh start, not without one: ${JSON.stringify(marks()['statistics/Markov/lotto//'])}`);
+      hyperopts.start(root, base, 'tester', WQ, at(17));
+      ok(argsNow().endsWith('--history-from 20261222T101500Z'), 'and the next run of the row passes that stamp again');
+      // three waiting fresh starts of one row: the middle one cancelled is taken out from behind the last, so
+      // cancelling the last goes back to the first - never to a cancelled one
+      const lBase = { tuner: 'boost', game: 'lotto', model: 'LightGBM' };
+      const [y1, y2, y3] = [18, 19, 20].map((sec) => hyperopts.start(root, { ...lBase, history: 'fresh' }, 'tester', WQ, at(sec)));
+      const cy2 = hyperopts.cancel(root, y2.id, 'tester', WQ);
+      ok(cy2.ok && !/withdrawn|stays/.test(cy2.message) && marks()['boost/LightGBM/lotto//'].hyperopt === y3.id && marks()['boost/LightGBM/lotto//'].before.hyperopt === y1.id, 'the middle one leaves the row\'s stamp and the line behind it');
+      const cy3 = hyperopts.cancel(root, y3.id, 'tester', WQ);
+      ok(/withdrawn/.test(cy3.message) && marks()['boost/LightGBM/lotto//'].hyperopt === y1.id && marks()['boost/LightGBM/lotto//'].at === '20261222T101518Z', `the last one cancelled: back to the first (${JSON.stringify(marks()['boost/LightGBM/lotto//'])})`);
+      const cy1 = hyperopts.cancel(root, y1.id, 'tester', WQ);
+      ok(/withdrawn/.test(cy1.message) && !('boost/LightGBM/lotto//' in marks()), 'and the first: the row has no fresh start left');
+      // a run queued behind a fresh start was handed its stamp: cancelling the fresh start cannot take it back from
+      // that run's arguments, so the stamp stays and the answer says which run will remove the trials
+      const behind = hyperopts.start(root, bBase, 'tester', WQ, at(21));
+      ok(hyperopts.readRecord(root, behind.id).historyFrom === '20261222T101515Z', 'the run behind carries the waiting fresh start\'s stamp');
+      const cx4 = hyperopts.cancel(root, x3.id, 'tester', WQ);
+      ok(cx4.ok && !/withdrawn|the past trials stay/.test(cx4.message) && cx4.message.includes(`its fresh start stays - ${behind.id}`) && /starts the study fresh/.test(cx4.message) && marks()['boost/XGBoost/lotto//'].hyperopt === x3.id,
+        `a carried fresh start is not called withdrawn: ${cx4.message}`);
+      // the page: one History choice on the start form, nothing left of the two switches it replaced, and the fresh
+      // start's own words for a run with a study of its own (changed ranges, a run again of an n<time> run)
+      const page = fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', 'HyperoptsPage.tsx'), 'utf-8');
+      ok((page.match(/<select id=\{`\$\{uid\}history`\}/g) || []).length === 1 && /<option value="continue">Continue<\/option>\s*<option value="fresh">Start fresh<\/option>/.test(page)
+        && /useState\(false\);\n  const \[aim/.test(page) && /history: fresh \? 'fresh' : 'continue'/.test(page) && !/newStudy|trials from zero|Start a new, empty study|\$\{uid\}resume|\$\{uid\}study/.test(page),
+        'the start form has one History choice, on continue when it opens (a run again too)');
+      ok(/const ownStudy = changed\.length > 0 \|\| Boolean\(keptTag && repeats\);/.test(page) && /\.\.\.\(fresh \? \[freshLine\] : \[\]\)/.test(page) && /Those of the tuner’s own ranges stay\./.test(page)
+        && /tuner === 'deeplearning' \|\| ownStudy \? '' : '; the weekly tuning follows/.test(page), 'a fresh start with changed ranges says that only their study is emptied, and does not promise the weekly tuning follows');
+      const marksPy = JSON.parse(execFileSync('python3', ['-c', `import json; from src import StudyArchive as a; print(json.dumps(a.load_marks(${JSON.stringify(root)})))`],
+        { cwd: path.join(__dirname, '..'), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } }));
+      ok(marksPy['statistics/Markov/lotto//'] === '20261222T101500Z' && marksPy['boost/XGBoost/lotto//'] === '20261222T101515Z' && !('boost/LightGBM/lotto//' in marksPy), 'the tuners read the same stamps from the file');
+      // the run that carried the cancelled fresh start is cancelled too: nothing is left to honour the stamp
+      const cb = hyperopts.cancel(root, behind.id, 'tester', WQ);
+      ok(cb.ok && /the fresh start is withdrawn, the past trials stay/.test(cb.message) && !('boost/XGBoost/lotto//' in marks()) && marks()['statistics/Markov/lotto//'].at === '20261222T101500Z',
+        `with its last carrier the cancelled fresh start leaves the row: ${cb.message}`);
+      // the tuners: all six take the two arguments and start a study fresh before they open it; the key is one
+      const six = ['HyperoptStatistics', 'HyperoptBoost', 'HyperoptQuantum', 'HyperoptRLTicket', 'HyperoptEnsemble', 'HyperoptDeepLearning'].map((n) => [n, fs.readFileSync(path.join(__dirname, '..', `${n}.py`), 'utf-8')]);
+      for (const [name, src] of six) {
+        ok(/sarchive\.add_arguments\(parser\)/.test(src) && /= sarchive\.asked\(args\)/.test(src), `${name} takes --fresh and --history-from`);
+        const opens = [...src.matchAll(/^ +study = (?:open_study\(studyName, optunaDatabase(?:, parallel=parallel)?(?:, quiet=True)?\)\n +fail_stale|optuna\.create_study\(\n +direction='maximize',\n +storage=STORAGE)/gm)];
+        ok(opens.length >= 1 && opens.every((m) => /sarchive\.ensure\((?:studyName, optunaDatabase, HISTORY|studyKey, STORAGE, history), tuner="[a-z]+", game=dataset_name,[^)]*\)\n$/.test(src.slice(Math.max(0, m.index - 400), m.index))),
+          `${name} starts a study fresh right before it opens it (${opens.length} place${opens.length === 1 ? '' : 's'})`);
+      }
+      ok(!/'--fresh', action='store_true'/.test(six[5][1]) && /with_history\(dlt\.run_settings\(/.test(six[5][1]), 'the deep-learning tuner\'s own --fresh is gone: a fresh start is part of the run\'s settings');
+      const tunerOfName = Object.fromEntries(six.map(([n, src]) => [n, (src.match(/sarchive\.ensure\([^)]*tuner="([a-z]+)"/) || [])[1]]));
+      ok(JSON.stringify(tunerOfName) === JSON.stringify({ HyperoptStatistics: 'statistics', HyperoptBoost: 'boost', HyperoptQuantum: 'quantum', HyperoptRLTicket: 'rlticket', HyperoptEnsemble: 'ensemble', HyperoptDeepLearning: 'deeplearning' }), `each under the page's name for it: ${JSON.stringify(tunerOfName)}`);
+      const arch = fs.readFileSync(path.join(__dirname, '..', 'src', 'StudyArchive.py'), 'utf-8');
+      const pyTuple = (name) => [...arch.slice(arch.indexOf(`${name} = (`), arch.indexOf(')', arch.indexOf(`${name} = (`))).matchAll(/"(\w+)"/g)].map((m) => m[1]);
+      ok(JSON.stringify(pyTuple('STATISTICS_ROWS')) === JSON.stringify(Object.keys(hyperopts.TUNERS.statistics.rows)) && JSON.stringify(pyTuple('BOOST_ROWS')) === JSON.stringify(Object.keys(hyperopts.TUNERS.boost.rows))
+        && JSON.stringify(pyTuple('DEEPLEARNING_ROWS')) === JSON.stringify(Object.keys(hyperopts.MODELS)) && JSON.stringify(pyTuple('QUANTUM_ROWS')) === JSON.stringify(Object.keys(hyperopts.TUNERS.quantum.rows).filter(Boolean)), 'the hand tool knows the page\'s rows (--tuner)');
+      // the hand tool refuses while a tuner of the weekly chain runs: its list is the scheduler's jobs that run a Hyperopt script, none of them with a fresh flag
+      const jobsSrc = fs.readFileSync(path.join(__dirname, '..', 'jobs.js'), 'utf-8');
+      const chain = [...jobsSrc.matchAll(/key: '(\w+)',(?:(?!key: ')[\s\S])*?script: 'Hyperopt\w+\.py', args: \[([^\]]*)\]/g)];
+      ok(JSON.stringify(chain.map((m) => m[1])) === JSON.stringify(pyTuple('CHAIN_TUNERS')) && chain.length === 6 && chain.every((m) => !/fresh|history/.test(m[2]))
+        && !/--fresh|--history-from/.test(fs.readFileSync(path.join(__dirname, '..', 'runHyperopt.sh'), 'utf-8')), `the weekly chain's tuners, which continue by default: ${chain.map((m) => m[1]).join(' ')}`);
+      const keys = JSON.parse(execFileSync('python3', ['-c', 'import json; from src import StudyArchive as a; print(json.dumps([a.mark_key("statistics", "Markov", "lotto"), a.mark_key("deeplearning", "gnn_model", "lotto", "variety", "rabc"), a.mark_key("quantum", "", "lotto"), a.MARKS_FILE, a.stamp_now(__import__("datetime").datetime(2026, 12, 22, 10, 15, 0, 999000, tzinfo=__import__("datetime").timezone.utc)), a.parse_history("20261222T101508Z,quantum_kernel,20261222T101509Z")]))'],
+        { cwd: path.join(__dirname, '..'), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } }));
+      ok(keys[0] === hyperopts.freshKey({ tuner: 'statistics', model: 'Markov', game: 'lotto' }) && keys[1] === hyperopts.freshKey({ tuner: 'deeplearning', model: 'gnn_model', game: 'lotto', aim: 'variety', studyTag: 'rabc' })
+        && keys[2] === hyperopts.freshKey({ tuner: 'quantum', model: '', game: 'lotto' }) && keys[3] === hyperopts.FRESH_FILE, `the tuners read the row's stamp under the key the page writes: ${keys.slice(0, 4).join(' ')}`);
+      const half = hyperopts.start(root, { ...base, model: 'PoissonMonteCarlo', history: 'fresh' }, 'tester', W, new Date('2026-12-22T10:15:00.999Z'));
+      ok(keys[4] === hyperopts.readRecord(root, half.id).historyFrom && JSON.stringify(keys[5]) === JSON.stringify({ '': '20261222T101508Z', quantum_kernel: '20261222T101509Z' }), `one stamp format, and the tuner reads a row's own behind it: ${keys[4]}`);
+    }
     const pySrc = ['HyperoptStatistics.py', 'HyperoptBoost.py'].map((f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf-8'));
     ok(pySrc.every((src) => /'--ranges'/.test(src) && /'--study-tag'/.test(src) && /sranges\.study_name\(f"\{dataset_name\}_\{strategy_name\}", STUDY_TAG\)/.test(src) && /sranges\.with_ranges\(strategy\["objective"\], RANGES\)/.test(src)), 'both tuners take the two arguments, name the study with the tag and lay the ranges over their objective');
   }
