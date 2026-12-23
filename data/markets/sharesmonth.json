@@ -1,12 +1,19 @@
 {
  "market": "sharesmonth",
- "generated_at": "2026-12-22T17:21:45+00:00",
+ "generated_at": "2026-12-23T17:16:02+00:00",
  "k": 10,
  "fee": 0.001,
  "chance": {
   "exact": 0.1,
   "adjacent": 0.28,
   "direction": 0.5
+ },
+ "chance_line": {
+  "kind": "column_frequency",
+  "alpha": 0.05,
+  "z": 1.6449,
+  "min_days": 10,
+  "text": "each instrument's most frequent bin over the game days before the day: its hit rate on the row's own scored days"
  },
  "newest_game_day": "2026-11-30",
  "instruments": [
@@ -17,13 +24,9 @@
    "quote": "EUR",
    "active": true,
    "quote_symbol": "SHELL.AS",
-   "last_close": 45.675,
-   "last_date": "2026-12-22",
+   "last_close": 45.725,
+   "last_date": "2026-12-23",
    "closes": [
-    [
-     "2025-07-22",
-     30.29
-    ],
     [
      "2025-07-23",
      30.83
@@ -1479,10 +1482,13 @@
     [
      "2026-12-22",
      45.675
+    ],
+    [
+     "2026-12-23",
+     45.725
     ]
    ],
    "edges": [
-    null,
     null,
     null,
     null,
@@ -2016,10 +2022,10 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     null,
     null,
     null,
@@ -2383,6 +2389,7 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "course": {
@@ -2393,7 +2400,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -2736,6 +2742,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -2760,7 +2767,6 @@
      null,
      null,
      null,
-     null,
      0,
      null,
      null,
@@ -3103,6 +3109,7 @@
      null,
      null,
      0,
+     null,
      null,
      null,
      null,
@@ -3127,7 +3134,6 @@
      null,
      null,
      null,
-     null,
      0,
      null,
      null,
@@ -3470,6 +3476,7 @@
      null,
      null,
      0,
+     null,
      null,
      null,
      null,
@@ -3494,7 +3501,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -3837,6 +3843,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -3861,7 +3868,6 @@
      null,
      null,
      null,
-     null,
      0,
      null,
      null,
@@ -4204,6 +4210,7 @@
      null,
      null,
      0,
+     null,
      null,
      null,
      null,
@@ -4228,7 +4235,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -4571,6 +4577,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -4595,7 +4602,6 @@
      null,
      null,
      null,
-     null,
      2,
      null,
      null,
@@ -4938,6 +4944,7 @@
      null,
      null,
      5,
+     null,
      null,
      null,
      null,
@@ -4962,7 +4969,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -5305,6 +5311,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -5323,7 +5330,6 @@
      null
     ],
     "Regime HMM Single Model": [
-     null,
      null,
      null,
      null,
@@ -5687,10 +5693,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "XGBoost Model": [
-     null,
      null,
      null,
      null,
@@ -6039,6 +6045,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -6063,7 +6070,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -6421,10 +6427,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "CatBoost Model": [
-     null,
      null,
      null,
      null,
@@ -6788,6 +6794,7 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
@@ -6797,7 +6804,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -7140,6 +7146,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -7164,7 +7171,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -7507,6 +7513,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -7786,7 +7793,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -7874,6 +7880,7 @@
      null,
      null,
      8,
+     null,
      null,
      null,
      null,
@@ -8153,7 +8160,6 @@
      null,
      null,
      null,
-     null,
      1,
      null,
      null,
@@ -8241,6 +8247,7 @@
      null,
      null,
      8,
+     null,
      null,
      null,
      null,
@@ -8606,8 +8613,8 @@
      null,
      null,
      null,
-     null,
      7,
+     null,
      null,
      null,
      null,
@@ -8973,8 +8980,8 @@
      null,
      null,
      null,
-     null,
      7,
+     null,
      null,
      null,
      null,
@@ -9340,8 +9347,8 @@
      null,
      null,
      null,
-     null,
      0,
+     null,
      null,
      null,
      null,
@@ -9707,8 +9714,8 @@
      null,
      null,
      null,
-     null,
      0,
+     null,
      null,
      null,
      null,
@@ -10074,8 +10081,8 @@
      null,
      null,
      null,
-     null,
      8,
+     null,
      null,
      null,
      null,
@@ -10102,13 +10109,9 @@
    "quote": "EUR",
    "active": true,
    "quote_symbol": "INGA.AS",
-   "last_close": 27.03,
-   "last_date": "2026-12-22",
+   "last_close": 27.285,
+   "last_date": "2026-12-23",
    "closes": [
-    [
-     "2025-07-22",
-     19.416206
-    ],
     [
      "2025-07-23",
      19.821372
@@ -11564,10 +11567,13 @@
     [
      "2026-12-22",
      27.03
+    ],
+    [
+     "2026-12-23",
+     27.285
     ]
    ],
    "edges": [
-    null,
     null,
     null,
     null,
@@ -12101,10 +12107,10 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     null,
     null,
     null,
@@ -12468,11 +12474,11 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "course": {
     "Markov Model": [
-     null,
      null,
      null,
      null,
@@ -12821,6 +12827,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -12845,7 +12852,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -13188,6 +13194,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -13212,7 +13219,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -13555,6 +13561,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -13579,7 +13586,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -13922,6 +13928,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -13946,7 +13953,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -14289,6 +14295,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -14313,7 +14320,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -14656,6 +14662,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -14680,7 +14687,6 @@
      null,
      null,
      null,
-     null,
      6,
      null,
      null,
@@ -15023,6 +15029,7 @@
      null,
      null,
      5,
+     null,
      null,
      null,
      null,
@@ -15047,7 +15054,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -15390,6 +15396,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -15414,7 +15421,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -15757,6 +15763,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -15781,7 +15788,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -16139,10 +16145,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "LightGBM Model": [
-     null,
      null,
      null,
      null,
@@ -16506,10 +16512,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "CatBoost Model": [
-     null,
      null,
      null,
      null,
@@ -16873,6 +16879,7 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
@@ -16882,7 +16889,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -17225,6 +17231,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -17249,7 +17256,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -17592,6 +17598,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -17871,7 +17878,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -17959,6 +17965,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -18238,7 +18245,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -18326,6 +18332,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -18691,8 +18698,8 @@
      null,
      null,
      null,
-     null,
      1,
+     null,
      null,
      null,
      null,
@@ -19058,8 +19065,8 @@
      null,
      null,
      null,
-     null,
      9,
+     null,
      null,
      null,
      null,
@@ -19425,8 +19432,8 @@
      null,
      null,
      null,
-     null,
      3,
+     null,
      null,
      null,
      null,
@@ -19792,8 +19799,8 @@
      null,
      null,
      null,
-     null,
      3,
+     null,
      null,
      null,
      null,
@@ -20159,8 +20166,8 @@
      null,
      null,
      null,
-     null,
      9,
+     null,
      null,
      null,
      null,
@@ -20187,13 +20194,9 @@
    "quote": "EUR",
    "active": true,
    "quote_symbol": "ABI.BR",
-   "last_close": 70.54,
-   "last_date": "2026-12-22",
+   "last_close": 70.72,
+   "last_date": "2026-12-23",
    "closes": [
-    [
-     "2025-07-22",
-     58.94
-    ],
     [
      "2025-07-23",
      59.58
@@ -21649,10 +21652,13 @@
     [
      "2026-12-22",
      70.54
+    ],
+    [
+     "2026-12-23",
+     70.72
     ]
    ],
    "edges": [
-    null,
     null,
     null,
     null,
@@ -22186,10 +22192,10 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     null,
     null,
     null,
@@ -22553,11 +22559,11 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "course": {
     "Markov Model": [
-     null,
      null,
      null,
      null,
@@ -22906,6 +22912,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -22930,7 +22937,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -23273,6 +23279,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -23297,7 +23304,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -23640,6 +23646,7 @@
      null,
      null,
      5,
+     null,
      null,
      null,
      null,
@@ -23664,7 +23671,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -24007,6 +24013,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -24031,7 +24038,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -24374,6 +24380,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -24398,7 +24405,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -24741,6 +24747,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -24765,7 +24772,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -25108,6 +25114,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -25132,7 +25139,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -25475,6 +25481,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -25493,7 +25500,6 @@
      null
     ],
     "Regime HMM Single Model": [
-     null,
      null,
      null,
      null,
@@ -25857,10 +25863,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "XGBoost Model": [
-     null,
      null,
      null,
      null,
@@ -26224,10 +26230,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "LightGBM Model": [
-     null,
      null,
      null,
      null,
@@ -26591,10 +26597,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "CatBoost Model": [
-     null,
      null,
      null,
      null,
@@ -26958,10 +26964,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
-     null,
      null,
      null,
      null,
@@ -27310,6 +27316,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -27334,7 +27341,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -27677,6 +27683,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -27956,7 +27963,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -28044,6 +28050,7 @@
      null,
      null,
      5,
+     null,
      null,
      null,
      null,
@@ -28323,7 +28330,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -28411,6 +28417,7 @@
      null,
      null,
      5,
+     null,
      null,
      null,
      null,
@@ -28776,8 +28783,8 @@
      null,
      null,
      null,
-     null,
      9,
+     null,
      null,
      null,
      null,
@@ -29143,8 +29150,8 @@
      null,
      null,
      null,
-     null,
      5,
+     null,
      null,
      null,
      null,
@@ -29510,8 +29517,8 @@
      null,
      null,
      null,
-     null,
      5,
+     null,
      null,
      null,
      null,
@@ -29877,8 +29884,8 @@
      null,
      null,
      null,
-     null,
      5,
+     null,
      null,
      null,
      null,
@@ -30244,8 +30251,8 @@
      null,
      null,
      null,
-     null,
      5,
+     null,
      null,
      null,
      null,
@@ -30272,13 +30279,9 @@
    "quote": "EUR",
    "active": true,
    "quote_symbol": "KBC.BR",
-   "last_close": 105.3,
-   "last_date": "2026-12-22",
+   "last_close": 106.4,
+   "last_date": "2026-12-23",
    "closes": [
-    [
-     "2025-07-22",
-     88.18
-    ],
     [
      "2025-07-23",
      89.5
@@ -31734,10 +31737,13 @@
     [
      "2026-12-22",
      105.3
+    ],
+    [
+     "2026-12-23",
+     106.4
     ]
    ],
    "edges": [
-    null,
     null,
     null,
     null,
@@ -32271,10 +32277,10 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     null,
     null,
     null,
@@ -32638,6 +32644,7 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "course": {
@@ -32648,7 +32655,6 @@
      null,
      null,
      null,
-     null,
      0,
      null,
      null,
@@ -32991,6 +32997,7 @@
      null,
      null,
      7,
+     null,
      null,
      null,
      null,
@@ -33015,7 +33022,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -33358,6 +33364,7 @@
      null,
      null,
      5,
+     null,
      null,
      null,
      null,
@@ -33382,7 +33389,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -33725,6 +33731,7 @@
      null,
      null,
      7,
+     null,
      null,
      null,
      null,
@@ -33749,7 +33756,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -34092,6 +34098,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -34116,7 +34123,6 @@
      null,
      null,
      null,
-     null,
      0,
      null,
      null,
@@ -34459,6 +34465,7 @@
      null,
      null,
      5,
+     null,
      null,
      null,
      null,
@@ -34483,7 +34490,6 @@
      null,
      null,
      null,
-     null,
      2,
      null,
      null,
@@ -34826,6 +34832,7 @@
      null,
      null,
      2,
+     null,
      null,
      null,
      null,
@@ -34850,7 +34857,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -35193,6 +35199,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -35217,7 +35224,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -35560,6 +35566,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -35584,7 +35591,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -35927,6 +35933,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -35951,7 +35958,6 @@
      null,
      null,
      null,
-     null,
      0,
      null,
      null,
@@ -36294,6 +36300,7 @@
      null,
      null,
      0,
+     null,
      null,
      null,
      null,
@@ -36318,7 +36325,6 @@
      null,
      null,
      null,
-     null,
      0,
      null,
      null,
@@ -36676,10 +36682,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "CatBoost Model": [
-     null,
      null,
      null,
      null,
@@ -37043,10 +37049,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
-     null,
      null,
      null,
      null,
@@ -37395,6 +37401,7 @@
      null,
      null,
      7,
+     null,
      null,
      null,
      null,
@@ -37419,7 +37426,6 @@
      null,
      null,
      null,
-     null,
      0,
      null,
      null,
@@ -37762,6 +37768,7 @@
      null,
      null,
      7,
+     null,
      null,
      null,
      null,
@@ -38041,7 +38048,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -38129,6 +38135,7 @@
      null,
      null,
      5,
+     null,
      null,
      null,
      null,
@@ -38408,7 +38415,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -38496,6 +38502,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -38861,8 +38868,8 @@
      null,
      null,
      null,
-     null,
      0,
+     null,
      null,
      null,
      null,
@@ -39228,8 +39235,8 @@
      null,
      null,
      null,
-     null,
      0,
+     null,
      null,
      null,
      null,
@@ -39595,8 +39602,8 @@
      null,
      null,
      null,
-     null,
      5,
+     null,
      null,
      null,
      null,
@@ -39962,8 +39969,8 @@
      null,
      null,
      null,
-     null,
      9,
+     null,
      null,
      null,
      null,
@@ -40329,8 +40336,8 @@
      null,
      null,
      null,
-     null,
      5,
+     null,
      null,
      null,
      null,
@@ -40357,13 +40364,9 @@
    "quote": "EUR",
    "active": true,
    "quote_symbol": "UCB.BR",
-   "last_close": 293.8,
-   "last_date": "2026-12-22",
+   "last_close": 298.9,
+   "last_date": "2026-12-23",
    "closes": [
-    [
-     "2025-07-22",
-     172.55
-    ],
     [
      "2025-07-23",
      177.85
@@ -41819,10 +41822,13 @@
     [
      "2026-12-22",
      293.8
+    ],
+    [
+     "2026-12-23",
+     298.9
     ]
    ],
    "edges": [
-    null,
     null,
     null,
     null,
@@ -42356,10 +42362,10 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     null,
     null,
     null,
@@ -42723,6 +42729,7 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "course": {
@@ -42733,7 +42740,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -43076,6 +43082,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -43100,7 +43107,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -43443,6 +43449,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -43467,7 +43474,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -43810,6 +43816,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -43834,7 +43841,6 @@
      null,
      null,
      null,
-     null,
      3,
      null,
      null,
@@ -44177,6 +44183,7 @@
      null,
      null,
      5,
+     null,
      null,
      null,
      null,
@@ -44201,7 +44208,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -44544,6 +44550,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -44568,7 +44575,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -44911,6 +44917,7 @@
      null,
      null,
      5,
+     null,
      null,
      null,
      null,
@@ -44929,7 +44936,6 @@
      null
     ],
     "Regime HMM Model": [
-     null,
      null,
      null,
      null,
@@ -45293,6 +45299,7 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "Regime HMM ZeroMean Model": [
@@ -45302,7 +45309,6 @@
      null,
      null,
      null,
-     null,
      4,
      null,
      null,
@@ -45645,6 +45651,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -45669,7 +45676,6 @@
      null,
      null,
      null,
-     null,
      5,
      null,
      null,
@@ -46012,6 +46018,7 @@
      null,
      null,
      5,
+     null,
      null,
      null,
      null,
@@ -46030,7 +46037,6 @@
      null
     ],
     "XGBoost Model": [
-     null,
      null,
      null,
      null,
@@ -46394,10 +46400,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "LightGBM Model": [
-     null,
      null,
      null,
      null,
@@ -46761,10 +46767,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "CatBoost Model": [
-     null,
      null,
      null,
      null,
@@ -47128,6 +47134,7 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
@@ -47137,7 +47144,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -47480,6 +47486,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -47504,7 +47511,6 @@
      null,
      null,
      null,
-     null,
      9,
      null,
      null,
@@ -47847,6 +47853,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -47865,7 +47872,6 @@
      null
     ],
     "GNN Model": [
-     null,
      null,
      null,
      null,
@@ -48229,6 +48235,7 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "Autoencoder Model": [
@@ -48493,7 +48500,6 @@
      null,
      null,
      null,
-     null,
      8,
      null,
      null,
@@ -48581,6 +48587,7 @@
      null,
      null,
      9,
+     null,
      null,
      null,
      null,
@@ -48946,8 +48953,8 @@
      null,
      null,
      null,
-     null,
      9,
+     null,
      null,
      null,
      null,
@@ -49313,8 +49320,8 @@
      null,
      null,
      null,
-     null,
      9,
+     null,
      null,
      null,
      null,
@@ -49680,8 +49687,8 @@
      null,
      null,
      null,
-     null,
      9,
+     null,
      null,
      null,
      null,
@@ -50047,8 +50054,8 @@
      null,
      null,
      null,
-     null,
      9,
+     null,
      null,
      null,
      null,
@@ -50414,8 +50421,8 @@
      null,
      null,
      null,
-     null,
      0,
+     null,
      null,
      null,
      null,
@@ -50444,6 +50451,10 @@
    "exact_rate": 0.13548387096774195,
    "adjacent_rate": 0.3096774193548387,
    "direction_rate": 0.4967741935483871,
+   "chance_exact": 0.07741935483870968,
+   "chance_adjacent": 0.2129032258064516,
+   "chance_direction": 0.535483870967742,
+   "chance_positions": 155,
    "trades": 1,
    "pnl_total": 0.03138822507449701,
    "pnl_per_trade": 0.03138822507449701,
@@ -50453,6 +50464,11 @@
    "win_rate": 1.0,
    "first_day": "2024-05-31",
    "last_day": "2026-11-30",
+   "plan_days": 31,
+   "plan_positions": 1,
+   "plan_edge": 16.441553,
+   "plan_edge_se": 17.398181,
+   "plan_bound": -35.752991,
    "hold_total": 13.2103,
    "hold_trades": 1,
    "hold_wins": 1,
@@ -50477,6 +50493,10 @@
    "exact_rate": 0.12258064516129032,
    "adjacent_rate": 0.2709677419354839,
    "direction_rate": 0.4967741935483871,
+   "chance_exact": 0.07741935483870968,
+   "chance_adjacent": 0.2129032258064516,
+   "chance_direction": 0.535483870967742,
+   "chance_positions": 155,
    "trades": 66,
    "pnl_total": 1.057234547804831,
    "pnl_per_trade": 0.01601870526977017,
@@ -50486,6 +50506,11 @@
    "win_rate": 0.5,
    "first_day": "2024-05-31",
    "last_day": "2026-11-30",
+   "plan_days": 31,
+   "plan_positions": 66,
+   "plan_edge": 2.567423,
+   "plan_edge_se": 8.864626,
+   "plan_bound": -24.026455,
    "hold_total": 1076.5848,
    "hold_trades": 11,
    "hold_wins": 8,
@@ -50510,6 +50535,10 @@
    "exact_rate": 0.12258064516129032,
    "adjacent_rate": 0.2838709677419355,
    "direction_rate": 0.4774193548387097,
+   "chance_exact": 0.07741935483870968,
+   "chance_adjacent": 0.2129032258064516,
+   "chance_direction": 0.535483870967742,
+   "chance_positions": 155,
    "trades": 91,
    "pnl_total": 1.0427055422683045,
    "pnl_per_trade": 0.01145830266228906,
@@ -50519,6 +50548,11 @@
    "win_rate": 0.4835164835164835,
    "first_day": "2024-05-31",
    "last_day": "2026-11-30",
+   "plan_days": 31,
+   "plan_positions": 91,
+   "plan_edge": -3.438737,
+   "plan_edge_se": 4.315523,
+   "plan_bound": -16.385306,
    "hold_total": 845.8554,
    "hold_trades": 29,
    "hold_wins": 17,
@@ -50543,6 +50577,10 @@
    "exact_rate": 0.10967741935483871,
    "adjacent_rate": 0.27741935483870966,
    "direction_rate": 0.535483870967742,
+   "chance_exact": 0.07741935483870968,
+   "chance_adjacent": 0.2129032258064516,
+   "chance_direction": 0.535483870967742,
+   "chance_positions": 155,
    "trades": 87,
    "pnl_total": 1.5435035275213023,
    "pnl_per_trade": 0.017741419856566694,
@@ -50552,6 +50590,11 @@
    "win_rate": 0.5172413793103449,
    "first_day": "2024-05-31",
    "last_day": "2026-11-30",
+   "plan_days": 31,
+   "plan_positions": 87,
+   "plan_edge": 3.595949,
+   "plan_edge_se": 4.297225,
+   "plan_bound": -9.295724,
    "hold_total": 1124.8704,
    "hold_trades": 38,
    "hold_wins": 23,
@@ -50576,6 +50619,10 @@
    "exact_rate": 0.10967741935483871,
    "adjacent_rate": 0.25806451612903225,
    "direction_rate": 0.5096774193548387,
+   "chance_exact": 0.07741935483870968,
+   "chance_adjacent": 0.2129032258064516,
+   "chance_direction": 0.535483870967742,
+   "chance_positions": 155,
    "trades": 83,
    "pnl_total": 1.2027013224810368,
    "pnl_per_trade": 0.0144903773792896,
@@ -50585,6 +50632,11 @@
    "win_rate": 0.4939759036144578,
    "first_day": "2024-05-31",
    "last_day": "2026-11-30",
+   "plan_days": 31,
+   "plan_positions": 83,
+   "plan_edge": 0.810757,
+   "plan_edge_se": 5.325843,
+   "plan_bound": -15.166773,
    "hold_total": 691.7137,
    "hold_trades": 37,
    "hold_wins": 22,
@@ -50609,6 +50661,10 @@
    "exact_rate": 0.1032258064516129,
    "adjacent_rate": 0.2645161290322581,
    "direction_rate": 0.567741935483871,
+   "chance_exact": 0.07741935483870968,
+   "chance_adjacent": 0.2129032258064516,
+   "chance_direction": 0.535483870967742,
+   "chance_positions": 155,
    "trades": 99,
    "pnl_total": 1.9287891555974404,
    "pnl_per_trade": 0.019482718743408487,
@@ -50618,6 +50674,11 @@
    "win_rate": 0.5555555555555556,
    "first_day": "2024-05-31",
    "last_day": "2026-11-30",
+   "plan_days": 31,
+   "plan_positions": 99,
+   "plan_edge": 4.809722,
+   "plan_edge_se": 3.948909,
+   "plan_bound": -7.037006,
    "hold_total": 2252.3379,
    "hold_trades": 22,
    "hold_wins": 14,
@@ -50642,6 +50703,10 @@
    "exact_rate": 0.1032258064516129,
    "adjacent_rate": 0.3032258064516129,
    "direction_rate": 0.5290322580645161,
+   "chance_exact": 0.07741935483870968,
+   "chance_adjacent": 0.2129032258064516,
+   "chance_direction": 0.535483870967742,
+   "chance_positions": 155,
    "trades": 96,
    "pnl_total": 1.2810623247414237,
    "pnl_per_trade": 0.013344399216056497,
@@ -50651,6 +50716,11 @@
    "win_rate": 0.5,
    "first_day": "2024-05-31",
    "last_day": "2026-11-30",
+   "plan_days": 31,
+   "plan_positions": 96,
+   "plan_edge": -0.598848,
+   "plan_edge_se": 5.495053,
+   "plan_bound": -17.084008,
    "hold_total": 1346.2457,
    "hold_trades": 19,
    "hold_wins": 12,
@@ -50675,6 +50745,10 @@
    "exact_rate": 0.0967741935483871,
    "adjacent_rate": 0.23225806451612904,
    "direction_rate": 0.5419354838709678,
+   "chance_exact": 0.07741935483870968,
+   "chance_adjacent": 0.2129032258064516,
+   "chance_direction": 0.535483870967742,
+   "chance_positions": 155,
    "trades": 105,
    "pnl_total": 1.885945836283456,
    "pnl_per_trade": 0.017961388916985295,
@@ -50684,6 +50758,11 @@
    "win_rate": 0.5428571428571428,
    "first_day": "2024-05-31",
    "last_day": "2026-11-30",
+   "plan_days": 31,
+   "plan_positions": 105,
+   "plan_edge": 3.922939,
+   "plan_edge_se": 3.637803,
+   "plan_bound": -6.990471,
    "hold_total": 2323.4204,
    "hold_trades": 17,
    "hold_wins": 11,
@@ -50708,6 +50787,10 @@
    "exact_rate": 0.0967741935483871,
    "adjacent_rate": 0.2645161290322581,
    "direction_rate": 0.535483870967742,
+   "chance_exact": 0.07741935483870968,
+   "chance_adjacent": 0.2129032258064516,
+   "chance_direction": 0.535483870967742,
+   "chance_positions": 155,
    "trades": 103,
    "pnl_total": 1.7431369540685566,
    "pnl_per_trade": 0.016923659748238413,
@@ -50717,6 +50800,11 @@
    "win_rate": 0.5339805825242718,
    "first_day": "2024-05-31",
    "last_day": "2026-11-30",
+   "plan_days": 31,
+   "plan_positions": 103,
+   "plan_edge": 2.90563,
+   "plan_edge_se": 3.633426,
+   "plan_bound": -7.99465,
    "hold_total": 2125.9936,
    "hold_trades": 18,
    "hold_wins": 13,
@@ -50741,6 +50829,10 @@
    "exact_rate": 0.0967741935483871,
    "adjacent_rate": 0.2645161290322581,
    "direction_rate": 0.535483870967742,
+   "chance_exact": 0.07741935483870968,
+   "chance_adjacent": 0.2129032258064516,
+   "chance_direction": 0.535483870967742,
+   "chance_positions": 155,
    "trades": 90,
    "pnl_total": 0.7841965103435672,
    "pnl_per_trade": 0.008713294559372968,
@@ -50750,6 +50842,11 @@
    "win_rate": 0.4777777777777778,
    "first_day": "2024-05-31",
    "last_day": "2026-11-30",
+   "plan_days": 31,
+   "plan_positions": 90,
+   "plan_edge": -5.773235,
+   "plan_edge_se": 4.435782,
+   "plan_bound": -19.08058,
    "hold_total": 1101.1223,
    "hold_trades": 21,
    "hold_wins": 12,
@@ -50774,6 +50871,10 @@
    "exact_rate": 0.0967741935483871,
    "adjacent_rate": 0.27741935483870966,
    "direction_rate": 0.49032258064516127,
+   "chance_exact": 0.07741935483870968,
+   "chance_adjacent": 0.2129032258064516,
+   "chance_direction": 0.535483870967742,
+   "chance_positions": 155,
    "trades": 56,
    "pnl_total": 0.4367218985486521,
    "pnl_per_trade": 0.0077986053312259305,
@@ -50783,6 +50884,11 @@
    "win_rate": 0.4642857142857143,
    "first_day": "2024-05-31",
    "last_day": "2026-11-30",
+   "plan_days": 31,
+   "plan_positions": 56,
+   "plan_edge": -5.779023,
+   "plan_edge_se": 8.83613,
+   "plan_bound": -32.287413,
    "hold_total": -53.4458,
    "hold_trades": 39,
    "hold_wins": 20,
@@ -50807,6 +50913,10 @@
    "exact_rate": 0.09032258064516129,
    "adjacent_rate": 0.23870967741935484,
    "direction_rate": 0.5290322580645161,
+   "chance_exact": 0.07741935483870968,
+   "chance_adjacent": 0.2129032258064516,
+   "chance_direction": 0.535483870967742,
+   "chance_positions": 155,
    "trades": 108,
    "pnl_total": 1.6228812708037597,
    "pnl_per_trade": 0.015026678433368145,
@@ -50816,6 +50926,11 @@
    "win_rate": 0.5185185185185185,
    "first_day": "2024-05-31",
    "last_day": "2026-11-30",
+   "plan_days": 31,
+   "plan_positions": 108,
+   "plan_edge": 0.690107,
+   "plan_edge_se": 3.151395,
+   "plan_bound": -8.764076,
    "hold_total": 2215.7437,
    "hold_trades": 7,
    "hold_wins": 6,
@@ -50840,6 +50955,10 @@
    "exact_rate": 0.09032258064516129,
    "adjacent_rate": 0.24516129032258063,
    "direction_rate": 0.49032258064516127,
+   "chance_exact": 0.07741935483870968,
+   "chance_adjacent": 0.2129032258064516,
+   "chance_direction": 0.535483870967742,
+   "chance_positions": 155,
    "trades": 90,
    "pnl_total": 0.7527681832061183,
    "pnl_per_trade": 0.008364090924512426,
@@ -50849,6 +50968,11 @@
    "win_rate": 0.4666666666666667,
    "first_day": "2024-05-31",
    "last_day": "2026-11-30",
+   "plan_days": 31,
+   "plan_positions": 90,
+   "plan_edge": -5.043403,
+   "plan_edge_se": 4.822346,
+   "plan_bound": -19.51044,
    "hold_total": 418.3727,
    "hold_trades": 37,
    "hold_wins": 19,
@@ -50873,6 +50997,10 @@
    "exact_rate": 0.07096774193548387,
    "adjacent_rate": 0.2129032258064516,
    "direction_rate": 0.5225806451612903,
+   "chance_exact": 0.07741935483870968,
+   "chance_adjacent": 0.2129032258064516,
+   "chance_direction": 0.535483870967742,
+   "chance_positions": 155,
    "trades": 101,
    "pnl_total": 1.5398599261986667,
    "pnl_per_trade": 0.015246137883155117,
@@ -50882,6 +51010,11 @@
    "win_rate": 0.5247524752475248,
    "first_day": "2024-05-31",
    "last_day": "2026-11-30",
+   "plan_days": 31,
+   "plan_positions": 101,
+   "plan_edge": 0.724925,
+   "plan_edge_se": 2.918573,
+   "plan_bound": -8.030795,
    "hold_total": 2157.8475,
    "hold_trades": 5,
    "hold_wins": 5,
@@ -50906,6 +51039,10 @@
    "exact_rate": 0.2,
    "adjacent_rate": 0.6,
    "direction_rate": 0.6,
+   "chance_exact": 0.2,
+   "chance_adjacent": 0.2,
+   "chance_direction": 0.6,
+   "chance_positions": 5,
    "trades": 3,
    "pnl_total": 0.010540111828156014,
    "pnl_per_trade": 0.003513370609385338,
@@ -50915,6 +51052,11 @@
    "win_rate": 0.3333333333333333,
    "first_day": "2026-11-30",
    "last_day": "2026-11-30",
+   "plan_days": 1,
+   "plan_positions": 3,
+   "plan_edge": null,
+   "plan_edge_se": null,
+   "plan_bound": null,
    "hold_total": -38.703,
    "hold_trades": 3,
    "hold_wins": 1,
@@ -50939,6 +51081,10 @@
    "exact_rate": 0.2,
    "adjacent_rate": 0.6,
    "direction_rate": 0.6,
+   "chance_exact": 0.2,
+   "chance_adjacent": 0.2,
+   "chance_direction": 0.6,
+   "chance_positions": 5,
    "trades": 3,
    "pnl_total": 0.010540111828156014,
    "pnl_per_trade": 0.003513370609385338,
@@ -50948,6 +51094,11 @@
    "win_rate": 0.3333333333333333,
    "first_day": "2026-11-30",
    "last_day": "2026-11-30",
+   "plan_days": 1,
+   "plan_positions": 3,
+   "plan_edge": null,
+   "plan_edge_se": null,
+   "plan_bound": null,
    "hold_total": -38.703,
    "hold_trades": 3,
    "hold_wins": 1,
@@ -50972,6 +51123,10 @@
    "exact_rate": 0.08,
    "adjacent_rate": 0.24,
    "direction_rate": 0.52,
+   "chance_exact": 0.12,
+   "chance_adjacent": 0.2,
+   "chance_direction": 0.48,
+   "chance_positions": 25,
    "trades": 24,
    "pnl_total": 0.4222698921542523,
    "pnl_per_trade": 0.017594578839760514,
@@ -50981,6 +51136,11 @@
    "win_rate": 0.4583333333333333,
    "first_day": "2026-07-31",
    "last_day": "2026-11-30",
+   "plan_days": 5,
+   "plan_positions": 24,
+   "plan_edge": 5.659735,
+   "plan_edge_se": 5.999794,
+   "plan_bound": -12.339648,
    "hold_total": 405.7173,
    "hold_trades": 5,
    "hold_wins": 2,
@@ -51005,6 +51165,10 @@
    "exact_rate": 0.08,
    "adjacent_rate": 0.28,
    "direction_rate": 0.44,
+   "chance_exact": 0.12,
+   "chance_adjacent": 0.2,
+   "chance_direction": 0.48,
+   "chance_positions": 25,
    "trades": 18,
    "pnl_total": 0.1302407122336568,
    "pnl_per_trade": 0.007235595124092044,
@@ -51014,6 +51178,11 @@
    "win_rate": 0.4444444444444444,
    "first_day": "2026-07-31",
    "last_day": "2026-11-30",
+   "plan_days": 5,
+   "plan_positions": 18,
+   "plan_edge": -3.554951,
+   "plan_edge_se": 16.984101,
+   "plan_bound": -54.507254,
    "hold_total": 71.6354,
    "hold_trades": 4,
    "hold_wins": 2,
@@ -51038,6 +51207,10 @@
    "exact_rate": 0.0,
    "adjacent_rate": 0.2,
    "direction_rate": 0.6,
+   "chance_exact": 0.2,
+   "chance_adjacent": 0.2,
+   "chance_direction": 0.6,
+   "chance_positions": 5,
    "trades": 3,
    "pnl_total": -0.056652436565382235,
    "pnl_per_trade": -0.018884145521794078,
@@ -51047,6 +51220,11 @@
    "win_rate": 0.3333333333333333,
    "first_day": "2026-11-30",
    "last_day": "2026-11-30",
+   "plan_days": 1,
+   "plan_positions": 3,
+   "plan_edge": null,
+   "plan_edge_se": null,
+   "plan_bound": null,
    "hold_total": -102.1074,
    "hold_trades": 3,
    "hold_wins": 1,
@@ -51071,6 +51249,10 @@
    "exact_rate": 0.0,
    "adjacent_rate": 0.2,
    "direction_rate": 0.4,
+   "chance_exact": 0.2,
+   "chance_adjacent": 0.2,
+   "chance_direction": 0.6,
+   "chance_positions": 5,
    "trades": 4,
    "pnl_total": -0.08601040285260547,
    "pnl_per_trade": -0.021502600713151368,
@@ -51080,6 +51262,11 @@
    "win_rate": 0.25,
    "first_day": "2026-11-30",
    "last_day": "2026-11-30",
+   "plan_days": 1,
+   "plan_positions": 4,
+   "plan_edge": null,
+   "plan_edge_se": null,
+   "plan_bound": null,
    "hold_total": -146.5831,
    "hold_trades": 4,
    "hold_wins": 1,
@@ -51104,6 +51291,10 @@
    "exact_rate": 0.0,
    "adjacent_rate": 0.2,
    "direction_rate": 0.0,
+   "chance_exact": 0.2,
+   "chance_adjacent": 0.2,
+   "chance_direction": 0.6,
+   "chance_positions": 5,
    "trades": 4,
    "pnl_total": -0.1653768557915717,
    "pnl_per_trade": -0.04134421394789292,
@@ -51113,6 +51304,11 @@
    "win_rate": 0.0,
    "first_day": "2026-11-30",
    "last_day": "2026-11-30",
+   "plan_days": 1,
+   "plan_positions": 4,
+   "plan_edge": null,
+   "plan_edge_se": null,
+   "plan_bound": null,
    "hold_total": -216.5193,
    "hold_trades": 4,
    "hold_wins": 0,
@@ -51160,7 +51356,11 @@
     ]
    ],
    "broker_per_10k": 15.0,
-   "text": "1,000 EUR a position in whole shares (what the stake buys at the entry price, rounded down); on each buy and each sell Bolero's fee (2.50 EUR up to 250 EUR, 5.00 EUR up to 1,000 EUR, 7.50 EUR up to 2,500 EUR) and the stock exchange tax (TOB) of 0.35%"
+   "text": "1,000 EUR a position in whole shares (what the stake buys at the entry price, rounded down); on each buy and each sell Bolero's fee (2.50 EUR up to 250 EUR, 5.00 EUR up to 1,000 EUR, 7.50 EUR up to 2,500 EUR) and the stock exchange tax (TOB) of 0.35%. A dividend with an ex-date from 28 Dec 2026 on is added to a position held over it, after 30% tax; the moves shown are the price's",
+   "dividends": {
+    "from": "2026-12-28",
+    "withholding": 0.3
+   }
   },
   "rule": "long when the predicted bin is in the upper half: the stake bought at the previous close, sold at the day's close, a fee on each leg; flat otherwise",
   "hold_rule": "the same calls, but a position is kept while the calls stay up and sold at the close of the last up day: one fee pair per run, the stake compounds",
@@ -54655,6 +54855,10 @@
     23.1471
    ]
   ],
+  "market_positions": {
+   "daily": 155,
+   "open": 155
+  },
   "hold": {
    "models": {
     "CatBoost Model": [
@@ -72706,7 +72910,9 @@
      false,
      -15.6416,
      {},
-     {}
+     {},
+     5,
+     0.0
     ],
     [
      "2024-06-28",
@@ -72730,7 +72936,9 @@
       "ABI": -7.1698,
       "KBC": -2.4859,
       "UCB": 8.3171
-     }
+     },
+     5,
+     5.0
     ],
     [
      "2024-07-31",
@@ -72750,7 +72958,9 @@
       "INGA": 2.9502,
       "ABI": 0.1093,
       "UCB": 11.5801
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2024-08-30",
@@ -72770,7 +72980,9 @@
       "INGA": 0.2691,
       "ABI": -1.8111,
       "UCB": 5.3072
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2024-09-30",
@@ -72790,7 +73002,9 @@
       "INGA": -0.9495,
       "ABI": 7.5335,
       "UCB": -1.0385
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2024-10-31",
@@ -72810,7 +73024,9 @@
       "SHELL": 4.2104,
       "KBC": -6.5583,
       "UCB": 8.6997
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2024-11-29",
@@ -72832,7 +73048,9 @@
       "ABI": -6.8057,
       "KBC": 2.0335,
       "UCB": 4.836
-     }
+     },
+     5,
+     4.0
     ],
     [
      "2024-12-31",
@@ -72844,7 +73062,9 @@
      false,
      15.7894,
      {},
-     {}
+     {},
+     5,
+     0.0
     ],
     [
      "2025-01-31",
@@ -72862,7 +73082,9 @@
      {
       "SHELL": 6.774,
       "UCB": -0.7122
-     }
+     },
+     5,
+     2.0
     ],
     [
      "2025-02-28",
@@ -72878,7 +73100,9 @@
      },
      {
       "INGA": 9.0724
-     }
+     },
+     5,
+     1.0
     ],
     [
      "2025-03-31",
@@ -72898,7 +73122,9 @@
       "ABI": -1.7265,
       "KBC": 0.5747,
       "UCB": -11.4045
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2025-04-30",
@@ -72914,7 +73140,9 @@
      },
      {
       "ABI": 0.7698
-     }
+     },
+     5,
+     1.0
     ],
     [
      "2025-05-30",
@@ -72932,7 +73160,9 @@
      {
       "SHELL": 0.0,
       "ABI": 6.9655
-     }
+     },
+     5,
+     2.0
     ],
     [
      "2025-06-30",
@@ -72952,7 +73182,9 @@
       "INGA": -0.0751,
       "ABI": -6.1553,
       "KBC": 0.9908
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2025-07-31",
@@ -72968,7 +73200,9 @@
      },
      {
       "INGA": 9.76
-     }
+     },
+     5,
+     1.0
     ],
     [
      "2025-08-29",
@@ -72990,7 +73224,9 @@
       "ABI": 5.7685,
       "KBC": 10.6413,
       "UCB": 9.2375
-     }
+     },
+     5,
+     4.0
     ],
     [
      "2025-09-30",
@@ -73008,7 +73244,9 @@
      {
       "SHELL": -3.5002,
       "KBC": 0.247
-     }
+     },
+     5,
+     2.0
     ],
     [
      "2025-10-31",
@@ -73028,7 +73266,9 @@
       "SHELL": 6.4262,
       "INGA": -1.6972,
       "UCB": -8.9235
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2025-11-28",
@@ -73050,7 +73290,9 @@
       "ABI": 0.7219,
       "KBC": 1.725,
       "UCB": 9.5173
-     }
+     },
+     5,
+     4.0
     ],
     [
      "2025-12-31",
@@ -73066,7 +73308,9 @@
      },
      {
       "UCB": -0.4589
-     }
+     },
+     5,
+     1.0
     ],
     [
      "2026-01-30",
@@ -73088,7 +73332,9 @@
       "ABI": 10.6853,
       "KBC": 6.8284,
       "UCB": 8.1745
-     }
+     },
+     5,
+     4.0
     ],
     [
      "2026-02-27",
@@ -73108,7 +73354,9 @@
       "ABI": 13.7145,
       "KBC": -2.7531,
       "UCB": -1.0976
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2026-03-31",
@@ -73130,7 +73378,9 @@
       "ABI": -12.0989,
       "KBC": -5.9829,
       "UCB": 5.6827
-     }
+     },
+     5,
+     4.0
     ],
     [
      "2026-04-30",
@@ -73150,7 +73400,9 @@
       "SHELL": -4.796,
       "INGA": 9.0048,
       "UCB": -11.9573
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2026-05-29",
@@ -73170,7 +73422,9 @@
       "SHELL": -5.8985,
       "ABI": 6.7781,
       "UCB": 9.2448
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2026-06-30",
@@ -73190,7 +73444,9 @@
       "INGA": 3.4393,
       "ABI": 5.396,
       "UCB": 5.7731
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2026-07-31",
@@ -73210,7 +73466,9 @@
       "ABI": 3.9823,
       "KBC": 5.0126,
       "UCB": -15.1181
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2026-08-31",
@@ -73230,7 +73488,9 @@
       "ABI": -7.4797,
       "KBC": 4.1335,
       "UCB": -5.7356
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2026-09-30",
@@ -73252,7 +73512,9 @@
       "ABI": -4.0541,
       "KBC": -0.7602,
       "UCB": -5.0463
-     }
+     },
+     5,
+     4.0
     ],
     [
      "2026-10-30",
@@ -73274,7 +73536,9 @@
       "ABI": 11.3587,
       "KBC": -11.9599,
       "UCB": 37.9412
-     }
+     },
+     5,
+     4.0
     ],
     [
      "2026-11-30",
@@ -73296,12 +73560,211 @@
       "ABI": -0.14,
       "KBC": -2.7619,
       "UCB": 6.396
-     }
+     },
+     5,
+     4.0
     ]
    ],
    "first_live": null,
    "next_pick": "Markov Model",
    "next_picked_by": "book",
+   "rule_from": "2026-12-28",
+   "next_rule": "total",
+   "pick_rule": "per position, the row's money minus the market's on the same instruments and days (both pay the same costs), mean minus three standard errors over the last settled days; followed only above zero, otherwise the plan waits",
+   "min_days": 10,
+   "window": 60,
+   "margin_se": 3.0,
+   "edges": {
+    "CatBoost Model": {
+     "days": 31,
+     "positions": 90,
+     "exposure": 90.0,
+     "mean": -5.043403,
+     "se": 4.822346,
+     "bound": -19.51044,
+     "market_mean": -0.020014
+    },
+    "GARCH Model": {
+     "days": 31,
+     "positions": 66,
+     "exposure": 66.0,
+     "mean": 2.567423,
+     "se": 8.864626,
+     "bound": -24.026455,
+     "market_mean": -0.020014
+    },
+    "LaplaceMonteCarlo Model": {
+     "days": 31,
+     "positions": 56,
+     "exposure": 56.0,
+     "mean": -5.779023,
+     "se": 8.83613,
+     "bound": -32.287413,
+     "market_mean": -0.020014
+    },
+    "LightGBM Model": {
+     "days": 31,
+     "positions": 87,
+     "exposure": 87.0,
+     "mean": 3.595949,
+     "se": 4.297225,
+     "bound": -9.295724,
+     "market_mean": -0.020014
+    },
+    "Markov Model": {
+     "days": 31,
+     "positions": 99,
+     "exposure": 99.0,
+     "mean": 4.809722,
+     "se": 3.948909,
+     "bound": -7.037006,
+     "market_mean": -0.020014
+    },
+    "MarkovMonteCarlo Model": {
+     "days": 31,
+     "positions": 108,
+     "exposure": 108.0,
+     "mean": 0.690107,
+     "se": 3.151395,
+     "bound": -8.764076,
+     "market_mean": -0.020014
+    },
+    "OrderStatistics Baseline": {
+     "days": 31,
+     "positions": 101,
+     "exposure": 101.0,
+     "mean": 0.724925,
+     "se": 2.918573,
+     "bound": -8.030795,
+     "market_mean": -0.020014
+    },
+    "PoissonMonteCarlo Model": {
+     "days": 31,
+     "positions": 105,
+     "exposure": 105.0,
+     "mean": 3.922939,
+     "se": 3.637803,
+     "bound": -6.990471,
+     "market_mean": -0.020014
+    },
+    "RL Position Model": {
+     "days": 31,
+     "positions": 90,
+     "exposure": 50.0,
+     "mean": -5.773235,
+     "se": 4.435782,
+     "bound": -19.08058,
+     "market_mean": -0.020014
+    },
+    "Regime HMM Model": {
+     "days": 31,
+     "positions": 91,
+     "exposure": 91.0,
+     "mean": -3.438737,
+     "se": 4.315523,
+     "bound": -16.385306,
+     "market_mean": -0.020014
+    },
+    "Regime HMM Single Model": {
+     "days": 31,
+     "positions": 96,
+     "exposure": 96.0,
+     "mean": -0.598848,
+     "se": 5.495053,
+     "bound": -17.084008,
+     "market_mean": -0.020014
+    },
+    "Regime HMM ZeroMean Model": {
+     "days": 31,
+     "positions": 1,
+     "exposure": 1.0,
+     "mean": 16.441553,
+     "se": 17.398181,
+     "bound": -35.752991,
+     "market_mean": -0.020014
+    },
+    "WeightedEnsemble Model": {
+     "days": 31,
+     "positions": 103,
+     "exposure": 103.0,
+     "mean": 2.90563,
+     "se": 3.633426,
+     "bound": -7.99465,
+     "market_mean": -0.020014
+    },
+    "XGBoost Model": {
+     "days": 31,
+     "positions": 83,
+     "exposure": 83.0,
+     "mean": 0.810757,
+     "se": 5.325843,
+     "bound": -15.166773,
+     "market_mean": -0.020014
+    },
+    "Autoencoder Model": {
+     "days": 5,
+     "positions": 18,
+     "exposure": 18.0,
+     "mean": -3.554951,
+     "se": 16.984101,
+     "bound": -54.507254,
+     "market_mean": 1.635891
+    },
+    "GNN Model": {
+     "days": 5,
+     "positions": 24,
+     "exposure": 24.0,
+     "mean": 5.659735,
+     "se": 5.999794,
+     "bound": -12.339648,
+     "market_mean": 1.635891
+    },
+    "LSTM Base Model": {
+     "days": 1,
+     "positions": 3,
+     "exposure": 3.0,
+     "mean": null,
+     "se": null,
+     "bound": null,
+     "market_mean": -32.488954
+    },
+    "LSTM Smoothed Model": {
+     "days": 1,
+     "positions": 4,
+     "exposure": 4.0,
+     "mean": null,
+     "se": null,
+     "bound": null,
+     "market_mean": -32.488954
+    },
+    "TCN Base Model": {
+     "days": 1,
+     "positions": 3,
+     "exposure": 3.0,
+     "mean": null,
+     "se": null,
+     "bound": null,
+     "market_mean": -32.488954
+    },
+    "UnifiedLstmGruTcn Model": {
+     "days": 1,
+     "positions": 4,
+     "exposure": 4.0,
+     "mean": null,
+     "se": null,
+     "bound": null,
+     "market_mean": -32.488954
+    },
+    "UnifiedLstmTcn Model": {
+     "days": 1,
+     "positions": 3,
+     "exposure": 3.0,
+     "mean": null,
+     "se": null,
+     "bound": null,
+     "market_mean": -32.488954
+    }
+   },
    "total": -460.6777,
    "market_total": -3.1023,
    "live_total": 0.0,
@@ -73527,7 +73990,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-22"
+    "traded_since": "2026-12-23"
    },
    "INGA": {
     "last_close": 27.465,
@@ -73741,7 +74204,7 @@
       "size": 0.5
      }
     ],
-    "traded_since": "2026-12-22"
+    "traded_since": "2026-12-23"
    },
    "ABI": {
     "last_close": 71.32,
@@ -73955,7 +74418,7 @@
       "size": 0.5
      }
     ],
-    "traded_since": "2026-12-22"
+    "traded_since": "2026-12-23"
    },
    "KBC": {
     "last_close": 110.9,
@@ -74169,7 +74632,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-22"
+    "traded_since": "2026-12-23"
    },
    "UCB": {
     "last_close": 296.1,
@@ -74383,7 +74846,7 @@
       "size": 0.5
      }
     ],
-    "traded_since": "2026-12-22"
+    "traded_since": "2026-12-23"
    }
   }
  },
@@ -74391,6 +74854,7 @@
   {
    "date": "2024-05-31",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.07142857142857142,
    "direction_mean": 0.6714285714285715,
    "best_exact": 0.4,
@@ -74400,6 +74864,7 @@
   {
    "date": "2024-06-28",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.028571428571428574,
    "direction_mean": 0.44285714285714295,
    "best_exact": 0.2,
@@ -74409,6 +74874,7 @@
   {
    "date": "2024-07-31",
    "models": 14,
+   "chance_exact": 0.2,
    "exact_mean": 0.17142857142857143,
    "direction_mean": 0.5714285714285714,
    "best_exact": 0.2,
@@ -74418,6 +74884,7 @@
   {
    "date": "2024-08-30",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.042857142857142864,
    "direction_mean": 0.6142857142857142,
    "best_exact": 0.2,
@@ -74427,6 +74894,7 @@
   {
    "date": "2024-09-30",
    "models": 14,
+   "chance_exact": 0.2,
    "exact_mean": 0.1571428571428571,
    "direction_mean": 0.3857142857142857,
    "best_exact": 0.4,
@@ -74436,6 +74904,7 @@
   {
    "date": "2024-10-31",
    "models": 14,
+   "chance_exact": 0.2,
    "exact_mean": 0.14285714285714285,
    "direction_mean": 0.5999999999999999,
    "best_exact": 0.2,
@@ -74445,6 +74914,7 @@
   {
    "date": "2024-11-29",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.09999999999999999,
    "direction_mean": 0.5428571428571427,
    "best_exact": 0.4,
@@ -74454,6 +74924,7 @@
   {
    "date": "2024-12-31",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.1142857142857143,
    "direction_mean": 0.6142857142857142,
    "best_exact": 0.6,
@@ -74463,6 +74934,7 @@
   {
    "date": "2025-01-31",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.08571428571428573,
    "direction_mean": 0.3571428571428572,
    "best_exact": 0.4,
@@ -74472,6 +74944,7 @@
   {
    "date": "2025-02-28",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.05714285714285715,
    "direction_mean": 0.49999999999999994,
    "best_exact": 0.2,
@@ -74481,6 +74954,7 @@
   {
    "date": "2025-03-31",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.1142857142857143,
    "direction_mean": 0.42857142857142866,
    "best_exact": 0.4,
@@ -74490,6 +74964,7 @@
   {
    "date": "2025-04-30",
    "models": 14,
+   "chance_exact": 0.2,
    "exact_mean": 0.24285714285714285,
    "direction_mean": 0.4857142857142858,
    "best_exact": 0.6,
@@ -74499,6 +74974,7 @@
   {
    "date": "2025-05-30",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.17142857142857143,
    "direction_mean": 0.6,
    "best_exact": 0.2,
@@ -74508,6 +74984,7 @@
   {
    "date": "2025-06-30",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.08571428571428573,
    "direction_mean": 0.42857142857142855,
    "best_exact": 0.4,
@@ -74517,6 +74994,7 @@
   {
    "date": "2025-07-31",
    "models": 14,
+   "chance_exact": 0.2,
    "exact_mean": 0.09999999999999999,
    "direction_mean": 0.5428571428571428,
    "best_exact": 0.2,
@@ -74526,6 +75004,7 @@
   {
    "date": "2025-08-29",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.1571428571428571,
    "direction_mean": 0.5714285714285713,
    "best_exact": 0.4,
@@ -74535,6 +75014,7 @@
   {
    "date": "2025-09-30",
    "models": 14,
+   "chance_exact": 0.2,
    "exact_mean": 0.14285714285714285,
    "direction_mean": 0.6428571428571429,
    "best_exact": 0.2,
@@ -74544,6 +75024,7 @@
   {
    "date": "2025-10-31",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.042857142857142864,
    "direction_mean": 0.31428571428571433,
    "best_exact": 0.2,
@@ -74553,6 +75034,7 @@
   {
    "date": "2025-11-28",
    "models": 14,
+   "chance_exact": 0.2,
    "exact_mean": 0.18571428571428572,
    "direction_mean": 0.7857142857142857,
    "best_exact": 0.4,
@@ -74562,6 +75044,7 @@
   {
    "date": "2025-12-31",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.042857142857142864,
    "direction_mean": 0.5428571428571428,
    "best_exact": 0.2,
@@ -74571,6 +75054,7 @@
   {
    "date": "2026-01-30",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.07142857142857142,
    "direction_mean": 0.6571428571428571,
    "best_exact": 0.2,
@@ -74580,6 +75064,7 @@
   {
    "date": "2026-02-27",
    "models": 14,
+   "chance_exact": 0.2,
    "exact_mean": 0.11428571428571428,
    "direction_mean": 0.3571428571428572,
    "best_exact": 0.4,
@@ -74589,6 +75074,7 @@
   {
    "date": "2026-03-31",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.028571428571428574,
    "direction_mean": 0.38571428571428584,
    "best_exact": 0.2,
@@ -74598,6 +75084,7 @@
   {
    "date": "2026-04-30",
    "models": 14,
+   "chance_exact": 0.2,
    "exact_mean": 0.05714285714285715,
    "direction_mean": 0.4714285714285714,
    "best_exact": 0.2,
@@ -74607,6 +75094,7 @@
   {
    "date": "2026-05-29",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.042857142857142864,
    "direction_mean": 0.5714285714285714,
    "best_exact": 0.2,
@@ -74616,6 +75104,7 @@
   {
    "date": "2026-06-30",
    "models": 14,
+   "chance_exact": 0.0,
    "exact_mean": 0.07142857142857142,
    "direction_mean": 0.7714285714285716,
    "best_exact": 0.4,
@@ -74625,6 +75114,7 @@
   {
    "date": "2026-07-31",
    "models": 16,
+   "chance_exact": 0.0,
    "exact_mean": 0.0875,
    "direction_mean": 0.575,
    "best_exact": 0.2,
@@ -74634,6 +75124,7 @@
   {
    "date": "2026-08-31",
    "models": 16,
+   "chance_exact": 0.0,
    "exact_mean": 0.075,
    "direction_mean": 0.4000000000000001,
    "best_exact": 0.2,
@@ -74643,6 +75134,7 @@
   {
    "date": "2026-09-30",
    "models": 16,
+   "chance_exact": 0.0,
    "exact_mean": 0.037500000000000006,
    "direction_mean": 0.3375,
    "best_exact": 0.2,
@@ -74652,6 +75144,7 @@
   {
    "date": "2026-10-30",
    "models": 16,
+   "chance_exact": 0.4,
    "exact_mean": 0.24999999999999997,
    "direction_mean": 0.5499999999999999,
    "best_exact": 0.6,
@@ -74661,6 +75154,7 @@
   {
    "date": "2026-11-30",
    "models": 21,
+   "chance_exact": 0.2,
    "exact_mean": 0.0857142857142857,
    "direction_mean": 0.3904761904761904,
    "best_exact": 0.2,

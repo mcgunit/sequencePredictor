@@ -8019,6 +8019,7 @@
         "avg_hits": 0.6,
         "n": 105,
         "z": 2.13,
+        "z_quantile": 0.581,
         "profile_mean": 0.496,
         "metric": "main_hits"
       }
@@ -8318,6 +8319,7 @@
         "avg_hits": 0.586,
         "n": 111,
         "z": 1.62,
+        "z_quantile": 0.084,
         "profile_mean": 0.502,
         "metric": "main_hits"
       }
@@ -8617,6 +8619,7 @@
         "avg_hits": 0.648,
         "n": 105,
         "z": 2.35,
+        "z_quantile": 0.765,
         "profile_mean": 0.504,
         "metric": "main_hits"
       }
@@ -8916,6 +8919,7 @@
         "avg_hits": 0.673,
         "n": 101,
         "z": 2.2,
+        "z_quantile": 0.647,
         "profile_mean": 0.557,
         "metric": "main_hits"
       }
@@ -9215,6 +9219,7 @@
         "avg_hits": 0.656,
         "n": 90,
         "z": 2.36,
+        "z_quantile": 0.772,
         "profile_mean": 0.539,
         "metric": "main_hits"
       }
@@ -9514,6 +9519,7 @@
         "avg_hits": 0.647,
         "n": 102,
         "z": 2.27,
+        "z_quantile": 0.707,
         "profile_mean": 0.499,
         "metric": "main_hits"
       }
@@ -9813,6 +9819,7 @@
         "avg_hits": 0.613,
         "n": 111,
         "z": 1.99,
+        "z_quantile": 0.436,
         "profile_mean": 0.526,
         "metric": "main_hits"
       }
@@ -10058,6 +10065,7 @@
         "avg_hits": 0.57,
         "n": 107,
         "z": 2.31,
+        "z_quantile": 0.736,
         "profile_mean": 0.48,
         "metric": "main_hits"
       }
@@ -10330,6 +10338,7 @@
         "avg_hits": 0.833,
         "n": 18,
         "z": 2.29,
+        "z_quantile": 0.722,
         "profile_mean": 0.516,
         "metric": "main_hits"
       }
@@ -10566,6 +10575,7 @@
         "avg_hits": 0.875,
         "n": 24,
         "z": 2.02,
+        "z_quantile": 0.498,
         "profile_mean": 0.56,
         "metric": "main_hits"
       }
@@ -10811,6 +10821,7 @@
         "avg_hits": 0.737,
         "n": 19,
         "z": 1.93,
+        "z_quantile": 0.399,
         "profile_mean": 0.483,
         "metric": "main_hits"
       }
@@ -11047,6 +11058,7 @@
         "avg_hits": 1.0,
         "n": 13,
         "z": 3.11,
+        "z_quantile": 0.988,
         "profile_mean": 0.604,
         "metric": "main_hits"
       }
@@ -11292,6 +11304,7 @@
         "avg_hits": 0.833,
         "n": 18,
         "z": 3.01,
+        "z_quantile": 0.983,
         "profile_mean": 0.473,
         "metric": "main_hits"
       }
@@ -11519,6 +11532,7 @@
         "avg_hits": 0.733,
         "n": 30,
         "z": 1.76,
+        "z_quantile": 0.223,
         "profile_mean": 0.544,
         "metric": "main_hits"
       }
@@ -11764,6 +11778,7 @@
         "avg_hits": 0.778,
         "n": 36,
         "z": 1.73,
+        "z_quantile": 0.195,
         "profile_mean": 0.516,
         "metric": "main_hits"
       }
@@ -12000,6 +12015,7 @@
         "avg_hits": 1.0,
         "n": 12,
         "z": 2.39,
+        "z_quantile": 0.817,
         "profile_mean": 0.6,
         "metric": "main_hits"
       }
@@ -12227,6 +12243,7 @@
         "avg_hits": 0.846,
         "n": 13,
         "z": 1.97,
+        "z_quantile": 0.468,
         "profile_mean": 0.551,
         "metric": "main_hits"
       }
@@ -12427,6 +12444,7 @@
         "avg_hits": 0.643,
         "n": 14,
         "z": 2.02,
+        "z_quantile": 0.572,
         "profile_mean": 0.416,
         "metric": "main_hits"
       }
@@ -12618,6 +12636,7 @@
         "avg_hits": 0.571,
         "n": 14,
         "z": 1.98,
+        "z_quantile": 0.528,
         "profile_mean": 0.375,
         "metric": "main_hits"
       }
@@ -12809,6 +12828,7 @@
         "avg_hits": 0.692,
         "n": 13,
         "z": 2.48,
+        "z_quantile": 0.892,
         "profile_mean": 0.435,
         "metric": "main_hits"
       }
@@ -13000,6 +13020,7 @@
         "avg_hits": 0.833,
         "n": 30,
         "z": 2.26,
+        "z_quantile": 0.776,
         "profile_mean": 0.511,
         "metric": "main_hits"
       }
@@ -13200,6 +13221,7 @@
         "avg_hits": 0.81,
         "n": 21,
         "z": 2.02,
+        "z_quantile": 0.572,
         "profile_mean": 0.494,
         "metric": "main_hits"
       }
@@ -13391,6 +13413,7 @@
         "avg_hits": 0.714,
         "n": 21,
         "z": 1.58,
+        "z_quantile": 0.122,
         "profile_mean": 0.573,
         "metric": "main_hits"
       }
@@ -13564,6 +13587,7 @@
         "avg_hits": 0.8,
         "n": 15,
         "z": 2.4,
+        "z_quantile": 0.879,
         "profile_mean": 0.465,
         "metric": "main_hits"
       }
@@ -13746,6 +13770,7 @@
         "avg_hits": 0.5,
         "n": 24,
         "z": 1.7,
+        "z_quantile": 0.282,
         "profile_mean": 0.331,
         "metric": "main_hits"
       }
@@ -13919,6 +13944,7 @@
         "avg_hits": 0.538,
         "n": 13,
         "z": 3.01,
+        "z_quantile": 0.994,
         "profile_mean": 0.33,
         "metric": "main_hits"
       }
@@ -14083,6 +14109,7 @@
         "avg_hits": 0.75,
         "n": 16,
         "z": 1.78,
+        "z_quantile": 0.388,
         "profile_mean": 0.55,
         "metric": "main_hits"
       }
@@ -14229,6 +14256,7 @@
         "avg_hits": 0.667,
         "n": 15,
         "z": 1.75,
+        "z_quantile": 0.402,
         "profile_mean": 0.509,
         "metric": "main_hits"
       }
@@ -14366,6 +14394,7 @@
         "avg_hits": 0.769,
         "n": 13,
         "z": 2.07,
+        "z_quantile": 0.719,
         "profile_mean": 0.51,
         "metric": "main_hits"
       }
@@ -14494,6 +14523,7 @@
         "avg_hits": 0.727,
         "n": 11,
         "z": 1.79,
+        "z_quantile": 0.447,
         "profile_mean": 0.548,
         "metric": "main_hits"
       }
@@ -14604,6 +14634,7 @@
         "avg_hits": 0.8,
         "n": 10,
         "z": 2.17,
+        "z_quantile": 0.854,
         "profile_mean": 0.524,
         "metric": "main_hits"
       }
@@ -14660,6 +14691,7 @@
         "avg_hits": 0.417,
         "n": 12,
         "z": 1.01,
+        "z_quantile": 0.048,
         "profile_mean": 0.344,
         "metric": "main_hits"
       }
@@ -14689,6 +14721,7 @@
         "avg_hits": 0.8,
         "n": 10,
         "z": 1.22,
+        "z_quantile": 0.498,
         "profile_mean": 0.582,
         "metric": "main_hits"
       }
@@ -14709,6 +14742,7 @@
         "avg_hits": 0.545,
         "n": 11,
         "z": 1.34,
+        "z_quantile": 0.689,
         "profile_mean": 0.426,
         "metric": "main_hits"
       }
@@ -14729,6 +14763,7 @@
         "avg_hits": 0.545,
         "n": 11,
         "z": 0.94,
+        "z_quantile": 0.195,
         "profile_mean": 0.459,
         "metric": "main_hits"
       }
@@ -14758,6 +14793,7 @@
         "avg_hits": 0.5,
         "n": 12,
         "z": 1.08,
+        "z_quantile": 0.332,
         "profile_mean": 0.321,
         "metric": "main_hits"
       }
@@ -14787,6 +14823,7 @@
         "avg_hits": 0.5,
         "n": 12,
         "z": 0.71,
+        "z_quantile": 0.002,
         "profile_mean": 0.455,
         "metric": "main_hits"
       }
@@ -14838,6 +14875,7 @@
         "avg_hits": 0.583,
         "n": 12,
         "z": 1.32,
+        "z_quantile": 0.651,
         "profile_mean": 0.319,
         "metric": "main_hits"
       }
@@ -14867,6 +14905,7 @@
         "avg_hits": 0.583,
         "n": 12,
         "z": 1.29,
+        "z_quantile": 0.601,
         "profile_mean": 0.419,
         "metric": "main_hits"
       }
@@ -14896,6 +14935,7 @@
         "avg_hits": 0.667,
         "n": 12,
         "z": 1.41,
+        "z_quantile": 0.929,
         "profile_mean": 0.413,
         "metric": "main_hits"
       }
@@ -14936,6 +14976,7 @@
         "avg_hits": 0.727,
         "n": 11,
         "z": 1.41,
+        "z_quantile": 0.929,
         "profile_mean": 0.637,
         "metric": "main_hits"
       }
@@ -14965,6 +15006,7 @@
         "avg_hits": 1.0,
         "n": 10,
         "z": 1.04,
+        "z_quantile": 0.291,
         "profile_mean": 0.881,
         "metric": "main_hits"
       }
@@ -14985,6 +15027,7 @@
         "avg_hits": 0.455,
         "n": 11,
         "z": 0.92,
+        "z_quantile": 0.176,
         "profile_mean": 0.341,
         "metric": "main_hits"
       }
@@ -15005,6 +15048,7 @@
         "avg_hits": 0.727,
         "n": 11,
         "z": 1.4,
+        "z_quantile": 0.867,
         "profile_mean": 0.487,
         "metric": "main_hits"
       }
@@ -15034,6 +15078,7 @@
         "avg_hits": 0.5,
         "n": 12,
         "z": 0.71,
+        "z_quantile": 0.002,
         "profile_mean": 0.485,
         "metric": "main_hits"
       }
@@ -15054,6 +15099,7 @@
         "avg_hits": 0.545,
         "n": 11,
         "z": 1.11,
+        "z_quantile": 0.364,
         "profile_mean": 0.387,
         "metric": "main_hits"
       }
@@ -15094,6 +15140,7 @@
         "avg_hits": 0.75,
         "n": 12,
         "z": 0.89,
+        "z_quantile": 0.15,
         "profile_mean": 0.635,
         "metric": "main_hits"
       }
@@ -15123,6 +15170,7 @@
         "avg_hits": 0.6,
         "n": 10,
         "z": 1.26,
+        "z_quantile": 0.555,
         "profile_mean": 0.548,
         "metric": "main_hits"
       }
@@ -15143,6 +15191,7 @@
         "avg_hits": 0.636,
         "n": 11,
         "z": 1.28,
+        "z_quantile": 0.586,
         "profile_mean": 0.512,
         "metric": "main_hits"
       }
@@ -15163,6 +15212,7 @@
         "avg_hits": 0.364,
         "n": 11,
         "z": 1.35,
+        "z_quantile": 0.71,
         "profile_mean": 0.271,
         "metric": "main_hits"
       }
@@ -15192,6 +15242,7 @@
         "avg_hits": 0.583,
         "n": 12,
         "z": 1.38,
+        "z_quantile": 0.79,
         "profile_mean": 0.416,
         "metric": "main_hits"
       }
@@ -15254,6 +15305,7 @@
         "avg_hits": 0.75,
         "n": 12,
         "z": 1.41,
+        "z_quantile": 0.929,
         "profile_mean": 0.505,
         "metric": "main_hits"
       }
@@ -15283,6 +15335,7 @@
         "avg_hits": 0.667,
         "n": 12,
         "z": 1.19,
+        "z_quantile": 0.458,
         "profile_mean": 0.634,
         "metric": "main_hits"
       }
@@ -15312,6 +15365,7 @@
         "avg_hits": 0.417,
         "n": 12,
         "z": 1.06,
+        "z_quantile": 0.311,
         "profile_mean": 0.394,
         "metric": "main_hits"
       }
@@ -15341,6 +15395,7 @@
         "avg_hits": 0.75,
         "n": 12,
         "z": 1.13,
+        "z_quantile": 0.386,
         "profile_mean": 0.402,
         "metric": "main_hits"
       }
@@ -15370,6 +15425,7 @@
         "avg_hits": 0.833,
         "n": 12,
         "z": 1.34,
+        "z_quantile": 0.689,
         "profile_mean": 0.593,
         "metric": "main_hits"
       }
@@ -15399,6 +15455,7 @@
         "avg_hits": 0.667,
         "n": 12,
         "z": 1.19,
+        "z_quantile": 0.458,
         "profile_mean": 0.537,
         "metric": "main_hits"
       }
@@ -15428,6 +15485,7 @@
         "avg_hits": 0.75,
         "n": 12,
         "z": 1.39,
+        "z_quantile": 0.824,
         "profile_mean": 0.598,
         "metric": "main_hits"
       }
@@ -15457,6 +15515,7 @@
         "avg_hits": 0.583,
         "n": 12,
         "z": 1.18,
+        "z_quantile": 0.446,
         "profile_mean": 0.446,
         "metric": "main_hits"
       }
@@ -15477,6 +15536,7 @@
         "avg_hits": 0.636,
         "n": 11,
         "z": 1.16,
+        "z_quantile": 0.421,
         "profile_mean": 0.373,
         "metric": "main_hits"
       }
@@ -15506,6 +15566,7 @@
         "avg_hits": 0.5,
         "n": 10,
         "z": 1.24,
+        "z_quantile": 0.526,
         "profile_mean": 0.338,
         "metric": "main_hits"
       }
@@ -15535,6 +15596,7 @@
         "avg_hits": 0.8,
         "n": 10,
         "z": 1.32,
+        "z_quantile": 0.651,
         "profile_mean": 0.613,
         "metric": "main_hits"
       }
@@ -15564,6 +15626,7 @@
         "avg_hits": 0.5,
         "n": 12,
         "z": 0.71,
+        "z_quantile": 0.002,
         "profile_mean": 0.424,
         "metric": "main_hits"
       }
@@ -15595,6 +15658,7 @@
         "avg_hits": 0.545,
         "n": 11,
         "z": 1.4,
+        "z_quantile": 0.867,
         "profile_mean": 0.332,
         "metric": "main_hits"
       }
@@ -15615,6 +15679,7 @@
         "avg_hits": 0.636,
         "n": 11,
         "z": 1.41,
+        "z_quantile": 0.929,
         "profile_mean": 0.484,
         "metric": "main_hits"
       }
@@ -15666,6 +15731,7 @@
         "avg_hits": 0.583,
         "n": 12,
         "z": 1.35,
+        "z_quantile": 0.71,
         "profile_mean": 0.479,
         "metric": "main_hits"
       }
@@ -15695,6 +15761,7 @@
         "avg_hits": 0.5,
         "n": 10,
         "z": 0.99,
+        "z_quantile": 0.242,
         "profile_mean": 0.366,
         "metric": "main_hits"
       }
@@ -15724,6 +15791,7 @@
         "avg_hits": 0.5,
         "n": 12,
         "z": 0.71,
+        "z_quantile": 0.002,
         "profile_mean": 0.394,
         "metric": "main_hits"
       }
@@ -15744,6 +15812,7 @@
         "avg_hits": 0.727,
         "n": 11,
         "z": 1.0,
+        "z_quantile": 0.252,
         "profile_mean": 0.526,
         "metric": "main_hits"
       }
@@ -15773,6 +15842,7 @@
         "avg_hits": 0.7,
         "n": 10,
         "z": 1.21,
+        "z_quantile": 0.484,
         "profile_mean": 0.579,
         "metric": "main_hits"
       }
@@ -15784,6 +15854,7 @@
         "avg_hits": 0.5,
         "n": 10,
         "z": null,
+        "z_quantile": null,
         "profile_mean": 0.5,
         "metric": "main_hits"
       }
@@ -16328,6 +16399,7 @@
         "avg_hits": 5.767,
         "n": 403,
         "z": 1.5,
+        "z_quantile": 0.032,
         "profile_mean": 5.658,
         "metric": "main_hits"
       }
@@ -16870,6 +16942,7 @@
         "avg_hits": 5.964,
         "n": 391,
         "z": 2.27,
+        "z_quantile": 0.707,
         "profile_mean": 5.806,
         "metric": "main_hits"
       }
@@ -17412,6 +17485,7 @@
         "avg_hits": 5.681,
         "n": 389,
         "z": 1.94,
+        "z_quantile": 0.378,
         "profile_mean": 5.572,
         "metric": "main_hits"
       }
@@ -17954,6 +18028,7 @@
         "avg_hits": 5.824,
         "n": 381,
         "z": 1.72,
+        "z_quantile": 0.157,
         "profile_mean": 5.705,
         "metric": "main_hits"
       }
@@ -19038,6 +19113,7 @@
         "avg_hits": 5.922,
         "n": 386,
         "z": 2.47,
+        "z_quantile": 0.837,
         "profile_mean": 5.699,
         "metric": "main_hits"
       }
@@ -19580,6 +19656,7 @@
         "avg_hits": 5.94,
         "n": 397,
         "z": 2.57,
+        "z_quantile": 0.885,
         "profile_mean": 5.727,
         "metric": "main_hits"
       }
@@ -20122,6 +20199,7 @@
         "avg_hits": 6.091,
         "n": 121,
         "z": 2.98,
+        "z_quantile": 0.976,
         "profile_mean": 5.618,
         "metric": "main_hits"
       }
@@ -20664,6 +20742,7 @@
         "avg_hits": 5.994,
         "n": 169,
         "z": 1.86,
+        "z_quantile": 0.292,
         "profile_mean": 5.815,
         "metric": "main_hits"
       }
@@ -21206,6 +21285,7 @@
         "avg_hits": 6.115,
         "n": 122,
         "z": 2.63,
+        "z_quantile": 0.907,
         "profile_mean": 5.711,
         "metric": "main_hits"
       }
@@ -21748,6 +21828,7 @@
         "avg_hits": 6.107,
         "n": 122,
         "z": 2.89,
+        "z_quantile": 0.964,
         "profile_mean": 5.663,
         "metric": "main_hits"
       }
@@ -22290,6 +22371,7 @@
         "avg_hits": 6.0,
         "n": 109,
         "z": 1.94,
+        "z_quantile": 0.378,
         "profile_mean": 5.731,
         "metric": "main_hits"
       }
@@ -22832,6 +22914,7 @@
         "avg_hits": 6.016,
         "n": 129,
         "z": 2.15,
+        "z_quantile": 0.601,
         "profile_mean": 5.704,
         "metric": "main_hits"
       }
@@ -23374,6 +23457,7 @@
         "avg_hits": 6.009,
         "n": 109,
         "z": 1.91,
+        "z_quantile": 0.347,
         "profile_mean": 5.778,
         "metric": "main_hits"
       }
@@ -23916,6 +24000,7 @@
         "avg_hits": 5.953,
         "n": 129,
         "z": 2.07,
+        "z_quantile": 0.519,
         "profile_mean": 5.654,
         "metric": "main_hits"
       }
@@ -24458,6 +24543,7 @@
         "avg_hits": 6.19,
         "n": 105,
         "z": 2.34,
+        "z_quantile": 0.757,
         "profile_mean": 5.736,
         "metric": "main_hits"
       }
@@ -25000,6 +25086,7 @@
         "avg_hits": 6.045,
         "n": 89,
         "z": 1.74,
+        "z_quantile": 0.174,
         "profile_mean": 5.931,
         "metric": "main_hits"
       }
@@ -25542,6 +25629,7 @@
         "avg_hits": 6.118,
         "n": 93,
         "z": 1.84,
+        "z_quantile": 0.269,
         "profile_mean": 5.981,
         "metric": "main_hits"
       }
@@ -26084,6 +26172,7 @@
         "avg_hits": 6.047,
         "n": 86,
         "z": 2.19,
+        "z_quantile": 0.638,
         "profile_mean": 5.763,
         "metric": "main_hits"
       }
@@ -26626,6 +26715,7 @@
         "avg_hits": 5.708,
         "n": 89,
         "z": 1.82,
+        "z_quantile": 0.249,
         "profile_mean": 5.532,
         "metric": "main_hits"
       }
@@ -27168,6 +27258,7 @@
         "avg_hits": 6.024,
         "n": 82,
         "z": 1.68,
+        "z_quantile": 0.125,
         "profile_mean": 5.706,
         "metric": "main_hits"
       }
@@ -27710,6 +27801,7 @@
         "avg_hits": 6.155,
         "n": 97,
         "z": 2.34,
+        "z_quantile": 0.757,
         "profile_mean": 5.743,
         "metric": "main_hits"
       }
@@ -28252,6 +28344,7 @@
         "avg_hits": 6.01,
         "n": 97,
         "z": 1.78,
+        "z_quantile": 0.211,
         "profile_mean": 5.704,
         "metric": "main_hits"
       }
@@ -28794,6 +28887,7 @@
         "avg_hits": 6.062,
         "n": 81,
         "z": 2.31,
+        "z_quantile": 0.736,
         "profile_mean": 5.73,
         "metric": "main_hits"
       }
@@ -29878,6 +29972,7 @@
         "avg_hits": 6.024,
         "n": 82,
         "z": 2.01,
+        "z_quantile": 0.457,
         "profile_mean": 5.957,
         "metric": "main_hits"
       }
@@ -30420,6 +30515,7 @@
         "avg_hits": 5.902,
         "n": 82,
         "z": 2.17,
+        "z_quantile": 0.62,
         "profile_mean": 5.61,
         "metric": "main_hits"
       }
@@ -30962,6 +31058,7 @@
         "avg_hits": 6.106,
         "n": 66,
         "z": 2.98,
+        "z_quantile": 0.976,
         "profile_mean": 5.766,
         "metric": "main_hits"
       }
@@ -31504,6 +31601,7 @@
         "avg_hits": 6.129,
         "n": 85,
         "z": 1.7,
+        "z_quantile": 0.141,
         "profile_mean": 6.026,
         "metric": "main_hits"
       }
@@ -32046,6 +32144,7 @@
         "avg_hits": 6.016,
         "n": 62,
         "z": 2.26,
+        "z_quantile": 0.699,
         "profile_mean": 5.694,
         "metric": "main_hits"
       }
@@ -32588,6 +32687,7 @@
         "avg_hits": 6.222,
         "n": 72,
         "z": 1.82,
+        "z_quantile": 0.249,
         "profile_mean": 5.792,
         "metric": "main_hits"
       }
@@ -33013,6 +33113,7 @@
         "avg_hits": 6.194,
         "n": 31,
         "z": 2.29,
+        "z_quantile": 0.722,
         "profile_mean": 5.883,
         "metric": "main_hits"
       }
@@ -33312,6 +33413,7 @@
         "avg_hits": 6.267,
         "n": 15,
         "z": 2.25,
+        "z_quantile": 0.691,
         "profile_mean": 5.673,
         "metric": "main_hits"
       }
@@ -33611,6 +33713,7 @@
         "avg_hits": 6.333,
         "n": 15,
         "z": 2.68,
+        "z_quantile": 0.922,
         "profile_mean": 5.733,
         "metric": "main_hits"
       }
@@ -33919,6 +34022,7 @@
         "avg_hits": 6.375,
         "n": 16,
         "z": 2.87,
+        "z_quantile": 0.961,
         "profile_mean": 5.829,
         "metric": "main_hits"
       }
@@ -34227,6 +34331,7 @@
         "avg_hits": 6.235,
         "n": 17,
         "z": 2.06,
+        "z_quantile": 0.509,
         "profile_mean": 5.691,
         "metric": "main_hits"
       }
@@ -34535,6 +34640,7 @@
         "avg_hits": 6.184,
         "n": 38,
         "z": 1.88,
+        "z_quantile": 0.314,
         "profile_mean": 5.513,
         "metric": "main_hits"
       }
@@ -34807,6 +34913,7 @@
         "avg_hits": 6.533,
         "n": 15,
         "z": 2.78,
+        "z_quantile": 0.946,
         "profile_mean": 5.822,
         "metric": "main_hits"
       }
@@ -35115,6 +35222,7 @@
         "avg_hits": 6.167,
         "n": 18,
         "z": 1.9,
+        "z_quantile": 0.336,
         "profile_mean": 5.465,
         "metric": "main_hits"
       }
@@ -35423,6 +35531,7 @@
         "avg_hits": 6.562,
         "n": 16,
         "z": 2.49,
+        "z_quantile": 0.849,
         "profile_mean": 5.788,
         "metric": "main_hits"
       }
@@ -35731,6 +35840,7 @@
         "avg_hits": 6.067,
         "n": 15,
         "z": 2.2,
+        "z_quantile": 0.647,
         "profile_mean": 5.434,
         "metric": "main_hits"
       }
@@ -36030,6 +36140,7 @@
         "avg_hits": 6.0,
         "n": 26,
         "z": 1.69,
+        "z_quantile": 0.132,
         "profile_mean": 5.462,
         "metric": "main_hits"
       }
@@ -36329,6 +36440,7 @@
         "avg_hits": 6.6,
         "n": 15,
         "z": 3.08,
+        "z_quantile": 0.984,
         "profile_mean": 5.764,
         "metric": "main_hits"
       }
@@ -36646,6 +36758,7 @@
         "avg_hits": 6.4,
         "n": 25,
         "z": 1.66,
+        "z_quantile": 0.11,
         "profile_mean": 5.79,
         "metric": "main_hits"
       }
@@ -36936,6 +37049,7 @@
         "avg_hits": 6.56,
         "n": 25,
         "z": 2.59,
+        "z_quantile": 0.892,
         "profile_mean": 5.694,
         "metric": "main_hits"
       }
@@ -37253,6 +37367,7 @@
         "avg_hits": 6.261,
         "n": 23,
         "z": 1.93,
+        "z_quantile": 0.367,
         "profile_mean": 5.748,
         "metric": "main_hits"
       }
@@ -37543,6 +37658,7 @@
         "avg_hits": 6.588,
         "n": 17,
         "z": 2.3,
+        "z_quantile": 0.729,
         "profile_mean": 5.733,
         "metric": "main_hits"
       }
@@ -38141,6 +38257,7 @@
         "avg_hits": 6.522,
         "n": 23,
         "z": 2.22,
+        "z_quantile": 0.666,
         "profile_mean": 5.832,
         "metric": "main_hits"
       }
@@ -38431,6 +38548,7 @@
         "avg_hits": 6.25,
         "n": 20,
         "z": 1.64,
+        "z_quantile": 0.097,
         "profile_mean": 5.714,
         "metric": "main_hits"
       }
@@ -39038,6 +39156,7 @@
         "avg_hits": 6.241,
         "n": 29,
         "z": 1.8,
+        "z_quantile": 0.23,
         "profile_mean": 5.72,
         "metric": "main_hits"
       }
@@ -39328,6 +39447,7 @@
         "avg_hits": 6.6,
         "n": 15,
         "z": 2.2,
+        "z_quantile": 0.647,
         "profile_mean": 5.826,
         "metric": "main_hits"
       }
@@ -39618,6 +39738,7 @@
         "avg_hits": 6.533,
         "n": 30,
         "z": 2.06,
+        "z_quantile": 0.509,
         "profile_mean": 5.816,
         "metric": "main_hits"
       }
@@ -39899,6 +40020,7 @@
         "avg_hits": 6.364,
         "n": 22,
         "z": 2.07,
+        "z_quantile": 0.519,
         "profile_mean": 5.757,
         "metric": "main_hits"
       }
@@ -40171,6 +40293,7 @@
         "avg_hits": 6.5,
         "n": 24,
         "z": 2.54,
+        "z_quantile": 0.873,
         "profile_mean": 5.727,
         "metric": "main_hits"
       }
@@ -40470,6 +40593,7 @@
         "avg_hits": 6.216,
         "n": 37,
         "z": 1.98,
+        "z_quantile": 0.425,
         "profile_mean": 5.652,
         "metric": "main_hits"
       }
@@ -40742,6 +40866,7 @@
         "avg_hits": 6.381,
         "n": 21,
         "z": 2.43,
+        "z_quantile": 0.816,
         "profile_mean": 5.777,
         "metric": "main_hits"
       }
@@ -41032,6 +41157,7 @@
         "avg_hits": 6.515,
         "n": 33,
         "z": 2.27,
+        "z_quantile": 0.707,
         "profile_mean": 5.771,
         "metric": "main_hits"
       }
@@ -41313,6 +41439,7 @@
         "avg_hits": 6.333,
         "n": 15,
         "z": 2.61,
+        "z_quantile": 0.899,
         "profile_mean": 5.508,
         "metric": "main_hits"
       }
@@ -41621,6 +41748,7 @@
         "avg_hits": 6.222,
         "n": 18,
         "z": 1.72,
+        "z_quantile": 0.157,
         "profile_mean": 5.693,
         "metric": "main_hits"
       }
@@ -41938,6 +42066,7 @@
         "avg_hits": 6.312,
         "n": 16,
         "z": 2.12,
+        "z_quantile": 0.571,
         "profile_mean": 5.602,
         "metric": "main_hits"
       }
@@ -42210,6 +42339,7 @@
         "avg_hits": 6.167,
         "n": 30,
         "z": 1.9,
+        "z_quantile": 0.336,
         "profile_mean": 5.691,
         "metric": "main_hits"
       }
@@ -42518,6 +42648,7 @@
         "avg_hits": 6.2,
         "n": 25,
         "z": 2.3,
+        "z_quantile": 0.729,
         "profile_mean": 5.698,
         "metric": "main_hits"
       }
@@ -42799,6 +42930,7 @@
         "avg_hits": 6.238,
         "n": 42,
         "z": 1.64,
+        "z_quantile": 0.097,
         "profile_mean": 5.681,
         "metric": "main_hits"
       }
@@ -43098,6 +43230,7 @@
         "avg_hits": 6.263,
         "n": 19,
         "z": 1.64,
+        "z_quantile": 0.097,
         "profile_mean": 5.714,
         "metric": "main_hits"
       }
@@ -43388,6 +43521,7 @@
         "avg_hits": 6.438,
         "n": 16,
         "z": 2.49,
+        "z_quantile": 0.849,
         "profile_mean": 5.685,
         "metric": "main_hits"
       }
@@ -43687,6 +43821,7 @@
         "avg_hits": 6.333,
         "n": 21,
         "z": 2.17,
+        "z_quantile": 0.62,
         "profile_mean": 5.696,
         "metric": "main_hits"
       }
@@ -43986,6 +44121,7 @@
         "avg_hits": 6.467,
         "n": 15,
         "z": 2.67,
+        "z_quantile": 0.919,
         "profile_mean": 5.678,
         "metric": "main_hits"
       }
@@ -44258,6 +44394,7 @@
         "avg_hits": 6.5,
         "n": 16,
         "z": 2.56,
+        "z_quantile": 0.881,
         "profile_mean": 5.697,
         "metric": "main_hits"
       }
@@ -44575,6 +44712,7 @@
         "avg_hits": 6.167,
         "n": 24,
         "z": 1.6,
+        "z_quantile": 0.073,
         "profile_mean": 5.729,
         "metric": "main_hits"
       }
@@ -44874,6 +45012,7 @@
         "avg_hits": 6.306,
         "n": 36,
         "z": 2.17,
+        "z_quantile": 0.62,
         "profile_mean": 5.586,
         "metric": "main_hits"
       }
@@ -45173,6 +45312,7 @@
         "avg_hits": 6.684,
         "n": 19,
         "z": 2.91,
+        "z_quantile": 0.968,
         "profile_mean": 5.662,
         "metric": "main_hits"
       }
@@ -45490,6 +45630,7 @@
         "avg_hits": 6.45,
         "n": 20,
         "z": 2.13,
+        "z_quantile": 0.581,
         "profile_mean": 5.782,
         "metric": "main_hits"
       }
@@ -45798,6 +45939,7 @@
         "avg_hits": 6.353,
         "n": 34,
         "z": 2.04,
+        "z_quantile": 0.487,
         "profile_mean": 5.691,
         "metric": "main_hits"
       }
@@ -46088,6 +46230,7 @@
         "avg_hits": 6.433,
         "n": 30,
         "z": 1.97,
+        "z_quantile": 0.413,
         "profile_mean": 5.723,
         "metric": "main_hits"
       }
@@ -46405,6 +46548,7 @@
         "avg_hits": 6.435,
         "n": 23,
         "z": 2.18,
+        "z_quantile": 0.629,
         "profile_mean": 5.696,
         "metric": "main_hits"
       }
@@ -46704,6 +46848,7 @@
         "avg_hits": 6.438,
         "n": 16,
         "z": 2.43,
+        "z_quantile": 0.816,
         "profile_mean": 5.652,
         "metric": "main_hits"
       }
@@ -47012,6 +47157,7 @@
         "avg_hits": 6.209,
         "n": 43,
         "z": 1.75,
+        "z_quantile": 0.182,
         "profile_mean": 5.598,
         "metric": "main_hits"
       }
@@ -47293,6 +47439,7 @@
         "avg_hits": 6.4,
         "n": 20,
         "z": 2.67,
+        "z_quantile": 0.919,
         "profile_mean": 5.772,
         "metric": "main_hits"
       }
@@ -47457,6 +47604,7 @@
         "avg_hits": 5.947,
         "n": 19,
         "z": 1.4,
+        "z_quantile": 0.03,
         "profile_mean": 5.532,
         "metric": "main_hits"
       }
@@ -47612,6 +47760,7 @@
         "avg_hits": 6.6,
         "n": 10,
         "z": 1.95,
+        "z_quantile": 0.514,
         "profile_mean": 5.71,
         "metric": "main_hits"
       }
@@ -47767,6 +47916,7 @@
         "avg_hits": 6.765,
         "n": 17,
         "z": 3.39,
+        "z_quantile": 1.0,
         "profile_mean": 5.597,
         "metric": "main_hits"
       }
@@ -47931,6 +48081,7 @@
         "avg_hits": 6.222,
         "n": 18,
         "z": 1.91,
+        "z_quantile": 0.47,
         "profile_mean": 5.562,
         "metric": "main_hits"
       }
@@ -48095,6 +48246,7 @@
         "avg_hits": 6.13,
         "n": 23,
         "z": 2.36,
+        "z_quantile": 0.846,
         "profile_mean": 5.562,
         "metric": "main_hits"
       }
@@ -48268,6 +48420,7 @@
         "avg_hits": 6.45,
         "n": 20,
         "z": 1.83,
+        "z_quantile": 0.381,
         "profile_mean": 5.753,
         "metric": "main_hits"
       }
@@ -48450,6 +48603,7 @@
         "avg_hits": 6.4,
         "n": 10,
         "z": 1.95,
+        "z_quantile": 0.514,
         "profile_mean": 5.628,
         "metric": "main_hits"
       }
@@ -56536,6 +56690,7 @@
         "avg_hits": 0.377,
         "n": 385,
         "z": 2.68,
+        "z_quantile": 0.922,
         "profile_mean": 0.312,
         "metric": "main_hits"
       }
@@ -57089,6 +57244,7 @@
         "avg_hits": 0.341,
         "n": 396,
         "z": 1.93,
+        "z_quantile": 0.367,
         "profile_mean": 0.303,
         "metric": "main_hits"
       }
@@ -57642,6 +57798,7 @@
         "avg_hits": 0.349,
         "n": 401,
         "z": 1.87,
+        "z_quantile": 0.303,
         "profile_mean": 0.296,
         "metric": "main_hits"
       }
@@ -58195,6 +58352,7 @@
         "avg_hits": 0.392,
         "n": 332,
         "z": 2.32,
+        "z_quantile": 0.743,
         "profile_mean": 0.325,
         "metric": "main_hits"
       }
@@ -58737,6 +58895,7 @@
         "avg_hits": 0.375,
         "n": 128,
         "z": 2.08,
+        "z_quantile": 0.531,
         "profile_mean": 0.295,
         "metric": "main_hits"
       }
@@ -59279,6 +59438,7 @@
         "avg_hits": 0.455,
         "n": 110,
         "z": 2.32,
+        "z_quantile": 0.743,
         "profile_mean": 0.312,
         "metric": "main_hits"
       }
@@ -59821,6 +59981,7 @@
         "avg_hits": 0.356,
         "n": 118,
         "z": 1.75,
+        "z_quantile": 0.182,
         "profile_mean": 0.29,
         "metric": "main_hits"
       }
@@ -60363,6 +60524,7 @@
         "avg_hits": 0.364,
         "n": 107,
         "z": 2.2,
+        "z_quantile": 0.647,
         "profile_mean": 0.308,
         "metric": "main_hits"
       }
@@ -60905,6 +61067,7 @@
         "avg_hits": 0.398,
         "n": 88,
         "z": 1.96,
+        "z_quantile": 0.402,
         "profile_mean": 0.359,
         "metric": "main_hits"
       }
@@ -61447,6 +61610,7 @@
         "avg_hits": 0.402,
         "n": 97,
         "z": 1.66,
+        "z_quantile": 0.11,
         "profile_mean": 0.37,
         "metric": "main_hits"
       }
@@ -61989,6 +62153,7 @@
         "avg_hits": 0.465,
         "n": 101,
         "z": 2.5,
+        "z_quantile": 0.855,
         "profile_mean": 0.319,
         "metric": "main_hits"
       }
@@ -62531,6 +62696,7 @@
         "avg_hits": 0.367,
         "n": 109,
         "z": 1.73,
+        "z_quantile": 0.165,
         "profile_mean": 0.291,
         "metric": "main_hits"
       }
@@ -63073,6 +63239,7 @@
         "avg_hits": 0.431,
         "n": 109,
         "z": 2.65,
+        "z_quantile": 0.913,
         "profile_mean": 0.29,
         "metric": "main_hits"
       }
@@ -63615,6 +63782,7 @@
         "avg_hits": 0.406,
         "n": 101,
         "z": 1.86,
+        "z_quantile": 0.292,
         "profile_mean": 0.297,
         "metric": "main_hits"
       }
@@ -64157,6 +64325,7 @@
         "avg_hits": 0.423,
         "n": 104,
         "z": 2.22,
+        "z_quantile": 0.666,
         "profile_mean": 0.291,
         "metric": "main_hits"
       }
@@ -64699,6 +64868,7 @@
         "avg_hits": 0.333,
         "n": 90,
         "z": 2.09,
+        "z_quantile": 0.54,
         "profile_mean": 0.255,
         "metric": "main_hits"
       }
@@ -65241,6 +65411,7 @@
         "avg_hits": 0.432,
         "n": 74,
         "z": 2.48,
+        "z_quantile": 0.844,
         "profile_mean": 0.386,
         "metric": "main_hits"
       }
@@ -65783,6 +65954,7 @@
         "avg_hits": 0.388,
         "n": 85,
         "z": 2.12,
+        "z_quantile": 0.571,
         "profile_mean": 0.283,
         "metric": "main_hits"
       }
@@ -66325,6 +66497,7 @@
         "avg_hits": 0.378,
         "n": 90,
         "z": 1.98,
+        "z_quantile": 0.425,
         "profile_mean": 0.298,
         "metric": "main_hits"
       }
@@ -66867,6 +67040,7 @@
         "avg_hits": 0.413,
         "n": 75,
         "z": 2.17,
+        "z_quantile": 0.62,
         "profile_mean": 0.283,
         "metric": "main_hits"
       }
@@ -67409,6 +67583,7 @@
         "avg_hits": 0.433,
         "n": 67,
         "z": 2.33,
+        "z_quantile": 0.75,
         "profile_mean": 0.306,
         "metric": "main_hits"
       }
@@ -67951,6 +68126,7 @@
         "avg_hits": 0.397,
         "n": 78,
         "z": 2.45,
+        "z_quantile": 0.827,
         "profile_mean": 0.271,
         "metric": "main_hits"
       }
@@ -68493,6 +68669,7 @@
         "avg_hits": 0.236,
         "n": 89,
         "z": 1.73,
+        "z_quantile": 0.165,
         "profile_mean": 0.217,
         "metric": "main_hits"
       }
@@ -69035,6 +69212,7 @@
         "avg_hits": 0.463,
         "n": 67,
         "z": 2.09,
+        "z_quantile": 0.54,
         "profile_mean": 0.332,
         "metric": "main_hits"
       }
@@ -69577,6 +69755,7 @@
         "avg_hits": 0.475,
         "n": 61,
         "z": 2.36,
+        "z_quantile": 0.772,
         "profile_mean": 0.313,
         "metric": "main_hits"
       }
@@ -69984,6 +70163,7 @@
         "avg_hits": 0.474,
         "n": 38,
         "z": 2.45,
+        "z_quantile": 0.827,
         "profile_mean": 0.363,
         "metric": "main_hits"
       }
@@ -70292,6 +70472,7 @@
         "avg_hits": 0.542,
         "n": 24,
         "z": 2.38,
+        "z_quantile": 0.784,
         "profile_mean": 0.294,
         "metric": "main_hits"
       }
@@ -70546,6 +70727,7 @@
         "avg_hits": 0.429,
         "n": 28,
         "z": 1.71,
+        "z_quantile": 0.149,
         "profile_mean": 0.306,
         "metric": "main_hits"
       }
@@ -70854,6 +71036,7 @@
         "avg_hits": 0.433,
         "n": 30,
         "z": 2.08,
+        "z_quantile": 0.531,
         "profile_mean": 0.286,
         "metric": "main_hits"
       }
@@ -71162,6 +71345,7 @@
         "avg_hits": 0.433,
         "n": 30,
         "z": 2.1,
+        "z_quantile": 0.551,
         "profile_mean": 0.266,
         "metric": "main_hits"
       }
@@ -71461,6 +71645,7 @@
         "avg_hits": 0.594,
         "n": 32,
         "z": 2.92,
+        "z_quantile": 0.97,
         "profile_mean": 0.27,
         "metric": "main_hits"
       }
@@ -71769,6 +71954,7 @@
         "avg_hits": 0.5,
         "n": 44,
         "z": 1.7,
+        "z_quantile": 0.141,
         "profile_mean": 0.372,
         "metric": "main_hits"
       }
@@ -72068,6 +72254,7 @@
         "avg_hits": 0.524,
         "n": 21,
         "z": 2.31,
+        "z_quantile": 0.736,
         "profile_mean": 0.251,
         "metric": "main_hits"
       }
@@ -72376,6 +72563,7 @@
         "avg_hits": 0.533,
         "n": 15,
         "z": 1.88,
+        "z_quantile": 0.314,
         "profile_mean": 0.342,
         "metric": "main_hits"
       }
@@ -72693,6 +72881,7 @@
         "avg_hits": 0.568,
         "n": 37,
         "z": 2.67,
+        "z_quantile": 0.919,
         "profile_mean": 0.302,
         "metric": "main_hits"
       }
@@ -73001,6 +73190,7 @@
         "avg_hits": 0.5,
         "n": 28,
         "z": 1.73,
+        "z_quantile": 0.165,
         "profile_mean": 0.341,
         "metric": "main_hits"
       }
@@ -73273,6 +73463,7 @@
         "avg_hits": 0.571,
         "n": 21,
         "z": 2.61,
+        "z_quantile": 0.899,
         "profile_mean": 0.306,
         "metric": "main_hits"
       }
@@ -73581,6 +73772,7 @@
         "avg_hits": 0.565,
         "n": 23,
         "z": 2.37,
+        "z_quantile": 0.778,
         "profile_mean": 0.299,
         "metric": "main_hits"
       }
@@ -73898,6 +74090,7 @@
         "avg_hits": 0.5,
         "n": 34,
         "z": 2.18,
+        "z_quantile": 0.629,
         "profile_mean": 0.289,
         "metric": "main_hits"
       }
@@ -74089,6 +74282,7 @@
         "avg_hits": 0.5,
         "n": 24,
         "z": 1.56,
+        "z_quantile": 0.109,
         "profile_mean": 0.3,
         "metric": "main_hits"
       }
@@ -74444,6 +74638,7 @@
         "avg_hits": 0.571,
         "n": 21,
         "z": 2.33,
+        "z_quantile": 0.829,
         "profile_mean": 0.347,
         "metric": "main_hits"
       }
@@ -74635,6 +74830,7 @@
         "avg_hits": 0.417,
         "n": 12,
         "z": 1.44,
+        "z_quantile": 0.053,
         "profile_mean": 0.31,
         "metric": "main_hits"
       }
@@ -74817,6 +75013,7 @@
         "avg_hits": 0.5,
         "n": 12,
         "z": 1.85,
+        "z_quantile": 0.405,
         "profile_mean": 0.39,
         "metric": "main_hits"
       }
@@ -74990,6 +75187,7 @@
         "avg_hits": 0.562,
         "n": 16,
         "z": 2.18,
+        "z_quantile": 0.731,
         "profile_mean": 0.319,
         "metric": "main_hits"
       }
@@ -75172,6 +75370,7 @@
         "avg_hits": 0.414,
         "n": 29,
         "z": 1.41,
+        "z_quantile": 0.041,
         "profile_mean": 0.246,
         "metric": "main_hits"
       }
@@ -78030,6 +78229,7 @@
         "avg_hits": 0.33,
         "n": 115,
         "z": 2.42,
+        "z_quantile": 0.81,
         "profile_mean": 0.208,
         "metric": "main_hits"
       }
@@ -78572,6 +78772,7 @@
         "avg_hits": 0.279,
         "n": 104,
         "z": 2.03,
+        "z_quantile": 0.477,
         "profile_mean": 0.192,
         "metric": "main_hits"
       }
@@ -79114,6 +79315,7 @@
         "avg_hits": 0.32,
         "n": 122,
         "z": 2.16,
+        "z_quantile": 0.611,
         "profile_mean": 0.249,
         "metric": "main_hits"
       }
@@ -79656,6 +79858,7 @@
         "avg_hits": 0.365,
         "n": 126,
         "z": 2.56,
+        "z_quantile": 0.881,
         "profile_mean": 0.243,
         "metric": "main_hits"
       }
@@ -80198,6 +80401,7 @@
         "avg_hits": 0.283,
         "n": 127,
         "z": 1.7,
+        "z_quantile": 0.141,
         "profile_mean": 0.212,
         "metric": "main_hits"
       }
@@ -80740,6 +80944,7 @@
         "avg_hits": 0.324,
         "n": 102,
         "z": 1.77,
+        "z_quantile": 0.201,
         "profile_mean": 0.238,
         "metric": "main_hits"
       }
@@ -81282,6 +81487,7 @@
         "avg_hits": 0.366,
         "n": 112,
         "z": 2.82,
+        "z_quantile": 0.953,
         "profile_mean": 0.232,
         "metric": "main_hits"
       }
@@ -81824,6 +82030,7 @@
         "avg_hits": 0.316,
         "n": 114,
         "z": 2.11,
+        "z_quantile": 0.561,
         "profile_mean": 0.221,
         "metric": "main_hits"
       }
@@ -82366,6 +82573,7 @@
         "avg_hits": 0.269,
         "n": 104,
         "z": 2.01,
+        "z_quantile": 0.457,
         "profile_mean": 0.189,
         "metric": "main_hits"
       }
@@ -82908,6 +83116,7 @@
         "avg_hits": 0.222,
         "n": 108,
         "z": 3.03,
+        "z_quantile": 0.981,
         "profile_mean": 0.164,
         "metric": "main_hits"
       }
@@ -83450,6 +83659,7 @@
         "avg_hits": 0.174,
         "n": 109,
         "z": 1.9,
+        "z_quantile": 0.336,
         "profile_mean": 0.154,
         "metric": "main_hits"
       }
@@ -83992,6 +84202,7 @@
         "avg_hits": 0.28,
         "n": 125,
         "z": 1.47,
+        "z_quantile": 0.024,
         "profile_mean": 0.218,
         "metric": "main_hits"
       }
@@ -84534,6 +84745,7 @@
         "avg_hits": 0.305,
         "n": 105,
         "z": 1.84,
+        "z_quantile": 0.269,
         "profile_mean": 0.224,
         "metric": "main_hits"
       }
@@ -85076,6 +85288,7 @@
         "avg_hits": 0.333,
         "n": 111,
         "z": 2.6,
+        "z_quantile": 0.896,
         "profile_mean": 0.217,
         "metric": "main_hits"
       }
@@ -85618,6 +85831,7 @@
         "avg_hits": 0.276,
         "n": 76,
         "z": 1.79,
+        "z_quantile": 0.22,
         "profile_mean": 0.195,
         "metric": "main_hits"
       }
@@ -86160,6 +86374,7 @@
         "avg_hits": 0.222,
         "n": 90,
         "z": 2.13,
+        "z_quantile": 0.581,
         "profile_mean": 0.164,
         "metric": "main_hits"
       }
@@ -86702,6 +86917,7 @@
         "avg_hits": 0.209,
         "n": 67,
         "z": 1.98,
+        "z_quantile": 0.425,
         "profile_mean": 0.16,
         "metric": "main_hits"
       }
@@ -87244,6 +87460,7 @@
         "avg_hits": 0.269,
         "n": 93,
         "z": 1.71,
+        "z_quantile": 0.149,
         "profile_mean": 0.197,
         "metric": "main_hits"
       }
@@ -87786,6 +88003,7 @@
         "avg_hits": 0.272,
         "n": 81,
         "z": 1.88,
+        "z_quantile": 0.314,
         "profile_mean": 0.198,
         "metric": "main_hits"
       }
@@ -88328,6 +88546,7 @@
         "avg_hits": 0.187,
         "n": 91,
         "z": 2.59,
+        "z_quantile": 0.892,
         "profile_mean": 0.166,
         "metric": "main_hits"
       }
@@ -88870,6 +89089,7 @@
         "avg_hits": 0.25,
         "n": 80,
         "z": 1.42,
+        "z_quantile": 0.014,
         "profile_mean": 0.19,
         "metric": "main_hits"
       }
@@ -89412,6 +89632,7 @@
         "avg_hits": 0.407,
         "n": 54,
         "z": 2.66,
+        "z_quantile": 0.916,
         "profile_mean": 0.225,
         "metric": "main_hits"
       }
@@ -89801,6 +90022,7 @@
         "avg_hits": 0.312,
         "n": 32,
         "z": 2.35,
+        "z_quantile": 0.765,
         "profile_mean": 0.183,
         "metric": "main_hits"
       }
@@ -90091,6 +90313,7 @@
         "avg_hits": 0.467,
         "n": 15,
         "z": 2.49,
+        "z_quantile": 0.849,
         "profile_mean": 0.204,
         "metric": "main_hits"
       }
@@ -90390,6 +90613,7 @@
         "avg_hits": 0.35,
         "n": 20,
         "z": 2.45,
+        "z_quantile": 0.827,
         "profile_mean": 0.178,
         "metric": "main_hits"
       }
@@ -90671,6 +90895,7 @@
         "avg_hits": 0.429,
         "n": 21,
         "z": 2.58,
+        "z_quantile": 0.889,
         "profile_mean": 0.222,
         "metric": "main_hits"
       }
@@ -90970,6 +91195,7 @@
         "avg_hits": 0.429,
         "n": 14,
         "z": 2.54,
+        "z_quantile": 0.873,
         "profile_mean": 0.2,
         "metric": "main_hits"
       }
@@ -91278,6 +91504,7 @@
         "avg_hits": 0.364,
         "n": 33,
         "z": 1.88,
+        "z_quantile": 0.314,
         "profile_mean": 0.21,
         "metric": "main_hits"
       }
@@ -91586,6 +91813,7 @@
         "avg_hits": 0.478,
         "n": 23,
         "z": 2.24,
+        "z_quantile": 0.683,
         "profile_mean": 0.25,
         "metric": "main_hits"
       }
@@ -91885,6 +92113,7 @@
         "avg_hits": 0.417,
         "n": 24,
         "z": 2.11,
+        "z_quantile": 0.561,
         "profile_mean": 0.224,
         "metric": "main_hits"
       }
@@ -92166,6 +92395,7 @@
         "avg_hits": 0.429,
         "n": 14,
         "z": 2.1,
+        "z_quantile": 0.551,
         "profile_mean": 0.237,
         "metric": "main_hits"
       }
@@ -92447,6 +92677,7 @@
         "avg_hits": 0.409,
         "n": 22,
         "z": 1.83,
+        "z_quantile": 0.259,
         "profile_mean": 0.249,
         "metric": "main_hits"
       }
@@ -92755,6 +92986,7 @@
         "avg_hits": 0.333,
         "n": 18,
         "z": 1.77,
+        "z_quantile": 0.201,
         "profile_mean": 0.195,
         "metric": "main_hits"
       }
@@ -93054,6 +93286,7 @@
         "avg_hits": 0.387,
         "n": 31,
         "z": 2.2,
+        "z_quantile": 0.647,
         "profile_mean": 0.206,
         "metric": "main_hits"
       }
@@ -93353,6 +93586,7 @@
         "avg_hits": 0.429,
         "n": 14,
         "z": 2.0,
+        "z_quantile": 0.447,
         "profile_mean": 0.243,
         "metric": "main_hits"
       }
@@ -93652,6 +93886,7 @@
         "avg_hits": 0.611,
         "n": 18,
         "z": 3.14,
+        "z_quantile": 0.988,
         "profile_mean": 0.217,
         "metric": "main_hits"
       }
@@ -93834,6 +94069,7 @@
         "avg_hits": 0.552,
         "n": 29,
         "z": 2.43,
+        "z_quantile": 0.869,
         "profile_mean": 0.25,
         "metric": "main_hits"
       }
@@ -94016,6 +94252,7 @@
         "avg_hits": 0.529,
         "n": 17,
         "z": 3.43,
+        "z_quantile": 1.0,
         "profile_mean": 0.197,
         "metric": "main_hits"
       }
@@ -94207,6 +94444,7 @@
         "avg_hits": 0.545,
         "n": 22,
         "z": 2.66,
+        "z_quantile": 0.95,
         "profile_mean": 0.252,
         "metric": "main_hits"
       }
@@ -94398,6 +94636,7 @@
         "avg_hits": 0.4,
         "n": 10,
         "z": 1.84,
+        "z_quantile": 0.393,
         "profile_mean": 0.213,
         "metric": "main_hits"
       }
@@ -94580,6 +94819,7 @@
         "avg_hits": 0.571,
         "n": 14,
         "z": 3.0,
+        "z_quantile": 0.99,
         "profile_mean": 0.195,
         "metric": "main_hits"
       }
@@ -94762,6 +95002,7 @@
         "avg_hits": 0.611,
         "n": 18,
         "z": 2.52,
+        "z_quantile": 0.912,
         "profile_mean": 0.27,
         "metric": "main_hits"
       }
@@ -94953,6 +95194,7 @@
         "avg_hits": 0.444,
         "n": 18,
         "z": 2.27,
+        "z_quantile": 0.793,
         "profile_mean": 0.229,
         "metric": "main_hits"
       }
@@ -95497,6 +95739,7 @@
         "avg_hits": 0.833,
         "n": 96,
         "z": 2.41,
+        "z_quantile": 0.804,
         "profile_mean": 0.671,
         "metric": "main_hits"
       }
@@ -96039,6 +96282,7 @@
         "avg_hits": 0.794,
         "n": 97,
         "z": 2.09,
+        "z_quantile": 0.54,
         "profile_mean": 0.675,
         "metric": "main_hits"
       }
@@ -96581,6 +96825,7 @@
         "avg_hits": 0.76,
         "n": 100,
         "z": 1.5,
+        "z_quantile": 0.032,
         "profile_mean": 0.661,
         "metric": "main_hits"
       }
@@ -97123,6 +97368,7 @@
         "avg_hits": 0.837,
         "n": 86,
         "z": 2.01,
+        "z_quantile": 0.457,
         "profile_mean": 0.674,
         "metric": "main_hits"
       }
@@ -97665,6 +97911,7 @@
         "avg_hits": 0.673,
         "n": 113,
         "z": 2.1,
+        "z_quantile": 0.551,
         "profile_mean": 0.58,
         "metric": "main_hits"
       }
@@ -98207,6 +98454,7 @@
         "avg_hits": 0.865,
         "n": 96,
         "z": 3.3,
+        "z_quantile": 0.994,
         "profile_mean": 0.682,
         "metric": "main_hits"
       }
@@ -98749,6 +98997,7 @@
         "avg_hits": 0.578,
         "n": 109,
         "z": 2.38,
+        "z_quantile": 0.784,
         "profile_mean": 0.437,
         "metric": "main_hits"
       }
@@ -99291,6 +99540,7 @@
         "avg_hits": 0.453,
         "n": 86,
         "z": 1.75,
+        "z_quantile": 0.182,
         "profile_mean": 0.404,
         "metric": "main_hits"
       }
@@ -99833,6 +100083,7 @@
         "avg_hits": 0.535,
         "n": 86,
         "z": 2.52,
+        "z_quantile": 0.864,
         "profile_mean": 0.435,
         "metric": "main_hits"
       }
@@ -100375,6 +100626,7 @@
         "avg_hits": 0.674,
         "n": 89,
         "z": 2.23,
+        "z_quantile": 0.674,
         "profile_mean": 0.556,
         "metric": "main_hits"
       }
@@ -100917,6 +101169,7 @@
         "avg_hits": 0.742,
         "n": 93,
         "z": 1.94,
+        "z_quantile": 0.378,
         "profile_mean": 0.636,
         "metric": "main_hits"
       }
@@ -101459,6 +101712,7 @@
         "avg_hits": 0.798,
         "n": 89,
         "z": 2.32,
+        "z_quantile": 0.743,
         "profile_mean": 0.606,
         "metric": "main_hits"
       }
@@ -102001,6 +102255,7 @@
         "avg_hits": 0.769,
         "n": 91,
         "z": 2.51,
+        "z_quantile": 0.859,
         "profile_mean": 0.601,
         "metric": "main_hits"
       }
@@ -102543,6 +102798,7 @@
         "avg_hits": 0.691,
         "n": 94,
         "z": 1.49,
+        "z_quantile": 0.029,
         "profile_mean": 0.586,
         "metric": "main_hits"
       }
@@ -103085,6 +103341,7 @@
         "avg_hits": 0.851,
         "n": 101,
         "z": 2.63,
+        "z_quantile": 0.907,
         "profile_mean": 0.626,
         "metric": "main_hits"
       }
@@ -103627,6 +103884,7 @@
         "avg_hits": 0.773,
         "n": 110,
         "z": 2.01,
+        "z_quantile": 0.457,
         "profile_mean": 0.649,
         "metric": "main_hits"
       }
@@ -104169,6 +104427,7 @@
         "avg_hits": 0.747,
         "n": 83,
         "z": 1.71,
+        "z_quantile": 0.149,
         "profile_mean": 0.601,
         "metric": "main_hits"
       }
@@ -104711,6 +104970,7 @@
         "avg_hits": 0.744,
         "n": 78,
         "z": 1.76,
+        "z_quantile": 0.191,
         "profile_mean": 0.625,
         "metric": "main_hits"
       }
@@ -105253,6 +105513,7 @@
         "avg_hits": 0.78,
         "n": 59,
         "z": 2.62,
+        "z_quantile": 0.903,
         "profile_mean": 0.638,
         "metric": "main_hits"
       }
@@ -105795,6 +106056,7 @@
         "avg_hits": 0.681,
         "n": 69,
         "z": 1.68,
+        "z_quantile": 0.125,
         "profile_mean": 0.577,
         "metric": "main_hits"
       }
@@ -106337,6 +106599,7 @@
         "avg_hits": 0.746,
         "n": 71,
         "z": 1.93,
+        "z_quantile": 0.367,
         "profile_mean": 0.618,
         "metric": "main_hits"
       }
@@ -106879,6 +107142,7 @@
         "avg_hits": 0.776,
         "n": 67,
         "z": 2.03,
+        "z_quantile": 0.477,
         "profile_mean": 0.621,
         "metric": "main_hits"
       }
@@ -107421,6 +107685,7 @@
         "avg_hits": 0.787,
         "n": 61,
         "z": 1.67,
+        "z_quantile": 0.117,
         "profile_mean": 0.667,
         "metric": "main_hits"
       }
@@ -107963,6 +108228,7 @@
         "avg_hits": 0.779,
         "n": 68,
         "z": 1.63,
+        "z_quantile": 0.09,
         "profile_mean": 0.599,
         "metric": "main_hits"
       }
@@ -108505,6 +108771,7 @@
         "avg_hits": 0.771,
         "n": 70,
         "z": 2.12,
+        "z_quantile": 0.571,
         "profile_mean": 0.581,
         "metric": "main_hits"
       }
@@ -109047,6 +109314,7 @@
         "avg_hits": 0.783,
         "n": 69,
         "z": 2.31,
+        "z_quantile": 0.736,
         "profile_mean": 0.606,
         "metric": "main_hits"
       }
@@ -109589,6 +109857,7 @@
         "avg_hits": 0.778,
         "n": 54,
         "z": 2.35,
+        "z_quantile": 0.765,
         "profile_mean": 0.593,
         "metric": "main_hits"
       }
@@ -110131,6 +110400,7 @@
         "avg_hits": 0.776,
         "n": 76,
         "z": 1.49,
+        "z_quantile": 0.029,
         "profile_mean": 0.63,
         "metric": "main_hits"
       }
@@ -110673,6 +110943,7 @@
         "avg_hits": 0.706,
         "n": 68,
         "z": 2.25,
+        "z_quantile": 0.691,
         "profile_mean": 0.532,
         "metric": "main_hits"
       }
@@ -111107,6 +111378,7 @@
         "avg_hits": 0.764,
         "n": 55,
         "z": 2.37,
+        "z_quantile": 0.778,
         "profile_mean": 0.587,
         "metric": "main_hits"
       }
@@ -113450,6 +113722,16 @@
         "z": 2.05,
         "profile_mean": 0.563,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 16,
+        "avg_hits": 0.83,
+        "n": 53,
+        "z": 2.2,
+        "z_quantile": 0.647,
+        "profile_mean": 0.577,
+        "metric": "main_hits"
       }
     ],
     "MarkovMonteCarlo Model": [
@@ -113775,6 +114057,16 @@
         "n": 58,
         "z": 2.08,
         "profile_mean": 0.635,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 27,
+        "avg_hits": 0.786,
+        "n": 42,
+        "z": 1.89,
+        "z_quantile": 0.325,
+        "profile_mean": 0.638,
         "metric": "main_hits"
       }
     ],
@@ -114111,6 +114403,16 @@
         "z": 1.79,
         "profile_mean": 0.395,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 5,
+        "avg_hits": 0.5,
+        "n": 64,
+        "z": 1.76,
+        "z_quantile": 0.191,
+        "profile_mean": 0.389,
+        "metric": "main_hits"
       }
     ],
     "LaplaceMonteCarlo Model": [
@@ -114445,6 +114747,16 @@
         "n": 42,
         "z": 3.46,
         "profile_mean": 0.346,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 26,
+        "avg_hits": 0.651,
+        "n": 43,
+        "z": 3.53,
+        "z_quantile": 0.999,
+        "profile_mean": 0.357,
         "metric": "main_hits"
       }
     ],
@@ -114781,6 +115093,16 @@
         "z": 2.35,
         "profile_mean": 0.656,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 16,
+        "avg_hits": 0.774,
+        "n": 53,
+        "z": 2.39,
+        "z_quantile": 0.791,
+        "profile_mean": 0.663,
+        "metric": "main_hits"
       }
     ],
     "GARCH Model": [
@@ -115115,6 +115437,16 @@
         "n": 59,
         "z": 1.85,
         "profile_mean": 0.587,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 9,
+        "avg_hits": 0.75,
+        "n": 60,
+        "z": 2.15,
+        "z_quantile": 0.601,
+        "profile_mean": 0.579,
         "metric": "main_hits"
       }
     ],
@@ -115451,6 +115783,16 @@
         "z": 2.3,
         "profile_mean": 0.319,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 27,
+        "avg_hits": 0.452,
+        "n": 42,
+        "z": 2.05,
+        "z_quantile": 0.498,
+        "profile_mean": 0.345,
+        "metric": "main_hits"
       }
     ],
     "Regime HMM ZeroMean Model": [
@@ -115785,6 +116127,16 @@
         "n": 62,
         "z": 1.67,
         "profile_mean": 0.307,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 6,
+        "avg_hits": 0.333,
+        "n": 63,
+        "z": 1.64,
+        "z_quantile": 0.097,
+        "profile_mean": 0.301,
         "metric": "main_hits"
       }
     ],
@@ -116121,6 +116473,16 @@
         "z": 2.09,
         "profile_mean": 0.397,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 2,
+        "avg_hits": 0.448,
+        "n": 67,
+        "z": 2.08,
+        "z_quantile": 0.531,
+        "profile_mean": 0.395,
+        "metric": "main_hits"
       }
     ],
     "Transformer Model": [
@@ -116455,6 +116817,16 @@
         "n": 67,
         "z": 2.22,
         "profile_mean": 0.542,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 1,
+        "avg_hits": 0.632,
+        "n": 68,
+        "z": 1.9,
+        "z_quantile": 0.336,
+        "profile_mean": 0.545,
         "metric": "main_hits"
       }
     ],
@@ -116791,6 +117163,16 @@
         "z": 1.79,
         "profile_mean": 0.59,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 1,
+        "avg_hits": 0.662,
+        "n": 68,
+        "z": 1.78,
+        "z_quantile": 0.211,
+        "profile_mean": 0.579,
+        "metric": "main_hits"
       }
     ],
     "Autoencoder Model": [
@@ -117107,6 +117489,16 @@
         "n": 66,
         "z": 1.67,
         "profile_mean": 0.63,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 2,
+        "avg_hits": 0.701,
+        "n": 67,
+        "z": 1.72,
+        "z_quantile": 0.157,
+        "profile_mean": 0.618,
         "metric": "main_hits"
       }
     ],
@@ -117443,6 +117835,16 @@
         "z": 3.08,
         "profile_mean": 0.556,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 28,
+        "avg_hits": 0.927,
+        "n": 41,
+        "z": 2.97,
+        "z_quantile": 0.975,
+        "profile_mean": 0.555,
+        "metric": "main_hits"
       }
     ],
     "LightGBM Model": [
@@ -117777,6 +118179,16 @@
         "n": 40,
         "z": 2.49,
         "profile_mean": 0.536,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 28,
+        "avg_hits": 0.78,
+        "n": 41,
+        "z": 2.44,
+        "z_quantile": 0.821,
+        "profile_mean": 0.534,
         "metric": "main_hits"
       }
     ],
@@ -118113,6 +118525,16 @@
         "z": 1.45,
         "profile_mean": 0.557,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 4,
+        "avg_hits": 0.677,
+        "n": 65,
+        "z": 1.43,
+        "z_quantile": 0.016,
+        "profile_mean": 0.553,
+        "metric": "main_hits"
       }
     ],
     "WeightedEnsemble Model": [
@@ -118438,6 +118860,16 @@
         "n": 58,
         "z": 2.49,
         "profile_mean": 0.521,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 10,
+        "avg_hits": 0.746,
+        "n": 59,
+        "z": 2.46,
+        "z_quantile": 0.833,
+        "profile_mean": 0.525,
         "metric": "main_hits"
       }
     ],
@@ -118765,6 +119197,16 @@
         "z": 2.49,
         "profile_mean": 0.521,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 10,
+        "avg_hits": 0.746,
+        "n": 59,
+        "z": 2.46,
+        "z_quantile": 0.833,
+        "profile_mean": 0.525,
+        "metric": "main_hits"
       }
     ],
     "LSTM Base Model": [
@@ -119000,6 +119442,16 @@
         "n": 23,
         "z": 1.57,
         "profile_mean": 0.654,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 29,
+        "avg_hits": 0.8,
+        "n": 10,
+        "z": 1.56,
+        "z_quantile": 0.059,
+        "profile_mean": 0.636,
         "metric": "main_hits"
       }
     ],
@@ -119255,6 +119707,16 @@
         "z": 1.94,
         "profile_mean": 0.634,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 1,
+        "avg_hits": 0.868,
+        "n": 38,
+        "z": 2.1,
+        "z_quantile": 0.557,
+        "profile_mean": 0.618,
+        "metric": "main_hits"
       }
     ],
     "TCN Base Model": [
@@ -119482,6 +119944,16 @@
         "z": 1.53,
         "profile_mean": 0.516,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 10,
+        "avg_hits": 0.69,
+        "n": 29,
+        "z": 1.55,
+        "z_quantile": 0.055,
+        "profile_mean": 0.501,
+        "metric": "main_hits"
       }
     ],
     "UnifiedLstmTcn Model": [
@@ -119699,6 +120171,16 @@
         "n": 21,
         "z": 2.54,
         "profile_mean": 0.712,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 17,
+        "avg_hits": 1.136,
+        "n": 22,
+        "z": 2.51,
+        "z_quantile": 0.867,
+        "profile_mean": 0.719,
         "metric": "main_hits"
       }
     ],
@@ -119945,6 +120427,16 @@
         "z": 1.86,
         "profile_mean": 0.497,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 18,
+        "avg_hits": 0.762,
+        "n": 21,
+        "z": 1.88,
+        "z_quantile": 0.319,
+        "profile_mean": 0.497,
+        "metric": "main_hits"
       }
     ],
     "Chronos Model": [
@@ -120180,6 +120672,16 @@
         "n": 10,
         "z": 2.12,
         "profile_mean": 0.542,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 27,
+        "avg_hits": 0.727,
+        "n": 11,
+        "z": 1.91,
+        "z_quantile": 0.378,
+        "profile_mean": 0.515,
         "metric": "main_hits"
       }
     ],
@@ -120417,6 +120919,16 @@
         "z": 2.36,
         "profile_mean": 0.371,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 14,
+        "avg_hits": 0.75,
+        "n": 24,
+        "z": 2.33,
+        "z_quantile": 0.773,
+        "profile_mean": 0.354,
+        "metric": "main_hits"
       }
     ],
     "MetaLearner Model": [
@@ -120617,6 +121129,16 @@
         "z": 1.68,
         "profile_mean": 0.483,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 12,
+        "avg_hits": 0.667,
+        "n": 21,
+        "z": 1.47,
+        "z_quantile": 0.055,
+        "profile_mean": 0.468,
+        "metric": "main_hits"
       }
     ],
     "MetaLearnerV2 Model": [
@@ -120789,6 +121311,16 @@
         "n": 16,
         "z": 2.06,
         "profile_mean": 0.526,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 16,
+        "avg_hits": 0.765,
+        "n": 17,
+        "z": 1.86,
+        "z_quantile": 0.397,
+        "profile_mean": 0.513,
         "metric": "main_hits"
       }
     ],
@@ -120981,6 +121513,16 @@
         "z": 2.19,
         "profile_mean": 0.522,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 22,
+        "avg_hits": 0.818,
+        "n": 11,
+        "z": 2.11,
+        "z_quantile": 0.658,
+        "profile_mean": 0.519,
+        "metric": "main_hits"
       }
     ],
     "QuantumVQC Model": [
@@ -121171,6 +121713,16 @@
         "n": 17,
         "z": 2.6,
         "profile_mean": 0.461,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 15,
+        "avg_hits": 0.778,
+        "n": 18,
+        "z": 2.4,
+        "z_quantile": 0.854,
+        "profile_mean": 0.453,
         "metric": "main_hits"
       }
     ],
@@ -121363,6 +121915,16 @@
         "z": 1.94,
         "profile_mean": 0.462,
         "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 21,
+        "avg_hits": 0.667,
+        "n": 12,
+        "z": 1.72,
+        "z_quantile": 0.248,
+        "profile_mean": 0.449,
+        "metric": "main_hits"
       }
     ],
     "SubsetEnsemble Model": [
@@ -121526,6 +122088,16 @@
         "n": 20,
         "z": 1.54,
         "profile_mean": 0.37,
+        "metric": "main_hits"
+      },
+      {
+        "run": "2026-12-23",
+        "lag": 12,
+        "avg_hits": 0.524,
+        "n": 21,
+        "z": 1.37,
+        "z_quantile": 0.023,
+        "profile_mean": 0.34,
         "metric": "main_hits"
       }
     ]
