@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react';
-import { getAdminModelsGame, type Combination, type GameLiveness, type LearningCheck, type ModelsGameView, type MultiPick, type RankRow } from '../../api';
+import { getAdminModelsGame, type Combination, type GameLiveness, type LearningCheck, type ModelsGameView, type MultiPick, type RankRow, type TrainingRecord } from '../../api';
 import { DASH, cap, count, day, fixed, isNum, perUnit, plural, range, share, short, signedFixed, stamp } from '../../format';
 import { useLoad } from '../../hooks/useLoad';
 import { useScope } from '../../hooks/useUrlState';
@@ -9,6 +9,8 @@ import { Scroll } from '../../components/admin/Card';
 import ScopeSwitch from '../../components/admin/ScopeSwitch';
 import { Failed, Loading } from '../../components/admin/States';
 import { boundWord, chanceLine, freshText, isMarketGame, recordText, sinceValue, topWhose, units, valueCell } from './bits';
+import { MARGIN_MIN, aboveLevel } from '../../margin';
+import { plantedTitle, usePlanted } from './planted';
 
 // One game's ranking (GET /api/admin/models/:game?scope=all|top): every row, or its top five, with its
 // value, record, since-freeze value and average hits or best day, and its Q0 row test on its own line; the lotto
@@ -146,7 +148,8 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
               <th className="num last-sm">Value</th>
               <th className="num hide-sm">{cap(units(d.unit))}</th>
               <th className="num hide-sm">Since {since ? day(since.date) : ''}</th>
-              <th className="num hide-sm">{hits ? 'Best' : 'Avg hits'}</th>
+              {/* pick3 since 22 Dec 2026: digits in place (a report from before has no digitsShared and keeps the old label) */}
+              <th className="num hide-sm">{hits ? 'Best' : d.rows.some((r) => r.digitsShared !== null) ? 'In place' : 'Avg hits'}</th>
             </tr>
           </thead>
           <tbody>
@@ -212,14 +215,17 @@ function RankLine({ d, r, liveSince, sizesOpen, onSizes }: { d: ModelsGameView; 
   // ranked on the live record: every stored draw's value under the live one
   const allText = r.allValue !== null ? `every ${perUnit(d.unit)} ${hits ? fixed(r.allValue) : signedFixed(r.allValue)}` : '';
   const last = hits ? (r.bestDay === null ? DASH : `${r.bestDay} ${r.bestDay === 1 ? 'hit' : 'hits'}`) : fixed(r.avgHits);
-  const lastSub = hits ? `on one ${perUnit(d.unit)}` : `best ${perUnit(d.unit)} ${r.bestDay ?? DASH}`;
+  // pick3 (22 Dec 2026): avgHits and bestDay count digits in place - "best draw 3" is a straight; the distinct digits
+  // shared, whichever their place (the old count), stand under it by name
+  const inPlace = !hits && r.digitsShared !== null;
+  const lastSub = hits ? `on one ${perUnit(d.unit)}` : `best ${perUnit(d.unit)} ${r.bestDay ?? DASH}${inPlace ? ' in place' : ''}`;
   return (
     <tr>
       <td className="rk">{r.rank}</td>
       <td className="w-name">
         {short(r.row)}
         {r.top && d.scope === 'all' ? <span className="tag">top 5</span> : null}
-        <LearningTag l={r.learning} game={d.game} />
+        <LearningTag l={r.learning} game={d.game} row={r.row} />
         <ManualChip keys={r.manual} now />
         {r.young ? (
           <>
@@ -229,10 +235,15 @@ function RankLine({ d, r, liveSince, sizesOpen, onSizes }: { d: ModelsGameView; 
         ) : null}
         {chance ? <span className="sub">{chance}</span> : null}
         {fresh ? <span className="sub">{fresh}</span> : null}
+        {r.trained ? (
+          <span className="sub" title={trainedTitle(r.trained)}>
+            {trainedText(r.trained)}
+          </span>
+        ) : null}
         <span className="sub show-sm">
           {recordText(r.draws, d.unit, r.live, r.recovered)}
           {sinceText ? ` · since ${r.since ? sinceValue(d, r.since.value) : sinceText}${r.since ? ` (${count(r.since.draws, d.unit)}${liveSince ? ' live' : ''}${r.since.young ? ' · few' : ''})` : ''}` : ''} ·{' '}
-          {hits ? `best ${last}` : `avg hits ${last}`}
+          {hits ? `best ${last}` : inPlace ? `in place ${last} · digits shared ${fixed(r.digitsShared)}` : `avg hits ${last}`}
         </span>
         {r.bySize ? (
           <span className="sub">
@@ -263,9 +274,38 @@ function RankLine({ d, r, liveSince, sizesOpen, onSizes }: { d: ModelsGameView; 
       <td className="num hide-sm">
         {last}
         <span className="sub">{lastSub}</span>
+        {inPlace ? <span className="sub">digits shared {fixed(r.digitsShared)}</span> : null}
       </td>
     </tr>
   );
+}
+
+// How much the weights behind a deep-learning row's newest ticket were trained (src/WeightsStamp.py, 2026-12-22): one
+// short line under the row - the epochs since the weights' last fresh start and that start's date - with the rest in
+// its title. A row that trains on every draw (validation share 0) has no stopping rule but its time budget, so this
+// count is the amount of training it serves with; a backtest or a tuner trial starts from fresh weights instead.
+// A day made again (liveWeights false) trained from fresh weights in a temporary folder: said, with its own epochs.
+export function trainedText(t: TrainingRecord): string {
+  if (!t.liveWeights) return `Newest ticket: made again from fresh weights, ${plural(t.cumulativeEpochs, 'epoch')}`;
+  const since = t.freshStart ? ` since its fresh start, ${day(t.freshStart)}` : t.countedFrom ? ` counted from ${day(t.countedFrom)} (fresh start earlier)` : '';
+  return `Trained ${plural(t.cumulativeEpochs, 'epoch')}${since}`;
+}
+export function trainedTitle(t: TrainingRecord): string {
+  const zero = t.validationShare === 0;
+  return [
+    t.liveWeights
+      ? `The weights behind this row's newest ticket: ${plural(t.cumulativeEpochs, 'epoch')} in ${isNum(t.runs) ? plural(t.runs, 'run') : 'its runs'}${
+        t.freshStart ? ` since they were started fresh on the draw of ${day(t.freshStart)}` : t.countedFrom ? `, counted from the draw of ${day(t.countedFrom)}: their fresh start was before the count existed` : ''
+      }; the newest run trained ${isNum(t.epochs) ? plural(t.epochs, 'epoch') : DASH}${t.restored ? ', which the warm-start guard discarded (the loaded weights were better on the validation draws)' : ''}.`
+      : `This day was made again (a rebuild, or a run repeated on the same draw): the row trained from fresh weights for ${isNum(t.epochs) ? plural(t.epochs, 'epoch') : DASH} in a temporary folder, and its stored weights were left as they are.`,
+    t.fittedThrough ? `Fitted through the draw of ${day(t.fittedThrough)}.` : '',
+    zero
+      ? 'Validation share 0: the row trains on every draw and each day continues from the day before, so only the time budget ends a day\'s training. A backtest or a tuner trial starts from fresh weights and has had less training than this.'
+      : 'Each day continues from the stored weights; a run that does not beat them on the validation draws is discarded and adds no epochs.',
+    t.date ? `From the day file of ${day(t.date)}; a record only, the ranking does not read it.` : 'A record only, the ranking does not read it.',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 // The "no better than the frequencies" tag of a deep-learning row (25 Oct 2026, src/LearningCheck.py): on a
@@ -289,7 +329,19 @@ function fewWindowsTitle(l: LearningCheck): string {
   ].join(' ');
 }
 
-export function LearningTag({ l, game }: { l: LearningCheck | null | undefined; game?: string }) {
+// The planted control (23 Dec 2026, ./planted.tsx): with `row`, a counts-only tag of a row whose control - at the
+// served settings - failed the strongest plant reads 'blind at these settings' instead, and every tag's title ends
+// with what the control read (or that the served settings were not checked).
+export function LearningTag({ l, game, row }: { l: LearningCheck | null | undefined; game?: string; row?: string }) {
+  const planted = usePlanted(game, row);
+  const withPlanted = (title: string) => (planted ? `${title} ${plantedTitle(planted)}` : title);
+  if (l && l.verdict === 'counts-only' && planted && planted.current && planted.blind) {
+    return (
+      <span className="tag" title={withPlanted(l.basis === 'training' && l.training ? trainingTitle(l, game) : learningTitle(l))}>
+        blind at these settings
+      </span>
+    );
+  }
   if (l && fewValidationWindows(l)) {
     return (
       <span className="tag" title={fewWindowsTitle(l)}>
@@ -301,7 +353,7 @@ export function LearningTag({ l, game }: { l: LearningCheck | null | undefined; 
   // 20 Dec 2026 its title gives what its training draws show
   if (l && l.verdict === 'unchecked') {
     return (
-      <span className="tag" title={l.training ? trainingTitle(l, game) : `This row holds no draw back from training (validation share 0), so there is no validation loss to check it on${l.date ? `. Data up to ${l.date}` : ''}.`}>
+      <span className="tag" title={withPlanted(l.training ? trainingTitle(l, game) : `This row holds no draw back from training (validation share 0), so there is no validation loss to check it on${l.date ? `. Data up to ${l.date}` : ''}.`)}>
         not checked: trains on every draw
       </span>
     );
@@ -309,13 +361,13 @@ export function LearningTag({ l, game }: { l: LearningCheck | null | undefined; 
   if (!l || l.verdict !== 'counts-only') return null;
   if (l.basis === 'training' && l.training) {
     return (
-      <span className="tag" title={trainingTitle(l, game)}>
+      <span className="tag" title={withPlanted(trainingTitle(l, game))}>
         no better than the frequencies on its training draws
       </span>
     );
   }
   return (
-    <span className="tag" title={learningTitle(l)}>
+    <span className="tag" title={withPlanted(learningTitle(l))}>
       no better than the frequencies
     </span>
   );
@@ -399,12 +451,14 @@ function SizesRow({ r }: { r: RankRow }) {
   );
 }
 
-// a multi-pick rate with a text tag when it is above its chance level (more numbers win more by arithmetic alone)
-function Rate({ v, level }: { v: number | null; level: number | null }) {
+// a multi-pick rate with a text tag when it is above its chance level (more numbers win more by arithmetic alone).
+// Tagged (decision 2026-12-22) only beyond a one-sided binomial margin over the row's n draws and with the minimum of
+// draws (margin.ts aboveLevel): a bare rate > level tagged about half of the rows that have nothing.
+function Rate({ v, level, n }: { v: number | null; level: number | null; n: number | null }) {
   return (
     <>
       {share(v)}
-      {v !== null && level !== null && v > level ? <span className="tag">above chance</span> : null}
+      {aboveLevel(v, level, n) ? <span className="tag">above chance</span> : null}
     </>
   );
 }
@@ -412,11 +466,11 @@ function Rate({ v, level }: { v: number | null; level: number | null }) {
 function MultiPickSection({ mp, unit, scope }: { mp: MultiPick; unit: string; scope: 'all' | 'top' }) {
   const six = mp.chance[String(mp.draw)] ?? null;
   const nine = mp.chance[String(mp.draw + mp.extra)] ?? null;
-  const extras = (xs: (number | null)[]) =>
+  const extras = (xs: (number | null)[], n: number | null) =>
     xs.map((x, i) => (
       <Fragment key={i}>
         {i ? ' · ' : null}
-        <Rate v={x} level={mp.perExtraChance} />
+        <Rate v={x} level={mp.perExtraChance} n={n} />
       </Fragment>
     ));
   return (
@@ -427,9 +481,9 @@ function MultiPickSection({ mp, unit, scope }: { mp: MultiPick; unit: string; sc
         {scope === 'top' ? `; ${mp.rows.length} of the top 5 shown` : ''}.
       </p>
       <p className="line">
-        More numbers win more by arithmetic alone, so each rate is read against its chance level, over the {units(unit)} with extras; a rate above it is tagged
-        &ldquo;above chance&rdquo;. One row above over a few {units(unit)} is noise; a row that stays above for many {units(unit)} is the finding, and the ground
-        for rethinking its first {mp.draw} numbers (README roadmap item 10).
+        More numbers win more by arithmetic alone, so each rate is read against its chance level, over the {units(unit)} with extras; a rate is tagged
+        &ldquo;above chance&rdquo; only beyond a one-sided margin over at least {MARGIN_MIN} {units(unit)}. With this many rows a tag or two is still expected by
+        luck; a row that stays tagged for many {units(unit)} is the finding, and the ground for rethinking its first {mp.draw} numbers (README roadmap item 10).
       </p>
       <Scroll>
         <table className="tbl">
@@ -452,18 +506,18 @@ function MultiPickSection({ mp, unit, scope }: { mp: MultiPick; unit: string; sc
                 <td className="w-name">
                   {short(r.row)}
                   {mp.draws && mp.draws.min !== mp.draws.max ? <span className="sub">{count(r.draws, unit)}</span> : null}
-                  <span className="sub show-sm">extras hit {extras(r.extraHits)}</span>
+                  <span className="sub show-sm">extras hit {extras(r.extraHits, r.draws)}</span>
                 </td>
                 <td className="num">
                   {fixed(r.avgHits6, 2)} → {fixed(r.avgHits9, 2)}
                 </td>
                 <td className="num">
-                  <Rate v={r.win6} level={six} />
+                  <Rate v={r.win6} level={six} n={r.draws} />
                 </td>
                 <td className="num last-sm">
-                  <Rate v={r.win9} level={nine} />
+                  <Rate v={r.win9} level={nine} n={r.draws} />
                 </td>
-                <td className="hide-sm">{extras(r.extraHits)}</td>
+                <td className="hide-sm">{extras(r.extraHits, r.draws)}</td>
               </tr>
             ))}
           </tbody>
@@ -490,18 +544,34 @@ function CombinationSection({ c, unit }: { c: Combination; unit: string }) {
           ? `${control.replicates ?? DASH} shuffles of the ${units(unit)}' outcomes`
           : `${control.replicates ?? DASH} shuffles of the real draws (timing only: an older report, no edge test)`
       : '';
+  // a p above 0.05 (22 Dec 2026): what it could not tell apart and on how much - never "no edge", which this many
+  // draws cannot show
+  const on = control && !('error' in control) && control.draws !== null ? ` on ${count(control.draws, unit)}` : '';
   const verdict = control && !('error' in control) && control.consistentWithLuck
     ? control.null === 'fair'
-      ? ': no edge over a fair draw'
-      : ': no better than the outcomes shuffled'
+      ? `: not distinguishable from a fair draw${on}`
+      : `: not distinguishable from the outcomes shuffled${on}`
     : '';
+  // what the control could have seen at this record length (admin.js comboMinEdge): the smallest edge over its own
+  // mean it finds about 4 times in 5
+  const minEdge = control && !('error' in control) && control.minEdge !== null ? value(control.minEdge) : null;
+  const help =
+    control && !('error' in control) && control.null !== 'timing'
+      ? `The p value is the share of the control's runs whose best set did at least as well. Above 0.05 the best set cannot be told from ${
+          control.null === 'fair' ? 'a fair draw' : 'the outcomes shuffled'
+        } on this many ${units(unit)}: that is not a finding that there is no edge.${
+          minEdge !== null
+            ? ` The smallest edge is how far over the control's own average (${fixed(control.bestMean, profit ? 2 : 3)}) a set has to be for this control to find it about 4 times in 5, from the spread of its runs; approximate.`
+            : ''
+        }`
+      : undefined;
   const controlText = !control
     ? 'no control'
     : 'error' in control
       ? `control not available (${control.error})`
       : `p = ${fixed(control.pValue)} against ${against}${verdict}`;
   return (
-    <Section title="Best combination" aside={<Chip>every established row · not filtered by the switch</Chip>}>
+    <Section title="Best combination" aside={<Chip>every established row · not filtered by the switch</Chip>} help={help}>
       {!c.best ? (
         <p className="line">
           {cap(c.note ?? 'no combination could be scored')} ({c.candidateRows} established {c.candidateRows === 1 ? 'row' : 'rows'}).
@@ -513,6 +583,7 @@ function CombinationSection({ c, unit }: { c: Combination; unit: string }) {
             <b>{value(c.best.value)}</b>: {what}
             {profit && c.measure.capped === false ? ', uncapped' : ''} · over {count(c.best.draws, unit)} · {controlText}
           </p>
+          {minEdge !== null ? <p className="line">Smallest edge found 4 times in 5: about {minEdge}</p> : null}
           <div className="chips" style={{ marginBottom: 10 }}>
             {c.best.members.map((m) => (
               <Chip key={m} kind="model">

@@ -9,6 +9,7 @@ import { Card, Scroll } from '../../components/admin/Card';
 import Chip from '../../components/admin/Chip';
 import { Failed, Loading, PageHead } from '../../components/admin/States';
 import ModelsDrawer, { LearningTag } from './ModelsDrawer';
+import { PlantedProvider } from './planted';
 import { GameButton, GroupRow, chanceLine, freshText, isMarketGame, pText, recordText, sinceValue, topWhose, valueCell } from './bits';
 
 // /admin/models: the Best model per game card of the old History page, one row per game, with its top five (a
@@ -31,20 +32,23 @@ export default function ModelsPage() {
     );
   }
   const d = load.data;
+  // the planted controls of the deep-learning rows (23 Dec 2026): read by every learning tag under this provider
   return (
-    <div className="admin">
-      <PageHead
-        title="Best model & rankings"
-        sub={`${d.games.length} games · every scored draw`}
-        meta={[`ranking ${stamp(d.generatedAt)}`, 'Brussels time']}
-      />
-      <div className="stack">
-        <BestCard d={d} onOpen={drawer.open} />
-        <CombinationCard d={d} onOpen={drawer.open} />
-        <StandingCard />
+    <PlantedProvider>
+      <div className="admin">
+        <PageHead
+          title="Best model & rankings"
+          sub={`${d.games.length} games · every scored draw`}
+          meta={[`ranking ${stamp(d.generatedAt)}`, 'Brussels time']}
+        />
+        <div className="stack">
+          <BestCard d={d} onOpen={drawer.open} />
+          <CombinationCard d={d} onOpen={drawer.open} />
+          <StandingCard />
+        </div>
+        {drawer.game ? <ModelsDrawer key={drawer.game} game={drawer.game} onClose={drawer.close} /> : null}
       </div>
-      {drawer.game ? <ModelsDrawer key={drawer.game} game={drawer.game} onClose={drawer.close} /> : null}
-    </div>
+    </PlantedProvider>
   );
 }
 
@@ -144,7 +148,7 @@ function BestGroup({ name, games, onOpen }: { name: string; games: ModelsGameSum
             </td>
             <td>
               {b ? short(b.row) : DASH}
-              {b ? <LearningTag l={g.learning[b.row]} game={g.game} /> : null}
+              {b ? <LearningTag l={g.learning[b.row]} game={g.game} row={b.row} /> : null}
               {b?.young ? (
                 <>
                   {' '}
@@ -201,7 +205,7 @@ function BestGroup({ name, games, onOpen }: { name: string; games: ModelsGameSum
                     // the chip and its tag wrap as one, so a tag never starts a line under another row's chip
                     <span key={n} style={KEEP_TOGETHER}>
                       <Chip kind="model">{short(n)}</Chip>
-                      <LearningTag l={g.learning[n]} game={g.game} />
+                      <LearningTag l={g.learning[n]} game={g.game} row={n} />
                     </span>
                   ) : (
                     <Chip key={n} kind="model">
@@ -275,16 +279,19 @@ function CombinationGroup({ name, games, onOpen }: { name: string; games: Models
         const c = g.combination;
         const best = c?.best ?? null;
         const control = c?.control ?? null;
-        // the value's control on the value's line: a set no better than luck says so where its number is
-        // fair draws (lottery) or the days shuffled (markets) since 21 Dec 2026; an older report's lottery p saw timing only
+        // the value's control on the value's line. Fair draws (lottery) or the days shuffled (markets) since 21 Dec 2026; an
+        // older report's lottery p saw timing only. A p above 0.05 says what was looked at and on how much (22 Dec 2026):
+        // "not distinguishable ... on N draws" - on 20 to 100 draws the control misses most real edges, so it is no
+        // finding of "no edge", and the row is not greyed for it
+        const on = control && !('error' in control) && control.draws !== null ? ` on ${count(control.draws, g.unit)}` : '';
         const verdict =
           control && !('error' in control)
             ? control.null === 'timing'
               ? ' · timing only'
               : control.consistentWithLuck
                 ? control.null === 'fair'
-                  ? ' · no edge over a fair draw'
-                  : ' · no better than shuffled'
+                  ? ` · not distinguishable from a fair draw${on}`
+                  : ` · not distinguishable from the outcomes shuffled${on}`
                 : ''
             : '';
         const controlText = !control ? 'no control' : 'error' in control ? 'control not available' : `p = ${fixed(control.pValue)}${verdict}`;
@@ -300,7 +307,7 @@ function CombinationGroup({ name, games, onOpen }: { name: string; games: Models
                 ? 'no verdict: a set scores at least its own rows by construction'
                 : '';
         return (
-          <tr key={g.game} className={control && !('error' in control) && control.consistentWithLuck ? 'grey' : undefined}>
+          <tr key={g.game} className={control && ('error' in control || control.null === 'timing') ? 'grey' : undefined}>
             <td className="sym">
               <GameButton game={g.game} onOpen={onOpen} />
               <span className="sub">{c ? (c.metric === 'profit_per_draw' ? 'profit per draw' : 'best line held') : DASH}</span>

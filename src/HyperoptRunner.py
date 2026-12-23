@@ -24,6 +24,9 @@ HyperoptBoost run (keno: 14 hours, 7 of them timeouts) and its predecessors:
 - A trial the tuner's own gate skipped (mark_trial_skipped, e.g. HyperoptBoost's
   predicted timeouts) is not counted toward n_trials, so a study still
   evaluates the requested number of real configurations.
+- The fixed design (2026-12-22, design_points / enqueue_design below): the same
+  points every run, made from the row's own ranges and enqueued, instead of new
+  random points a sampler draws.
 - Optional wall-clock deadline per trial (trial_timeout_seconds): the tree is
   killed and the trial recorded as PRUNED with user_attr timeout=True - for
   objectives without an internal budget (HyperoptBoost enforces its own
@@ -114,6 +117,233 @@ def fail_stale_running_trials(study):
 
 def has_completed_trials(study):
     return any(t.state == optuna.trial.TrialState.COMPLETE for t in study.get_trials(deepcopy=False))
+
+
+# --- the fixed design (2026-12-22) ---------------------------------------------
+# Decision 2026-12-22 (the review of 61,788 past trials): a tuner no longer draws new random points every run. A row
+# is scored on the SAME few configurations run after run, so each of them is scored on new draws only and a weak
+# effect can add up; a best-of-15 fresh random points every week is the maximum of noise and accumulates nothing.
+# The points are made from the row's own ranges - whatever its objective asks a trial for - and enqueued
+# (study.enqueue_trial), so the sampler is never asked and the study's older trials steer nothing.
+#
+#   points = design_points(lambda trial: objective(trial, ...), 8, key="lotto_Markov")   # backtest patched to design_stop
+#   enqueue_design(study, points, key="lotto_Markov")
+#   optimize_study(name, url, objective, len(points), ...)
+#
+# The design is a Latin hypercube on stratum midpoints: a parameter asked for on n points takes n evenly spread
+# values (a list or a grid: each value floor(n / values) or one more times), one per point. Which point gets which
+# value is a fixed order per parameter name (a hash of key, name and index: no random generator, so the same on
+# every machine and Python). A parameter the objective asks for only on one branch (markovAlpha in column mode) is
+# spread over the points of that branch alone, so it still covers its whole range there. Of `candidates` such
+# designs the one whose parameters are least laid along each other (the largest correlation between two of them is
+# the smallest) is kept: in a design of two to ten points two parameters would otherwise move together by accident
+# and their effects could not be told apart.
+
+import hashlib as _hashlib
+import json as _json
+import zlib as _zlib
+
+
+class DesignStop(Exception):
+    """Raised in place of the backtest: every setting of the point has been asked for."""
+
+
+def design_stop(*args, **kwargs):
+    raise DesignStop()
+
+
+class DesignTrial:
+    """
+    A trial that answers every suggest call with point `index` of a `count`-point design (see above). `askers`:
+    {name: the points that asked for it on the pass before} - a setting is spread over those points; without it,
+    over all of them.
+    """
+    number = 0
+
+    def __init__(self, index, count, key="", salt=0, askers=None):
+        self.index, self.count, self.key, self.salt = int(index), max(1, int(count)), str(key), int(salt)
+        self.askers = askers or {}
+        self.params = {}
+        self.levels = {}         # {name: 0..1, where in its range or list} of the settings that are not one value
+        self.distributions = {}
+        self.user_attrs = {}
+
+    def _unit(self, name):
+        among = self.askers.get(name)
+        if not among or self.index not in among:
+            among = range(self.count)
+        # a cryptographic hash: a CRC is linear, and two names' orders came out as one another's mirror
+        order = sorted(among, key=lambda i: (_hashlib.sha256(f"{self.key}|{self.salt}|{name}|{i}".encode("utf-8")).digest(), i))
+        return (order.index(self.index) + 0.5) / len(order)
+
+    def _pick(self, name, values):
+        """One of `values` (a list, a grid): the unit value's share of the list."""
+        if len(values) == 1:
+            return values[0]
+        at = min(len(values) - 1, int(self._unit(name) * len(values)))
+        self.levels[name] = at / (len(values) - 1)
+        return values[at]
+
+    def suggest_float(self, name, low, high, step=None, log=False):
+        if name in self.params:
+            return self.params[name]
+        self.distributions[name] = optuna.distributions.FloatDistribution(low, high, log=bool(log), step=step)
+        if step:
+            steps = int(round((high - low) / step + 1e-9))
+            value = float(self._pick(name, [low + k * step for k in range(steps + 1)]))
+        elif high <= low:
+            value = float(low)
+        else:
+            unit = self.levels[name] = self._unit(name)
+            raw = (low * (high / low) ** unit) if log else (low + unit * (high - low))
+            value = min(float(high), max(float(low), float(f"{raw:.6g}")))
+        self.params[name] = value
+        return value
+
+    def suggest_int(self, name, low, high, step=1, log=False):
+        if name in self.params:
+            return self.params[name]
+        self.distributions[name] = optuna.distributions.IntDistribution(low, high, log=bool(log), step=step)
+        self.params[name] = int(self._pick(name, list(range(int(low), int(high) + 1, int(step or 1)))))
+        return self.params[name]
+
+    def suggest_categorical(self, name, choices):
+        if name in self.params:
+            return self.params[name]
+        self.distributions[name] = optuna.distributions.CategoricalDistribution(tuple(choices))
+        self.params[name] = self._pick(name, list(choices))
+        return self.params[name]
+
+    def set_user_attr(self, key, value):
+        self.user_attrs[key] = value
+
+    def report(self, value, step):
+        pass
+
+    def should_prune(self):
+        return False
+
+
+def _design(call, count, key, salt):
+    """The design of one salt: passes until every setting is spread over the points that ask for it."""
+    askers, trials = None, []
+    for _ in range(4):
+        trials = []
+        for index in range(count):
+            trial = DesignTrial(index, count, key, salt, askers)
+            try:
+                call(trial)
+            except DesignStop:
+                pass
+            trials.append(trial)
+        asked = {}
+        for trial in trials:
+            for name in trial.levels:
+                asked.setdefault(name, []).append(trial.index)
+        if asked == askers:
+            break
+        askers = asked
+    return trials
+
+
+def _alignment(trials):
+    """The largest correlation (absolute) between two settings of a design, over the points that hold both."""
+    names = sorted({name for trial in trials for name in trial.levels})
+    worst = 0.0
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            pairs = [(t.levels[a], t.levels[b]) for t in trials if a in t.levels and b in t.levels]
+            if len(pairs) < 3:
+                continue
+            ma, mb = sum(x for x, _ in pairs) / len(pairs), sum(y for _, y in pairs) / len(pairs)
+            va, vb = sum((x - ma) ** 2 for x, _ in pairs), sum((y - mb) ** 2 for _, y in pairs)
+            if va <= 0 or vb <= 0:
+                continue
+            worst = max(worst, abs(sum((x - ma) * (y - mb) for x, y in pairs)) / (va * vb) ** 0.5)
+    return worst
+
+
+def design_points(call, count, key="", candidates=128, with_distributions=False):
+    """
+    The `count` points of the row's fixed design, the same on every call: [{parameter: value}], duplicates left out
+    (a row whose settings are all one value has one point - nothing to search). `call(trial)` is the objective with
+    its backtest patched to design_stop (it may also simply return). `key` names the row (its study name): two rows
+    get two designs. with_distributions=True returns (points, {name: distribution}) - the distributions the
+    objective asked for, for stored_trials_fit.
+    """
+    count = int(count)
+    if count <= 0:
+        return ([], {}) if with_distributions else []
+    best = None
+    for salt in range(max(1, int(candidates))):
+        trials = _design(call, count, key, salt)
+        alignment = _alignment(trials)
+        if best is None or alignment < best[0] - 1e-12:
+            best = (alignment, trials)
+        if alignment <= 0.0:
+            break                               # nothing laid along anything (or every setting is one value)
+    points, seen, distributions = [], set(), {}
+    for trial in best[1]:
+        distributions.update(trial.distributions)
+        mark = _json.dumps(trial.params, sort_keys=True, default=str)
+        if mark not in seen:
+            seen.add(mark)
+            points.append(dict(trial.params))
+    return (points, distributions) if with_distributions else points
+
+
+def design_signature(points):
+    """A short name of a design (its points, in order): a study that carries another one holds other points."""
+    return format(_zlib.crc32(_json.dumps(points, sort_keys=True, default=str).encode("utf-8")), "08x")
+
+
+def fail_waiting_trials(study):
+    """
+    Enqueued points a killed run never started are still WAITING and would be run before this run's own: marked
+    failed, like the trials it left RUNNING (fail_stale_running_trials). Returns how many.
+    """
+    stale = study.get_trials(deepcopy=False, states=(optuna.trial.TrialState.WAITING,))
+    for t in stale:
+        try:
+            study._storage.set_trial_state_values(t._trial_id, state=optuna.trial.TrialState.FAIL)
+        except Exception as e:  # noqa: BLE001 - a point run twice is the worst case
+            print(f"Could not clear the waiting trial {t.number} of {study.study_name}: {e}")
+    if stale:
+        print(f"{study.study_name}: {len(stale)} enqueued trial(s) left by an earlier run marked failed")
+    return len(stale)
+
+
+def enqueue_design(study, points, key=""):
+    """
+    The design's points as the study's next trials, in order; each trial carries {"design": {key, point, of,
+    signature}} as a user attribute, so the same point's scores on successive runs can be read together. Call
+    fail_waiting_trials first; run exactly len(points) trials after it.
+    """
+    signature = design_signature(points)
+    for index, point in enumerate(points):
+        study.enqueue_trial(dict(point), user_attrs={"design": {"key": key, "point": index, "of": len(points),
+                                                                "signature": signature}})
+    return signature
+
+
+def stored_trials_fit(study, distributions):
+    """
+    None when the study's stored trials can take these distributions, else the first reason they cannot. Optuna
+    refuses a parameter whose scale changed (linear to log) or whose list of choices changed in a study that holds
+    it: every trial would fail. The tuner then starts the study fresh (src/StudyArchive.ensure) by itself.
+    """
+    for t in reversed(study.get_trials(deepcopy=False)):
+        for name, old in t.distributions.items():
+            new = distributions.get(name)
+            if new is None:
+                continue
+            try:
+                optuna.distributions.check_distribution_compatibility(old, new)
+            except ValueError as e:
+                return f"{name}: {e}"
+        if all(name in t.distributions for name in distributions):
+            break                               # the newest trial holding every setting speaks for the study
+    return None
 
 
 # --- signals -----------------------------------------------------------------
@@ -517,3 +747,93 @@ def optimize_study(study_name, storage_url, objective, n_trials, parallel=1, pru
             kill_tree(pid)
             proc.join(timeout=10)
         raise
+
+
+# --- self-check ---------------------------------------------------------------
+
+def _self_check():
+    """
+    The fixed design (2026-12-22), on in-memory studies - no file, no trial process (python3 -m src.HyperoptRunner).
+    """
+    def objective(trial):
+        mode = trial.suggest_categorical("mode", ["column", "within"])
+        # asked on one branch only: spread over that branch's points
+        alpha = trial.suggest_float("alpha", 0.1, 1.0) if mode == "column" else trial.suggest_float("alpha", 0.5, 0.5)
+        smoothing = trial.suggest_float("smoothing", 0.05, 5.0, log=True)
+        order = trial.suggest_int("order", 1, 2)
+        weight = trial.suggest_float("weight", 0.25, 0.75, step=0.5)
+        fixed = trial.suggest_int("minimum", 1, 1)
+        design_stop()                                    # the backtest's place: nothing after it runs
+        raise AssertionError((alpha, smoothing, order, weight, fixed))
+
+    # 1. the same points on every call; another row gets another design; a prefix is not promised, the count is
+    points, distributions = design_points(objective, 8, key="lotto_Row", with_distributions=True)
+    assert points == design_points(objective, 8, key="lotto_Row") and len(points) == 8
+    assert points != design_points(objective, 8, key="keno_Row")
+    assert design_signature(points) == design_signature([dict(p) for p in points]) != design_signature(points[::-1])
+    assert set(points[0]) == {"mode", "alpha", "smoothing", "order", "weight", "minimum"}
+    # 2. a range is cut into as many strata as points and each point takes one: the whole range, evenly
+    smoothing = sorted(p["smoothing"] for p in points)
+    edges = [0.05 * (5.0 / 0.05) ** (k / 8.0) for k in range(9)]
+    assert all(edges[k] <= smoothing[k] <= edges[k + 1] for k in range(8)), smoothing
+    # 3. a list or a grid: every value the same number of times, give or take one
+    assert sorted(p["order"] for p in points) == [1] * 4 + [2] * 4 and sorted(p["weight"] for p in points) == [0.25] * 4 + [0.75] * 4
+    assert sum(p["mode"] == "column" for p in points) == 4 and all(p["minimum"] == 1 for p in points)
+    # 4. a setting asked for on one branch covers its range there; the other branch holds its one value
+    column = sorted(p["alpha"] for p in points if p["mode"] == "column")
+    assert all(p["alpha"] == 0.5 for p in points if p["mode"] == "within")
+    assert all(0.1 + 0.9 * k / 4 <= column[k] <= 0.1 + 0.9 * (k + 1) / 4 for k in range(4)), column
+    # 5. of the candidate designs the one whose settings are least laid along each other is kept: never worse than
+    #    the first candidate, and two two-valued settings do not move as one
+    first = _design(objective, 8, "lotto_Row", 0)
+    assert min(_alignment(_design(objective, 8, "lotto_Row", salt)) for salt in range(128)) <= _alignment(first) < 1.0
+    assert len({(p["order"], p["weight"]) for p in points}) > 2
+    # 6. duplicates are left out: a row whose settings are all one value has one point; a count of zero none
+    one = design_points(lambda trial: (trial.suggest_int("n", 900, 900), trial.suggest_float("f", 1.0, 1.0)), 15)
+    assert one == [{"n": 900, "f": 1.0}] and type(one[0]["n"]) is int and type(one[0]["f"]) is float
+    assert design_points(objective, 0) == [] and design_points(objective, 0, with_distributions=True) == ([], {})
+    two = design_points(lambda trial: trial.suggest_float("w", 0.25, 0.75, step=0.5), 9)
+    assert sorted(p["w"] for p in two) == [0.25, 0.75]
+    assert distributions["smoothing"].log and distributions["weight"].step == 0.5 and distributions["minimum"].single()
+
+    # 7. enqueued: the study's next trials are the points, in order, each naming its place; the sampler adds nothing
+    verbosity = optuna.logging.get_verbosity()
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    try:
+        def scored(trial):
+            try:
+                objective(trial)
+            except DesignStop:
+                return float(trial.params["smoothing"])
+
+        study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=1))
+        signature = enqueue_design(study, points, key="lotto_Row")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            study.optimize(scored, n_trials=len(points))
+        assert [t.params for t in study.trials] == points and signature == design_signature(points)
+        assert [t.user_attrs["design"] for t in study.trials] == [
+            {"key": "lotto_Row", "point": i, "of": 8, "signature": signature} for i in range(8)]
+        # a point a killed run enqueued and never started is failed, not run before the next run's own
+        study.enqueue_trial({"smoothing": 0.07})
+        assert fail_waiting_trials(study) == 1 and study.trials[-1].state == optuna.trial.TrialState.FAIL
+        assert fail_waiting_trials(study) == 0
+
+        # 8. what a stored study refuses: a scale turned to log, a list with other choices - not a narrower range,
+        #    another step or a setting the study never held
+        fits = lambda new: stored_trials_fit(study, new)
+        F, I, C = optuna.distributions.FloatDistribution, optuna.distributions.IntDistribution, optuna.distributions.CategoricalDistribution
+        assert fits(distributions) is None
+        assert fits({"alpha": F(0.3, 0.6), "order": I(1, 1), "weight": F(0.25, 0.75, step=0.25), "new": F(0.0, 1.0)}) is None
+        assert "alpha" in fits({"alpha": F(0.1, 1.0, log=True)}) and "smoothing" in fits({"smoothing": F(0.05, 5.0)})
+        assert "mode" in fits({"mode": C(("column",))}) and "order" in fits({"order": C((1, 2))})
+        assert stored_trials_fit(optuna.create_study(), distributions) is None, "an empty study takes anything"
+    finally:
+        optuna.logging.set_verbosity(verbosity)
+    print("HyperoptRunner self-check OK: the fixed design gives the same points on every call, one per stratum of a range, "
+          "a list's values evenly, a one-branch setting over its branch, one point for a row without a searched setting; "
+          "enqueued in order with their place; a point left waiting is failed; a stored study's refusals are named")
+
+
+if __name__ == "__main__":
+    _self_check()

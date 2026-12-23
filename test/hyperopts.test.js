@@ -55,7 +55,8 @@ writeServed(served0);
 
   // --- the form ---
   const p = hyperopts.parse({ game: 'lotto', model: 'gnn_model' });
-  ok(p.ok && p.params.trials === 15 && p.params.days === 3 && p.params.trainSeconds === 240 && p.params.pruneAfterDays === 2
+  // 23 Dec 2026: 12 trials (the points of the row's fixed design), and - no days named - the aim's own: 5 for variety, 3 for skill
+  ok(p.ok && p.params.trials === 12 && p.params.days === 5 && p.params.trainSeconds === 240 && p.params.pruneAfterDays === 2
     && p.params.trialTimeout === 7200 && p.params.gateSeMargin === 1 && p.params.gate === true && p.params.fresh === false, `the tuner's defaults: ${JSON.stringify(p)}`);
   ok(!hyperopts.parse({ game: 'crypto', model: 'gnn_model' }).ok, 'a market is refused');
   ok(!hyperopts.parse({ game: 'lotto', model: 'GNN Model' }).ok, 'the display name is not a model type');
@@ -63,9 +64,9 @@ writeServed(served0);
   ok(!hyperopts.parse({ game: 'lotto', model: 'gnn_model', trials: 101 }).ok, 'at most 100 trials');
   ok(!hyperopts.parse({ game: 'lotto', model: 'gnn_model', days: 3, pruneAfterDays: 4 }).ok, 'pruning after more days than a trial has is refused');
   ok(!hyperopts.parse({ game: 'lotto', model: 'gnn_model', trainSeconds: '240; rm -rf /' }).ok, 'not a number: refused');
-  const q = hyperopts.parse({ game: 'pick3', model: 'transformer_model', trials: '4', days: '5', pruneAfterDays: 0, gate: false, history: 'fresh', gateSeMargin: '0.5' });
+  const q = hyperopts.parse({ game: 'pick3', model: 'transformer_model', trials: '4', days: '4', pruneAfterDays: 0, gate: false, history: 'fresh', gateSeMargin: '0.5' });
   ok(q.ok && q.params.trials === 4 && q.params.gate === false && q.params.fresh === true && q.params.gateSeMargin === 0.5, 'strings from the form are read');
-  ok(JSON.stringify(hyperopts.argsOf(q.params)) === JSON.stringify(['-g', 'pick3', '-m', 'transformer_model', '-t', '4', '-d', '5', '--train-seconds', '240',
+  ok(JSON.stringify(hyperopts.argsOf(q.params)) === JSON.stringify(['-g', 'pick3', '-m', 'transformer_model', '-t', '4', '-d', '4', '--train-seconds', '240',
     '--prune-after-days', '0', '--trial-timeout', '7200', '--gate', 'false', '--gate-se-margin', '0.5', '--variety-line', '0.95', '--aim', 'variety', '--loss-tolerance', '0.025']), `the tuner's arguments: ${hyperopts.argsOf(q.params).join(' ')}`);
   // History (22 Dec 2026): fresh is a stamp the start gives the run, never the tuner's own --fresh (which would start fresh on every resume)
   ok(hyperopts.argsOf({ ...q.params, historyFrom: '20261222T101500Z' }).join(' ').endsWith('--loss-tolerance 0.025 --history-from 20261222T101500Z') && !hyperopts.argsOf({ ...q.params, historyFrom: '20261222T101500Z' }).includes('--fresh'), 'a fresh start reaches the tuner as --history-from');
@@ -81,8 +82,73 @@ writeServed(served0);
   ok(hyperopts.studyKey('pick3', 'lstm_model', 'variety') === 'pick3-lstm_model-variety' && hyperopts.TUNERS.deeplearning.studyKeys(p.params)[0] === 'lotto-gnn_model-variety'
     && hyperopts.TUNERS.deeplearning.studyKeys({ game: 'lotto', model: 'gnn_model' })[0] === 'lotto-gnn_model-skill', 'each aim its own study; a record from before the aim is skill');
   ok(hyperopts.parse({ tuner: 'statistics', game: 'lotto', model: 'Markov' }).params.aim === undefined, 'the other tuners have no aim');
-  ok(hyperopts.budgetOf(p.params) === 17 * 7200 + 3600, 'the budget: every trial and both references at the trial timeout, plus an hour');
+  ok(hyperopts.parse({ game: 'lotto', model: 'gnn_model', aim: 'skill' }).params.days === 3 && hyperopts.parse({ game: 'lotto', model: 'gnn_model', days: 7 }).params.days === 7
+    && hyperopts.parse({ tuner: 'statistics', game: 'lotto', model: 'Markov' }).params.days !== 5 && !hyperopts.parse({ game: 'lotto', model: 'gnn_model', aim: 'skill', pruneAfterDays: 4 }).ok,
+  'days per trial: the aim\'s own unless the form names them; pruning later than the aim\'s days is refused');
+  {
+    const dlt = fs.readFileSync(path.join(__dirname, '..', 'src', 'DeepLearningTuning.py'), 'utf-8');
+    ok(/^TRIALS = 12$/m.test(dlt) && /^DAYS_BY_AIM = \{"skill": 3, "variety": 5\}$/m.test(dlt) && /^PRUNE_STARTUP_TRIALS = 5$/m.test(dlt)
+      && hyperopts.FIELDS.trials.default === 12 && hyperopts.DAYS_BY_AIM.skill === 3 && hyperopts.DAYS_BY_AIM.variety === 5, 'the form\'s trials and days are the tuner\'s own');
+  }
+  // the budget (23 Dec 2026): the planted control of the result besides - at most 18 trainings of the train seconds and a minute each
+  ok(hyperopts.budgetOf(p.params) === 14 * 7200 + 3600 + 18 * 300, 'the budget: every trial and both references at the trial timeout, an hour, and the planted control');
+  ok(hyperopts.budgetOf({ ...p.params, trainSeconds: 600 }) - hyperopts.budgetOf(p.params) === 18 * 360 && hyperopts.budgetOf(hyperopts.parse({ tuner: 'statistics', game: 'lotto', model: 'Markov' }).params) % 300 === 0
+    && hyperopts.budgetOf({ tuner: 'statistics', game: 'lotto', model: 'Markov', trials: 1, trialTimeout: 100, gate: false }) === 100 + 3600 + 1800, 'the control\'s time follows the train seconds; the other tuners have none');
   ok(hyperopts.budgetOf({ ...p.params, trials: 100, trialTimeout: 21600 }) === 14 * 24 * 3600, 'at most two weeks');
+
+  // --- trials, draws and History left to the tuner (23 Dec 2026): the form's numbers are the tuners' own tables, and a
+  // number left at them is not passed - so the per-row and per-game defaults apply, and a later change of a table with them ---
+  {
+    const { execFileSync } = require('child_process');
+    const ask = (code) => JSON.parse(execFileSync('python3', ['-c', code], { cwd: path.join(__dirname, '..'), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', CUDA_VISIBLE_DEVICES: '-1' } }).trim().split('\n').pop());
+    const T = hyperopts.TUNERS;
+    const cells = (tuner) => Object.fromEntries(Object.keys(T[tuner].rows).flatMap((row) => T[tuner].games.filter((g) => !T[tuner].rowGames[row] || T[tuner].rowGames[row].includes(g))
+      .map((g) => { const own = hyperopts.ownOf(tuner, row, g); return [`${row}/${g}`, [own.trials, own.days]]; })));
+    const same = (got, want, what) => ok(JSON.stringify(Object.entries(got).sort()) === JSON.stringify(Object.entries(want).sort()), `${what}: ${JSON.stringify(got)}`);
+    same(cells('statistics'), ask(`import json, HyperoptStatistics as h; print(json.dumps({k: [h.row_trials(k.split("/")[0]), h.scored_days(*k.split("/"))] for k in ${JSON.stringify(Object.keys(cells('statistics')))}}))`), 'statistics: trials per row and draws per game');
+    same(cells('boost'), ask(`import json, HyperoptBoost as h; d = [int(x) for x in __import__("re").findall(r"'-d', '--days', type=int, default=(\\d+)", open("HyperoptBoost.py").read())]; print(json.dumps({k: [h.trials_for(*k.split("/")), d[0]] for k in ${JSON.stringify(Object.keys(cells('boost')))}}))`), 'boosting');
+    same(cells('quantum'), ask(`import json, HyperoptQuantum as h; d = [int(x) for x in __import__("re").findall(r"'-d', '--days', type=int, default=(\\d+)", open("HyperoptQuantum.py").read())]; print(json.dumps({k: [h.trials_for(k.split("/")[0] or "quantum_kernel", k.split("/")[1]), d[0]] for k in ${JSON.stringify(Object.keys(cells('quantum')))}}))`), 'quantum');
+    same(cells('rlticket'), ask(`import json, HyperoptRLTicket as h; print(json.dumps({k: [h.trials_for(k[1:]), h.days_for(k[1:])] for k in ${JSON.stringify(Object.keys(cells('rlticket')))}}))`), 'RL ticket and position');
+    ok(!T.rlticket.games.includes('jokerplus') && JSON.stringify([...T.rlticket.games].sort()) === JSON.stringify(ask('import json, HyperoptRLTicket as h; print(json.dumps(sorted(h.GAME_CONFIG)))')), 'the RL form offers the games its tuner knows');
+    same(cells('ensemble'), ask(`import json, HyperoptEnsemble as h; d = [int(x) for x in __import__("re").findall(r"'-d', '--days', type=int, default=(\\d+)", open("HyperoptEnsemble.py").read())]; print(json.dumps({k: [h.DEFAULT_MAX_EVALUATIONS, d[0]] for k in ${JSON.stringify(Object.keys(cells('ensemble')))}}))`), 'ensemble');
+    ok(ask('import json; from src import DeepLearningTuning as d; print(json.dumps([[d.trials_for(m, g), d.days_for(a, g)] for m in ("lstm_model", "gnn_model") for g in ("pick3", "keno", "lotto") for a in ("skill", "variety")]))')
+      .every((x, i) => x[0] === 12 && x[1] === (i % 2 ? 5 : 3)) && hyperopts.ownOf('deeplearning', 'gnn_model', 'keno', 'variety').days === 5 && hyperopts.ownOf('deeplearning', 'gnn_model', 'keno', 'skill').trials === 12, 'deep learning: 12 trials, the aim\'s draws');
+    ok(ask('import json, HyperoptStatistics as h, HyperoptQuantum as q; print(json.dumps([h.HAND_TRIALS, len(q.SEEDS), sorted(h.CONTINUED_ROWS)]))').join() === `${hyperopts.STAT_HAND_TRIALS},${T.quantum.seeds},Garch,RegimeHmm`,
+      'the count of a one-point row opened by hand, the quantum fits per trial and the rows that continue are the tuners\'');
+    // the numbers named as they are, or not at all: nothing is passed; another number is
+    const markov = { tuner: 'statistics', game: 'lotto', model: 'Markov' };
+    const argsFor = (body) => hyperopts.argsOf(hyperopts.parse(body).params).join(' ');
+    ok(!/ -[td] /.test(argsFor(markov)) && !/ -[td] /.test(argsFor({ ...markov, trials: 8, days: '300' })) && / -t 12 /.test(argsFor({ ...markov, trials: 12 })) && !/ -d /.test(argsFor({ ...markov, trials: 12 }))
+      && / -d 90 /.test(argsFor({ ...markov, days: 90 })) && hyperopts.parse({ ...markov, trials: 12 }).params.defaulted.join() === 'days' && !('defaulted' in hyperopts.parse({ ...markov, trials: 12, days: 90 }).params),
+      `a number is passed only when it is not the tuner's own: ${argsFor({ ...markov, trials: 12 })}`);
+    ok(['boost:XGBoost', 'quantum:', 'rlticket:', 'ensemble:', 'deeplearning:gnn_model'].every((x) => !/ -[td] /.test(argsFor({ tuner: x.split(':')[0], game: 'keno', model: x.split(':')[1] }))), 'so with every tuner');
+    ok(/ -t 15 -d 90 /.test(hyperopts.argsOf({ tuner: 'statistics', game: 'lotto', model: 'Markov', trials: 15, days: 90, trialTimeout: 1200, gate: true, gateSeMargin: 1 }).join(' ')), 'a record from before carries its own numbers');
+    // a one-point row whose range is opened by hand: the tuner scores four points (HAND_TRIALS), and the record says so
+    const opened = hyperopts.parse({ tuner: 'statistics', game: 'lotto', model: 'PoissonMonteCarlo', trials: 1, ranges: { poissonMonteCarloWeightFactor: { low: 0.5, high: 1 } } }).params;
+    ok(opened.trials === 4 && opened.defaulted.join() === 'trials,days' && !hyperopts.argsOf(opened).includes('-t') && hyperopts.parse({ tuner: 'statistics', game: 'lotto', model: 'PoissonMonteCarlo' }).params.trials === 1, 'a one-point row with an opened range: four points');
+    ok(hyperopts.budgetOf({ tuner: 'quantum', trials: 4, trialTimeout: 1800, gate: true }) === 6 * 1800 * 3 + 3600 + 1800, 'a quantum trial and reference may take three fits\' time');
+    // History: what the row's tuner does by itself, unless the form says otherwise
+    const hist = (body) => { const q0 = hyperopts.parse(body).params; return [q0.fresh, hyperopts.argsOf(q0).includes('--continue-history')].join(); };
+    const garch = { tuner: 'statistics', game: 'crypto', model: 'Garch' };
+    ok([markov, { tuner: 'boost', game: 'lotto', model: 'XGBoost' }, { tuner: 'quantum', game: 'lotto' }, { tuner: 'rlticket', game: 'lotto' }].every((b) => hist(b) === 'true,false' && hist({ ...b, history: 'continue' }) === 'false,true'),
+      'the tuners of a fixed design start fresh by themselves; continue passes --continue-history');
+    ok([garch, { ...garch, model: 'RegimeHmm' }, { game: 'lotto', model: 'gnn_model' }].every((b) => hist(b) === 'false,false' && hist({ ...b, history: 'continue' }) === 'false,false' && hist({ ...b, history: 'fresh' }) === 'true,false'), 'GARCH, the Regime HMM and deep learning continue by themselves');
+    ok(hist({ tuner: 'ensemble', game: 'lotto' }) === 'true,false' && /fresh on every run/.test(hyperopts.parse({ tuner: 'ensemble', game: 'lotto', history: 'continue' }).message), 'the ensemble tuner cannot continue, and the page says so');
+    const pySrc = (n) => fs.readFileSync(path.join(__dirname, '..', `${n}.py`), 'utf-8');
+    ok(['HyperoptStatistics', 'HyperoptBoost', 'HyperoptQuantum', 'HyperoptRLTicket'].every((n) => /'--continue-history', action='store_true'/.test(pySrc(n))) && ['HyperoptEnsemble', 'HyperoptDeepLearning'].every((n) => !/--continue-history'/.test(pySrc(n))),
+      'the flag is known to exactly the tuners it is passed to');
+    // a design point stopped under memory pressure is run again instead of a sampled trial, by every tuner that hands the
+    // runner its after-trial step (HyperoptRLTicket.requeue_stopped; the boosting tuner since the review of 23 Dec 2026)
+    ok(/requeue_stopped\(studyName, optunaDatabase, known_trials, parallel\)/.test(pySrc('HyperoptBoost')) && /on_trial_done=afterTrial\)/.test(pySrc('HyperoptBoost'))
+      && ['HyperoptQuantum', 'HyperoptRLTicket'].every((n) => /requeue_stopped\(studyName, optunaDatabase, known_trials, parallel\)/.test(pySrc(n))), 'a stopped design point is queued again');
+    // the list tells the page all of it
+    const lt = hyperopts.list(root, null).tuners;
+    ok(lt.statistics.own.Markov.keno.days === 360 && lt.statistics.own.Garch.lotto === undefined && lt.rlticket.own[''].crypto.trials === 3 && lt.statistics.history.Garch === 'continue' && lt.statistics.history.Markov === 'fresh'
+      && lt.ensemble.alwaysFresh === true && lt.quantum.seeds === 3 && lt.deeplearning.plantedRuns === 18 && lt.boost.plantedRuns === 0, 'the list carries the tables, the histories, the fits per trial and the control\'s trainings');
+    // the score tables of the retrain and the quantum tuner: a table of the columns before 23 Dec 2026 is refused (format 5)
+    ok(Number((/^META_TABLE_FORMAT = (\d+)$/m.exec(pySrc('TrainMetaLearner')) || [])[1]) >= 5, 'META_TABLE_FORMAT: a format-4 table holds the old foundation and Poisson columns');
+  }
 
   // --- start on a stub lane ---
   let queued = [];
@@ -99,7 +165,7 @@ writeServed(served0);
   const t0 = new Date('2026-11-11T12:00:00Z');
   const r = hyperopts.start(root, { game: 'lotto', model: 'gnn_model', trials: 5, aim: 'skill' }, 'tester', W, t0);
   ok(r.ok && r.id === 'lotto-gnn-model-20261111120000', `started: ${JSON.stringify(r)}`);
-  ok(queued.length === 1 && queued[0].deps.hyperopt.budget === 7 * 7200 + 3600 && queued[0].deps.hyperopt.args.includes('gnn_model'), 'queued on the GPU lane as a hyperopt with its budget and arguments');
+  ok(queued.length === 1 && queued[0].deps.hyperopt.budget === 7 * 7200 + 3600 + 18 * 300 && queued[0].deps.hyperopt.args.includes('gnn_model'), 'queued on the GPU lane as a hyperopt with its budget and arguments');
   const rec = hyperopts.readRecord(root, r.id);
   ok(rec.status === 'queued' && rec.row === 'GNN Model' && rec.worker === 'gpu' && rec.by === 'tester', 'the record');
   ok(fs.existsSync(path.join(root, 'config', 'hyperopts', `${r.id}.served.json`)), 'the served file is snapshotted');
@@ -192,16 +258,137 @@ writeServed(served0);
   ok(hyperopts.remove(root, r2.id, 'tester', W).status === 404 && hyperopts.remove(root, '../../bestParams_lotto', 'tester', W).status === 404, 'unknown id, or a path: 404');
   ok(hyperopts.remove(root, r3.id, 'tester', null).ok, 'a cancelled one goes without a lane');
 
+  // --- the planted positive control (23 Dec 2026; src/PlantedControl.py, audit findings dl-core-and-fixes-1 and -2) ---
+  // A deep-learning study's result carries the control of the settings it would write; Apply keeps it on the gate's
+  // record only when it ran at what is written; the pages read a row's control only while the row is served with the
+  // settings the control ran at (the file, the manual overrides, the code default for a key the file does not hold).
+  {
+    const { execFileSync } = require('child_process');
+    const proot = path.join(tmp, 'planted');
+    fs.mkdirSync(path.join(proot, 'config'), { recursive: true });
+    const pfile = (v) => fs.writeFileSync(path.join(proot, 'bestParams_pick3.json'), JSON.stringify(v));
+    const pread = () => JSON.parse(fs.readFileSync(path.join(proot, 'bestParams_pick3.json'), 'utf-8'));
+    // the defaults table is the tuner's (what Predictor.py serves for a key the file does not hold)
+    const pyDefaults = JSON.parse(execFileSync('python3', ['-c', 'import json; from src import DeepLearningTuning as d; print(json.dumps({"shared": d._PREFIXED_DEFAULTS, "rows": d._MODEL_DEFAULTS, "lstm": d._LSTM_DEFAULTS}))'],
+      { cwd: path.join(__dirname, '..'), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }));
+    ok(JSON.stringify(pyDefaults) === JSON.stringify(hyperopts.DL_DEFAULTS), 'DL_DEFAULTS is src/DeepLearningTuning\'s table of code defaults');
+    const pyRows = JSON.parse(execFileSync('python3', ['-c', 'import json; from src import PlantedControl as p; print(json.dumps({"rows": {k: [v[2], v[3]] for k, v in p.ROWS.items()}, "blind": p.BLIND_LABEL, "store": p.STORE}))'],
+      { cwd: path.join(__dirname, '..'), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }));
+    ok(JSON.stringify(pyRows.rows) === JSON.stringify(hyperopts.PLANTED_ROWS) && pyRows.blind === hyperopts.PLANTED_BLIND && pyRows.store === hyperopts.PLANTED_FILE,
+      'the rows, the label and the hand-run store are src/PlantedControl\'s');
+    ok(hyperopts.defaultOf('tcn_model', 'tcn_windowSize') === 4 && hyperopts.defaultOf('gnn_model', 'gnn_numGcnLayers') === 1 && hyperopts.defaultOf('unified_lstm_tcn_model', 'unifiedLstmTcn_windowSize') === 12
+      && hyperopts.defaultOf('transformer_model', 'transformer_windowSize') === 30 && hyperopts.defaultOf('lstm_model', 'windowSize') === 10 && hyperopts.defaultOf('tcn_model', 'windowSize') === undefined,
+    'a row\'s code default: its own, else the shared one; the LSTM rows\' bare keys');
+
+    const control = (over = {}) => ({
+      version: 1, at: '2026-12-23T10:00:00+00:00', model: 'unified_lstm_tcn_model', row: 'UnifiedLstmTcn Model', shape: 'pick3', mode: 'ladder', status: 'blind', passed: false, blind: true,
+      weakest: null, strongest: 0.5, cross: null, null: null, seedCount: 3, days: 2, epochs: 60, trainSeconds: 240, device: 'gpu', seconds: 1500, validationShare: 0.2,
+      settings: { unifiedLstmTcn_windowSize: 60, unifiedLstmTcn_learningRate: 0.0003, unifiedLstmTcn_dropout: 0.3, unifiedLstmTcn_batchSize: 32 }, atDefault: ['batchSize', 'dropout'],
+      label: 'blind at these settings', of: 'gate', game: 'pick3', cells: [{ plant: 'lag1', rho: 0.5, learns: 0, seeds: 3, passed: false, recovered: 0.002, achievable: 0.6257 }], ...over,
+    });
+    const seen = (over = {}) => control({ status: 'passed', passed: true, blind: false, weakest: 0.2, label: 'sees a planted signal down to rho 0.2',
+      cells: [{ plant: 'lag1', rho: 0.5, learns: 3, seeds: 3, passed: true, recovered: 0.6 }, { plant: 'lag1', rho: 0.2, learns: 2, seeds: 3, passed: true, recovered: 0.1 }, { plant: 'lag1', rho: 0.1, learns: 0, seeds: 3, passed: false, recovered: 0 }], ...over });
+    // current: every setting it ran at is what is served - by the file, or by the code default
+    const servedPick3 = { yearsOfHistory: 10, unifiedLstmTcn_windowSize: 60, unifiedLstmTcn_learningRate: 0.0003 };
+    ok(hyperopts.plantedCurrent(control(), servedPick3), 'the file\'s values and the code defaults (dropout 0.3, batch 32): the control describes what is served');
+    ok(!hyperopts.plantedCurrent(control(), { ...servedPick3, unifiedLstmTcn_windowSize: 10 }), 'another served window: stale');
+    ok(!hyperopts.plantedCurrent(control(), { ...servedPick3, unifiedLstmTcn_dropout: 0.5 }) && hyperopts.plantedCurrent(control(), { ...servedPick3, unifiedLstmTcn_dropout: 0.3 }), 'a key now in the file: its value decides');
+    ok(!hyperopts.plantedCurrent(control({ settings: { ...control().settings, unifiedLstmTcn_batchSize: 16 } }), servedPick3), 'run at the code default of before (batch 16): stale now that the default is 32');
+    ok(!hyperopts.plantedCurrent(control({ model: 'nope' }), servedPick3) && !hyperopts.plantedCurrent(null, servedPick3) && !hyperopts.plantedCurrent({ model: 'tcn_model' }, servedPick3), 'no record, an unknown row, no settings: never current');
+
+    // the Models page's line: the gate record's control while it is current, 'blind at these settings'
+    pfile({ ...servedPick3, tuningGate: { 'UnifiedLstmTcn Model': { decision: 'replaced', planted_control: control() }, 'GNN Model': { decision: 'kept' } } });
+    let rows = hyperopts.plantedRows(proot, 'pick3');
+    ok(Object.keys(rows).join() === 'UnifiedLstmTcn Model' && rows['UnifiedLstmTcn Model'].current && rows['UnifiedLstmTcn Model'].blind && rows['UnifiedLstmTcn Model'].label === 'blind at these settings'
+      && rows['UnifiedLstmTcn Model'].cells[0].learns === 0 && rows['UnifiedLstmTcn Model'].seeds === 3 && rows['UnifiedLstmTcn Model'].fair === null,
+    `a row whose control failed the strongest plant reads blind: ${JSON.stringify(rows)}`);
+    // a manual override changes what is served: the control no longer speaks for the row
+    fs.writeFileSync(path.join(proot, 'config', 'paramOverrides.json'), JSON.stringify({ version: 1, games: { pick3: { overrides: { unifiedLstmTcn_windowSize: { value: 10, rows: ['UnifiedLstmTcn Model'] } } } } }));
+    rows = hyperopts.plantedRows(proot, 'pick3');
+    ok(!rows['UnifiedLstmTcn Model'].current && rows['UnifiedLstmTcn Model'].label === 'not checked at the served settings' && rows['UnifiedLstmTcn Model'].verdict === 'blind at these settings',
+      'after a manual override: not checked at the served settings (the old verdict is not the row\'s label)');
+    // ... until a control of the served settings is run by hand (python3 -m src.PlantedControl --game pick3 --model ... --record)
+    fs.writeFileSync(path.join(proot, hyperopts.PLANTED_FILE), JSON.stringify({ version: 1, controls: {
+      'pick3/unified_lstm_tcn_model': seen({ at: '2026-12-23T12:00:00+00:00', of: 'served', settings: { ...control().settings, unifiedLstmTcn_windowSize: 10 } }),
+      'pick3/gnn_model': control({ model: 'gnn_model', status: 'error', passed: null, blind: null }), 'lotto/tcn_model': seen({ model: 'tcn_model', settings: { tcn_windowSize: 4 } }) } }));
+    rows = hyperopts.plantedRows(proot, 'pick3');
+    ok(rows['UnifiedLstmTcn Model'].current && rows['UnifiedLstmTcn Model'].passed && !rows['UnifiedLstmTcn Model'].blind && rows['UnifiedLstmTcn Model'].weakest === 0.2
+      && rows['UnifiedLstmTcn Model'].label === 'sees a planted signal down to rho 0.2' && rows['UnifiedLstmTcn Model'].of === 'served' && !('GNN Model' in rows),
+    `the hand-run control of the served settings is the row's; a control without a verdict is none: ${JSON.stringify(rows['UnifiedLstmTcn Model'])}`);
+    fs.writeFileSync(path.join(proot, 'bestParams_lotto.json'), JSON.stringify({ yearsOfHistory: 10 }));
+    const all = hyperopts.plantedAll(proot);
+    ok(Object.keys(all).sort().join() === 'lotto,pick3' && all.lotto['TCN Base Model'].current && all.lotto['TCN Base Model'].label === 'sees a planted signal down to rho 0.2',
+      `every game with a control (the TCN's at its code default window): ${JSON.stringify(Object.keys(all))}`);
+    fs.rmSync(path.join(proot, 'config', 'paramOverrides.json'));
+
+    // a study's view carries the control of what the run would write, and Apply keeps it only when it ran at what is written
+    pfile({ ...servedPick3 });
+    const s1 = hyperopts.start(proot, { game: 'pick3', model: 'unified_lstm_tcn_model', aim: 'skill' }, 'tester', W, new Date('2026-12-23T12:00:00Z'));
+    const key = 'pick3-unified_lstm_tcn_model-skill';
+    const done = (over) => fs.writeFileSync(path.join(proot, 'config', 'hyperopts', `${s1.id}.result.json`), JSON.stringify({ studies: { [key]: { status: 'done', ...over } } }));
+    const kept = control({ of: 'challenger', settings: { unifiedLstmTcn_windowSize: 20, unifiedLstmTcn_learningRate: 0.0003, unifiedLstmTcn_dropout: 0.5, unifiedLstmTcn_batchSize: 32 } });
+    // the gate kept what is served: the record carries the served settings' control (here: the blind one of window 60), this run's best trial's is beside it
+    done({ decision: 'kept', reason: 'inside the margin', params: null, challengerParams: { unifiedLstmTcn_windowSize: 20, unifiedLstmTcn_dropout: 0.5 }, planted: kept,
+      record: { decision: 'kept', reason: 'inside the margin', planted_control: control(), planted_challenger: kept } });
+    fs.writeFileSync(path.join(proot, 'config', 'hyperopts', `${s1.id}.json`), JSON.stringify({ ...hyperopts.readRecord(proot, s1.id), status: 'done' }));
+    let pv = hyperopts.viewOf(proot, hyperopts.readRecord(proot, s1.id), state, { full: true });
+    ok(pv.study.planted.blind && pv.study.planted.current && pv.study.planted.verdict === 'blind at these settings' && pv.study.planted.of === 'challenger'
+      && hyperopts.list(proot, state).hyperopts[0].study.planted.status === 'blind', `the study's view carries its control (the list too): ${JSON.stringify(pv.study.planted)}`);
+    let pa = hyperopts.apply(proot, s1.id, { what: 'challenger' }, 'tester', new Date('2026-12-23T13:00:00Z'), { lockHolder: () => null });
+    ok(pa.ok && /Planted control: blind at these settings - a 'counts-only' reading of this row says nothing about the draws\.$/.test(pa.message), `Apply says what the control read: ${pa.message}`);
+    ok(pread().tuningGate['UnifiedLstmTcn Model'].planted_control.status === 'blind' && pread().tuningGate['UnifiedLstmTcn Model'].planted_control.settings.unifiedLstmTcn_windowSize === 20
+      && !('planted_challenger' in pread().tuningGate['UnifiedLstmTcn Model']) && pread().unifiedLstmTcn_windowSize === 20
+      && hyperopts.plantedRows(proot, 'pick3')['UnifiedLstmTcn Model'].label === 'blind at these settings' && hyperopts.plantedRows(proot, 'pick3')['UnifiedLstmTcn Model'].settings.unifiedLstmTcn_windowSize === 20,
+    'the applied record carries the applied trial\'s own control (not the one of what was served before); the Models line reads it');
+    // the gate served the defaults back and the best trial is applied against it: the run's control was of the defaults
+    pfile({ ...servedPick3 });
+    const s2 = hyperopts.start(proot, { game: 'pick3', model: 'unified_lstm_tcn_model', aim: 'skill' }, 'tester', W, new Date('2026-12-23T12:00:01Z'));
+    const ofGate = seen({ of: 'gate', settings: { unifiedLstmTcn_windowSize: 12, unifiedLstmTcn_learningRate: 0.0003, unifiedLstmTcn_dropout: 0.3, unifiedLstmTcn_batchSize: 32 } });
+    fs.writeFileSync(path.join(proot, 'config', 'hyperopts', `${s2.id}.result.json`), JSON.stringify({ studies: { [key]: { status: 'done', decision: 'reverted', reason: 'the defaults score above what is served',
+      params: { unifiedLstmTcn_windowSize: 12 }, challengerParams: { unifiedLstmTcn_windowSize: 4, unifiedLstmTcn_dropout: 0.1 }, planted: ofGate, record: { decision: 'reverted', planted_control: ofGate } } } }));
+    fs.writeFileSync(path.join(proot, 'config', 'hyperopts', `${s2.id}.json`), JSON.stringify({ ...hyperopts.readRecord(proot, s2.id), status: 'done' }));
+    pa = hyperopts.apply(proot, s2.id, { what: 'challenger' }, 'tester', new Date('2026-12-23T13:00:00Z'), { lockHolder: () => null });
+    const notRun = pread().tuningGate['UnifiedLstmTcn Model'].planted_control;
+    ok(pa.ok && /Planted control: not run at these settings \(python3 -m src\.PlantedControl --game pick3 --model unified_lstm_tcn_model --record\)\.$/.test(pa.message)
+      && notRun.status === 'not run' && notRun.blind === null && /other settings than the ones applied/.test(notRun.note)
+      && hyperopts.plantedRows(proot, 'pick3')['UnifiedLstmTcn Model'].current === false && hyperopts.plantedRows(proot, 'pick3')['UnifiedLstmTcn Model'].label === 'not checked at the served settings',
+    `a control of other settings is not the applied row's: ${pa.message}`);
+    // ... while the gate's own write keeps its control
+    pfile({ ...servedPick3 });
+    const s3 = hyperopts.start(proot, { game: 'pick3', model: 'unified_lstm_tcn_model', aim: 'skill' }, 'tester', W, new Date('2026-12-23T12:00:02Z'));
+    fs.writeFileSync(path.join(proot, 'config', 'hyperopts', `${s3.id}.result.json`), JSON.stringify({ studies: { [key]: { status: 'done', decision: 'reverted', reason: 'r',
+      params: { unifiedLstmTcn_windowSize: 12 }, challengerParams: { unifiedLstmTcn_windowSize: 4 }, planted: ofGate, record: { decision: 'reverted', planted_control: ofGate } } } }));
+    fs.writeFileSync(path.join(proot, 'config', 'hyperopts', `${s3.id}.json`), JSON.stringify({ ...hyperopts.readRecord(proot, s3.id), status: 'done' }));
+    pa = hyperopts.apply(proot, s3.id, { what: 'gate' }, 'tester', new Date('2026-12-23T13:00:00Z'), { lockHolder: () => null });
+    ok(pa.ok && /Planted control: sees a planted signal down to rho 0\.2\.$/.test(pa.message) && pread().tuningGate['UnifiedLstmTcn Model'].planted_control.weakest === 0.2
+      && hyperopts.plantedRows(proot, 'pick3')['UnifiedLstmTcn Model'].current, `the gate's write keeps its control: ${pa.message}`);
+    // a study from before the control (or another tuner's) has none: the view says nothing, Apply's message neither
+    ok(!('planted' in hyperopts.viewOf(root, hyperopts.readRecord(root, r.id), state, { full: true }).study), 'a study without a control: no planted field');
+    // the route's two answers, and the page's words
+    const got = {};
+    hyperopts.install({ get: (route, guard, handler) => { got[route] = handler; }, post: () => {} },
+      { root: proot, workers: null, guard: null, jsonBody: null, csrf: null, safe: (f) => f, json: (res, body) => { res.body = body; }, reply: () => {}, audit: null });
+    const res1 = {}; const res2 = {};
+    got['/api/admin/hyperopts']({ query: { view: 'planted' } }, res1);
+    got['/api/admin/hyperopts']({ query: {} }, res2);
+    ok(Object.keys(res1.body).join() === 'planted' && res1.body.planted.pick3['UnifiedLstmTcn Model'].weakest === 0.2 && Array.isArray(res2.body.hyperopts) && res2.body.daysByAim.variety === 5,
+      'GET /api/admin/hyperopts?view=planted answers the controls only; without it the list as before');
+    const tag = fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', 'ModelsDrawer.tsx'), 'utf-8');
+    const hp = fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', 'HyperoptsPage.tsx'), 'utf-8');
+    ok(/l\.verdict === 'counts-only' && planted && planted\.current && planted\.blind/.test(tag) && /blind at these settings/.test(tag) && /\{s\.planted \? <PlantedLine c=\{s\.planted\} \/> : null\}/.test(hp),
+      'the Models tag reads "blind at these settings" in place of "no better than the frequencies" only for a current, blind control; the Hyperopts drawer shows the study\'s control');
+  }
+
   // --- the other five tuners (12 Nov 2026): the CPU lane, the DL360's fallback, the variety line ---
   ok(hyperopts.settings(root).varietyLine === 95, 'no setting: the 95% line');
   ok(!hyperopts.saveSettings(root, { varietyLine: 40 }, 'tester').ok && !hyperopts.saveSettings(root, { varietyLine: 'x' }, 'tester').ok, 'a line under 50% or not a number: refused');
   ok(hyperopts.saveSettings(root, { varietyLine: 80 }, 'tester').ok && hyperopts.settings(root).varietyLine === 80
     && JSON.parse(fs.readFileSync(path.join(root, 'config', 'tuning.json'), 'utf-8')).varietyLine === 0.8, 'the setting is stored as a share for the tuners (config/tuning.json)');
   const sp = hyperopts.parse({ tuner: 'statistics', game: 'lotto', model: 'Markov' }, root);
-  ok(sp.ok && sp.params.trials === 15 && sp.params.days === 90 && sp.params.trialTimeout === 1200 && sp.params.varietyLine === 80 && !('trainSeconds' in sp.params),
+  ok(sp.ok && sp.params.trials === 8 && sp.params.days === 300 && sp.params.defaulted.join() === 'trials,days' && sp.params.trialTimeout === 1200 && sp.params.varietyLine === 80 && !('trainSeconds' in sp.params),
     `the statistical tuner's defaults, the line from the setting: ${JSON.stringify(sp)}`);
-  ok(JSON.stringify(hyperopts.argsOf(sp.params)) === JSON.stringify(['-g', 'lotto', '-s', 'Markov', '-t', '15', '-d', '90', '--trial-timeout', '1200', '--gate-se-margin', '1', '--variety-line', '0.8']),
-    `its arguments: ${hyperopts.argsOf(sp.params).join(' ')}`);
+  ok(JSON.stringify(hyperopts.argsOf(sp.params)) === JSON.stringify(['-g', 'lotto', '-s', 'Markov', '--trial-timeout', '1200', '--gate-se-margin', '1', '--variety-line', '0.8']),
+    `its arguments - no -t and no -d: the tuner's own tables apply: ${hyperopts.argsOf(sp.params).join(' ')}`);
   ok(hyperopts.argsOf({ ...sp.params, gate: false }).includes('--no-gate'), 'gate off: --no-gate');
   ok(!hyperopts.parse({ tuner: 'statistics', game: 'pick3', model: 'PoissonMarkov' }).ok, 'a strategy that does not apply to a positional game: refused');
   ok(!hyperopts.parse({ tuner: 'statistics', game: 'lotto', model: 'Garch' }).ok && hyperopts.parse({ tuner: 'statistics', game: 'crypto', model: 'Garch' }).ok, 'GARCH on the markets only');
@@ -211,7 +398,7 @@ writeServed(served0);
   const qp = hyperopts.parse({ tuner: 'quantum', game: 'lotto' });
   ok(qp.ok && qp.params.model === '' && qp.params.days === 300 && qp.params.gateSeMargin === 2.5, 'quantum: every row of the game, its own defaults');
   ok(hyperopts.argsOf(qp.params).every((x) => /^[A-Za-z0-9,._-]+$/.test(x)) && hyperopts.argsOf(sp.params).every((x) => /^[A-Za-z0-9,._-]+$/.test(x)), 'every argument passes remote-hyperopt.sh\'s check');
-  ok(hyperopts.budgetOf(sp.params) === 17 * 1200 + 3600 + 1800, 'a CPU budget: the trials and references at their limit, an hour, half an hour to switch the DL360 on');
+  ok(hyperopts.budgetOf(sp.params) === 10 * 1200 + 3600 + 1800, 'a CPU budget: the trials and references at their limit, an hour, half an hour to switch the DL360 on');
 
   let cpuCfg = { host: 'root@dl360.test' };
   const cpuQueued = [];
@@ -225,7 +412,7 @@ writeServed(served0);
   };
   const W2 = { lane: (k) => (k === 'gpu' ? lane : k === 'cpu' ? cpuLane : null) };
   writeServed({ ...served0, markovAlpha: 1, modelScores: { 'Markov Model': 0.5, 'XGBoost Model': 0.7 } });
-  const s1 = hyperopts.start(root, { tuner: 'statistics', game: 'lotto', model: 'Markov', trials: 3 }, 'tester', W2, new Date('2026-11-12T10:00:00Z'));
+  const s1 = hyperopts.start(root, { tuner: 'statistics', game: 'lotto', model: 'Markov', trials: 3, history: 'continue' }, 'tester', W2, new Date('2026-11-12T10:00:00Z'));
   ok(s1.ok && s1.id === 'lotto-statistics-markov-20261112100000' && cpuQueued[0].deps.hyperopt.args[0] === 'HyperoptStatistics.py' && !cpuQueued[0].deps.hyperopt.local,
     `queued on the CPU lane with the tuner's script first: ${JSON.stringify(cpuQueued[0])}`);
   const srec = hyperopts.readRecord(root, s1.id);
@@ -262,7 +449,7 @@ writeServed(served0);
   ok(hyperopts.apply(root, s1.id, { what: 'gate', study: 'lotto_Markov' }, 'tester', t0, { lockHolder: () => null }).status === 409, 'applied once');
 
   // a quantum run: several studies, each applied on its own
-  const s3 = hyperopts.start(root, { tuner: 'quantum', game: 'lotto' }, 'tester', W2, new Date('2026-11-12T10:00:02Z'));
+  const s3 = hyperopts.start(root, { tuner: 'quantum', game: 'lotto', history: 'continue' }, 'tester', W2, new Date('2026-11-12T10:00:02Z'));
   fs.writeFileSync(path.join(root, 'config', 'hyperopts', `${s3.id}.result.json`), JSON.stringify({ studies: {
     lotto_quantum_kernel: { status: 'done', row: 'QuantumMetaLearner Model', decision: 'kept', reason: 'inside 2.5 SE', params: {}, rows: { 'QuantumMetaLearner Model': { decision: 'kept' } } },
     lotto_quantum_vqc: { status: 'done', row: 'QuantumVQC Model', decision: 'replaced', reason: 'beats both', params: { quantumVqcLayers: 3 }, rows: { 'QuantumVQC Model': { decision: 'replaced' } } },
@@ -337,22 +524,27 @@ writeServed(served0);
     const sp = hyperopts.spaces();
     ok(Object.keys(sp).sort().join() === 'boost,deeplearning,quantum,rlticket,statistics' && !sp.statistics.KenoSubsetTuning, 'five tuners offer their ranges; the ensemble tuner and the keno subset tuning do not');
     ok(Object.entries(sp).every(([t, rows]) => Object.keys(rows).every((r) => r in hyperopts.TUNERS[t].rows)), 'every row with ranges is a row of the form');
-    ok(Object.entries(hyperopts.TUNERS).filter(([t]) => sp[t]).every(([t, T]) => Object.keys(T.rows).filter((r) => r !== 'KenoSubsetTuning').every((r) => T.games.filter((g) => !T.rowGames[r] || T.rowGames[r].includes(g)).every((g) => g === 'jokerplus' && t === 'rlticket' ? true : hyperopts.spaceOf(t, r, g).length > 0))), 'and every row the form offers on a game has its knobs there');
+    ok(Object.entries(hyperopts.TUNERS).filter(([t]) => sp[t]).every(([t, T]) => Object.keys(T.rows).filter((r) => r !== 'KenoSubsetTuning').every((r) => T.games.filter((g) => !T.rowGames[r] || T.rowGames[r].includes(g)).every((g) => hyperopts.spaceOf(t, r, g).length > 0))), 'and every row the form offers on a game has its knobs there');
     ok(Object.entries(sp.boost).every(([r, games]) => Object.keys(games).every((g) => (hyperopts.TUNERS.boost.rowGames[r] || hyperopts.GAMES).includes(g))), 'on the games the form offers it for');
     const alpha = hyperopts.spaceOf('statistics', 'Markov', 'lotto').find((k) => k.key === 'markovAlpha');
     ok(alpha && alpha.kind === 'float' && alpha.low === 0.1 && alpha.high === 1 && hyperopts.spaceOf('statistics', 'Markov', 'nope').length === 0, 'a knob carries the tuner\'s own minimum and maximum');
-    const base = { tuner: 'statistics', game: 'lotto', model: 'Markov' };
+    // history: continue - what these checks read is the ranges; the tuner itself starts a lottery row fresh (above)
+    const base = { tuner: 'statistics', game: 'lotto', model: 'Markov', history: 'continue' };
     const plain = hyperopts.parse(base);
     ok(plain.ok && !plain.params.ranges && plain.params.fresh === false && !('newStudy' in plain.params) && !hyperopts.argsOf(plain.params).includes('--ranges') && hyperopts.TUNERS.statistics.studyKeys(plain.params)[0] === 'lotto_Markov', 'without ranges: the tuner\'s own study and arguments');
-    const same = hyperopts.parse({ ...base, ranges: { markovAlpha: { low: 0.1, high: 1 }, markovOrder: { low: '1', high: '3' } } });
+    const same = hyperopts.parse({ ...base, ranges: { markovAlpha: { low: 0.1, high: 1 }, markovOrder: { low: '1', high: '1' } } });
     ok(same.ok && !same.params.ranges, 'a range left at the tuner\'s own is not a change');
-    const ch = hyperopts.parse({ ...base, ranges: { markovAlpha: { low: 0.2, high: 0.8 }, markovOrder: { low: 2, high: 2 } } });
-    ok(ch.ok && JSON.stringify(ch.params.ranges) === JSON.stringify([{ key: 'markovAlpha', low: 0.2, high: 0.8, defaultLow: 0.1, defaultHigh: 1 }, { key: 'markovOrder', low: 2, high: 2, defaultLow: 1, defaultHigh: 3 }]), `changed ranges with what they replace: ${JSON.stringify(ch.params.ranges)}`);
+    const ch = hyperopts.parse({ ...base, ranges: { markovAlpha: { low: 0.2, high: 0.8 }, markovOrder: { low: 1, high: 2 } } });
+    ok(ch.ok && JSON.stringify(ch.params.ranges) === JSON.stringify([{ key: 'markovAlpha', low: 0.2, high: 0.8, defaultLow: 0.1, defaultHigh: 1 }, { key: 'markovOrder', low: 1, high: 2, defaultLow: 1, defaultHigh: 1 }]), `changed ranges with what they replace, a setting the default search holds at one value opened among them; changed ranges with what they replace: ${JSON.stringify(ch.params.ranges)}`);
     for (const [bad, why] of [[{ markovAlpha: { low: 0.9, high: 0.1 } }, /above the maximum/], [{ nope: { low: 1, high: 2 } }, /not a setting/], [{ markovOrder: { low: 1.5, high: 2 } }, /whole number/],
-      [{ markovBlendMode: { low: 1, high: 2 } }, /is a list/], [{ markovBlendMode: { choices: [] } }, /at least one/], [{ markovBlendMode: { choices: ['cubic'] } }, /not one of linear, harmonic, log/], [{ markovAlpha: { low: '', high: 1 } }, /numbers/], [{ markovAlpha: { low: 0, high: 1e12 } }, /within/], [[1, 2], /ranges are/]]) {
+      [{ markovRecencyMode: { low: 1, high: 2 } }, /is a list/], [{ markovRecencyMode: { choices: [] } }, /at least one/], [{ markovRecencyMode: { choices: ['cubic'] } }, /not one of linear, log, constant/], [{ markovBlendMode: { choices: ['log'] } }, /not one of linear$/], [{ markovAlpha: { low: '', high: 1 } }, /numbers/], [{ markovAlpha: { low: 0, high: 1e12 } }, /within/], [[1, 2], /ranges are/]]) {
       const r = hyperopts.parse({ ...base, ranges: bad });
       ok(!r.ok && r.status === 400 && why.test(r.message), `refused: ${r.message}`);
     }
+    // a bound of 0 the file leaves out is 0 (the Bayesian rows' minimum, held at 0): left alone it is no change
+    const zero = hyperopts.spaceOf('statistics', 'MarkovBayesian', 'lotto').find((k0) => k0.key === 'markovBayesianMinOccurences');
+    ok(zero.low === 0 && zero.high === 0 && !hyperopts.parse({ ...base, model: 'MarkovBayesian', ranges: { markovBayesianMinOccurences: { low: 0, high: 0 } } }).params.ranges
+      && hyperopts.parse({ ...base, model: 'MarkovBayesian', ranges: { markovBayesianMinOccurences: { low: 0, high: 5 } } }).params.ranges[0].defaultHigh === 0, `a setting held at 0: ${JSON.stringify(zero)}`);
     ok(/log scale/.test(hyperopts.parse({ tuner: 'boost', game: 'lotto', model: 'XGBoost', ranges: { xgBoostLearningRate: { low: 0, high: 1 } } }).message), 'a log-scale knob needs a minimum above 0');
     ok(/does not take search ranges/.test(hyperopts.parse({ tuner: 'ensemble', game: 'lotto', model: '', ranges: { x: { low: 1, high: 2 } } }).message) && hyperopts.parse({ tuner: 'ensemble', game: 'lotto', model: '' }).ok, 'a tuner without a knob list takes no ranges');
     // "new, empty study" gave way to "History: start fresh" (22 Dec 2026): a form from before is told so, on every tuner
@@ -371,26 +563,53 @@ writeServed(served0);
     const [ra, rb, rc, rn, rd] = [a, b2, c2, n, d0].map((r) => hyperopts.readRecord(root, r.id));
     ok(a.ok && /^r[0-9a-f]{10}$/.test(ra.studyTag) && ra.studyTag === rb.studyTag && rc.studyTag !== ra.studyTag, `the same ranges share a study, other ranges get another: ${ra.studyTag} ${rc.studyTag}`);
     ok(rn.studyTag === 'n261201100003' && !rn.ranges && !('newStudy' in rn) && rd.studyTag === undefined, `a run again of a run that started a new study (until 22 Dec 2026) continues it, a plain run has no tag: ${rn.studyTag}`);
-    ok(queuedArgs[0].join(' ').endsWith(`--ranges markovAlpha,0.2,0.8 --study-tag ${ra.studyTag}`) && queuedArgs[3].join(' ').endsWith('--study-tag n261201100003') && !queuedArgs[4].includes('--study-tag'), `the tuner gets them: ${queuedArgs[0].join(' ')}`);
+    ok(queuedArgs[0].join(' ').endsWith(`--ranges markovAlpha,0.2,0.8 --study-tag ${ra.studyTag} --continue-history`) && queuedArgs[3].join(' ').endsWith('--study-tag n261201100003 --continue-history') && !queuedArgs[4].includes('--study-tag'), `the tuner gets them: ${queuedArgs[0].join(' ')}`);
     ok(queuedArgs.every((args) => args.every((x) => /^[A-Za-z0-9,._-]+$/.test(x))), 'in characters remote-hyperopt.sh lets through');
     ok(/1 search range changed, in the study of these ranges/.test(a.message) && /in the study an earlier run started/.test(n.message) && /ranges markovAlpha 0.2..0.8 study r/.test(a.detail), `the message and the audit line say so: ${a.message}`);
     fs.writeFileSync(path.join(root, 'config', 'hyperopts', `${ra.id}.result.json`), JSON.stringify({ studies: { [`lotto_Markov-${ra.studyTag}`]: { status: 'running' }, lotto_Markov: { status: 'done' } } }));
     // a list knob held to some of its values (6 Dec 2026): the tuner's order, its own study, --choices key,count,values
     const li = hyperopts.parse({ tuner: 'deeplearning', game: 'pick3', model: 'lstm_model', aim: 'variety',
-      ranges: { lstm_units: { choices: [32, 16] }, bidirectional_lstm_units: { choices: [16, 32, 64, 128, 256] }, dropout: { low: 0.2, high: 0.4 } } });
-    ok(li.ok && JSON.stringify(li.params.ranges) === JSON.stringify([{ key: 'dropout', low: 0.2, high: 0.4, defaultLow: 0.1, defaultHigh: 0.5 }, { key: 'lstm_units', choices: [16, 32], defaultChoices: [16, 32, 64, 128, 256] }])
+      ranges: { lstm_units: { choices: [32, 16] }, batchSize: { choices: [16, 32, 64] }, dropout: { low: 0.2, high: 0.4 } } });
+    // 23 Dec 2026: the LSTM searches lstm_units on three values and - pick3 reaches few epochs in its budget - the batch sizes 16 / 32 / 64
+    ok(li.ok && JSON.stringify(li.params.ranges) === JSON.stringify([{ key: 'dropout', low: 0.2, high: 0.4, defaultLow: 0.1, defaultHigh: 0.5 }, { key: 'lstm_units', choices: [16, 32], defaultChoices: [16, 32, 64] }])
       && hyperopts.argsOf({ ...li.params, studyTag: 'rabc' }).join(' ').endsWith('--ranges dropout,0.2,0.4 --choices lstm_units,2,16,32 --study-tag rabc'), `a list held to two values; a list left whole is not a change: ${JSON.stringify(li.params.ranges)}`);
-    const l1 = hyperopts.start(root, { ...base, ranges: { markovBlendMode: { choices: ['log', 'linear'] } } }, 'tester', W, new Date('2026-12-06T10:00:00Z'));
-    const l2 = hyperopts.start(root, { ...base, ranges: { markovBlendMode: { choices: ['linear'] } } }, 'tester', W, new Date('2026-12-06T10:00:01Z'));
+    // the default search of 22 Dec 2026 as the page lists it: log scales, stepped patience and window, fixed settings as one value,
+    // the three settings the LSTM rows never read among them (audit finding dl-core-and-fixes-5)
+    {
+      const knob = (model, game, key) => hyperopts.spaceOf('deeplearning', model, game).find((x) => x.key === key);
+      ok(Object.entries({ optimizer_type: 'adam', l2Regularization: '0.0001', bidirectional_lstm_units: '16' }).every(([key, one]) => ['pick3', 'lotto'].every((g) => knob('lstm_model', g, key).choices.join() === one))
+        && /not one of adam/.test(hyperopts.parse({ tuner: 'deeplearning', game: 'pick3', model: 'lstm_model', ranges: { optimizer_type: { choices: ['rmsprop'] } } }).message),
+      'the LSTM search no longer searches optimizer_type, l2Regularization or bidirectional_lstm_units: each is one value');
+      const lr = knob('tcn_model', 'lotto', 'tcn_learningRate');
+      const l2 = knob('tcn_model', 'lotto', 'tcn_l2Regularization');
+      ok(lr.log === true && lr.low === 0.0001 && lr.high === 0.003 && !lr.step && l2.log === true && l2.low === 0.00001 && l2.high === 0.01 && !l2.step, `learning rate and L2 on log scales: ${JSON.stringify([lr, l2])}`);
+      const win = knob('gnn_model', 'lotto', 'gnn_windowSize');
+      const twin = knob('transformer_model', 'lotto', 'transformer_windowSize');
+      const cwin = knob('tcn_model', 'lotto', 'tcn_windowSize');
+      const pat = knob('gnn_model', 'keno', 'gnn_earlyStopPatience');
+      const red = knob('gnn_model', 'keno', 'gnn_reduceLearningRatePatience');
+      ok(win.low === 4 && win.high === 20 && win.step === 8 && twin.low === 10 && twin.high === 40 && twin.step === 10 && pat.low === 10 && pat.high === 40 && pat.step === 10
+        && red.low === 5 && red.high === 20 && red.step === 5 && cwin.low === 2 && cwin.high === 8 && cwin.step === 2,
+      `stepped windows (the TCN's short: it is blind at 12) and patiences: ${JSON.stringify([win, twin, cwin, pat, red])}`);
+      ok(['pick3', 'keno', 'jokerplus'].every((g) => knob('gnn_model', g, 'gnn_batchSize').choices.join() === '16,32,64' && knob('lstm_model', g, 'batchSize').choices.join() === '16,32,64')
+        && ['lotto', 'euromillions', 'eurodreams', 'vikinglotto'].every((g) => knob('gnn_model', g, 'gnn_batchSize').choices.join() === '4,8,16' && knob('lstm_model', g, 'batchSize').choices.join() === '4'),
+      'batch sizes by game: 16 / 32 / 64 where 240 s buys few epochs, as before elsewhere');
+      const fixed = knob('gnn_model', 'lotto', 'gnn_reduceLearningRateFactor');
+      const layers = knob('gnn_model', 'lotto', 'gnn_numGcnLayers');
+      ok(fixed.low === 0.5 && fixed.high === 0.5 && layers.low === 1 && layers.high === 1 && knob('gnn_model', 'lotto', 'gnn_embeddingDim').choices.join() === '16'
+        && knob('gnn_model', 'lotto', 'gnn_gcnUnits').choices.join() === '16,32,64', `a fixed setting is still listed, as one value: ${JSON.stringify([fixed, layers])}`);
+    }
+    const l1 = hyperopts.start(root, { ...base, ranges: { markovRecencyMode: { choices: ['log', 'linear'] } } }, 'tester', W, new Date('2026-12-06T10:00:00Z'));
+    const l2 = hyperopts.start(root, { ...base, ranges: { markovRecencyMode: { choices: ['linear'] } } }, 'tester', W, new Date('2026-12-06T10:00:01Z'));
     const [r1, r2] = [l1, l2].map((x) => hyperopts.readRecord(root, x.id));
-    ok(l1.ok && l2.ok && /^r[0-9a-f]{10}$/.test(r1.studyTag) && r1.studyTag !== r2.studyTag && /ranges markovBlendMode linear\/log study r/.test(l1.detail)
-      && hyperopts.argsOf(r1).join(' ').endsWith(`--choices markovBlendMode,2,linear,log --study-tag ${r1.studyTag}`), `other kept values, another study: ${l1.detail}`);
+    ok(l1.ok && l2.ok && /^r[0-9a-f]{10}$/.test(r1.studyTag) && r1.studyTag !== r2.studyTag && /ranges markovRecencyMode linear\/log study r/.test(l1.detail)
+      && hyperopts.argsOf(r1).join(' ').endsWith(`--choices markovRecencyMode,2,linear,log --study-tag ${r1.studyTag} --continue-history`), `other kept values, another study: ${l1.detail}`);
     // --- remembered ranges (7 Dec 2026): kept per tuner, row and game by a run that asks for it, the form opens with them ---
     ok(hyperopts.savedRanges(root, 'statistics', 'Markov', 'lotto') === null, 'nothing is remembered before a run asks for it (the runs above did not)');
-    const m1 = hyperopts.start(root, { ...base, rememberRanges: true, ranges: { markovAlpha: { low: 0.2, high: 0.8 }, markovBlendMode: { choices: ['log', 'linear'] } } }, 'tester', W, new Date('2026-12-08T10:00:00Z'));
+    const m1 = hyperopts.start(root, { ...base, rememberRanges: true, ranges: { markovAlpha: { low: 0.2, high: 0.8 }, markovRecencyMode: { choices: ['log', 'linear'] } } }, 'tester', W, new Date('2026-12-08T10:00:00Z'));
     const svd = hyperopts.savedRanges(root, 'statistics', 'Markov', 'lotto');
     ok(m1.ok && /remembered for this row/.test(m1.message) && / ranges remembered$/.test(m1.detail) && svd && svd.by === 'tester' && svd.at === '2026-12-08T10:00:00.000Z'
-      && svd.ranges.map((r) => r.key).join() === 'markovAlpha,markovBlendMode' && svd.ranges[0].low === 0.2 && svd.ranges[1].choices.join() === 'linear,log'
+      && svd.ranges.map((r) => r.key).join() === 'markovAlpha,markovRecencyMode' && svd.ranges[0].low === 0.2 && svd.ranges[1].choices.join() === 'linear,log'
       && !('remember' in hyperopts.readRecord(root, m1.id)), `a run with remember keeps its ranges for the row: ${JSON.stringify(svd)}`);
     ok(hyperopts.savedRanges(root, 'statistics', 'Markov', 'keno') === null && hyperopts.savedRanges(root, 'statistics', 'MarkovBayesian', 'lotto') === null, 'for that row on that game only');
     const m2 = hyperopts.start(root, { ...base, ranges: { markovAlpha: { low: 0.5, high: 0.6 } } }, 'tester', W, new Date('2026-12-08T10:00:01Z'));
@@ -398,7 +617,7 @@ writeServed(served0);
     const savedFile = path.join(root, 'config', 'searchRanges.json');
     const rawSaved = JSON.parse(fs.readFileSync(savedFile, 'utf-8'));
     rawSaved['statistics/Markov/lotto'].ranges.goneKnob = { low: 1, high: 2 };
-    rawSaved['statistics/Markov/lotto'].ranges.markovBlendMode = { choices: ['cubic'] };
+    rawSaved['statistics/Markov/lotto'].ranges.markovRecencyMode = { choices: ['cubic'] };
     fs.writeFileSync(savedFile, JSON.stringify(rawSaved));
     ok(hyperopts.savedRanges(root, 'statistics', 'Markov', 'lotto').ranges.map((r) => r.key).join() === 'markovAlpha', 'a remembered entry the tuner no longer accepts is left out');
     const m3 = hyperopts.start(root, { ...base, rememberRanges: true }, 'tester', W, new Date('2026-12-08T10:00:02Z'));
@@ -424,16 +643,16 @@ writeServed(served0);
       const argsNow = () => queuedArgs[queuedArgs.length - 1].join(' ');
       const at = (sec) => new Date(`2026-12-22T10:15:${String(sec).padStart(2, '0')}Z`);
       ok(hyperopts.parse(base).params.fresh === false && hyperopts.parse({ ...base, history: 'continue' }).params.fresh === false && hyperopts.parse({ ...base, history: 'fresh' }).params.fresh === true
-        && hyperopts.parse({ ...base, fresh: 'true' }).params.fresh === false && hyperopts.parse({ game: 'lotto', model: 'gnn_model', fresh: true }).params.fresh === false && hyperopts.parse({ ...base, history: 'continue', fresh: true }).params.fresh === false
-        && /continue or fresh/.test(hyperopts.parse({ ...base, history: 'new' }).message), 'the form\'s one switch: continue by default, fresh when asked - never by the Fresh tick of a page from before, which meant a new run counter');
+        && hyperopts.parse({ game: 'lotto', model: 'gnn_model', fresh: 'true' }).params.fresh === false && hyperopts.parse({ game: 'lotto', model: 'gnn_model', fresh: true }).params.fresh === false && hyperopts.parse({ ...base, history: 'continue', fresh: true }).params.fresh === false
+        && /continue or fresh/.test(hyperopts.parse({ ...base, history: 'new' }).message), 'the form\'s one switch: continue or fresh as asked - never by the Fresh tick of a page from before, which meant a new run counter');
       ok(['ensemble', 'quantum', 'rlticket'].every((t) => hyperopts.parse({ tuner: t, game: 'lotto', model: '', history: 'fresh' }).params.fresh === true)
         && hyperopts.parse({ tuner: 'boost', game: 'lotto', model: 'XGBoost', history: 'fresh' }).params.fresh === true && hyperopts.parse({ game: 'lotto', model: 'gnn_model', history: 'fresh' }).params.fresh === true, 'every tuner has it');
-      ok(!fs.existsSync(freshFile) && !queuedArgs.some((args) => args.includes('--history-from')), 'a row never started fresh passes no stamp');
+      ok(Object.keys(marks()).join() === 'ensemble//keno//' && !queuedArgs.some((args) => args.includes('--history-from')), 'a row never started fresh passes no stamp (the ensemble run above was stamped: that tuner starts fresh on every run)');
       const servedThen = fs.readFileSync(path.join(root, 'bestParams_lotto.json'), 'utf-8');
       const f1 = hyperopts.start(root, { ...base, history: 'fresh' }, 'tester', W, at(0));
       const rf1 = hyperopts.readRecord(root, f1.id);
       ok(f1.ok && rf1.fresh === true && rf1.historyFrom === '20261222T101500Z' && argsNow().endsWith('--history-from 20261222T101500Z') && !argsNow().includes('--fresh'), `a fresh start stamps the run: ${argsNow()}`);
-      ok(JSON.stringify(marks()) === JSON.stringify({ 'statistics/Markov/lotto//': { at: '20261222T101500Z', by: 'tester', hyperopt: f1.id } }), `and the row, for the weekly chain and the other machines: ${JSON.stringify(marks())}`);
+      ok(JSON.stringify({ ...marks(), 'ensemble//keno//': undefined }) === JSON.stringify({ 'statistics/Markov/lotto//': { at: '20261222T101500Z', by: 'tester', hyperopt: f1.id } }), `and the row, for the weekly chain and the other machines: ${JSON.stringify(marks())}`);
       ok(/starting fresh \(the past trials are archived and removed first\)/.test(f1.message) && / history fresh 20261222T101500Z/.test(f1.detail) && / history continue/.test(a.detail), `the message and the audit line say which: ${f1.detail}`);
       ok(fs.readFileSync(path.join(root, 'bestParams_lotto.json'), 'utf-8') === servedThen, 'what is served is not touched');
       const c1 = hyperopts.start(root, base, 'tester', W, at(1));
@@ -456,7 +675,7 @@ writeServed(served0);
       hyperopts.start(root, { ...dlBase, aim: 'variety' }, 'tester', W, at(7));
       ok(argsNow().endsWith('--history-from 20261222T101505Z'), 'the same stamp again: the tuner resumes or continues, it does not start fresh twice');
       // quantum: all three rows, or one of them
-      const qBase = { tuner: 'quantum', game: 'lotto' };
+      const qBase = { tuner: 'quantum', game: 'lotto', history: 'continue' };
       hyperopts.start(root, { ...qBase, model: '', history: 'fresh' }, 'tester', W, at(8));
       hyperopts.start(root, { ...qBase, model: 'quantum_kernel', history: 'fresh' }, 'tester', W, at(9));
       ok(marks()['quantum//lotto//'].at === '20261222T101508Z' && marks()['quantum/quantum_kernel/lotto//'].at === '20261222T101509Z', 'a run of every row stamps them together, a run of one row that row');
@@ -470,7 +689,7 @@ writeServed(served0);
       // a fresh start cancelled while it waited removed nothing: its stamp goes; one that a later start replaced stays
       const laneQ = { ...lane, backtestState: () => ({ current: null, queued: [] }), cancel: () => ({ ok: true, status: 200, message: 'cancelled' }) };
       const WQ = { lane: () => laneQ };
-      const bBase = { tuner: 'boost', game: 'lotto', model: 'XGBoost' };
+      const bBase = { tuner: 'boost', game: 'lotto', model: 'XGBoost', history: 'continue' };
       const x1 = hyperopts.start(root, { ...bBase, history: 'fresh' }, 'tester', WQ, at(13));
       ok(marks()['boost/XGBoost/lotto//'].hyperopt === x1.id, 'queued, stamped');
       const cx = hyperopts.cancel(root, x1.id, 'tester', WQ);
@@ -512,11 +731,22 @@ writeServed(served0);
       // the page: one History choice on the start form, nothing left of the two switches it replaced, and the fresh
       // start's own words for a run with a study of its own (changed ranges, a run again of an n<time> run)
       const page = fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', 'HyperoptsPage.tsx'), 'utf-8');
-      ok((page.match(/<select id=\{`\$\{uid\}history`\}/g) || []).length === 1 && /<option value="continue">Continue<\/option>\s*<option value="fresh">Start fresh<\/option>/.test(page)
-        && /useState\(false\);\n  const \[aim/.test(page) && /history: fresh \? 'fresh' : 'continue'/.test(page) && !/newStudy|trials from zero|Start a new, empty study|\$\{uid\}resume|\$\{uid\}study/.test(page),
-        'the start form has one History choice, on continue when it opens (a run again too)');
+      ok((page.match(/<select id=\{`\$\{uid\}history`\}/g) || []).length === 1 && /<option value="continue">Continue\{ownHistory === 'continue' \? ' \(the tuner’s own\)' : ''\}<\/option>\s*<option value="fresh">Start fresh\{ownHistory === 'fresh' \? ' \(the tuner’s own\)' : ''\}<\/option>/.test(page)
+        && /useState<'fresh' \| 'continue' \| null>\(null\);/.test(page) && /const fresh = \(t\?\.alwaysFresh \? 'fresh' : picked \?\? ownHistory\) === 'fresh';/.test(page) && /history: fresh \? 'fresh' : 'continue'/.test(page)
+        && !/newStudy|trials from zero|Start a new, empty study|\$\{uid\}resume|\$\{uid\}study/.test(page),
+        'the start form has one History choice, on what the row\'s tuner does by itself when it opens (a run again too), and names it');
       ok(/const ownStudy = changed\.length > 0 \|\| Boolean\(keptTag && repeats\);/.test(page) && /\.\.\.\(fresh \? \[freshLine\] : \[\]\)/.test(page) && /Those of the tuner’s own ranges stay\./.test(page)
-        && /tuner === 'deeplearning' \|\| ownStudy \? '' : '; the weekly tuning follows/.test(page), 'a fresh start with changed ranges says that only their study is emptied, and does not promise the weekly tuning follows');
+        && /tuner === 'deeplearning' \|\| ownStudy \|\| ownHistory === 'fresh' \? '' : '; the weekend tuning follows/.test(page), 'a fresh start with changed ranges says that only their study is emptied, and does not promise the weekly tuning follows');
+      // 23 Dec 2026: a setting held at one value reads as fixed with an Open for a number and the command line for a list; the
+      // numbers follow the row's own table until one is typed
+      ok(/const held = knobs\.filter\(\(k\) => isFixedKnob\(k\) && !opened\.includes\(k\.key\) && !changed\.includes\(k\)\);/.test(page) && /fixed at \{k\.choices \? choiceName\(k\.choices\[0\]\) : k\.low\}/.test(page)
+        && /\{k\.choices \? null : \(\s*<button[^>]*onClick=\{\(\) => setOpened\(/.test(page) && /--choices name,2,first,second/.test(page), 'fixed settings: shown as fixed, a number can be opened, a list says how on the command line');
+      ok(/\[k, typed\[k\] \?\? String\(base\(k\) \?\? ''\)\]/.test(page) && /filter\(\(k\) => !from\.defaulted\?\.includes\(k\)/.test(page) && /\* t\.seeds \+ 3600 \+ wake \+ t\.plantedRuns \*/.test(page), 'trials and draws follow the tuner\'s table; the time shown counts the fits per trial and the planted control');
+      // the form's words on trials and draws are the tuners' (review of 23 Dec 2026)
+      ok(new RegExp(`const HAND_POINTS = ${hyperopts.STAT_HAND_TRIALS};`).test(page) && /if \(k === 'trials' && searches && own\?\.trials === 1\) return HAND_POINTS;/.test(page), 'a one-point row with an opened range: the form shows the four points and their time');
+      const q0 = fs.readFileSync(path.join(__dirname, '..', 'HyperoptQuantum.py'), 'utf-8');
+      ok(/^TRAIN_DAY_FRACTION = 0\.55$/m.test(q0) && /^TRAINER_REPORT_FRACTION = 0\.8$/m.test(q0) && /fitted on the first 55% of the rest and scored on the next 25%; the newest 20% stay/.test(page),
+        'quantum: the draws are the score table\'s, and the form says which part of them a trial is scored on');
       const marksPy = JSON.parse(execFileSync('python3', ['-c', `import json; from src import StudyArchive as a; print(json.dumps(a.load_marks(${JSON.stringify(root)})))`],
         { cwd: path.join(__dirname, '..'), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } }));
       ok(marksPy['statistics/Markov/lotto//'] === '20261222T101500Z' && marksPy['boost/XGBoost/lotto//'] === '20261222T101515Z' && !('boost/LightGBM/lotto//' in marksPy), 'the tuners read the same stamps from the file');
@@ -527,13 +757,18 @@ writeServed(served0);
       // the tuners: all six take the two arguments and start a study fresh before they open it; the key is one
       const six = ['HyperoptStatistics', 'HyperoptBoost', 'HyperoptQuantum', 'HyperoptRLTicket', 'HyperoptEnsemble', 'HyperoptDeepLearning'].map((n) => [n, fs.readFileSync(path.join(__dirname, '..', `${n}.py`), 'utf-8')]);
       for (const [name, src] of six) {
-        ok(/sarchive\.add_arguments\(parser\)/.test(src) && /= sarchive\.asked\(args\)/.test(src), `${name} takes --fresh and --history-from`);
-        const opens = [...src.matchAll(/^ +study = (?:open_study\(studyName, optunaDatabase(?:, parallel=parallel)?(?:, quiet=True)?\)\n +fail_stale|optuna\.create_study\(\n +direction='maximize',\n +storage=STORAGE)/gm)];
-        ok(opens.length >= 1 && opens.every((m) => /sarchive\.ensure\((?:studyName, optunaDatabase, HISTORY|studyKey, STORAGE, history), tuner="[a-z]+", game=dataset_name,[^)]*\)\n$/.test(src.slice(Math.max(0, m.index - 400), m.index))),
-          `${name} starts a study fresh right before it opens it (${opens.length} place${opens.length === 1 ? '' : 's'})`);
+        ok(/sarchive\.add_arguments\(parser\)/.test(src) && /= sarchive\.asked\(args[,)]/.test(src), `${name} takes --fresh and --history-from`);
+        // every fresh start of a run's own study is followed at once by opening it (the statistics and the deep-learning tuner
+        // have a second one, for a study whose stored trials cannot take the run's settings), and no run works on a study without
+        const ensures = [...src.matchAll(/sarchive\.ensure\((?:studyName, optunaDatabase|studyKey, STORAGE),\s/g)];
+        const opens = [...src.matchAll(/sarchive\.ensure\((?:studyName, optunaDatabase|studyKey, STORAGE),\s(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\n +study = (?:open_study\(studyName, optunaDatabase|optuna\.create_study\()/g)];
+        // (the tuners' self-checks open studies of their own under other names)
+        const works = [...src.matchAll(/^ +fail_stale_running_trials\(study\)/gm)].filter((m) => !/sarchive\.ensure\(name, |sarchive\.ensure\("|optuna\.create_study\(direction="maximize"\)/.test(src.slice(Math.max(0, m.index - 1200), m.index)));
+        ok(opens.length >= 1 && opens.length === ensures.length && works.length >= 1 && works.every((m) => /sarchive\.ensure\((?:studyName, optunaDatabase|studyKey, STORAGE),\s/.test(src.slice(Math.max(0, m.index - 3000), m.index))),
+          `${name} starts a study fresh right before it opens it (${opens.length} of ${ensures.length} place${opens.length === 1 ? '' : 's'})`);
       }
       ok(!/'--fresh', action='store_true'/.test(six[5][1]) && /with_history\(dlt\.run_settings\(/.test(six[5][1]), 'the deep-learning tuner\'s own --fresh is gone: a fresh start is part of the run\'s settings');
-      const tunerOfName = Object.fromEntries(six.map(([n, src]) => [n, (src.match(/sarchive\.ensure\([^)]*tuner="([a-z]+)"/) || [])[1]]));
+      const tunerOfName = Object.fromEntries(six.map(([n, src]) => [n, (src.match(/sarchive\.ensure\((?:studyName|studyKey),[\s\S]{0,300}?tuner="([a-z]+)"/) || [])[1]]));
       ok(JSON.stringify(tunerOfName) === JSON.stringify({ HyperoptStatistics: 'statistics', HyperoptBoost: 'boost', HyperoptQuantum: 'quantum', HyperoptRLTicket: 'rlticket', HyperoptEnsemble: 'ensemble', HyperoptDeepLearning: 'deeplearning' }), `each under the page's name for it: ${JSON.stringify(tunerOfName)}`);
       const arch = fs.readFileSync(path.join(__dirname, '..', 'src', 'StudyArchive.py'), 'utf-8');
       const pyTuple = (name) => [...arch.slice(arch.indexOf(`${name} = (`), arch.indexOf(')', arch.indexOf(`${name} = (`))).matchAll(/"(\w+)"/g)].map((m) => m[1]);
@@ -543,7 +778,7 @@ writeServed(served0);
       const jobsSrc = fs.readFileSync(path.join(__dirname, '..', 'jobs.js'), 'utf-8');
       const chain = [...jobsSrc.matchAll(/key: '(\w+)',(?:(?!key: ')[\s\S])*?script: 'Hyperopt\w+\.py', args: \[([^\]]*)\]/g)];
       ok(JSON.stringify(chain.map((m) => m[1])) === JSON.stringify(pyTuple('CHAIN_TUNERS')) && chain.length === 6 && chain.every((m) => !/fresh|history/.test(m[2]))
-        && !/--fresh|--history-from/.test(fs.readFileSync(path.join(__dirname, '..', 'runHyperopt.sh'), 'utf-8')), `the weekly chain's tuners, which continue by default: ${chain.map((m) => m[1]).join(' ')}`);
+        && !/--fresh|--history-from/.test(fs.readFileSync(path.join(__dirname, '..', 'runHyperopt.sh'), 'utf-8')), `the weekend chain's tuners, which each keep their own default history: ${chain.map((m) => m[1]).join(' ')}`);
       const keys = JSON.parse(execFileSync('python3', ['-c', 'import json; from src import StudyArchive as a; print(json.dumps([a.mark_key("statistics", "Markov", "lotto"), a.mark_key("deeplearning", "gnn_model", "lotto", "variety", "rabc"), a.mark_key("quantum", "", "lotto"), a.MARKS_FILE, a.stamp_now(__import__("datetime").datetime(2026, 12, 22, 10, 15, 0, 999000, tzinfo=__import__("datetime").timezone.utc)), a.parse_history("20261222T101508Z,quantum_kernel,20261222T101509Z")]))'],
         { cwd: path.join(__dirname, '..'), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } }));
       ok(keys[0] === hyperopts.freshKey({ tuner: 'statistics', model: 'Markov', game: 'lotto' }) && keys[1] === hyperopts.freshKey({ tuner: 'deeplearning', model: 'gnn_model', game: 'lotto', aim: 'variety', studyTag: 'rabc' })

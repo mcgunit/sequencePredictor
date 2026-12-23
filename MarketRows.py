@@ -49,6 +49,24 @@ The lockbox days (lockbox.json) leave the table before scoring, as
 everywhere else. A probability below 1e-4 is scored as 1e-4 (a proper score
 needs a finite log; the floor is stated in the record).
 
+A row that puts ZERO on a bin is not a probability forecast and is not read
+as one (2026-12-22). The Markov row with pair scoring names four candidate
+bins per slot and gives the other six exactly 0 (src/Markov.py); the Monte
+Carlo row gives 0 to a bin no simulation landed on. Every realised bin
+outside the candidates then scores log(1e-4) = -9.21: a row naming four
+bins at 0.25 reads -6.08 when the realised bin is among them 4 days in 10
+(no skill) and still -4.53 at 6 days in 10, against -2.303 for uniform -
+its log-score measures the floor, not what it knows, and "worse than
+saying nothing" was a wrong reading of it (production, 20 Dec 2026: Markov
+-6.41 on crypto with an exact rate of 12.6%). Such a row is marked
+probability_forecast false, its log-score and the three log-score
+intervals are left out (the mean the floor gives is kept as
+log_score_at_floor, with the count of zero bins), and it is judged
+on what it does give, a ticket: vs_frequency_exact is the paired
+block-bootstrap interval, over the days both have a ticket, of its daily
+exact hit rate minus the column_frequency ticket's. A report from before
+has no mark: its rows read as they were written.
+
     python3 -c "import MarketRows; MarketRows._self_check()"   # the scoring on synthetic days, no backtest
 
     python3 MarketRows.py                            # crypto and shares, newest 250 game days
@@ -83,9 +101,9 @@ from src.Helpers import Helpers
 from src.HyperoptRunner import install_sigterm_handler
 from src.Lockbox import load as load_lockbox, split_rows as lockbox_split, describe as describe_lockbox, as_json as lockbox_json
 from src.MarketGame import K_BINS, direction_of, quantile_edges
-from src.MarketModels import GARCH_NAME, LOG_FLOOR, MARKET_DEFAULTS, MARKET_MODEL_NAMES, MarketHistory, build_market_models
+from src.MarketModels import GARCH_NAME, LOG_FLOOR, MARKET_MODEL_NAMES, MarketHistory, build_market_models
 from src.MarketSettle import FEE
-from src.ModelFactory import build_models, prepare_foundation_scores
+from src.ModelFactory import build_models, prepare_foundation_scores, with_defaults
 from HyperoptStatistics import GAME_CONFIG, is_running, create_lock, remove_lock
 
 helpers = Helpers()
@@ -258,7 +276,8 @@ def comparisons(rows):
     """
     out = {}
     models = [r for r in rows if r.get("kind") != "baseline"]
-    for key in ("vs_uniform", "vs_reference", "vs_frequency", "vs_baselines"):
+    # vs_frequency_exact (2026-12-22) is held by the rows that are no probability forecast only; they have none of the others
+    for key in ("vs_uniform", "vs_reference", "vs_frequency", "vs_baselines", "vs_frequency_exact"):
         held = [r for r in models if r.get(key)]
         verdict_of = (lambda r: r[key]) if key == "vs_baselines" else (lambda r: r[key].get("verdict"))
         better = sum(1 for r in held if verdict_of(r) == "better")
@@ -281,7 +300,11 @@ def score_rows(results, dates, history, day_index, model_names, k=K_BINS, fee=FE
     for name in names:
         per_row[name] = {"log": {}, "exact": 0, "adjacent": 0, "direction": 0, "positions": 0, "days": 0,
                          "trades": 0, "pnl": 0.0, "predicted_mass": np.zeros(k), "realised": np.zeros(k), "scored_positions": 0,
-                         "history_mismatch": 0}
+                         "history_mismatch": 0,
+                         # 2026-12-22: the day's exact hit rate (for the paired interval of a row that is no
+                         # probability forecast), the bin probabilities at exactly zero over the scored slots, and
+                         # the realised bins scored at the floor
+                         "exact_days": {}, "zero_bins": 0, "floored": 0}
     for row in results:
         i = row.get("index")
         date = dates[i] if isinstance(i, int) and 0 <= i < len(dates) else None
@@ -310,6 +333,7 @@ def score_rows(results, dates, history, day_index, model_names, k=K_BINS, fee=FE
             prediction = row.get(f"{name}_prediction")
             if prediction and len(prediction) == len(actual):
                 entry["days"] += 1
+                entry["exact_days"][key] = sum(int(int(p) == int(a)) for p, a in zip(prediction, actual)) / len(actual)
                 for pos, (p, a) in enumerate(zip(prediction, actual)):
                     p, a = int(p), int(a)
                     entry["positions"] += 1
@@ -331,8 +355,11 @@ def score_rows(results, dates, history, day_index, model_names, k=K_BINS, fee=FE
                         continue
                     p_actual = float(slot.get(a, slot.get(str(a), 0.0)))
                     logs.append(math.log(max(p_actual, floor)))
+                    entry["floored"] += int(p_actual < floor)
                     for b in range(k):
-                        entry["predicted_mass"][b] += float(slot.get(b, slot.get(str(b), 0.0)))
+                        p_bin = float(slot.get(b, slot.get(str(b), 0.0)))
+                        entry["predicted_mass"][b] += p_bin
+                        entry["zero_bins"] += int(not p_bin > 0.0)    # a missing bin, a zero and a nan all count
                     entry["realised"][a] += 1
                     entry["scored_positions"] += 1
                 if logs:
@@ -353,11 +380,26 @@ def summarise(per_row, reference, rng, k=K_BINS, frequency=FREQUENCY_REFERENCE, 
     intervals of a model row stay what the same seed gave before. `block`:
     the bootstrap block in days (bootstrap_interval); None derives it from
     the scored dates' cadence (block_length, 2026-12-21).
+
+    A row that put zero on any bin of a scored slot (score_rows' zero_bins)
+    is no probability forecast (2026-12-22, module docstring): its record
+    says probability_forecast false, log_score and the three log-score
+    intervals stay None (so no reader lists a verdict for it), the mean its
+    floored logs give is kept as log_score_at_floor, and vs_frequency_exact
+    judges it - the paired interval of its daily exact hit rate minus the
+    frequency row's ticket's, over the days both have a ticket, from a
+    third generator spawned like the frequency one. Its log-score intervals
+    are still drawn and dropped, so every other row keeps the intervals the
+    same seed gave before the mark. A marked row is no reference either: if
+    the reference itself is marked, no row gets vs_reference.
     """
     uniform = math.log(1.0 / k)
-    reference_log = per_row.get(reference, {}).get("log", {})
-    frequency_log = per_row.get(frequency, {}).get("log", {})
+    marked = {name for name, entry in per_row.items() if entry.get("zero_bins", 0) > 0}
+    reference_log = {} if reference in marked else per_row.get(reference, {}).get("log", {})
+    frequency_log = {} if frequency in marked else per_row.get(frequency, {}).get("log", {})
+    frequency_exact = per_row.get(frequency, {}).get("exact_days", {})
     frequency_rng = rng.spawn(1)[0]
+    exact_rng = rng.spawn(1)[0]
     if block is None:
         scored = {d for entry in per_row.values() for d in entry.get("log", {})}
         block = block_length(scored)
@@ -382,6 +424,12 @@ def summarise(per_row, reference, rng, k=K_BINS, frequency=FREQUENCY_REFERENCE, 
             "trades": int(entry["trades"]), "pnl_return": float(entry["pnl"]),
             "pnl_per_trade": float(entry["pnl"] / entry["trades"]) if entry["trades"] else None,
             "reliability": None,
+            # 2026-12-22: None when the row gave no probabilities at all, False when it put zero on a bin (zero_bins of
+            # scored_bins bin probabilities; floored = realised bins scored at the floor), True otherwise
+            "probability_forecast": (name not in marked) if days else None,
+            "zero_bins": int(entry.get("zero_bins", 0)), "scored_bins": int(entry["scored_positions"]) * k,
+            "floored": int(entry.get("floored", 0)),
+            "log_score_at_floor": None, "vs_frequency_exact": None,
         }
         if days:
             record["vs_uniform"] = bootstrap_interval([logs[d] - uniform for d in days], rng, block=block)
@@ -393,6 +441,16 @@ def summarise(per_row, reference, rng, k=K_BINS, frequency=FREQUENCY_REFERENCE, 
             record["vs_frequency"] = bootstrap_interval([logs[d] - frequency_log[d] for d in common_frequency], frequency_rng, block=block)
             record["vs_frequency"]["verdict"] = verdict(record["vs_frequency"])
         record["vs_baselines"] = baselines_verdict(record["vs_uniform"], record["vs_frequency"])
+        if name in marked:
+            # not a probability forecast (2026-12-22): no log-score reading, judged on the exact hit rate
+            record["log_score_at_floor"] = record["log_score"]
+            for key in ("log_score", "log_score_se", "vs_uniform", "vs_reference", "vs_frequency", "vs_baselines"):
+                record[key] = None
+            own = entry.get("exact_days", {})
+            paired = [d for d in sorted(own) if d in frequency_exact]
+            if paired and name != frequency:
+                record["vs_frequency_exact"] = bootstrap_interval([own[d] - frequency_exact[d] for d in paired], exact_rng, block=block)
+                record["vs_frequency_exact"]["verdict"] = verdict(record["vs_frequency_exact"])
         n = entry["scored_positions"]
         if n:
             record["reliability"] = {"predicted": [float(v / n) for v in entry["predicted_mass"]],
@@ -431,7 +489,9 @@ def run_market(market, cfg, root, days, market_only, lockbox, seed):
     day_index = {d: i for i, d in enumerate(history_days)}
 
     if market_only:
-        models = build_market_models(dataPath, bestParams)
+        # over the served defaults, as build_models and Predictor.py read the file (2026-12-23): a key it does not hold
+        # (a month game has no file at all) ran the HMM rows on the old expanding window and three features here
+        models = build_market_models(dataPath, with_defaults(bestParams))
     else:
         models = build_models(dataPath, bestParams, is_positional=True, game=market)
     model_names = list(models)
@@ -483,6 +543,10 @@ def run_market(market, cfg, root, days, market_only, lockbox, seed):
         if per_row[name]["history_mismatch"]:
             errors[name] = per_row[name]["history_mismatch"]
             print(f"{market}: {name} got no probability on {errors[name]} day(s) - the backtest's draw was not the game history's row")
+    # The reference itself without a probability forecast (2026-12-22): no row is held against it, said in errors.
+    if any(r["name"] == GARCH_NAME and r.get("probability_forecast") is False for r in rows):
+        errors[GARCH_NAME] = "no probability forecast (zero on a bin): no row is held against it"
+        print(f"{market}: {GARCH_NAME} put zero on a bin - no row is held against it in this report")
     # A row that scored no day at all is a defect, not a quiet absence: it
     # goes into errors (the page lists those names) and into the log.
     reported = {r["name"] for r in rows}
@@ -509,11 +573,14 @@ def run_market(market, cfg, root, days, market_only, lockbox, seed):
         "frequency_below_uniform": frequency_below_uniform(rows),
         # per interval column: rows held against it, how many read "better", and how many chance alone gives (2026-12-21)
         "comparisons": comparisons(rows), "side_alpha": SIDE_ALPHA,
+        # rows that put zero on a bin (2026-12-22): no log-score reading, judged on vs_frequency_exact - the paired
+        # interval of the daily exact hit rate against the frequency_reference ticket's
+        "not_probability_forecast": [r["name"] for r in rows if r.get("probability_forecast") is False],
         "market_only": bool(market_only), "rows": rows, "errors": errors, "foundation_days": foundation,
         "lockbox": lockbox_json(lockbox), "lockbox_days_withheld": len(locked),
         "backtest_seconds": round(elapsed, 1), "instruments": history_source.symbols,
         # the feature set the three Regime HMM rows ran on (one tuned set, shared): what the ablations compare depends on it
-        "hmm_features": str((bestParams or {}).get("regimeHmmFeatures", MARKET_DEFAULTS["regimeHmmFeatures"])),
+        "hmm_features": str(with_defaults(bestParams)["regimeHmmFeatures"]),
     }
     os.makedirs(os.path.dirname(result_path(root, market)), exist_ok=True)
     with open(result_path(root, market), "w") as handle:
@@ -527,11 +594,18 @@ def run_market(market, cfg, root, days, market_only, lockbox, seed):
     held = record["comparisons"]["vs_baselines"]
     print(f"{market}: {held['better']} of {held['rows']} rows above uniform and the frequencies both "
           f"(chance alone gives about {held['chance_better']:.1f} 'better' at {SIDE_ALPHA:.1%} a comparison)")
+    if record["not_probability_forecast"]:
+        print(f"{market}: no probability forecast (zero on a bin; read on the exact hit rate against the {FREQUENCY_REFERENCE} "
+              f"ticket, not on the log-score): {', '.join(record['not_probability_forecast'])}")
     print(f"{'row':<30}{'log-score':>10}{'vs GARCH':>42}{'vs column frequency':>42}{'exact':>8}{'adjacent':>10}{'direction':>10}{'trades':>8}{'P&L':>9}")
     interval_text = lambda x: f"{x['mean']:+.3f} [{x['lo']:+.3f}, {x['hi']:+.3f}] {x['verdict']}" if x else "-"
     for r in rows:
         ref_text = "reference" if r["name"] == GARCH_NAME else interval_text(r["vs_reference"])
         frequency_text = "reference" if r["name"] == FREQUENCY_REFERENCE else interval_text(r["vs_frequency"])
+        if r.get("probability_forecast") is False:
+            # the hit-rate reading in the frequency column, in points of exact rate (2026-12-22)
+            ref_text = f"no probability forecast ({r['zero_bins']}/{r['scored_bins']} bins at 0)"
+            frequency_text = "exact rate " + interval_text(r["vs_frequency_exact"])
         pct = lambda v: f"{v * 100:5.1f}%" if v is not None else "    -"
         log_text = f"{r['log_score']:+.3f}" if r["log_score"] is not None else "-"
         print(f"{r['name']:<30}{log_text:>10}{ref_text:>42}{frequency_text:>42}"
@@ -549,6 +623,7 @@ def _self_check():
     values for the same seed.
         python3 -c "import MarketRows; MarketRows._self_check()"
     """
+    from datetime import timedelta
     k = K_BINS
 
     # the counts on a hand-sized history: 2 slots, add-one, no bin at zero
@@ -651,8 +726,115 @@ def _self_check():
     assert close(counted["vs_uniform"]["chance_better"], round(counted["vs_uniform"]["rows"] * SIDE_ALPHA, 2))
     assert baselines_verdict({"verdict": "worse"}, {"verdict": "better"}) == "worse" and baselines_verdict(None, {"verdict": "better"}) is None
 
-    # --- 2026-12-21: the block from the cadence, and block 1 is the old iid draw
-    from datetime import timedelta
+    # --- 2026-12-23: --market-only builds the market rows on the served defaults, as the full report does: without a
+    # bestParams file (a month game) the HMM rows run on the 1500-day window and the returns alone, and a value the
+    # file holds wins. run_market itself, up to the build.
+    import tempfile
+    from types import SimpleNamespace
+    held = {name: globals()[name] for name in ("DataLoader", "MarketHistory", "build_market_models")}
+    asked = []
+
+    class Built(Exception):
+        pass
+
+    def stop(dataPath, params):
+        asked.append(held["build_market_models"](dataPath, params)["Regime HMM Model"])
+        raise Built()
+    quiet = lambda *_args, **_kw: None
+    try:
+        globals()["DataLoader"] = lambda: SimpleNamespace(setDataPath=quiet, setGameRange=quiet, setDrawSize=quiet, dates=[],
+                                                          load_numbers=lambda **_kw: ([[0] * 5] * 300, None, None))
+        globals()["MarketHistory"] = lambda _path: SimpleNamespace(visible=lambda _skip: ([], None))
+        globals()["build_market_models"] = stop
+        with tempfile.TemporaryDirectory() as root:
+            for stored in (None, {"regimeHmmWindow": 0, "regimeHmmFeatures": "returns,vol"}):
+                if stored is not None:
+                    with open(os.path.join(root, "bestParams_cryptomonth.json"), "w") as handle:
+                        json.dump(stored, handle)
+                try:
+                    run_market("cryptomonth", {"min": 0, "max": 9, "draw_size": 5, "skip_last_columns": 0}, root, 250, True, None, 1)
+                except Built:
+                    pass
+    finally:
+        globals().update(held)
+    assert [(row.window, tuple(row.features)) for row in asked] == [(1500, ("returns",)), (0, ("returns", "vol"))], [(row.window, row.features) for row in asked]
+
+    # --- 2026-12-22: a row that puts zero on a bin is no probability forecast.
+    # 180 days of two slots drawn uniformly from the ten bins, the last 120
+    # scored. "Truncated Model" names four bins per slot at 0.25 and gives
+    # the other six exactly 0 (the Markov row with pair scoring); its ticket
+    # is the day's bin on 6 slots in 10. With the floor its log-score is
+    # about -3.5, far under uniform - "worse than saying nothing" until this
+    # date - while its exact rate is 60% against the frequencies' 10%. It is
+    # marked, loses its log-score reading and is credited on the hit rate.
+    # "Blind Model" names four bins the same way and knows nothing: marked,
+    # no difference. "Sparse Model" gives the same tickets as the truncated
+    # row as counts with a missing key (the Monte Carlo row): marked too.
+    gen8 = np.random.default_rng(8)
+    n8, first8 = 180, 60
+    game8 = gen8.integers(0, k, size=(n8, 2))
+    returns8 = gen8.normal(0, 0.02, size=(n8, 2))
+    dates8 = [(datetime(2026, 1, 1) + timedelta(days=d)).strftime("%Y-%m-%d") for d in range(n8)]
+    index8 = {d: i for i, d in enumerate(dates8)}
+
+    def four_bins(ticket_bin):
+        others = [int(b) for b in gen8.permutation([b for b in range(k) if b != ticket_bin])[:3]]
+        return {b: (0.25 if b == ticket_bin or b in others else 0.0) for b in range(k)}
+
+    results8 = []
+    for i in range(first8, n8):
+        actual = [int(v) for v in game8[i]]
+        known = [a if gen8.random() < 0.6 else int((a + 1 + gen8.integers(0, k - 1)) % k) for a in actual]
+        blind = [int(gen8.integers(0, k)) for _ in actual]
+        frequency_ticket = [int(np.bincount(game8[:i, pos], minlength=k).argmax()) for pos in range(2)]
+        results8.append({"index": i, "actual_ordered": actual,
+                         GARCH_NAME + "_position_scores": [uniform_slot, uniform_slot], GARCH_NAME + "_prediction": [5, 5],
+                         "Truncated Model_position_scores": [four_bins(b) for b in known], "Truncated Model_prediction": known,
+                         "Blind Model_position_scores": [four_bins(b) for b in blind], "Blind Model_prediction": blind,
+                         "Sparse Model_position_scores": [{b: 400 for b in range(k) if b != (t + 5) % k} for t in known], "Sparse Model_prediction": known,
+                         "random_prediction": blind, "global_frequency_prediction": frequency_ticket, "column_frequency_prediction": frequency_ticket})
+    names8 = [GARCH_NAME, "Truncated Model", "Blind Model", "Sparse Model"]
+    per_row8 = score_rows(results8, dates8, returns8, index8, names8, game_numbers=game8)
+    listed8 = summarise(per_row8, GARCH_NAME, np.random.default_rng(1))
+    rows8 = {r["name"]: r for r in listed8}
+    cut = rows8["Truncated Model"]
+    assert per_row8["Truncated Model"]["zero_bins"] == 6 * 2 * (n8 - first8) and cut["scored_bins"] == k * 2 * (n8 - first8)
+    assert cut["probability_forecast"] is False and cut["zero_bins"] == per_row8["Truncated Model"]["zero_bins"] and cut["floored"] > 0
+    assert cut["log_score_at_floor"] < math.log(1.0 / k) - 0.5, "the floor still gives it a mean under uniform: that number is kept, not read"
+    assert all(cut[key] is None for key in ("log_score", "log_score_se", "vs_uniform", "vs_reference", "vs_frequency", "vs_baselines")), cut
+    assert cut["exact_rate"] > 0.5 and cut["vs_frequency_exact"]["verdict"] == "better" and cut["vs_frequency_exact"]["lo"] > 0.3, cut["vs_frequency_exact"]
+    assert cut["vs_frequency_exact"]["days"] == n8 - first8
+    paired8 = np.mean([per_row8["Truncated Model"]["exact_days"][d] - per_row8["column_frequency"]["exact_days"][d] for d in dates8[first8:]])
+    assert close(cut["vs_frequency_exact"]["mean"], float(paired8)), "the paired daily difference in exact rate"
+    blind8 = rows8["Blind Model"]
+    assert blind8["probability_forecast"] is False and blind8["vs_uniform"] is None and blind8["vs_frequency_exact"]["verdict"] == "no difference", blind8
+    sparse8 = rows8["Sparse Model"]
+    assert sparse8["probability_forecast"] is False and sparse8["zero_bins"] == 2 * (n8 - first8) and sparse8["log_score"] is None, "a missing bin is a zero"
+    assert sparse8["vs_frequency_exact"]["verdict"] == "better"
+    assert rows8[GARCH_NAME]["probability_forecast"] is True and rows8[GARCH_NAME]["zero_bins"] == 0 and rows8[GARCH_NAME]["vs_frequency_exact"] is None
+    assert all(rows8[b]["probability_forecast"] is True and rows8[b]["log_score"] is not None for b in BASELINE_ROWS), "add-one: a baseline has no zero"
+    assert {r["name"] for r in listed8[-3:]} == {"Truncated Model", "Sparse Model", "Blind Model"}, "rows without a log-score sort last"
+    counted8 = comparisons(listed8)
+    assert counted8["vs_frequency_exact"] == {"rows": 3, "better": 2, "chance_better": round(3 * SIDE_ALPHA, 2)}, counted8
+    assert counted8["vs_uniform"]["rows"] == 1 and counted8["vs_baselines"]["rows"] == 1, "marked rows are held against no log-score column"
+    # the rows that are forecasts keep the intervals the same seed gave them before the mark
+    plain8 = {r["name"]: r for r in summarise({name: {**entry, "zero_bins": 0} for name, entry in per_row8.items()}, GARCH_NAME, np.random.default_rng(1))}
+    assert plain8["Truncated Model"]["vs_uniform"]["verdict"] == "worse" and plain8["Truncated Model"]["vs_baselines"] == "worse", "the reading until 2026-12-22"
+    assert close(plain8["Truncated Model"]["log_score"], cut["log_score_at_floor"])
+    for name in (GARCH_NAME,) + BASELINE_ROWS:
+        assert all(plain8[name][key] == rows8[name][key] for key in ("vs_uniform", "vs_reference", "vs_frequency", "vs_baselines")), name
+    # a marked reference: nobody is held against it
+    no_reference = {r["name"]: r for r in summarise(per_row8, "Truncated Model", np.random.default_rng(1))}
+    assert all(r["vs_reference"] is None for r in no_reference.values())
+    # a row from a report written before the mark (no probability_forecast, no zero_bins) still counts as it did
+    stored = [{key: value for key, value in r.items() if key not in ("probability_forecast", "zero_bins", "scored_bins", "floored", "log_score_at_floor", "vs_frequency_exact")}
+              for r in plain8.values()]
+    assert comparisons(stored)["vs_uniform"]["rows"] == 4 and comparisons(stored)["vs_frequency_exact"]["rows"] == 0
+    assert frequency_below_uniform(stored) == frequency_below_uniform(listed8), "the flag reads the frequency row, marked rows or not"
+    # per_row tables built before the counters existed summarise as forecasts
+    legacy = {name: {key: value for key, value in entry.items() if key not in ("exact_days", "zero_bins", "floored")} for name, entry in per_row8.items()}
+    assert all(r["probability_forecast"] is True for r in summarise(legacy, GARCH_NAME, np.random.default_rng(1)))
+
     monday = datetime(2026, 1, 5)
     day = lambda s: (monday + timedelta(days=s)).strftime("%Y-%m-%d")
     weekdays = [day(s) for s in range(400) if (monday + timedelta(days=s)).weekday() < 5][:250]
@@ -694,6 +876,9 @@ def _self_check():
     print(f"MarketRows self-check OK: baselines scored from the days before each day (add-one), "
           f"column frequency {rows[FREQUENCY_REFERENCE]['log_score']:+.3f} vs uniform {math.log(1.0 / k):+.3f}, "
           f"vs_frequency credits only the row that beats it; vs_baselines needs uniform too (frequencies below uniform flagged); "
+          f"a row with zero on a bin is no probability forecast (log-score at the floor {cut['log_score_at_floor']:+.2f} left out, "
+          f"exact rate {cut['exact_rate']:.0%} vs the frequencies {cut['vs_frequency_exact']['mean']:+.2f} "
+          f"[{cut['vs_frequency_exact']['lo']:+.2f}, {cut['vs_frequency_exact']['hi']:+.2f}] {cut['vs_frequency_exact']['verdict']}); "
           f"AR(1) coverage {block_cover:.1%} in blocks of {BLOCK_DAILY} vs {iid_cover:.1%} day by day")
 
 

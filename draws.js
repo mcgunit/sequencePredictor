@@ -477,6 +477,11 @@ const rowsOf = (list) => (Array.isArray(list) ? list.filter((m) => m && typeof m
 const nameOf = (m) => (m && m.name) || 'not known';
 const keepAll = () => true;
 
+// The distinct values of a ticket that are among the drawn ones, and which cells repeat an earlier one (a stored
+// ticket can repeat a number: the deep-learning rows from before the 21 Dec 2026 decode fix, until rebuilt)
+const distinctHits = (cells, drawn) => new Set(cells.filter((n) => drawn.includes(n))).size;
+const repeatOf = (cells) => (i) => cells.indexOf(cells[i]) !== i;
+
 // One ticket, scored. mark: one letter per main cell - 'm' a hit (lotto, keno, the special games: the number is
 // among the drawn mains; pick3 and the markets: the right value in the right slot), 'b' the lotto bonus ball (a
 // played number equal to it: the "(1)" of "5 (1)", amber), 'l' / 'r' Joker+'s leading and trailing runs, '-' none.
@@ -506,15 +511,22 @@ function scoreTicket(game, row, realResult, split = splitRealResult(realResult, 
     out.hits = { left: runs.left, right: runs.right, sign };
   } else {
     const bySlot = family === 'market' || family === 'pick3';
+    // A set game (lotto, keno, the special games) pays on distinct numbers, so a number a stored ticket repeats is
+    // counted and marked once, on its first cell (22 Dec 2026: the hits counted every cell while the profit and the
+    // report counted the number once - EuroDreams 2 Feb 2026 read 4 hits beside the three-number prize). The games
+    // read by slot keep their cells: a pick3 digit repeats by right.
+    const again = bySlot ? () => false : repeatOf(mains);
     out.mark = mains.map((n, i) => {
+      if (again(i)) return '-';
       if (bySlot ? realMains[i] === n : realMains.includes(n)) return 'm';
       return realBonus.includes(n) ? 'b' : '-';
     }).join('');
-    if (specials.length) out.markSpecials = specials.map((n) => (realSpecials.includes(n) ? 's' : '-')).join('');
-    const membership = mains.filter((n) => realMains.includes(n)).length;
+    const againSpecial = repeatOf(specials);
+    if (specials.length) out.markSpecials = specials.map((n, i) => (!againSpecial(i) && realSpecials.includes(n) ? 's' : '-')).join('');
+    const membership = bySlot ? mains.filter((n) => realMains.includes(n)).length : distinctHits(mains, realMains);
     const positional = mains.filter((n, i) => realMains[i] === n).length;
     // lotto's supplement is the bonus ball matched against the played numbers themselves (splitRealResult)
-    const extra = specials.filter((n) => realSpecials.includes(n)).length + mains.filter((n) => realBonus.includes(n)).length;
+    const extra = distinctHits(specials, realSpecials) + distinctHits(mains, realBonus);
     if (family === 'pick3') {
       out.markMember = mains.map((n) => (realMains.includes(n) ? 'm' : '-')).join('');
       out.hits = { positional, membership };
@@ -550,6 +562,29 @@ function scoreRow(game, model, realResult, split = splitRealResult(realResult, g
     out.multiPick = mp;
   }
   return out;
+}
+
+// One row of one lottery draw as the report's live record books it (Helpers.generate_model_performance_report's
+// scoreRow; 22 Dec 2026, for the best model's common window - standing.js): {hits, profit, bets}. hits: the distinct
+// main numbers of the row's first ticket among the drawn mains (Joker+: L + R; pick3: digits in place, the report's
+// avg_hits since 22 Dec 2026). profit: the net result of its bets -
+// keno every played size, pick3 and Joker+ the first ticket once, a prize-table game one grid of the first ticket on
+// the draw's own table - or null when it had no bet (a draw without a prize table, a ticket that is not a full grid).
+// Checked against production's report of 22 Dec 2026: every row's live draws, bets and total profit agree, all seven games.
+function recordScore(game, predictions, realResult, split = splitRealResult(realResult, game), prize = null) {
+  const first = Array.isArray(predictions) && Array.isArray(predictions[0]) ? predictions[0] : [];
+  const { mains } = splitTicket(first, split.mains, SPECIAL_COLUMN_COUNTS[game] || 0);
+  let hits;
+  if (game === 'jokerplus') { const runs = jokerplusRuns(mains, split.mains); hits = runs.left + runs.right; }
+  else if (game === 'pick3') hits = mains.filter((n, i) => Number(n) === Number(split.mains[i])).length;
+  else { const drawn = new Set(split.mains.map(Number)); hits = new Set(mains.map(Number).filter((n) => drawn.has(n))).size; }
+  let profit = 0; let bets = 0;
+  const book = (v) => { profit += v; bets += 1; };
+  if (game === 'keno') predictions.forEach((p) => { if (kenoPlayed(p)) book(kenoTicketProfit(p, realResult)); });
+  else if (game === 'pick3') { const b = pick3Bets(first, realResult); if (b) book(b.payout - b.stake); }
+  else if (game === 'jokerplus') { if (jokerplusValid(first, realResult)) book(jokerplusTicketProfit(first, realResult)); }
+  else if (PRIZE_GAMES.includes(game)) { const v = prizeTicketProfit(game, first, split, prize); if (v !== null) book(v); }
+  return { hits, profit: bets ? round2(profit) : null, bets };
 }
 
 // One day's figures, the old History day line (server.js /database/:folder), over the kept rows: the money games'
@@ -592,8 +627,9 @@ function dayFigures(game, day, keep = keepAll, prize = null) {
         const runs = jokerplusRuns(mains, split.mains);
         c = { mains: runs.left + runs.right, specials: jokerplusSignHit(specials, split.specials), left: runs.left, right: runs.right };
       } else {
-        const mainHits = family === 'market' ? mains.filter((n, i) => split.mains[i] === n).length : mains.filter((n) => split.mains.includes(n)).length;
-        c = { mains: mainHits, specials: specials.filter((n) => split.specials.includes(n)).length + mains.filter((n) => split.bonus.includes(n)).length };
+        // a set game's best ticket counts a repeated number once, as its profit does (22 Dec 2026, scoreTicket)
+        const mainHits = family === 'market' ? mains.filter((n, i) => split.mains[i] === n).length : distinctHits(mains, split.mains);
+        c = { mains: mainHits, specials: distinctHits(specials, split.specials) + distinctHits(mains, split.bonus) };
       }
       if (!best || c.mains > best.mains || (c.mains === best.mains && c.specials > best.specials)) best = { ...c, by: nameOf(m) };
     });
@@ -752,5 +788,5 @@ module.exports = {
   ZODIAC, zodiacCode, zodiacName, jokerplusRuns, jokerplusSignHit, PAYOUT_TABLE_JOKERPLUS, jokerplusTicketProfit,
   chartFrequency, gameFromFolder, splitRealResult, splitTicket, PAYOUT_TABLE_KENO, KENO_SIZES, KENO_STAKE, kenoPlayed, kenoTicketProfit, PAYOUT_TABLE_PICK3, pick3Bets,
   calculateProfit, ticketStake, SCHEDULE_WINDOW, DAY_FILE, parseDayFileDate, nextDrawDate, isoOfFile, fileOfIso, nextDrawDay, weekdayOf, DRAW_CLOSE, salesClose,
-  familyOf, scoreTicket, scoreRow, dayFigures, betterBest, resultOf, historyMonths, votesOf, multiPickLegend, shapeOf,
+  familyOf, scoreTicket, scoreRow, recordScore, dayFigures, betterBest, resultOf, historyMonths, votesOf, multiPickLegend, shapeOf,
 };

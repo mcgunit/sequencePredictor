@@ -99,23 +99,67 @@ function usersTop(report, game, present) {
   return topNames(rankingOf(report, game), TOP_MODELS_SHOWN, Array.isArray(present) ? present : null);
 }
 
-// The best model of a game's report entry, as Home names it (lottery.summaryOf): among the rows with enough live
-// draws, the one with the highest total profit - or the highest average hits where the game has no money figure.
-// {name, value, draws, money, minDraws}, or null. A report saved before the live record (27 Oct 2026) has no live
-// figures: its best model is the first ranked row with enough draws, without a value.
+// The best model of a game's report entry, as Home names it (lottery.summaryOf) and standing.js counts it.
+//
+// On a common window (decision of 22 Dec 2026): among the rows with at least the ranking's minimum N of live draws,
+// the one with the highest total profit over its own newest N live draws - the highest average hits over them where
+// no row has a money figure there. Until then the total over each row's whole live record decided, and in a game
+// that loses money per bet that mostly measured how few draws a row had played: the shortest record won (Spearman of
+// live draws against total profit -0.62 to -0.88 over the seven games on production, 22 Dec 2026). Equal totals -
+// usual on N draws of a jackpot game - go to the row ranked higher in the History ranking, then by name.
+//
+// A row that stopped playing is not compared (2026-12-23): its newest N live draws end before the window of the rows
+// still playing begins, so they share no draw - and a retired row's window never moves again, one good stretch in it
+// would keep the title for good (Pick3 on production: three rows whose last ticket was for 2 Jul 2026).
+//
+// windowOf(name, liveDraws, N) -> {draws, profit, hits, from, to} | null: a row's newest N live draws as of this report. The
+// report holds no per-draw figures, so standing.js rebuilds them from the day files and the live record
+// (standing.recordOf). A row without a window is left out of the comparison.
+//
+// {name, value, draws, total, window, money, minDraws}, or null. value: the figure the rows were compared on; draws
+// and total: the row's whole live record (total profit, or average hits without money); window: N, or null when the
+// comparison was on the whole record - a caller with the report alone (no windowOf: rankhistory.js's saved versions,
+// which keep the name the rule of their day gave), or no row with a window (no live record on disk). A report saved
+// before the live record (27 Oct 2026) has no live figures: its best model is the first ranked row with enough
+// draws, without a value.
 const numOf = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-function bestOf(info) {
+// The best of [{name, order (its place in the ranking), window}]: {name, value, money}, or null. money: a row has a
+// profit in its window - the rows without one are then left out, as a row without bets always was.
+function bestInWindow(candidates) {
+  const all = (Array.isArray(candidates) ? candidates : []).filter((c) => c && c.window && numOf(c.window.draws) > 0);
+  // the newest draw any window reaches, and the first draw of the longest window that reaches it; a window without its
+  // draws' dates is always compared
+  const newest = all.reduce((day, c) => (c.window.to && (day === null || c.window.to > day) ? c.window.to : day), null);
+  const begins = all.reduce((day, c) => (newest !== null && c.window.to === newest && (day === null || c.window.from < day) ? c.window.from : day), null);
+  const rows = all.filter((c) => begins === null || !c.window.to || c.window.to >= begins);
+  const money = rows.some((c) => numOf(c.window.profit) !== null);
+  const value = (c) => (money ? numOf(c.window.profit) : (numOf(c.window.hits) === null ? null : c.window.hits / c.window.draws));
+  const ranked = rows.filter((c) => value(c) !== null)
+    .sort((a, b) => value(b) - value(a) || (numOf(a.order) ?? Infinity) - (numOf(b.order) ?? Infinity) || String(a.name).localeCompare(String(b.name)));
+  return ranked.length ? { name: String(ranked[0].name), value: value(ranked[0]), money } : null;
+}
+function bestOf(info, windowOf = null) {
   if (!info || !Array.isArray(info.models)) return null;
   const minDraws = numOf((info.live && info.live.minDrawsForRanking) ?? info.minDrawsForRanking) || 1;
   // a variant row ("· Sampled", "· Memorise") is administrators only and never the best model (24 Nov 2026)
-  const rows = info.models.filter((m) => m && m.live && !isVariantRow(m.name) && numOf(m.live.draws) >= minDraws);
-  const money = rows.some((m) => numOf(m.live.profit_total) !== null);
+  const rows = info.models.map((m, order) => ({ m, order })).filter(({ m }) => m && m.live && !isVariantRow(m.name) && numOf(m.live.draws) >= minDraws);
+  if (typeof windowOf === 'function') {
+    const candidates = rows.map(({ m, order }) => ({ name: String(m.name), order, m, window: windowOf(String(m.name), numOf(m.live.draws), minDraws) }))
+      .filter((c) => c.window && c.window.draws === minDraws);
+    const best = bestInWindow(candidates);
+    if (best) {
+      const row = candidates.find((c) => c.name === best.name).m;
+      return { name: best.name, value: best.value, draws: numOf(row.live.draws), total: best.money ? numOf(row.live.profit_total) : numOf(row.live.avg_hits),
+        window: minDraws, money: best.money, minDraws };
+    }
+  }
+  const money = rows.some(({ m }) => numOf(m.live.profit_total) !== null);
   const value = (m) => (money ? numOf(m.live.profit_total) : numOf(m.live.avg_hits));
-  const ranked = rows.filter((m) => value(m) !== null).sort((a, b) => value(b) - value(a) || String(a.name).localeCompare(String(b.name)));
-  if (ranked.length) return { name: String(ranked[0].name), value: value(ranked[0]), draws: numOf(ranked[0].live.draws), money, minDraws };
+  const ranked = rows.map(({ m }) => m).filter((m) => value(m) !== null).sort((a, b) => value(b) - value(a) || String(a.name).localeCompare(String(b.name)));
+  if (ranked.length) return { name: String(ranked[0].name), value: value(ranked[0]), draws: numOf(ranked[0].live.draws), total: value(ranked[0]), window: null, money, minDraws };
   if (info.rankedOn === 'live') return null;
   const first = info.models.find((m) => m && m.name !== undefined && m.name !== null && !isVariantRow(m.name) && (numOf(m.draws) || 0) >= minDraws);
-  return first ? { name: String(first.name), value: null, draws: numOf(first.draws), money, minDraws } : null;
+  return first ? { name: String(first.name), value: null, draws: numOf(first.draws), total: null, window: null, money, minDraws } : null;
 }
 // The best combination's members of a report entry, or null
 function comboOf(info) {
@@ -124,4 +168,4 @@ function comboOf(info) {
   return members.length ? members : null;
 }
 
-module.exports = { bestOf, comboOf, isVariantRow, TOP_MODELS_SHOWN, METRIC_TEXT, metricTextOf, rankingOf, topNames, loadReport, rankingFor, namesToday, usersTop };
+module.exports = { bestOf, bestInWindow, comboOf, isVariantRow, TOP_MODELS_SHOWN, METRIC_TEXT, metricTextOf, rankingOf, topNames, loadReport, rankingFor, namesToday, usersTop };

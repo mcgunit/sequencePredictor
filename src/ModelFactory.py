@@ -2,13 +2,14 @@ from src.Markov import Markov
 from src.MarkovMonteCarlo import MarkovMonteCarlo
 from src.MarkovBayesian import MarkovBayesian
 from src.MarkovBayesianEnhanched import MarkovBayesianEnhanced
-from src.PoissonMonteCarlo import PoissonMonteCarlo
+from src.PoissonMonteCarlo import PoissonMonteCarlo, window_from, WINDOW_KEY, DEFAULT_RECENT_DRAWS
 from src.PoissonMarkov import PoissonMarkov
 from src.LaplaceMonteCarlo import LaplaceMonteCarlo
 from src.XGBoost import XGBoostPredictor
+from src.BoostingBase import apply_boosting_params
 from src.ChronosModel import ChronosModel
 from src.TimesFmModel import TimesFmModel
-from src.MarketModels import MARKET_MODEL_NAMES, build_market_models
+from src.MarketModels import MARKET_MODEL_NAMES, MARKET_DEFAULTS, build_market_models
 from src.Helpers import is_market_game
 
 # Ordered list of base-model display names fed into the meta-learner -
@@ -66,13 +67,71 @@ DISABLED_FOR_POSITIONAL = {"MarkovBayesian Model", "MarkovBayesianEnhanched Mode
 DISABLED_FOR_PICK3 = DISABLED_FOR_POSITIONAL
 
 
+# What a base row is built with for a key bestParams_<game>.json does not hold (decision 2026-12-23): ONE table, read
+# by build_models below, by Predictor.py (its template of statisticalMethod starts from it) and by src/Backtester.py.
+# Until then each of the three had its own literals, and they differed from what the tuner scores: a missing
+# markovBayesianEnhancedMinOccurences was served at 19 - a frequency-only row since 21 Dec 2026 - while the gate's
+# "default" reference and the search hold it at 0. The values are HyperoptStatistics.SERVED_DEFAULTS, which carries the
+# settings the default search fixes (its FIXED_PARAMS); the self-check below holds the two against each other, so a
+# value that is fixed there and not here fails. What the file holds (a tuned value, a manual override) always wins:
+# with_defaults.
+STATISTICAL_DEFAULTS = {
+    "markovSoftMaxTemperature": 0.10002049510925136,
+    "markovMinOccurences": 1,
+    "markovAlpha": 0.20682688936213361,
+    "markovRecencyWeight": 1.0,
+    "markovRecencyMode": "constant",
+    "markovPairDecayFactor": 0.34980042438509473,
+    "markovSmoothingFactor": 0.6342058116675424,
+    "markovSubsetSelectionMode": "softmax",
+    "markovBlendMode": "linear",
+    "markovOrder": 1,
+    "markovPairScoringWeight": 0.0,
+    "markovTransitionMode": "column",
+    "markovMcSoftMaxTemperature": 0.1,
+    "markovMcMinOccurences": 1,
+    "markovMcAlpha": 0.2,
+    "markovMcRecencyWeight": 1.0,
+    "markovMcRecencyMode": "constant",
+    "markovMcPairDecayFactor": 0.3,
+    "markovMcSmoothingFactor": 0.6,
+    "markovMcOrder": 1,
+    "markovMcNumSimulations": 1000,
+    "markovBayesianSoftMaxTemperature": 0.24235148017270242,
+    "markovBayesianMinOccurences": 0,
+    "markovBayesianAlpha": 0.1452615422969012,
+    "markovBayesianEnhancedSoftMaxTemperature": 0.4244268734953605,
+    "markovBayesianEnhancedAlpha": 0.4015984866176651,
+    "markovBayesianEnhancedMinOccurences": 0,
+    "poissonMonteCarloNumberOfSimulations": 600,
+    "poissonMonteCarloWeightFactor": 1.0,
+    WINDOW_KEY: DEFAULT_RECENT_DRAWS,
+    "poissonMarkovWeight": 0.48068822894893704,
+    "poissonMarkovNumberOfSimulations": 100,
+    "laplaceMonteCarloNumberOfSimulations": 900,
+    "hybridStatisticalModelSoftMaxTemperature": 0.918188590362822,
+    "hybridStatisticalModelAlpha": 0.7874157368729954,
+    "hybridStatisticalModelMinOcurrences": 1,
+    "hybridStatisticalModelNumberOfSimulations": 900,
+}
+# The market rows' knobs that the default search fixes at another value than MarketModels.MARKET_DEFAULTS has (the
+# expanding window, three features): a game without these keys is served what the tuner scores. The other market knobs
+# fall back to MARKET_DEFAULTS inside build_market_models.
+MARKET_FIXED_DEFAULTS = {"regimeHmmFeatures": "returns", "regimeHmmWindow": 1500}
+
+
+def with_defaults(bestParams):
+    """bestParams over the served defaults: the file's own values (tuned, or a manual override) win."""
+    return {**STATISTICAL_DEFAULTS, **MARKET_FIXED_DEFAULTS, **(bestParams or {})}
+
+
 def build_models(dataPath, bestParams, is_positional=False, is_pick3=None, game=None):
     """
     Instantiates the 7 base models configured with this game's already-tuned
     hyperopt params (bestParams_<game>.json), mirroring how Predictor.py's
     statisticalMethod() and Backtester.py's own __main__ configure the same
-    models. Falls back to the same defaults Predictor.py uses when a param is
-    missing (e.g. bestParams_<game>.json predates a given model). Shared by
+    models. A param the file does not hold falls back to STATISTICAL_DEFAULTS,
+    the table Predictor.py's template starts from too. Shared by
     TrainMetaLearner.py and HyperoptStatistics.py's Keno subset-tuning
     objective, so both build these models identically instead of drifting
     apart over time.
@@ -95,78 +154,80 @@ def build_models(dataPath, bestParams, is_positional=False, is_pick3=None, game=
     if is_pick3 is not None:
         is_positional = bool(is_pick3)
     is_positional = bool(is_positional)
+    params = with_defaults(bestParams)
 
     models = {}
 
     markov = Markov()
     markov.setDataPath(dataPath)
-    markov.setSoftMAxTemperature(bestParams.get("markovSoftMaxTemperature", 0.1))
-    markov.setMinOccurrences(bestParams.get("markovMinOccurences", 9))
-    markov.setAlpha(bestParams.get("markovAlpha", 0.2))
-    markov.setRecencyWeight(bestParams.get("markovRecencyWeight", 1.0))
-    markov.setRecencyMode(bestParams.get("markovRecencyMode", "constant"))
-    markov.setPairDecayFactor(bestParams.get("markovPairDecayFactor", 0.3))
-    markov.setSmoothingFactor(bestParams.get("markovSmoothingFactor", 0.6))
-    markov.setSubsetSelectionMode(bestParams.get("markovSubsetSelectionMode", "softmax"))
-    markov.setBlendMode(bestParams.get("markovBlendMode", "log"))
-    markov.setMarkovOrder(bestParams.get("markovOrder", 1))
-    markov.setTransitionMode(bestParams.get("markovTransitionMode", "column"))
+    markov.setSoftMAxTemperature(params["markovSoftMaxTemperature"])
+    markov.setMinOccurrences(params["markovMinOccurences"])
+    markov.setAlpha(params["markovAlpha"])
+    markov.setRecencyWeight(params["markovRecencyWeight"])
+    markov.setRecencyMode(params["markovRecencyMode"])
+    markov.setPairDecayFactor(params["markovPairDecayFactor"])
+    markov.setSmoothingFactor(params["markovSmoothingFactor"])
+    markov.setSubsetSelectionMode(params["markovSubsetSelectionMode"])
+    markov.setBlendMode(params["markovBlendMode"])
+    markov.setMarkovOrder(params["markovOrder"])
+    markov.setTransitionMode(params["markovTransitionMode"])
     markov.setSortedPrediction(not is_positional)
     markov.setUsePairScoring(is_positional)
-    markov.setPairScoringWeight(bestParams.get("markovPairScoringWeight", 0.0))
+    markov.setPairScoringWeight(params["markovPairScoringWeight"])
     models["Markov Model"] = markov
 
     markovMcBase = Markov()
     markovMcBase.setDataPath(dataPath)
-    markovMcBase.setSoftMAxTemperature(bestParams.get("markovMcSoftMaxTemperature", 0.1))
-    markovMcBase.setMinOccurrences(bestParams.get("markovMcMinOccurences", 9))
-    markovMcBase.setAlpha(bestParams.get("markovMcAlpha", 0.2))
-    markovMcBase.setRecencyWeight(bestParams.get("markovMcRecencyWeight", 1.0))
-    markovMcBase.setRecencyMode(bestParams.get("markovMcRecencyMode", "constant"))
-    markovMcBase.setPairDecayFactor(bestParams.get("markovMcPairDecayFactor", 0.3))
-    markovMcBase.setSmoothingFactor(bestParams.get("markovMcSmoothingFactor", 0.6))
-    markovMcBase.setMarkovOrder(bestParams.get("markovMcOrder", 1))
+    markovMcBase.setSoftMAxTemperature(params["markovMcSoftMaxTemperature"])
+    markovMcBase.setMinOccurrences(params["markovMcMinOccurences"])
+    markovMcBase.setAlpha(params["markovMcAlpha"])
+    markovMcBase.setRecencyWeight(params["markovMcRecencyWeight"])
+    markovMcBase.setRecencyMode(params["markovMcRecencyMode"])
+    markovMcBase.setPairDecayFactor(params["markovMcPairDecayFactor"])
+    markovMcBase.setSmoothingFactor(params["markovMcSmoothingFactor"])
+    markovMcBase.setMarkovOrder(params["markovMcOrder"])
     markovMcBase.setSortedPrediction(not is_positional)
     markovMonteCarlo = MarkovMonteCarlo(markovMcBase)
-    markovMonteCarlo.setNumOfSimulations(bestParams.get("markovMcNumSimulations", 1000))
+    markovMonteCarlo.setNumOfSimulations(params["markovMcNumSimulations"])
     models["MarkovMonteCarlo Model"] = markovMonteCarlo
 
     if not is_positional:
         markovBayesian = MarkovBayesian()
         markovBayesian.setDataPath(dataPath)
-        markovBayesian.setSoftMAxTemperature(bestParams.get("markovBayesianSoftMaxTemperature", 0.24))
-        markovBayesian.setAlpha(bestParams.get("markovBayesianAlpha", 0.15))
-        markovBayesian.setMinOccurrences(bestParams.get("markovBayesianMinOccurences", 14))
+        markovBayesian.setSoftMAxTemperature(params["markovBayesianSoftMaxTemperature"])
+        markovBayesian.setAlpha(params["markovBayesianAlpha"])
+        markovBayesian.setMinOccurrences(params["markovBayesianMinOccurences"])
         markovBayesian.setSortedPrediction(True)
         models["MarkovBayesian Model"] = markovBayesian
 
         markovBayesianEnhanced = MarkovBayesianEnhanced()
         markovBayesianEnhanced.setDataPath(dataPath)
-        markovBayesianEnhanced.setSoftMAxTemperature(bestParams.get("markovBayesianEnhancedSoftMaxTemperature", 0.42))
-        markovBayesianEnhanced.setAlpha(bestParams.get("markovBayesianEnhancedAlpha", 0.4))
-        markovBayesianEnhanced.setMinOccurrences(bestParams.get("markovBayesianEnhancedMinOccurences", 19))
+        markovBayesianEnhanced.setSoftMAxTemperature(params["markovBayesianEnhancedSoftMaxTemperature"])
+        markovBayesianEnhanced.setAlpha(params["markovBayesianEnhancedAlpha"])
+        markovBayesianEnhanced.setMinOccurrences(params["markovBayesianEnhancedMinOccurences"])
         markovBayesianEnhanced.setSortedPrediction(True)
         models["MarkovBayesianEnhanched Model"] = markovBayesianEnhanced
 
     poissonMonteCarlo = PoissonMonteCarlo()
     poissonMonteCarlo.setDataPath(dataPath)
-    poissonMonteCarlo.setNumOfSimulations(bestParams.get("poissonMonteCarloNumberOfSimulations", 600))
-    poissonMonteCarlo.setWeightFactor(bestParams.get("poissonMonteCarloWeightFactor", 0.8))
+    poissonMonteCarlo.setNumOfSimulations(params["poissonMonteCarloNumberOfSimulations"])
+    poissonMonteCarlo.setWeightFactor(params["poissonMonteCarloWeightFactor"])
+    poissonMonteCarlo.setRecentDraws(window_from(params))   # the row's one window key (2026-12-23)
     poissonMonteCarlo.setSortedPrediction(not is_positional)
     models["PoissonMonteCarlo Model"] = poissonMonteCarlo
 
     if not is_positional:
-        poissonMarkovWeight = bestParams.get("poissonMarkovWeight", 0.5)
+        poissonMarkovWeight = params["poissonMarkovWeight"]
         poissonMarkov = PoissonMarkov()
         poissonMarkov.setDataPath(dataPath)
         poissonMarkov.setWeights(poisson_weight=poissonMarkovWeight, markov_weight=1 - poissonMarkovWeight)
-        poissonMarkov.setNumberOfSimulations(bestParams.get("poissonMarkovNumberOfSimulations", 100))
+        poissonMarkov.setNumberOfSimulations(params["poissonMarkovNumberOfSimulations"])
         poissonMarkov.setSortedPrediction(True)
         models["PoissonMarkov Model"] = poissonMarkov
 
     laplaceMonteCarlo = LaplaceMonteCarlo()
     laplaceMonteCarlo.setDataPath(dataPath)
-    laplaceMonteCarlo.setNumOfSimulations(bestParams.get("laplaceMonteCarloNumberOfSimulations", 900))
+    laplaceMonteCarlo.setNumOfSimulations(params["laplaceMonteCarloNumberOfSimulations"])
     laplaceMonteCarlo.setSortedPrediction(not is_positional)
     models["LaplaceMonteCarlo Model"] = laplaceMonteCarlo
 
@@ -184,18 +245,7 @@ def build_models(dataPath, bestParams, is_positional=False, is_pick3=None, game=
     # because Backtester already parallelises across days.
     xgboost = XGBoostPredictor()
     xgboost.setDataPath(dataPath)
-    xgboost.setEstimators(bestParams.get("xgBoostEstimators", 200))
-    xgboost.setLearningRate(bestParams.get("xgBoostLearningRate", 0.1))
-    xgboost.setMaxDepth(bestParams.get("xgBoostMaxdepth", 3))
-    xgboost.setPreviousDraws(bestParams.get("xgBoostPreviousDraws", 11))
-    xgboost.setTopK(bestParams.get("xgBoostTopK", 16))
-    xgboost.setForceNested(bestParams.get("xgBoostForceNested", True))
-    xgboost.setSubsample(bestParams.get("xgBoostSubsample", 1.0))
-    xgboost.setColsampleByTree(bestParams.get("xgBoostColsampleByTree", 1.0))
-    xgboost.setMinChildWeight(bestParams.get("xgBoostMinChildWeight", 1.0))
-    xgboost.setRegLambda(bestParams.get("xgBoostRegLambda", 1.0))
-    xgboost.setSubsetSelectionMode(bestParams.get("xgBoostSubsetMode", "softmax"))
-    xgboost.setSubsetTemperature(bestParams.get("xgBoostSubsetTemperature", 0.5))
+    apply_boosting_params(xgboost, bestParams, "xgBoost")
     xgboost.setSortedPrediction(not is_positional)
     xgboost.setNumThreads(1)
     xgboost.setSaveModels(False)
@@ -219,7 +269,7 @@ def build_models(dataPath, bestParams, is_positional=False, is_pick3=None, game=
         models[name] = model
 
     if game and is_market_game(game):
-        models.update(build_market_models(dataPath, bestParams))
+        models.update(build_market_models(dataPath, params))
 
     return models
 
@@ -256,7 +306,7 @@ def prepare_foundation_scores(models, start_index, total_rows, skipLastColumns=0
     copy-on-write. A forked child must not talk to the parent's worker (two
     conversations in one pipe) and must not start its own (fifteen children x
     0.8-2.8 GB is how a 16 GB box dies), so the parent does the work up front
-    - one warm worker, ~0.2 s per day - and the children then read an
+    - one warm worker, 0.2 to 6 s per day - and the children then read an
     inherited dictionary. Returns {model name: days forecast}.
 
     The keys mirror exactly what Backtester._backtest_day asks for: the main
@@ -318,7 +368,38 @@ if __name__ == "__main__":
             if game not in ("crypto", "shares") and any(name in MARKET_MODEL_NAMES for name in built):
                 failures += 1
                 print(f"a market row was built for {game}: {built}")
+    # A key the file does not hold (2026-12-23): what is served equals what HyperoptStatistics.py scores as the row's
+    # default - which carries the settings its default search fixes - and a value the file does hold always wins.
+    import HyperoptStatistics as tuner
+    served = {**STATISTICAL_DEFAULTS, **MARKET_FIXED_DEFAULTS}
+    wrong = {key: (value, tuner.SERVED_DEFAULTS.get(key)) for key, value in served.items() if tuner.SERVED_DEFAULTS.get(key) != value}
+    market = {key: value for key, value in with_defaults({}).items() if key in MARKET_DEFAULTS}
+    wrong.update({key: (value, tuner.SERVED_DEFAULTS[key]) for key, value in {**MARKET_DEFAULTS, **market}.items() if tuner.SERVED_DEFAULTS[key] != value})
+    # every setting the search fixes has its default here: a statistical one in the table, a market one in one of the two,
+    # a keno sub-selection temperature where Predictor.py reads it
+    wrong.update({key: ("no default", None) for key in tuner.FIXED_PARAMS
+                  if key not in served and key not in MARKET_DEFAULTS and not key.endswith("SubsetTemperature")})
+    if wrong:
+        failures += 1
+        print(f"served defaults differ from what the tuner scores (served, scored): {wrong}")
+    plain = build_models(dataPath, {}, game="cryptomonth", is_positional=True)
+    own = build_models(dataPath, {"markovMinOccurences": 4, WINDOW_KEY: 37, "markovBayesianEnhancedMinOccurences": 19, "xgBoostMaxdepth": 7}, game="lotto")
+    seen = {
+        "window without the key": (plain["PoissonMonteCarlo Model"].recent_draws, 100),
+        "window from the key": (own["PoissonMonteCarlo Model"].recent_draws, 37),
+        "minimum without the key": (plain["Markov Model"].min_occurrences, 1),
+        "minimum from the key": (own["Markov Model"].min_occurrences, 4),
+        "enhanced minimum from the key": (own["MarkovBayesianEnhanched Model"].min_occurrences, 19),
+        "blend mode without the key": (own["Markov Model"].blend_mode, "linear"),
+        "boosting depth from the key": (own["XGBoost Model"].max_depth, 7),
+        "boosting trees without the key": (own["XGBoost Model"].n_estimators, 200),
+        "regime window without the key": (plain["Regime HMM Model"].window, 1500),
+    }
+    for what, (got, want) in seen.items():
+        if got != want:
+            failures += 1
+            print(f"{what}: {got} instead of {want}")
     total = len(configurations) * len(cases)
-    print(f"{total - failures}/{total} configurations agree"
-          + ("" if not failures else " - FIX expected_model_names()"))
+    print(f"{max(0, total - failures)}/{total} configurations agree"
+          + ("; served defaults OK" if not failures else " - see the lines above"))
     raise SystemExit(1 if failures else 0)

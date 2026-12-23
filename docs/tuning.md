@@ -6,16 +6,17 @@ Six Optuna tuners search each model's parameters per game and write them to `bes
 
 | Tuner | Tunes | Evaluates on | Default window | Default trials |
 |---|---|---|---|---|
-| `HyperoptStatistics.py` | the statistical rows, GARCH and Regime HMM, the keno sub-selection keys | `src/Backtester.py` walk-forward | 90 draws | 15 |
-| `HyperoptBoost.py` | the six boosting rows | `src/Backtester.py` walk-forward | 90 draws | 15 |
-| `HyperoptRLTicket.py` | RL Ticket (lotteries), RL Position (markets) | the stored day files | 40 days | 20 |
-| `HyperoptEnsemble.py` | the members of the `SubsetEnsemble Model` | the stored day files | 120 days | 16384 evaluations |
-| `HyperoptQuantum.py` | the two quantum meta-learners and their classical control | a holdout of the backtest score table | 300 days | 15 |
-| `HyperoptDeepLearning.py` | the seven deep-learning model types | retrains per rebuilt draw | 3 draws | 15 |
+| `HyperoptStatistics.py` | the statistical rows, GARCH and Regime HMM, the keno sub-selection keys | `src/Backtester.py` walk-forward | per game: 360 to 100 draws; 90 for the keno step | per row: 1 to 10 |
+| `HyperoptBoost.py` | the six boosting rows | `src/Backtester.py` walk-forward | 90 draws | 8 |
+| `HyperoptRLTicket.py` | RL Ticket (lotteries), RL Position (markets) | the stored day files | 40 days; 80 on keno and Pick3 | 4 and 3 |
+| `HyperoptEnsemble.py` | the members of the `SubsetEnsemble Model` | the stored day files | 120 days | the plain vote and the plain vote minus one row |
+| `HyperoptQuantum.py` | the two quantum meta-learners and their classical control | a holdout of the backtest score table | 300 days | 4 |
+| `HyperoptDeepLearning.py` | the seven deep-learning model types | retrains per rebuilt draw | 5 draws (variety aim), 3 (skill aim) | 12 |
 
 Common to all six:
 
-- One Optuna study per game and row, stored in `db.sqlite3` in the working directory and opened with `load_if_exists` (see *What a rerun continues*).
+- One Optuna study per game and row, stored in `db.sqlite3` in the working directory. Most tuners start it fresh on every run (see *What a rerun continues*).
+- The trials are a fixed design: the same settings on every run, not new random ones (see *The default search*).
 - A run's best trial is the challenger of the gate (`src/TuningGate.py`); nothing writes a study's all-time best.
 - Every decision is recorded under `bestParams_<game>.json["tuningGate"][<row>]`.
 - The lockbox days are never scored (see [research](research.md)); every gate record carries `lockbox_days_withheld` next to `window_days`.
@@ -32,9 +33,34 @@ A trial's value is a lower confidence bound over the scored days: mean − 1 × 
 - **Games without a payout table:** the hits bound.
 - **GARCH and Regime HMM:** the bound of the per-day mean log-score of the probability the row gave the bin that happened (`score_rows(..., proper=True)`), floored at `1e-4`; a uniform forecast scores log(1/10) = −2.303. A hit rate is not a proper score, a near-one-hot forecast would game it.
 
-The score's standard error over the days (`score_se`) is the unit of the gate's margin. The raw profit per bet, the number of lucky strikes and the days travel with every trial as the user attribute `tuning`. The pruning callbacks score the finished days with the same function, so partial and final values agree.
+The score's standard error over the days (`score_se`) travels with every trial as part of the user attribute `tuning`, with the raw profit per bet, the number of lucky strikes and the days. The attribute also holds the day-by-day values (`day_keys`, `day_values`, `day_dates`), which the gate pairs; the gate's record in `bestParams_<game>.json` leaves them out. The pruning callbacks score the finished days with the same function, so partial and final values agree.
 
 A robust objective ranks candidates; it does not make them good. A negative bound on keno or Pick3 is what a fair ticket scores.
+
+## The default search
+
+What a tuner searches when nothing else is asked for. It rests on a review of 61,788 past trials: for almost every lottery row the scores of one run spread less than one trial's own standard error, so a search over many random points returned the maximum of the noise. The default is therefore few settings, few trials and the same points every run.
+
+- **Fixed design.** Each row has a small set of points spread evenly over its ranges (a Latin hypercube, or a short list of values). They are queued, so the sampler is not asked. A setting is then scored on new draws run after run, which is the only way a weak difference between two settings can add up. The points are the same on every machine.
+- **Fixed settings.** A setting that is not searched is asked for with one value (`FIXED_PARAMS` in each tuner). The gate still scores another value that is served, as it is. A changed range (`--ranges`, `--choices`) opens it for one run.
+- **Trials and scored days per row.** Each tuner holds its own table; `-t` and `-d` override it for a whole run. A higher `-t` makes a larger design (statistical, boosting, deep learning) or adds sampled trials behind the fixed points (RL, quantum).
+- **A point stopped for memory** (boosting, quantum, RL): the runner stops the youngest of several trials when memory runs short. That design point is queued again as the next trial, at most twice, instead of being replaced by a sampled one. A trial that ran out of time, was skipped or was pruned on its score is not repeated. The statistical tuner runs one trial at a time, so none of its trials is stopped this way.
+
+The design makes runs comparable; it does not make a tuned row better than its default.
+
+### Resetting served values to the fixed ones
+
+`src/ResetServedParams.py` sets the served values of the settings that are no longer searched to their fixed values, once. Without it a value chosen under the old ranges stays served until a challenger wins.
+
+```bash
+python3 -m src.ResetServedParams            # dry run: lists every change
+python3 -m src.ResetServedParams --write    # apply
+```
+
+- It covers the five tuners of the weekly chain. The deep-learning rows are left out unless named (`--tuner HyperoptDeepLearning`): their fixed sizes would discard the trained weights and be mixed with learning rates and windows chosen for other sizes, a combination nothing has tested. The default is recommended.
+- It changes only keys of `FIXED_PARAMS` whose value differs. A key the file does not hold is left alone unless `--add-missing`, which is meant for `--tuner HyperoptStatistics` only. `--game` limits the games.
+- Gate records and manual overrides stay as they are. The gate's out-of-sample count of a changed row starts again.
+- `--write` is refused while a job holds `process.lock` (status 3). Status 2: a tuner's table could not be read or two tables disagree, and nothing is written.
 
 ## The gate (`src/TuningGate.py`)
 
@@ -48,38 +74,84 @@ The references are scored by the tuner's own objective driven by an `optuna.tria
 
 Decisions:
 
-- **replaced:** the challenger beats the incumbent and the default by the margin. The margin is the larger of `--gate-margin` (default 0) and k standard errors of the challenger's own score (`--gate-se-margin`).
-- **reverted:** the default is written back. This happens when the challenger does not beat the default by the margin and either the default beats the incumbent by the revert margin, the challenger beats the incumbent by the margin, or the incumbent cannot be scored or is input-blind. An exact tie of the challenger with the default reverts.
+- **replaced:** the challenger beats the incumbent and the default, each by its own margin (*The margin*, below).
+- **reverted:** the default is written back. This happens when the challenger is not written, the row has tuned values, the default could be scored and is not input-blind, and one of these holds: the incumbent cannot be scored or is input-blind; the default beats the incumbent by the revert margin; or the challenger beats the incumbent by its margin while the default scores above the incumbent too. A default that only ties the incumbent does not revert it.
 - **kept:** everything else.
 
 Rules that hold in every tuner:
 
 - A row without tuned keys has the default as its incumbent.
 - A reference that cannot be scored (timeout, error) cannot block, and the record says so.
-- Fail closed: with k > 0 a challenger without a standard error is never written (`no standard error - kept`). The default is still served back when it beats the incumbent by the revert margin; that comparison does not involve the challenger.
+- Fail closed: with k > 0 and nothing to measure the margin with, the challenger is never written (`no standard error - kept`). The default can still be served back; that comparison does not involve the challenger.
 - `--no-gate` writes the run's best trial without the comparison.
 - `modelScores[<row>]` holds the score of what is served after the decision (the challenger on a replace, the re-scored incumbent on a keep). A row the gate could not score this run loses its entry. `Predictor.py` maps these scores to vote weights.
 
-One standard error is a bar on a best-of-n selection, not a calibrated test.
+### The margin
+
+The margin against a reference is a number of standard errors: the selection term plus k (`--gate-se-margin`). `--gate-margin` (default 0) sets a floor under it.
+
+- **Best of N.** The challenger is the best of N scored trials, and the best of N worthless trials beats its reference by luck. The selection term is what that luck is worth, the expected maximum of N standard normal values. N counts this run's finitely scored trials that are not input-blind, or the design's points when that is more.
+
+| N | 1 | 2 | 4 | 8 | 15 | 30 |
+|---|---|---|---|---|---|---|
+| Selection term | 0 | 0.56 | 1.03 | 1.42 | 1.74 | 2.04 |
+
+- **Paired days.** The standard error is that of the day-by-day difference between the challenger and that reference, so what the draws have in common cancels. It needs at least two common days and 80% of the shorter series. Without them the two scores' own standard errors are added in squares (`unpaired`), or the challenger's own is used when the reference has none (`own`).
+- **Few days.** A standard error from few days is itself uncertain. On the paired basis the factor is widened to the matching Student-t value: 2.03 standard errors become 2.06 at 84 days, 2.30 at 12 and 4.70 at 3.
+- With k = 0 there is no selection term: any gain above `--gate-margin` replaces.
+
+Measured on 83 simulated draws with k = 1: worthless trials replace what is served in 1.1, 0.7 and 0.2% of runs at N = 4, 8 and 15. Under the rule of before 22 December 2026, k standard errors of the challenger's own score, that was 29, 43 and 55%. The price is power: a true gain of two paired standard errors passes in 24, 14 and 7% of runs, one of four in 83, 75 and 60%. A row that is kept is therefore not shown to have nothing better.
+
+Decisions from before 22 December 2026 were taken under the old rule and are not comparable with later ones.
+
+### In-sample and out-of-sample
+
+The three scores of a decision are **in-sample** (`sample`): they are taken on the window the decision is made on, and the incumbent was itself chosen on nearly the same draws. An incumbent above its default is no evidence that it is better.
+
+The gate also keeps the figure that can judge a served set: its score on the draws that came after it was installed.
+
+- Each record carries `installed` (the date, the newest draw that run scored, and whether the gate wrote the values then or first saw them served) and `served_params`.
+- At a later run the incumbent is scored on the draws dated after both that day and that draw: `incumbent_oos`. `servedScoreOos` holds the score, mean − 1 SE, once 20 such draws are scored; until then it is empty.
+- That takes about three weeks on a daily game, ten weeks with two draws a week and twenty weeks with one. It is read only when the tuner runs.
+- The count starts again when the served values change, by the gate, by hand or by the reset tool.
+- It is not free of selection: a set that is still served is one that survived the decisions in between.
 
 ### Margins per tuner
 
 | Tuner | Challenger margin k (`--gate-se-margin`) | Revert margin |
 |---|---|---|
 | Statistical (all strategies, GARCH, Regime HMM, `KenoSubsetTuning`) | 1 | 0 (`--gate-revert-margin`) |
-| Boosting | 1 | the challenger's margin |
+| Boosting | 1 | k standard errors |
 | RL Ticket, RL Position | 1 | 0 (`--gate-revert-margin`) |
 | Ensemble | 1 | 0 (`--gate-revert-margin`) |
-| Quantum | 2.5 | the challenger's margin |
+| Quantum | 2.5 | k standard errors |
 | Deep learning | 1 | 0 |
 
-A margin-free revert is used where the default is a fixed, unselected reference. The quantum tuner keeps the margin on the revert because both sides are single fits whose score moves with the seed.
+k comes on top of the selection term. The ensemble tuner has a second bar, the selection null (*The ensemble tuner*).
+
+A margin-free revert is used where the default is a fixed, unselected reference. For boosting and quantum the default must beat the incumbent by k standard errors of their paired difference, without a selection term: neither side was picked from trials in this run.
 
 ### The gate record
 
-`tuningGate[<row>]` holds: `date`, `tuner`, `window_days`, `lockbox_days_withheld`, `margin_se` (the k asked for), `margin` and `revert_margin` (the margins used), `decision`, `reason`, `trial`, `study_best` (the study's all-time best, for context), the `challenger`, `incumbent` and `default` scores each with its diagnostics (`*_tuning`), and `variety` (the rule, the number of input-blind trials and references). Tuners add their own keys (below).
+`tuningGate[<row>]` holds:
 
-On the admin pages the Tuning gates drawer shows each row's margin as "margin X = k SE", gives a margin-free revert its own line and shows the RL Position row's *sits out* chip with its reason (`gates.js` `describe()`: `marginK`, `revertMargin`, `sitOut`, `sitOutReason`).
+- the decision: `date`, `tuner`, `decision`, `reason`, `trial`, `study_best` (the best of the study, for context), `run_trials`, `study_trials`;
+- the window: `window_days`, `lockbox_days_withheld`;
+- the margin: `margin_se` (k), `n_trials`, `selection_se`, `margin_total_se` (their sum), `margins` (per reference the margin, basis, standard error, days, mean difference and the widened factor), `margin` (the larger of the two) and `revert_margin`;
+- the scores: `challenger`, `incumbent` and `default`, each with its diagnostics (`*_tuning`), and `sample`;
+- the served set: `installed`, `served_params`, `incumbent_oos`, `servedScoreOos`;
+- `variety`: the rule, the number of input-blind trials and references.
+
+Tuners add their own keys (below).
+
+### The Tuning gates page
+
+*Tuning gates* (`gates.js`) shows the decisions of the newest weekend the tuners ran, per tuner, and the day of the next tuning. A game opens the drawer, one line per tuned row:
+
+- the challenger, the incumbent and the default on one axis, labelled in-sample, with the bar the challenger had to clear: the higher of incumbent and default, each plus its own margin. An input-blind reference sets no bar;
+- the margin in words: the selection term for the best of N trials, k, the basis, and the widening on a short window;
+- the served set's out-of-sample score with its number of draws, or how many of the 20 draws there are, or why there is none. A record from before 22 December 2026 does not say when its values were installed: the count starts at the row's next decision. The figure is empty when a run's best was applied by hand against the gate;
+- a margin-free revert on its own line, and the *sits out* chip of the RL Position row with its reason.
 
 ## The variety rule
 
@@ -109,16 +181,43 @@ The line is a setting, `varietyLine` in `config/tuning.json` (0.95 when missing,
 Tunes each statistical row per game through `src/Backtester.py`: for every draw of the window the model is fitted only on the draws before it and compared with the real result.
 
 ```bash
-python3 HyperoptStatistics.py -g lotto,keno -s Markov,PoissonMonteCarlo -d 90 -t 15
+python3 HyperoptStatistics.py -g lotto,keno -s Markov,MarkovBayesian
 ```
 
-- Flags: `-g` games, `-s` strategies, `-d` window (90), `-t` trials (15), `--trial-timeout` (1200 s), `--gate-margin`, `--gate-se-margin` (1), `--gate-revert-margin` (0), `--no-gate`, `--save` (commit and push the result), `--result-file`, `--variety-line`, `--fresh`, `--history-from` (see *What a rerun continues*).
+- Flags: `-g` games, `-s` strategies, `-d` window and `-t` trials (both default to the tables below), `--trial-timeout` (1200 s), `--gate-margin`, `--gate-se-margin` (1), `--gate-revert-margin` (0), `--no-gate`, `--save` (commit and push the result), `--result-file`, `--variety-line`, `--ranges`, `--choices`, `--study-tag`, `--fresh`, `--history-from`, `--continue-history` (see *What a rerun continues*).
 - Strategies: `Markov`, `MarkovMonteCarlo`, `MarkovBayesian`, `MarkovBayesianEnhanced`, `PoissonMonteCarlo`, `PoissonMarkov`, `LaPlaceMonteCarlo`, `HybridStatistical`, `Garch`, `RegimeHmm`, `KenoSubsetTuning`.
 - Studies are named `<game>_<strategy>`.
 - The positional games (Pick3, Joker+, the market games) skip `MarkovBayesian`, `MarkovBayesianEnhanced`, `PoissonMarkov` and `HybridStatistical`: these pool number frequencies over all positions.
 - One trial runs at a time; the Backtester spreads a trial's days over the cores. A trial over `--trial-timeout` is recorded as pruned.
 - The defaults the gate compares with are `HyperoptStatistics.SERVED_DEFAULTS`.
-- A game whose whole window falls inside the lockbox is skipped.
+- A row is skipped on a game whose whole window falls inside the lockbox.
+
+### Trials and scored days
+
+| Row | Trials | Searched |
+|---|---|---|
+| `Markov` | 8 | order, smoothing, recency mode, transition mode (set games), alpha; on the positional games also temperature, pair decay and pair weight |
+| `MarkovMonteCarlo` | 8 | order, smoothing, recency mode, alpha, temperature |
+| `MarkovBayesian`, `MarkovBayesianEnhanced` | 6 | temperature, alpha |
+| `PoissonMarkov` | 2 | the Poisson weight: 0.25 or 0.75 |
+| `PoissonMonteCarlo`, `LaPlaceMonteCarlo`, `HybridStatistical` | 1 | nothing: the one configuration is scored for the vote weight and the gate's record |
+| `Garch` | 4 | the history window, 1250 to 3000 draws |
+| `RegimeHmm` | 10 | the largest number of states, the penalty, the shrinkage |
+| `KenoSubsetTuning` | 8 | the mode of each row's slicing |
+
+| Games | Scored window (draws) |
+|---|---|
+| keno, Pick3, Joker+, crypto, shares | 360 |
+| Lotto, EuroMillions | 300 |
+| EuroDreams, Vikinglotto | 150 |
+| shares week, crypto week | 200, 100 |
+| the keno step, the month games | 90 |
+
+- The lockbox draws inside a window are backtested, not scored: about 296 of 360 are scored on the daily games while the lockbox lies inside it.
+- A one-trial row whose range is opened without `-t` gets 4 trials.
+- The order goes to 3 on Pick3, to 2 on keno, Joker+, crypto and shares, and is 1 elsewhere. The recency weight is fixed at 1, the minimum number of occurrences at 1 (0 for the two Bayesian rows).
+- GARCH keeps Student-t errors and a constant mean. The Regime HMM keeps the returns as its only feature, a window of 1500 and 250 validation draws.
+- The fixed values are `HyperoptStatistics.FIXED_PARAMS`, per game where they differ. A key the file does not hold is served from `src/ModelFactory.py`.
 
 ### The Markov transition mode
 
@@ -126,13 +225,7 @@ python3 HyperoptStatistics.py -g lotto,keno -s Markov,PoissonMonteCarlo -d 90 -t
 
 After a Markov study the tuner also writes `markovSortedPrediction`, `markovUsePairScoring` and, for the set games, `markovPairScoringWeight` 0.
 
-On the set games the search still holds settings that the rows do not read there:
-
-- `markovSoftMaxTemperature` and `markovPairDecayFactor` do not change the Markov row;
-- `markovAlpha` and `markovBlendMode` are not read in `within` mode, and `markovAlpha` only under the `linear` blend;
-- `markovMcPairDecayFactor` does not change the MarkovMonteCarlo row.
-
-A trial that differs only in such a setting scores the same. `markovMcSoftMaxTemperature` is read: it sharpens the simulated tickets.
+A setting a row does not read on a game is not searched there: the Markov row's temperature and pair decay on the set games, and `markovMcPairDecayFactor` everywhere. In `within` mode `markovAlpha` is not read and holds one value; the blend mode is held to `linear`.
 
 ### The market rows
 
@@ -153,13 +246,15 @@ A trial that differs only in such a setting scores the same. `markovMcSoftMaxTem
 
 ### The keno sub-selection step
 
-`KenoSubsetTuning` tunes how the vote rows and the meta-learner rows (the quantum ones included) slice their keno sub-selections (mode and temperature keys). It is keno-only and not part of a plain run (`DEFAULT_STRATEGIES`); `-s KenoSubsetTuning` names it:
+`KenoSubsetTuning` tunes how the weighted vote and the meta-learner rows (the quantum ones included) slice their keno sub-selections: per row the mode, `top` (the first numbers of the ranking) or `softmax` (sampled by score). The softmax temperature is fixed at 0.5. The step is keno-only and not part of a plain run (`DEFAULT_STRATEGIES`); `-s KenoSubsetTuning` names it:
 
 ```bash
 python3 HyperoptStatistics.py -g keno -s KenoSubsetTuning
 ```
 
-- It is the last step of the weekly chain, after the meta-learner retrain: its day table scores the weighted vote and the five meta-learner rows.
+- It is the last step of the tuning chain, after the meta-learner retrain: its day table scores the weighted vote and the five meta-learner rows on 90 draws, 8 fixed points.
+- **The vote it slices** is formed as the served one (`src/VoteRows.py`): every row's scores over the whole number range, normalised by rank, with the rows' out-of-sample weights, or equal weights while there are none, and without the OrderStatistics Baseline. It is cast by the base rows the table can rebuild: not the boosting rows beyond XGBoost, the deep-learning rows or the meta-learners. A softmax cut of this vote is therefore less peaked than on the served one.
+- The two modes are compared day by day by the gate, as any other setting.
 - The meta rows are ranked with out-of-sample copies that `TrainMetaLearner.py` writes to `data/models/keno/subset_tuning/` (same file names). Each copy is fitted only on the table days before the newest 90 draws, with the lockbox withheld, and records the days it was fitted on (`train_dates`, `trained_through`). The served artifacts stay fitted on the whole table.
 - A copy ranks only the days after its newest training day. A row without a usable copy is left out of the step: its keys are not suggested, scored, gated or written, and the log says so. A run on a worker without `data/models` tunes the weighted vote only.
 - The day table ranks each meta row as `Predictor.py` serves it: by the model's ranking score (the kernel rows' decision function, the VQC's logit), the ticket most-probable-first.
@@ -172,19 +267,30 @@ python3 HyperoptStatistics.py -g keno -s KenoSubsetTuning
 
 The same structure as the statistical tuner, for six strategies: `XGBoost`, `XGBoostMultiLabel`, `LightGBM`, `LightGBMMultiLabel`, `CatBoost`, `CatBoostMultiLabel`, on the seven lottery games. The MultiLabel strategies skip Pick3 and Joker+ (set membership cannot express digit order or repeats).
 
-- Flags: `-g`, `-s`, `-d` (90), `-t` (15), `--trial-timeout` (1200 s), `--refit-every`, `--prune-percentile` (75), `--catboost-border-count` (254), `--parallel-trials` (0 = auto), `--memory-reserve-gb` (2), `--gate-margin`, `--gate-se-margin` (1), `--no-gate`, `--save`, `--result-file`, `--variety-line`, `--fresh`, `--history-from`.
+- Flags: `-g`, `-s`, `-d` (90), `-t` (8), `--trial-timeout` (1200 s), `--refit-every`, `--prune-percentile` (0 = off), `--catboost-border-count` (254), `--parallel-trials` (0 = auto), `--memory-reserve-gb` (2), `--gate-margin`, `--gate-se-margin` (1), `--no-gate`, `--save`, `--result-file`, `--variety-line`, `--ranges`, `--choices`, `--study-tag`, `--fresh`, `--history-from`, `--continue-history`.
 - Studies are named `<game>_<strategy>`; the gate's defaults come from `src/BoostingBase.py`.
-- All six share one search space with prefixed keys (`xgBoost*`, `xgBoostMl*`, `lightGbm*`, `lightGbmMl*`, `catBoost*`, `catBoostMl*`), so the libraries are compared on equal terms.
-- CatBoost's tree depth is searched over 1-7 (its symmetric trees cost 2^depth); XGBoost and LightGBM over 1-10.
+- The keys are prefixed (`xgBoost*`, `xgBoostMl*`, `lightGbm*`, `lightGbmMl*`, `catBoost*`, `catBoostMl*`). The eight points are the same configurations for the six rows wherever their ranges coincide, so the libraries are compared on equal terms.
+
+| Setting | Set games | Pick3, Joker+ | Keno |
+|---|---|---|---|
+| Estimators | 100-300 | 100-300 | 50-150 |
+| Learning rate (log scale) | 0.01-0.1 | 0.01-0.1 | 0.01-0.1 |
+| Depth | 2-6 | 3-10; CatBoost 3-7 | 1-4 |
+| Previous draws | 1-30 | 1-30 | 1-20 |
+| Sub-selection mode, softmax temperature | - | - | `top` or `softmax`; 0.02-0.3 |
+
+- Fixed: subsample, column sample, minimum child weight and L2 penalty at 1.0, TopK at 16, and on keno `ForceNested` at false.
+- A setting a row does not read on a game is not searched there, and the run removes it from `bestParams_<game>.json` when it writes the file: TopK on the MultiLabel rows and the positional games, the sub-selection settings outside keno, the minimum child weight on CatBoost. No ticket changes with it.
+- CatBoost's depth stops at 7 because its symmetric trees cost 2^depth.
 
 ### Time and memory guards
 
 - **Trial budget:** a trial over `--trial-timeout` is stopped by the Backtester and recorded as pruned with `timeout`.
-- **Cost gate:** every trial is stamped with a fit-cost proxy (estimators × window, × 2^depth for CatBoost, × (1 + 0.1 × depth) otherwise). A configuration at least as expensive as one that already hit the budget under the same budget tag (machine, window, cadence, budget) is skipped as a predicted timeout and does not count toward `--trials`. The gate's references are never skipped.
+- **Cost gate:** every trial is stamped with a fit-cost proxy (estimators × window, × 2^depth for CatBoost, × (1 + 0.1 × depth) otherwise). A configuration at least as expensive as one that already hit the budget under the same budget tag (machine, window, cadence, budget) is skipped as a predicted timeout. A skipped design point counts toward the run's trials. With a study that starts fresh every run, only this run's timeouts are known. The gate's references are never skipped.
 - **Refit cadence** (`--refit-every`): one fit per block of N consecutive days, fitted on the data before the block's oldest day, so never leaky. Default: the window over five blocks, never below 7 (18 at 90 days). The cadence is the same for every trial and reference, so the ranking is unaffected; production refits daily. `1` refits every day.
-- **Pruning** (`--prune-percentile`, 0 disables): the tuner's `CheckpointPruner` judges a trial only at half and at three quarters of the scored days, on its partial score at that day, against the completed trials of this run, once five of them exist. It stops the bottom quartile. Pruned trials are recorded as pruned, never as bad scores.
+- **Pruning** (`--prune-percentile`) is off: a fixed design needs every point scored. Set to 75, the tuner's `CheckpointPruner` judges a trial at half and at three quarters of the scored days, on its partial score at that day, against the completed trials of this run, once five of them exist, and stops the bottom quartile. Pruned trials are recorded as pruned, never as bad scores.
 - **Threads:** XGBoost and LightGBM fit single-threaded; CatBoost gets the cores its workers leave free, at most 8. BLAS and OpenMP pools are pinned to one thread per process.
-- **Parallel trials:** XGBoost and LightGBM studies run several trials at a time (auto: cores divided by the workers per trial); CatBoost runs one trial at a time. A further trial launches only while `--memory-reserve-gb` stays available after it; under 1 GB available the youngest trial is stopped and recorded as pruned.
+- **Parallel trials:** XGBoost and LightGBM studies run several trials at a time (auto: cores divided by the workers per trial); CatBoost runs one trial at a time. A further trial launches only while `--memory-reserve-gb` stays available after it; under 1 GB available the youngest trial is stopped, recorded as pruned and queued again (*The default search*).
 
 `--catboost-border-count` is a run-level setting, written as `catBoostBorderCount` / `catBoostMlBorderCount` so `Predictor.py` serves the same value.
 
@@ -192,21 +298,23 @@ The same structure as the statistical tuner, for six strategies: `XGBoost`, `XGB
 
 The game decides the row: RL Ticket on the lottery games (euromillions, lotto, eurodreams, keno, pick3, vikinglotto), RL Position on the four market games. Both walk forward over the game's stored day files (`data/database/<game>`): each evaluated day is re-predicted with training limited to strictly earlier days. A game needs at least 10 scoreable days.
 
-- Flags: `-g`, `-d` (40), `-t` (20), `--parallel-trials` (0 = auto, one per core within the memory gate), `-s` (save), `--gate-margin`, `--gate-se-margin` (1), `--gate-revert-margin` (0), `--no-gate`, `--result-file`, `--variety-line`, `--fresh`, `--history-from`.
+- Flags: `-g`, `-d` (80 on keno and Pick3, 40 elsewhere), `-t` (4 for RL Ticket, 3 for RL Position), `--parallel-trials` (0 = auto, one per core within the memory gate), `-s` (save), `--gate-margin`, `--gate-se-margin` (1), `--gate-revert-margin` (0), `--no-gate`, `--result-file`, `--variety-line`, `--ranges`, `--choices`, `--study-tag`, `--fresh`, `--history-from`, `--continue-history`.
+- One setting is searched, the learning rate. A higher `-t` adds sampled trials behind the fixed points.
 - Per-trial policies live in `data/hyperOptCache/rl_model`; the live policy in `data/models/rl_model` is never touched.
 - The lockbox days stay in the walk-forward (the policy trains through them as in production) but are never scored.
 - A trial reads each walked day from the rows the pipeline hands the RL step live: no RL, variant or Council rows. Its walk starts from zeros on the first day and warm-starts each later day from the day before (the policy stamp, see [models](models.md)).
 
 ### RL Ticket
 
-- Knobs: `rlTicketLearningRate`, `rlTicketEpochs`, `rlTicketSamplesPerDay`, `rlTicketTrainDays`; defaults `RL_TICKET_DEFAULTS`.
+- Searched: `rlTicketLearningRate` at 0.01, 0.03, 0.08 and 0.2. Fixed: 30 epochs, 32 samples per day, 120 training days. Defaults `RL_TICKET_DEFAULTS`.
+- **Three seeds.** Every trial and every gate reference walks the days once per seed (42, 43, 44), each time from a blank policy; the score is the mean. Its standard error holds the spread between the seeds beside that over the days. The variety rule reads the seed with the least variety.
 - Score: the shared lower bound. Keno's served sub-selections as capped bets against a fair ticket of their size, Pick3 by slot hits with the capped profit as tie-breaker, main-ticket hits elsewhere.
 - Studies `<game>-rl_ticket_gated`; record `tuningGate["RL Ticket Model"]`.
 - The variety rule applies (draws measure).
 
 ### RL Position
 
-- Knobs: `rlPositionLearningRate`, `rlPositionEpochs`, `rlPositionSamplesPerDay`, `rlPositionTrainDays`, `rlPositionRiskAversion`; defaults `RL_POSITION_DEFAULTS`.
+- Searched: `rlPositionLearningRate` at 0.02, 0.05 and 0.1, on one seed. Fixed: 30 epochs, 16 samples per day, 120 training days, risk aversion 0.1. Defaults `RL_POSITION_DEFAULTS`.
 - Studies `<game>-rl_position`; record `tuningGate["RL Position Model"]`, with `plain_rule` (size 1 wherever the vote is up) for comparison.
 - **Sit-out:** a policy that never bets scores exactly 0, a fourth reference the gate does not know. The sizing the gate serves is used only when its score (mean − 1 SE) is above max(`--gate-margin`, one standard error of its own), i.e. its mean money per position is more than two standard errors above 0 (`position_sit_out`, `SIT_OUT_SE_MARGIN`). A sizing without a standard error sits out. Otherwise `rlPositionSitOut` is written true; the tuned knobs are still written.
 - The record adds `sit_out`, `sit_out_reason`, `sit_out_floor`, `sit_out_se_margin`, `served_mean_size` and `served_mean_nonzero_size`. There is no floor on the exposure.
@@ -217,26 +325,41 @@ The game decides the row: RL Ticket on the lottery games (euromillions, lotto, e
 
 Selects the member rows of the `SubsetEnsemble Model` on the stored day files, the only place where every tracked row exists side by side for the same draws. Games: the seven lottery games and the four market games. Joker+ is tuned only when `bestParams_jokerplus.json` sets `useJokerplusEnsemble`.
 
-- Flags: `-g`, `-d` (120), `-t` / `--max-evaluations` (16384), `--record` (256), `--confidence-penalty` (1), `-s`, `--gate-margin`, `--gate-se-margin` (1), `--gate-revert-margin` (0), `--no-gate`, `--result-file`, `--variety-line`, `--fresh`, `--history-from`.
-- **Candidates:** rows present on at least 80% of the window's scoreable days and on at least three of the last five. Never the two vote rows, the RL rows or a variant row.
-- **A combination:** one include flag per candidate plus `subsetEnsembleWeighted` (vote with the weights, or count every member once).
-- **Feasible:** at least two rows, members coexisting on at least 60% of the window (at least 10 days), and not a weighted vote that one member outweighs. Every scored combination then sits on nearly the same draws.
-- **Score:** the lower bound of the per-day score (`--confidence-penalty` 0 gives the plain mean): profit per bet over the served keno sub-selections, main-ticket hits on the other set games, the real payout for Pick3 and Joker+, the fixed rule in bin space on the markets (`Helpers.market_ticket_profit`). The positional games vote per slot and add 0.01 × the share of slots the ticket got right as a tie-breaker.
-- **Search:** exhaustive whenever 2^candidates × 2 fits the evaluation budget (twelve candidates at the default); beyond that a deterministic hill-climb over single flag toggles from the all-in vote (weighted and flat) and from the best pair. Every combination is evaluated once, in-process.
+- Flags: `-g`, `-d` (120), `--search` (`drop-one` or `all`), `-t` / `--max-evaluations` (16384), `--null-copies` (200, at least 20), `--record` (20), `--confidence-penalty` (1), `-s`, `--gate-margin`, `--gate-se-margin` (1), `--gate-revert-margin` (0), `--no-gate`, `--result-file`, `--variety-line`, `--fresh`, `--history-from`. The study starts fresh on every run.
+- **Candidates:** rows present on at least 80% of the window's scoreable days and on at least three of the last five. Never the two vote rows, the OrderStatistics Baseline, the RL rows, the Council rows or a variant row.
+- **The vote** is the one `Predictor.py` serves, from one implementation (`src/VoteRows.py`): on the set games every member's scores over the whole range, normalised by rank; on the positional games a vote per slot. How the vote is formed is in [models](models.md).
+- **Search:** the plain vote of all candidates, and that vote minus one row, each weighted and flat: 2 × (rows + 1) combinations. `--search all` tries every subset: exhaustive when 2^candidates × 2 fits the evaluation budget (twelve candidates at the default), else a deterministic hill-climb over single flag toggles. Every combination is evaluated once, in-process.
+- **Missing members:** on a day a member did not run, a selection of five rows or more votes with the members that did, as long as they are at least half and at least two. A smaller selection needs all its members. Serving follows the same rule.
+- **Feasible:** at least two rows and two voters, a vote on at least 60% of the window (at least 10 days), and not a weighted vote that one member outweighs. Every scored combination then sits on nearly the same draws.
+- **Score:** the lower bound of the per-day score (`--confidence-penalty` 0 gives the plain mean): the capped profit per bet above a fair ticket on keno, the slot hits plus 0.001 × the capped-profit bound on Pick3 and Joker+, the main-ticket hits on the other games, the fixed rule in bin space plus 0.01 × the share of slots called right on the markets (`Helpers.market_ticket_profit`).
 - **Study:** the evaluated combinations are written to `<game>-subset_ensemble` as completed trials, best first (`--record`), tagged with the run.
+
+### Which days count
+
+The way the rows and the vote make their tickets changed on 22 December 2026, so tickets stored before that day are those of other methods. Every vote row since carries a methods stamp (`src/VoteRows.METHODS_SINCE`), and only stamped days are scored.
+
+A selection needs stamped days for at least 80% of the window's scoreable days, and at least ten. Until then the tuner writes the plain vote, weighted, and the record says why (`methods`: `since`, `days`, `of`, `needed`). With the 120-day window that takes about three months on a daily game and about a year on a game drawn twice a week, unless the days are rebuilt.
 
 ### Gate
 
 The default reference is the plain vote: every candidate row, weighted. A served selection that cannot be served (a member no longer emitted, nothing written yet, a weighted vote one member outweighs) is scored as nothing, so the run writes the challenger or the plain vote.
 
-Written to `bestParams_<game>.json`: `subsetEnsembleModels`, `subsetEnsembleWeighted`, `subsetEnsembleObjective`, `subsetEnsembleMean`, `subsetEnsembleTunedOn` (window, candidates, combinations, search kind, decision). Never the include flags, never the row's own score into `modelScores`.
+A challenger has two bars to clear:
 
-The record `tuningGate["SubsetEnsemble Model"]` adds the run's candidates, `effectiveMembers` (the members that can still change the served ticket under the run's weights) and `weightedEqualsFlat`.
+- **The margin:** as in every tuner, with N the number of different usable votes in the search.
+- **The selection null:** the same search is run on 200 fair copies of the window. The stored tickets stay; the results are drawn by the game's own rule, and on the markets each day's bins are kept or mirrored as a whole. The challenger must gain more over the plain vote than the 95th percentile of the best gain on those copies. The gate uses that percentile as the least margin over the served selection too. A null that cannot be built writes no selection.
+
+The null is needed because rows share numbers and the search picks the best of many overlapping votes. The record's `selectionNull` holds the copies, the percentile, the gain on fair results, the real gain and the verdict.
+
+Written to `bestParams_<game>.json`: `subsetEnsembleModels`, `subsetEnsembleWeighted`, `subsetEnsembleObjective`, `subsetEnsembleMean`, `subsetEnsembleTunedOn` (window, candidates, combinations, search kind, objective, methods, lockbox days withheld, decision). Never the include flags, never the row's own score into `modelScores`.
+
+The record `tuningGate["SubsetEnsemble Model"]` also adds the run's candidates, `effectiveMembers` (the members that can still change the served ticket under the run's weights) and `weightedEqualsFlat`.
 
 ### Keno and the markets
 
 - **Keno slicing:** the row's sub-selections are scored with its own `subsetEnsembleSubsetMode` / `subsetEnsembleSubsetTemperature`, else the weighted vote's keys. The tuner writes what it scored with as the row's own keys and records it as `kenoSlicing`, so the row is served with the slicing it was gated with. That pin is read past on the next run; keys set by hand are kept.
-- **Markets:** XGBoost and LightGBM count as one voter. The weighted vote uses each candidate's own score on this window (`member_scores`, mapped to [1, 2] by `subset_weights`), written as `subsetEnsembleWeights` whatever the gate decides, with the raw values in the record's `memberScores`. The lotteries use `modelScores`.
+- **Weights:** a weighted vote uses, on the set games, each row's out-of-sample score (`servedScoreOos`) of the game's own objective; every row counts the same until such scores exist. Pick3 and Joker+ use `modelScores`.
+- **Markets:** XGBoost and LightGBM count as one voter. The weighted vote uses each candidate's own score on this window (`member_scores`, mapped to [1, 2] by `subset_weights`), written as `subsetEnsembleWeights` with the raw values in the record's `memberScores`. While the plain vote stands for want of stamped days there are no such weights.
 
 The selection is made on the rows' stored history, so on the day it is written it is in-sample; its tracked results accrue out of sample from then on.
 
@@ -244,8 +367,10 @@ The selection is made on the rows' stored history, so on the day it is written i
 
 Tunes the two quantum meta-learners and their classical control (`quantumKernel_*`, `quantumVqc_*`, `classicalSvm_*` keys). The rows themselves are described in [research](research.md).
 
-- Flags: `-g` (default: every game except the week games), `-v` / `--variants` (`quantum_kernel`, `quantum_vqc`, `classical_svm`; default all three), `-d` (300), `-t` (15), `--parallel-trials`, `--trial-timeout` (1800 s), `-s`, `--gate-margin`, `--gate-se-margin` (2.5), `--no-gate`, `--result-file`, `--variety-line`, `--fresh`, `--history-from`.
-- Per game the backtest score table is collected once and cached in `data/hyperOptCache/meta_score_table_<game>.joblib` (positional games: `meta_position_table_<game>.joblib`). `TrainMetaLearner.py` reuses it when no draw and no base-model parameter changed. The table stores the dates of the history it was collected on (`history_dates`): the trainer and the quantum tuner recollect it when the number of draws differs, and also when the number is equal but the dates are not. A table without dates is reused on the count alone. A table of another format (`TrainMetaLearner.META_TABLE_FORMAT`, 4 since 22 December 2026, raised when a base model's scores change) is refused and collected again. A table also carries the label ranges it was collected under (`label_ranges`: the main range and the special range): a reader refuses a table whose ranges differ from the game's current ones and says so in one line. A table without the stamp is read as collected under the ranges of before 22 December 2026, so an unstamped EuroDreams table (main 1-50) is refused and every other game's is read as before.
+- Flags: `-g` (default: every game except the week games), `-v` / `--variants` (`quantum_kernel`, `quantum_vqc`, `classical_svm`; default all three), `-d` (300), `-t` (4), `--parallel-trials`, `--trial-timeout` (1800 s for one fit), `-s`, `--gate-margin`, `--gate-se-margin` (2.5), `--no-gate`, `--result-file`, `--variety-line`, `--ranges`, `--choices`, `--study-tag`, `--fresh`, `--history-from`, `--continue-history`.
+- **One searched setting per row, four values.** The encoding scale of the kernel and the VQC: 0.5, 1.0, 1.5 and 2.0 on the set games; 0.1, 0.75, 1.35 and 2.0 on Pick3, Joker+ and the markets. The gamma of the classical SVM: 0.1, 0.25, 1 and 3. Fixed: C at 1.0, two layers, 2000 training samples, and for the VQC learning rate 0.05, 60 epochs and batch 128.
+- **Three seeds.** Every trial and every gate reference is the mean of three fits (seeds 0, 1, 2), because a score moves with the seed of the fit alone. The standard error holds that spread. A trial may take three times `--trial-timeout`.
+- Per game the backtest score table is collected once and cached in `data/hyperOptCache/meta_score_table_<game>.joblib` (positional games: `meta_position_table_<game>.joblib`). `TrainMetaLearner.py` reuses it when no draw and no base-model parameter changed. The table stores the dates of the history it was collected on (`history_dates`): the trainer and the quantum tuner recollect it when the number of draws differs, and also when the number is equal but the dates are not. A table without dates is reused on the count alone. A table of another format (`TrainMetaLearner.META_TABLE_FORMAT`, 5 since 23 December 2026, raised when a base model's scores change) is refused and collected again. A table also carries the label ranges it was collected under (`label_ranges`: the main range and the special range): a reader refuses a table whose ranges differ from the game's current ones and says so in one line.
 - After the lockbox days leave, the table's days are split chronologically. Each trial fits the variant (scaler and PCA included) on the first 55% of the days and is scored on the days from 55% to 80%. The newest 20% are neither fitted nor scored: they are the days `TrainMetaLearner.py` reports the three rows on, so that report is never read on days their parameters were selected on (`HyperoptQuantum._self_check_split` holds the two splits against each other). At least 10 collected days are needed.
 - The rows rank, and are scored, on their ranking score (`rank_scores`): the SVM decision function for the kernel and SVM rows, the readout logit for the VQC.
 - **Set games:** mean per-day hits of the top-`draw_size` ranked numbers, the ticket that is played, plus 0.01 × AUC of the ranking score as a tie-breaker; the margin unit is the standard error of the per-day hits.
@@ -265,14 +390,52 @@ Tunes seven model types per lottery game, each in its own study writing prefixed
 python3 HyperoptDeepLearning.py -g pick3 --models transformer_model,gnn_model,autoencoder_model
 ```
 
-- Flags: `-g` (default the seven lottery games), `-m` / `--models` (default all), `-d` rebuilt draws per trial (3), `-t` trials per run (15), `--trial-timeout` (7200 s), `--train-seconds` (240; 0 = unlimited), `--prune-after-days` (2; 0 = off), `--gate` (true), `--gate-se-margin` (1), `--aim` (`variety` or `skill`), `--loss-tolerance` (0.025), `--fresh`, `--history-from`, `-s` / `--save`, `--result-file`, `--variety-line`.
+- Flags: `-g` (default the seven lottery games), `-m` / `--models` (default all), `-d` rebuilt draws per trial (5 under the variety aim, 3 under skill), `-t` trials per run (12), `--trial-timeout` (7200 s), `--train-seconds` (240; 0 = unlimited), `--prune-after-days` (2; 0 = off), `--gate` (true), `--gate-se-margin` (1), `--aim` (`variety` or `skill`), `--loss-tolerance` (0.025), `--planted-control` (`off`, `strongest`, `ladder`, `full`; default `ladder`), `--ranges`, `--choices`, `--study-tag`, `--fresh`, `--history-from`, `-s` / `--save`, `--result-file`, `--variety-line`.
 - Every rebuilt draw is a retrain capped at `--train-seconds`, the daily predictor's budget per model (see [models](models.md)), so parameters are chosen for the way production trains them.
 - Trials run one at a time on the GPU, each in a spawned child with the `--trial-timeout` budget.
-- A `MedianPruner` stops a trial whose running score after `--prune-after-days` draws is below the median of the study's earlier trials at that draw; the first 3 trials are never pruned.
+- A `MedianPruner` stops a trial whose running score after `--prune-after-days` draws is below the median of the study's earlier trials at that draw; the first 5 trials are never pruned.
 - Every trial and every gate reference starts with an empty model folder and leaves it empty, also when it is pruned or times out, so no trial warm-starts from another's weights.
 - Tickets are decoded as served: a set game's main numbers once each, keno sub-selections by inclusion over the whole range (see [models](models.md)).
 - Each study's decision is written to `bestParams_<game>.json` (and committed with `--save`) when the study ends, not at the end of the run.
 - `autoencoder_labelSmoothing` is pinned to 0 by its search space: the reconstruction loss doubles as the anomaly signal.
+
+### What it searches
+
+Twelve fixed points per study.
+
+| Setting | Searched |
+|---|---|
+| Learning rate, L2 penalty | 0.0001-0.003 and 0.00001-0.01, both on a log scale; no L2 on the LSTM, which has no such penalty |
+| Dropout | 0.1, 0.3, 0.5 |
+| Window (draws) | 4, 12, 20; Transformer 10, 20, 30, 40; TCN 2, 4, 6, 8 |
+| Batch size | 16, 32, 64 on Pick3, keno and Joker+; 4, 8, 16 elsewhere (the LSTM 4 only) |
+| Early-stopping patience, learning-rate patience | 10-40 by 10; 5-20 by 5 |
+| One size per row | 16, 32, 64 units; Transformer width 32, 64, 128 |
+| Label smoothing | 0.01-0.1 under the variety aim; fixed under skill, and always on the LSTM and the Autoencoder |
+| Graph decay (GNN) | 0.99-0.9999 |
+
+The other sizes, the learning-rate factor (0.5), the epochs (1000) and the years of history (10) are fixed. The TCN's windows are short because it averages over its window: on a planted dependency it was blind at 12 draws and saw it at 2 to 8.
+
+A study from before this search (`DeepLearningTuning.SPACE_STAMP`) is archived and started fresh once, whatever the run asks for. After that a study continues.
+
+### The planted control
+
+A row that reads *counts-only* on real draws may have found nothing, or may be unable to see anything at its settings. The planted control tells the two apart. After the gate, the settings are trained on made-up histories in which each position's next value follows the previous one with probability rho. The control itself is described in [models](models.md) (*Planted control*).
+
+- **What is trained:** the values the gate writes; when it keeps what is served, this run's best trial.
+- **How:** rho 0.5 first, then 0.2 and 0.1 while the control passes (`ladder`). Each strength takes three seeds with a fresh day and a warm-started one, at most 60 epochs a day, and passes when two of three seeds learn. `strongest` stops after rho 0.5; `full` adds a cross-position plant and a fair history. At most 18 trainings with `ladder`.
+- **Verdict:** `passed` with the weakest strength seen, or *blind at these settings* when rho 0.5 is not learned. When failed runs could have decided it, the control says it could not be run and gives no verdict.
+- **On the record:** `planted_control` describes what is served, `planted_challenger` a best trial that was not written. A control is shown for a row only while the row is served with the settings it ran at.
+- It blocks nothing: the gate's decision stands.
+- It uses the Pick3 shape, for Joker+ its own six digits. A pass says nothing about a set game such as Lotto, where no row has been shown to pass.
+
+By hand, for the served values with their manual overrides:
+
+```bash
+python3 -m src.PlantedControl --game pick3 --model unified_lstm_tcn_model --record
+```
+
+The result goes to `config/plantedControls.json`. A shortened schedule is not recorded.
 
 ### Resuming a run
 
@@ -302,11 +465,11 @@ Notes:
 
 The default reference is `Predictor.py`'s own defaults (`DeepLearningTuning.predictor_defaults`), trained and scored on the same draws with the same budget. The references cost one or two extra full trials per study.
 
-The record `tuningGate["<row> Model"]` adds `aim`, `loss_tolerance`, `train_seconds`, a `lockbox` note, and per candidate `variety_mean`, `loss_penalty_mean`, `within_tolerance`, `learns_days`, `hits` (the total of the trial's tickets, each on the draw it was made for when `hits_pairing` is `same draw`), `val_loss_mean` and `excess_mean`.
+The record `tuningGate["<row> Model"]` adds `aim`, `loss_tolerance`, `train_seconds`, a `lockbox` note, the planted control, and per candidate `variety_mean`, `loss_penalty_mean`, `within_tolerance`, `learns_days`, `hits` (the total of the trial's tickets, each on the draw it was made for when `hits_pairing` is `same draw`), `val_loss_mean` and `excess_mean`.
 
 Two limits of the score:
 
-- Its standard error is taken over the rebuilt draws, which are warm-started retrains on almost the same history, so one standard error is a floor rather than a test.
+- Its standard error is taken over the rebuilt draws, which are warm-started retrains on almost the same history, so the margin is a floor rather than a test. The Student-t widening makes it strict: a paired factor is several times larger at 3 draws than at 80.
 - The validation split of each retrain contains the lockbox period; this tuner does not withhold it, and the record says so.
 
 ## Shared run machinery (`src/HyperoptRunner.py`)
@@ -318,13 +481,25 @@ Every tuner except the ensemble tuner (in-process evaluation) and the deep-learn
 - A trial process that dies marks its trial failed; three failures in a row give up on the study, not the run.
 - Ctrl+C or `kill` of the coordinator tears down every trial process with its workers.
 - Trials left `RUNNING` by a killed run are marked failed at the next start (`fail_stale_running_trials`).
-- The sampler runs with `constant_liar` when trials run concurrently.
-- A trial the tuner's own cost gate skipped does not count toward the requested trials; attempts are capped at four times the request.
+- Design points a stopped run left waiting are marked failed at the next start.
+- Where trials are sampled (more trials than the design has points), the sampler runs with `constant_liar` when trials run concurrently.
+- Attempts are capped at four times the requested trials.
 - An optional deadline per trial (`trial_timeout_seconds`) kills the trial tree and records it as pruned with `timeout`.
 
 ## What a rerun continues
 
-Every tuner opens its study with `load_if_exists`: a second run of the same game and row (and, for deep learning, the same aim) adds its trials to the same study, and the sampler sees every earlier trial. The gate only lets a trial of the current run be the challenger; earlier runs' trials were scored on another window and are not compared.
+Whether a study keeps its earlier trials depends on the row:
+
+| Rows | On a new run |
+|---|---|
+| Statistical rows, keno step, boosting, RL, quantum | the study starts fresh: its trials are archived and removed first |
+| Ensemble | always fresh |
+| GARCH, Regime HMM | continues |
+| Deep learning | continues; per aim its own study |
+
+A fixed design needs no earlier trial: nothing reads them, and they were scored on another window. The same point's scores on earlier runs stay in the archives. `--continue-history` keeps the trials of the rows that start fresh by themselves; the ensemble tuner has no such flag.
+
+A study that would continue starts fresh by itself when its trials do not fit the run: a setting's scale or list changed, or the study dates from before the fixed design. The gate only lets a trial of the current run be the challenger, whatever the study holds.
 
 The studies live in `db.sqlite3` of the folder a run works in. Each machine has its own: this server's checkout (the weekly chain), the GPU worker, the DL360 and this server's fallback folder. A worker's file is copied once from this server's and never synced afterwards, so the runs of the Hyperopts page and the weekly chain do not see each other's trials (see [operations](operations.md), *Where the studies are*).
 
@@ -334,8 +509,9 @@ Changed search ranges get a study of their own (see *Search ranges* under the Hy
 
 Every start on the Hyperopts page has one *History* switch, and every tuner takes the same choice on the command line.
 
-- **Continue** (the default): the study keeps its trials.
-- **Start fresh** (`--fresh`): the study's trials are archived and removed before its first trial. This run and every later one learn from the new trials only.
+- **Continue** (`--continue-history` where the row starts fresh by itself): the study keeps its trials.
+- **Start fresh** (`--fresh`): the study's trials are archived and removed before its first trial.
+- The page opens on what the row's tuner does by itself.
 - What is served (`bestParams_<game>.json`) and the gate's records are never touched.
 
 **The archive** (`src/StudyArchive.py`):
@@ -343,7 +519,8 @@ Every start on the Hyperopts page has one *History* switch, and every tuner take
 - One file per study, `data/hyperoptArchive/<study>-<UTC stamp>.json.gz`, beside the `db.sqlite3` the run works in. It holds the study's attributes and directions, and per trial its number, state, value, parameters, distributions, times, attributes and intermediate values.
 - The file is written under a temporary name, read back, compared and moved into place. Only then is the study deleted.
 - The study is looked at again right before the delete: when a trial was added or finished while the file was written, the file is discarded and nothing is deleted.
-- A fresh start whose archive fails stops that study and removes nothing; a run asked to start fresh never continues on the old trials. In the weekly chain that row is not tuned that week.
+- A fresh start whose archive fails stops that study and removes nothing; a run asked to start fresh never continues on the old trials. In the tuning chain that row is not tuned that time.
+- Every run of a row that starts fresh leaves an archive. Nothing removes old ones; the estimate is about 3 MB per tuning weekend, after a first one of about 50 MB.
 - A study without trials is removed without a file.
 - The folder carries its own `.gitignore`: the archives stay on the machine and out of git.
 - An archive can be read (`StudyArchive.read_archive`). No command loads one back into a study.
@@ -361,7 +538,7 @@ Every start on the Hyperopts page has one *History* switch, and every tuner take
 
 **After a fresh start:**
 
-- the sampler's first ten trials of the study are random draws from the ranges (a weekly run is 15 trials);
+- the trials are the same design points as before, so nothing is searched blindly;
 - the boosting tuner no longer knows which configurations ran out of time;
 - the deep-learning pruner waits for its startup trials again;
 - the gate is unaffected: it compares the run's own trials with re-scored references.
@@ -370,7 +547,15 @@ The hand tool that archives and removes studies outside a run is in [operations]
 
 ## The weekly tuning chain
 
-The server's scheduler (`jobs.js`) starts the chain when Saturday's lottery run finishes, as seven jobs in order:
+The server's scheduler (`jobs.js`) starts the chain when Saturday's lottery run finishes, as seven jobs in order. The retrain (`trainMetaLearner`) runs every Saturday. The six tuning jobs run **every four weeks**, on the Saturdays of the ISO weeks divisible by four (`TUNING_EVERY`):
+
+| Tuning Saturday | Weeks since the one before |
+|---|---|
+| 26 December 2026 | the first |
+| 30 January 2027 | 5 (2026 has 53 ISO weeks) |
+| 27 February 2027 | 4 |
+
+A longer rhythm gives each decision more new draws to stand on. *Run now* on the Jobs page starts a tuner in any week.
 
 | Job | Command | Log |
 |---|---|---|
@@ -383,10 +568,11 @@ The server's scheduler (`jobs.js`) starts the chain when Saturday's lottery run 
 | `kenoSubsetTuning` | `HyperoptStatistics.py -g keno -s KenoSubsetTuning` | `log/kenoSubsetTuning.log` |
 
 - The quantum tuner runs before the retrain, so the quantum artifacts are trained on freshly tuned parameters and the score table is collected once.
+- The retrain stays weekly: Sunday's feature control reads the table it caches and accepts it at most seven draws behind the data.
 - The keno step runs after the retrain, so it scores the artifacts that are served.
 - Every job uses the same gate and the variety line from `config/tuning.json`.
 - The deep-learning tuner is not in the chain.
-- `runHyperopt.sh` runs the same order by hand, as a fallback; it first waits up to 6 hours for `process.lock`.
+- `runHyperopt.sh` runs the same order by hand, as a fallback; it first waits up to 6 hours for `process.lock`. It leaves the tuners out by the same week rule; `TUNERS=1` runs them in any week, `TUNERS=0` never.
 - A tuner started by hand from a terminal logs to that terminal.
 
 The schedule, the queue and the Jobs page are in [operations](operations.md).
@@ -397,21 +583,22 @@ The schedule, the queue and the Jobs page are in [operations](operations.md).
 
 | Tuner | Choice | Games | Form defaults |
 |---|---|---|---|
-| Deep learning | one model type | lottery | 15 trials, 3 draws, 240 s training, prune after 2, trial limit 7200 s, gate margin 1 SE, aim, loss tolerance |
-| Statistics | one strategy | lottery, markets and the two month games | 15 trials, 90 draws, trial limit 1200 s, margin 1 SE |
-| Boosting | one strategy | lottery | 15 trials, 90 draws, trial limit 1200 s, margin 1 SE |
+| Deep learning | one model type | lottery | 12 trials, 5 draws (variety) or 3 (skill), 240 s training, prune after 2, trial limit 7200 s, gate margin 1 SE, aim, loss tolerance |
+| Statistics | one strategy | lottery, markets and the two month games | the row's trials and the game's window, trial limit 1200 s, margin 1 SE |
+| Boosting | one strategy | lottery | 8 trials, 90 draws, trial limit 1200 s, margin 1 SE |
 | Ensemble | the row | lottery | 16384 evaluations, 120 days, margin 1 SE |
-| Quantum | one row or all three | lottery, crypto, shares | 15 trials, 300 days, trial limit 1800 s, margin 2.5 SE |
-| RL | the game decides the row | lottery and markets | 20 trials, 40 days, margin 1 SE |
+| Quantum | one row or all three | lottery, crypto, shares | 4 trials, 300 days, limit 1800 s a fit, margin 2.5 SE |
+| RL | the game decides the row | lottery except Joker+, and markets | 4 trials (RL Ticket) or 3 (RL Position), 40 days (80 on keno and Pick3), margin 1 SE |
 
-Every form also has the variety line (50-100%, the setting by default) and *History* (*Continue* by default, or *Start fresh*: see *What a rerun continues*). *Run again* opens with *History* on *Continue*. The page offers a strategy only on the games it applies to.
+Trials and draws are the tuner's own numbers for the row, game and aim until another number is typed; a number left alone is not passed to the tuner. Every form also has the variety line (50-100%, the setting by default) and *History* (*Continue* or *Start fresh*, open on what the row's tuner does by itself: see *What a rerun continues*). *Run again* repeats a run's settings with *History* on the tuner's own choice. The page offers a strategy only on the games it applies to.
 
 ### Search ranges
 
 Every form but the ensemble tuner's has a folded *Search ranges* block: every number the chosen row searches on the chosen game, with the tuner's own minimum and maximum filled in, and every list it picks from. The ensemble tuner searches which rows to include, not numbers, and the keno sub-selection step has no block either. The quantum form on *all three rows* lists the three rows' numbers together; the RL form lists the RL Ticket numbers on a lottery game and the RL Position numbers on a market game.
 
 - A changed minimum or maximum holds for that run only (`--ranges key,minimum,maximum,...`, `src/SearchRanges.py`). The kind of number, its step and a log scale stay the tuner's own.
-- A setting the tuner picks from a list, such as `lstm_units` from 16, 32, 64, 128 and 256, shows its values with a tick each. Unticking values holds the run to the ticked ones (`--choices key,how many,values,...`); a value outside the tuner's list cannot be added. A list of one value is not shown.
+- A setting the tuner picks from a list, such as `lstm_units` from 16, 32 and 64, shows its values with a tick each. Unticking values holds the run to the ticked ones (`--choices key,how many,values,...`); a value outside the tuner's list cannot be added. A list of one value is not shown.
+- A setting the default search holds at one value is listed as *fixed at* that value. *Open* gives a number a minimum and a maximum for this run. A fixed list is opened on the command line: `python3 <tuner>.py -g <game> --save false --study-tag mine --choices name,2,first,second`. A statistical row with one trial gets 4 when a range is opened.
 - *Remember for this row* keeps the run's changed ranges for that tuner, row and game (`config/searchRanges.json`). A new run of that row opens with them; *Run again* opens with the ranges of the run it repeats. A run started with the tick on and nothing changed removes them, and *Reset to the tuner's own* clears the form. A run uses only the ranges on its own form.
 - The weekly chain keeps the tuner's own ranges, remembered ranges or not.
 - The gate scores the served values and the defaults as they are, also when they lie outside the changed range or the ticked values.
@@ -422,10 +609,10 @@ Every form but the ensemble tuner's has a folded *Search ranges* block: every nu
 | The run | Study on the worker |
 |---|---|
 | ranges unchanged | the row's own study on that worker |
-| ranges changed | the row's study name with `-r<hash>`: one study per set of ranges, continued by a later run with the same ranges |
-| *Run again* on a run that started a study of its own before 22 December 2026 | that study (`-n<start time>`), continued |
+| ranges changed | the row's study name with `-r<hash>`: one study per set of ranges, kept or started fresh by the same rule as the row's own (*What a rerun continues*) |
+| *Run again* on a run that started a study of its own before 22 December 2026 | that study (`-n<start time>`), by the same rule |
 
-- *History: Start fresh* with changed ranges empties the study of those ranges only. The row's own study, the one the weekly chain uses, keeps its trials. The same holds for *Run again* on a `-n<start time>` run.
+- A fresh start with changed ranges empties the study of those ranges only. The row's own study, the one the weekly chain uses, keeps its trials. The same holds for *Run again* on a `-n<start time>` run.
 - A list held to other values cannot share a study: Optuna refuses a list whose choices changed inside one study.
 - For the deep-learning tuner the ranges and the study are also part of what makes two runs the same run: a stopped run resumes only with the same ones.
 
@@ -435,7 +622,7 @@ Every form but the ensemble tuner's has a folded *Search ranges* block: every nu
 
 - Deep learning runs on the GPU worker; without one the start is refused (503).
 - The other tuners run on the DL360 when it is configured, and move to this server when it cannot be reached; without a DL360 entry they run on this server directly.
-- The budget is every trial plus the gate's two references at the trial limit, plus an hour (half an hour more on the DL360 lane); six hours for the ensemble and RL tuners; two weeks at most.
+- The budget is every trial plus the gate's two references at the trial limit (three times that for the quantum tuner's three fits), plus an hour, plus half an hour on the DL360. A deep-learning run adds the planted control: 18 trainings of the training limit plus a minute. The ensemble and RL tuners have six hours; two weeks is the most.
 - The tuner runs with `-s false` (no commit, no push) and `--result-file`.
 
 The machines, lanes, copies and power handling are in [operations](operations.md).
@@ -458,6 +645,7 @@ Nothing a run finds is served by itself. The page shows each study's progress, t
 - **Apply the gate's result:** the values, removed keys, `modelScores` and gate records of the decision.
 - **Apply this run's best:** the challenger trial against the gate; its record then reads *applied by hand against the gate's verdict* with decision `replaced`. Not offered when the gate already replaced.
 - Every applied record is stamped `applied` (by, at, what, hyperopt).
+- The planted control of a deep-learning study is applied with the values only when it ran at exactly those settings; otherwise the record says it was not run.
 - Apply is refused when the study is not done, has nothing to write, was already applied, or a job holds `process.lock`.
 - When a value it would replace changed since the run started, Apply asks first (`anyway`).
 
@@ -465,7 +653,7 @@ Nothing a run finds is served by itself. The page shows each study's progress, t
 
 | Route | Does | Audit |
 |---|---|---|
-| `GET /api/admin/hyperopts` | the list, forms and setting | |
+| `GET /api/admin/hyperopts` | the list, forms and setting; with `?view=planted` the planted controls of every game | |
 | `GET /api/admin/hyperopts/space` | the settings a row searches on a game (`tuner`, `game`, `model`), with the row's remembered ranges | |
 | `GET /api/admin/hyperopts/:id` | one run with its studies | |
 | `GET /api/admin/hyperopts/:id/log` | the last 64 KB of the log | |
@@ -475,11 +663,11 @@ Nothing a run finds is served by itself. The page shows each study's progress, t
 | `POST /api/admin/hyperopts/:id/delete` | delete a run | `hyperopt.deleted` |
 | `POST /api/admin/hyperopts/settings` | the variety line | `hyperopt.settings` |
 
-A stopped run's finished trials stay in the study; the same settings with *History* on *Continue* resume it. A start that still sends the fields of before 22 December 2026 removes nothing: `fresh: true` is ignored and `newStudy` is refused with a pointer to *History*.
+A stopped run's finished trials stay in the study. A deep-learning run resumes with the same settings and *History* on *Continue*. The other tuners score their whole design again on every run, so the trials of a stopped run stay only until the row's next run. A start that still sends the fields of before 22 December 2026 removes nothing: `fresh: true` is ignored and `newStudy` is refused with a pointer to *History*.
 
 ### Deleting a run
 
-*Delete* removes a run's record, result, served snapshot and log. It is refused while the run is queued or running (stop or cancel it first). It does not remove the run's trials from the study on the worker (*History: Start fresh* or `src/StudyArchive.py` does), and values applied from it stay in `bestParams_<game>.json`.
+*Delete* removes a run's record, result, served snapshot and log. It is refused while the run is queued or running (stop or cancel it first). It does not remove the run's trials from the study on the worker (a run that starts the study fresh, or `src/StudyArchive.py`, does), and values applied from it stay in `bestParams_<game>.json`.
 
 Tests: `node test/hyperopts.test.js`, `python3 -m src.TuningResult`, `python3 -m src.StudyArchive --self-check`.
 
@@ -559,10 +747,12 @@ python3 RunBacktest.py --gpu-rows    # the rows that run on the GPU worker, as J
 
 LSTM, TCN, the two Unified rows, Transformer, GNN and Autoencoder are backtested with the deep-learning tuner's evaluation: every backtested draw is a retrain on the history before it with the 240 s training budget, in a spawned child. The score is the tuner's *skill* score: minus the mean excess loss over the counts (`DeepLearningTuning.day_score`), with its standard error over the draws and the learning check's verdict per draw. The settings come from the tuner's search space (`HyperoptDeepLearning.suggest_model_params`), answered with the served or tuned values and `Predictor.py`'s default where the file has none. Each retrain's history, and its validation split where it has one, still contains the lockbox period, and the result says so.
 
+A backtest starts from fresh weights: the first draw trains from a new initialisation and each later draw continues from the one before. The served row continues from its stored weights day after day, so it has had more training, above all at a validation share of 0. The record says so (`result.tuning.weights`).
+
 **The tickets.** Beside the score the record keeps what each retrain's ticket did on the draw it was made for (`src/BacktestBook.py`), per draw and in total. None of it is in the score:
 
 - **Profit** in euro on keno, pick3 and Joker+, as the tuner books a ticket (`BacktestBook.unit_total`, on the payout tables in `Helpers`): keno's subsets of 5 to 10 numbers are the bets, pick3 plays its four bet types on one ticket.
-- **Numbers matched** of the numbers played, main numbers only, on the History card's scale: the numbers in common (pick3: a digit counts whichever its place), and for Joker+ the leading plus the trailing run. A number played twice counts once, and a number that cannot be drawn is not a number played. On keno these are the 20-number row's; the profit is that of its subsets.
+- **Numbers matched** of the numbers played, main numbers only: the numbers in common (pick3: a digit counts whichever its place, unlike the digits in place of the pages and the report), and for Joker+ the leading plus the trailing run. A number played twice counts once, and a number that cannot be drawn is not a number played. On keno these are the 20-number row's; the profit is that of its subsets.
 - **What fair draws give the same tickets:** the expected count, and the exact chance of matching at least as many (`src/RowChance.py`). It is one run among many: no proof on its own.
 - The ticket and the drawn numbers of every draw.
 
@@ -732,7 +922,7 @@ Tests: `node test/backtests.test.js` (the row table against `RunBacktest.py --ro
 
 ## The backtest record (`BacktestRecord.py`)
 
-Home and the Lottery page show, beside the best model, the best combination and each of today's top 5, in how many past calendar months the row's ticket ended in profit: "profit in 3 of 10 backtested months; random tickets: 2.1 on average". A row without a record reads "not tested yet".
+Home and the Lottery page show, beside the best model, the best combination and each of today's top 5, in how many past calendar months the row's ticket ended in profit, over the months its settings were not chosen on: "profit in 1 of 3 months", with the average of random tickets in the tooltip. A row without a record reads "not done yet", a row without such a month "no month outside the tuning window yet", with the first month that will count.
 
 | Part | What it is |
 | --- | --- |
@@ -740,14 +930,15 @@ Home and the Lottery page show, beside the best model, the best combination and 
 | The months | The ten newest complete calendar months that hold no lockbox day. A month that touches the lockbox is left out and an older month takes its place. |
 | A draw's money | Keno: every playable sub-selection the row serves is a 1 EUR bet. Pick3: the ticket on all bet types. Joker+: one ticket. Lotto, EuroMillions, EuroDreams and Vikinglotto: one grid at the draw's price against the draw's own prize table; a draw without a table is not played. |
 | Random tickets | 400 random players per kind of play (per ticket size for Keno) over the same draws. The reference is the average number of months they end in profit. One random ticket's own count would be luck. They pick their specials from today's rules (`BacktestMonths.special_rule_range`): EuroMillions stars 1-12, EuroDreams 1-5, VikingLotto 1-5, the Joker+ sign 0-11. The record keeps that range in its random section; random months simulated with another range are simulated again, and the rows' months stay. |
-| A combination | Every member played on every draw: the members' months added up, over the months all of them played. Its random reference uses as many random players as it has members. One member without a record and the combination reads "not tested yet". |
-| Kept | A month backtested with the settings a row still runs on is not backtested again. A row whose settings changed is backtested anew, all ten months; until then its line says "settings changed since". |
+| A combination | Every member played on every draw: the members' months added up, over the months all of them played. Its random reference uses as many random players as it has members. One member without a record and the combination reads "not done yet". |
+| What counts | A month in which a row's settings were chosen says how well they fit, not what the row would have earned. Every month is marked `clean`, `tuned` (the window of the gate decision that installed the settings holds one of its days) or `unknown` (something was chosen up to a known day, on days not on record), and only clean months count, against random tickets over the same months (`tunedOn` on the entry, `BacktestMonths.tuned_on`). The marks are renewed on every run, without a backtest. The values the default search fixes were settled on 22 December 2026 from past trials, so for a row that runs on one of them January 2027 is the first month that can count, later while the row is tuned again. The months left out are shown in grey. A combination's month is clean when it is clean for every member. |
+| Kept | A month backtested with the settings a row still runs on is not backtested again. A row whose settings changed is backtested anew, all ten months; until then its line says "settings changed since". The same holds when the way a row plays changes without a setting changing: the entry carries a method number (`BacktestRecord.METHOD`), and one of an older method is backtested anew. |
 | Too slow | The job has two hours (`--budget 7200`), and a row gets what is left of them for all its months together. A row cut off after nearly all of them (110 minutes or more of its own) is marked `slow` with the settings it ran on, reads "too slow" on the pages, and is not started again until those settings change. A row cut off with less is left for the next run. A row that failed before is taken behind the others, so it cannot hold them up. |
 | The weekly run on the DL360 | `BacktestRecord.py --workers 20` (job `backtestRecordWorker`, Sundays): every row that is not up to date, each of its months in a process of its own, twenty side by side. A row's backtest keeps one processor busy, and the DL360 has 24. The CatBoost months go last and share the processors: each gets as many threads as the twenty divided by their number allow, eight at most (ten months: two threads each), because CatBoost is the one library here that gets faster with threads. A month backtested alone gives the same result as in a longer stretch (checked by the self-check). No `slow` mark; no new month after twelve hours, and the months done stand. Its files come back as `data/backtestRecord/worker/<game>.json`; per row the job and the pages read the entry with months that was backtested last, and a `slow` mark given after it stands. |
 
-Covered: the statistical and the boosting rows of the seven lottery games. Not covered, and "not tested yet" on the pages: the deep-learning rows (a retrain per backtested draw, to run on the workers later), the quantum rows, the ensembles, the meta-learners, the RL rows, the Council rows and the sampled variants.
+Covered: the statistical and the boosting rows of the seven lottery games. Not covered, and "not done yet" on the pages: the deep-learning rows (a retrain per backtested draw, to run on the workers later), the quantum rows, the ensembles, the meta-learners, the RL rows, the Council rows and the sampled variants.
 
-The limit, said in the line's tooltip: the tuners chose a row's settings with these same months in view, so the count flatters a tuned row. It is a count, not proof.
+The limits, said in the line's tooltip: a clean month is still one of few, and later tunings that kept the same settings did so partly on these draws. It is a count, not proof.
 
 - Files: `data/backtestRecord/<game>.json`, one per game: the months, the random players' totals per month, and per row the settings backtested and each month's draws, bets, stake and profit.
 - Code: `BacktestRecord.py` (the job), `src/BacktestMonths.py` (the months, a draw's money, the random players), `backtestRecord.js` (what the pages read).
@@ -774,7 +965,7 @@ Flags: `-g` / `--games` (default every game), `-d` / `--days` (300), `--lockbox-
 
 ### Fitting and metrics
 
-- `MetaLearner Model`: a `StandardScaler` and `LogisticRegression(class_weight="balanced")` pipeline, the scaler fitted on the training days only. The base-model columns differ in scale by orders of magnitude (Chronos' standard deviation is about 0.0026); standardising lets the L2 penalty treat every column alike. The scaler is stored inside the artifact, so serving is unchanged; an artifact written before 21 December 2026 is a bare `LogisticRegression` and serves as it is until the weekly retrain replaces it. `MetaLearnerV2 Model`: `GradientBoostingClassifier` with class balance through `sample_weight`.
+- `MetaLearner Model`: a `StandardScaler` and `LogisticRegression(class_weight="balanced")` pipeline, the scaler fitted on the training days only. The base-model columns differ in scale; standardising lets the L2 penalty treat every column alike. The scaler is stored inside the artifact, so serving is unchanged; an artifact written before 21 December 2026 is a bare `LogisticRegression` and serves as it is until the weekly retrain replaces it. `MetaLearnerV2 Model`: `GradientBoostingClassifier` with class balance through `sample_weight`.
 - Each variant is evaluated on a walk-forward holdout (the last 20% of days), then refitted on the full window before saving. For the quantum, VQC and SVM rows these days lie outside the days the quantum tuner fits and scores.
 - On keno each variant also gets an out-of-sample copy for the keno sub-selection step, fitted only on the days before the newest 90 draws (`data/models/keno/subset_tuning/`). With fewer than 30 such days, or a single class, no copy is written and last week's is removed.
 - Reported per variant (`src/Calibration.py`): Brier and log-loss against their base-rate values, AUC, ten reliability bins with the expected calibration error, and the top-`draw_size` hits per day against chance. For the positional games: per-slot top-1 accuracy and the argmax ticket's profit.

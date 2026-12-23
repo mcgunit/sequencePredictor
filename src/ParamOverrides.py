@@ -30,6 +30,13 @@ import os
 FILE = os.path.join("config", "paramOverrides.json")
 MAP_KEYS = ("sampleTemperatures",)   # the dict-valued settings whose entries an override can set one by one
 SEPARATOR = "/"
+# Bare keys of the LSTM rows that src/LSTM.py never reads (2026-12-23, audit finding dl-core-and-fixes-5): the network
+# is one bidirectional LSTM layer of lstm_units trained with Adam and no regulariser whatever they say. A manual value
+# on one of them (production's pick3 held optimizer_type = adam since 3 Dec 2026) changes nothing: it is said so in
+# the run's log and it does not label the rows as running on a manual setting. params.js UNREAD lists the same keys
+# for the page (test/params.test.js holds the two lists together).
+NOT_READ = ("optimizer_type", "l2Regularization", "bidirectional_lstm_units", "num_lstm_layers",
+            "num_bidirectional_layers", "useFinalLSTMLayer")
 
 
 def _read(path):
@@ -80,7 +87,8 @@ def apply_for_game(root, game, params):
     entry = game_entry(root, game)
     merged, applied = apply(params, entry["overrides"])
     for key, value, tuned in applied:
-        print(f"Manual override for {game}: {key} = {value!r} (tuned: {tuned!r})")
+        print(f"Manual override for {game}: {key} = {value!r} (tuned: {tuned!r})"
+              + (" - stored but not read by any row: no effect" if key in NOT_READ else ""))
     return merged, applied
 
 
@@ -88,6 +96,8 @@ def manual_rows(root, game):
     """{row name: [overridden keys]} - which rows run on a manual setting today (the day file labels them)."""
     rows = {}
     for key, record in game_entry(root, game)["overrides"].items():
+        if key in NOT_READ:
+            continue        # no row reads it: the rows do not run on it (2026-12-23)
         if isinstance(record, dict) and "value" in record:
             for row in record.get("rows") or []:
                 rows.setdefault(str(row), []).append(key)
@@ -161,6 +171,25 @@ def _self_check():
         assert manual["Markov Model"] == ["markovAlpha", "sampleTemperatures/Markov Model", "useMarkov"], manual
         rows = [{"name": "Markov Model"}, {"name": "Markov Model · Sampled", "parent": "Markov Model"}, {"name": "Poisson Model"}, "x"]
         assert label_manual_rows(rows, manual) == 2 and rows[1]["manual"] == manual["Markov Model"] and "manual" not in rows[2]
+        # a manual value on a key no row reads (2026-12-23): applied as stored, said to have no effect, labels no row
+        import contextlib
+        import io
+        with open(os.path.join(root, FILE), "w") as handle:
+            json.dump({"version": 1, "games": {"pick3": {"overrides": {
+                "optimizer_type": {"value": "adam", "rows": ["LSTM Base Model", "LSTM Smoothed Model"]},
+                "lstm_units": {"value": 32, "rows": ["LSTM Base Model", "LSTM Smoothed Model"]}}}}}, handle)
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            served, done = apply_for_game(root, "pick3", {"optimizer_type": "adagrad", "lstm_units": 64})
+        lines = said.getvalue().splitlines()
+        assert served == {"optimizer_type": "adam", "lstm_units": 32} and len(done) == 2
+        assert any("optimizer_type = 'adam'" in line and line.endswith("not read by any row: no effect") for line in lines), lines
+        assert any("lstm_units = 32" in line and "no effect" not in line for line in lines), lines
+        assert manual_rows(root, "pick3") == {"LSTM Base Model": ["lstm_units"], "LSTM Smoothed Model": ["lstm_units"]}, manual_rows(root, "pick3")
+        assert set(NOT_READ) == {"optimizer_type", "l2Regularization", "bidirectional_lstm_units", "num_lstm_layers",
+                                 "num_bidirectional_layers", "useFinalLSTMLayer"}
+        with open(os.path.join(root, FILE), "w") as handle:
+            json.dump({"version": 1, "games": {"lotto": {"overrides": overrides, "fresh": {"LSTM Base Model": "t1"}}}}, handle)
         # a fresh request is honoured once, and again only when asked again
         assert needs_fresh(root, "lotto", "LSTM Base Model") == "t1" and needs_fresh(root, "lotto", "GNN Model") is None
         mark_fresh_done(root, "lotto", "LSTM Base Model", "t1")

@@ -43,7 +43,7 @@ export default function TuningPage() {
       <PageHead
         title="Tuning gates"
         sub={`Weekend of ${weekday(d.weekend)} · ${t.n} gate decisions in ${t.games} games`}
-        meta={[`decided ${span(t.from, t.to)}`, 'Brussels time']}
+        meta={[`decided ${span(t.from, t.to)}`, d.cadence ? `every ${d.cadence.weeks} weeks${d.cadence.next ? `, next ${weekday(d.cadence.next)}` : ''}` : '', 'Brussels time']}
       />
       <Tiles d={d} />
       <div className="segbar">
@@ -117,16 +117,16 @@ function Tiles({ d }: { d: TuningView }) {
       />
       {held ? (
         <Tile
-          label="Held from last weekend"
+          label="Held from the tuning before"
           value={String(held.kept)}
           unit={`of ${held.replaced} kept`}
           foot={[
-            `the rows replaced ${weekday(held.weekend)}: ${held.replacedAgain} replaced again · ${held.reverted} reverted${held.notDecided ? ` · ${held.notDecided} not decided this weekend` : ''}`,
-            'kept: this weekend’s challenger did not clear them',
+            `the rows replaced ${weekday(held.weekend)}: ${held.replacedAgain} replaced again · ${held.reverted} reverted${held.notDecided ? ` · ${held.notDecided} not decided in this one` : ''}`,
+            'kept: this tuning’s challenger did not clear them',
           ]}
         />
       ) : (
-        <Tile label="Held from last weekend" value={DASH} foot={[d.history.error ? `no earlier weekend: ${d.history.error}` : 'no earlier weekend in git yet']} />
+        <Tile label="Held from the tuning before" value={DASH} foot={[d.history.error ? `no earlier weekend: ${d.history.error}` : 'no earlier weekend in git yet']} />
       )}
     </div>
   );
@@ -138,14 +138,20 @@ const HELP = (
     Replaced: the challenger beat the better of the incumbent and the default by the margin. Kept: it did not - or it had no standard error to take the
     margin in (it is then never written, but the default may still revert) - and the served set stays. Reverted: the challenger did not clear the default while the served set lost to the default or the challenger,
     so the untuned default is served again; for the statistical, keno sub-selection, RL and ensemble tuners the default needs no margin over the served
-    set (it is not picked from trials), for boosting and quantum it needs the margin. The margin is k standard errors of the challenger&apos;s score: 1 SE
-    for every tuner but quantum, 2.5 SE for quantum, whose one-fit scores move about 0.9 SE with the fit&apos;s seed alone (since 27 Oct 2026; until then
-    statistical, keno sub-selections and RL ticket were at margin 0 - any gain replaced - and quantum at 1 SE). The RL Position row also sits out unless
+    set (it is not picked from trials), for boosting and quantum it needs k standard errors of the paired difference between the two. The margin is k
+    standard errors - 1 SE for every tuner but quantum, 2.5 SE for quantum, whose one-fit scores move about 0.9 SE with the fit&apos;s seed alone (since 27
+    Oct 2026; until then statistical, keno sub-selections and RL ticket were at margin 0 - any gain replaced - and quantum at 1 SE) - and since 22 Dec 2026
+    it sits on top of the selection term: what the best of the run&apos;s N scored trials gains by being chosen (1.0 SE for 4 trials, 1.4 for 8, 1.7 for 15),
+    both in standard errors of the day-by-day difference between challenger and reference rather than of the challenger&apos;s own score, and widened on a
+    short window (a standard error from few days is itself uncertain: 2.0 SE is 2.1 at 84 days, 2.3 at 12, 4.7 at 3). Until then the best
+    of 7 to 15 worthless trials cleared the margin in 39 to 56% of runs; now in under 2%. Every score of a decision is in-sample - the window the decision
+    is taken on, which the served set was itself picked on - so an incumbent above its default is not evidence that it is better; the drawer gives, per row,
+    the served set&apos;s out-of-sample score on the draws dated after its install, once 20 of them were scored. The RL Position row also sits out unless
     its served sizing&apos;s mean is more than two standard errors above the 0 of never betting. Under
     1 SE counts the replacements whose gain over the incumbent was less than one standard error of the challenger&apos;s score. Gate window: the newest backtest draws the
     gate scores on, in each game&apos;s own unit (a draw, a day, a trading day, a week), so a card lists it per unit. Keno&apos;s capped profit is measured above
     a fair ticket of the same size: a positive score is not money won (the drawer gives the raw profit per bet next to it). Trials this run: what the tuner
-    ran this weekend; each study also holds every earlier weekend&apos;s trials. A game opens one line per tuned row.
+    ran in that weekend; only a study that is continued also holds earlier ones (GARCH and the Regime HMM). The tuners run every four weeks since 26 Dec 2026. A game opens one line per tuned row.
   </>
 );
 
@@ -175,7 +181,7 @@ function TunerCard({ t, wide, onOpen }: { t: TunerSummary; wide: boolean; onOpen
 function NoDecision({ t }: { t: TunerSummary }) {
   return (
     <p className="note">
-      No decision this weekend yet:{' '}
+      No decision in this tuning weekend yet:{' '}
       {t.run ? `its run ended ${t.run.result} without a gate record dated this weekend` : 'no finished run of this weekend in the scheduler history (it may still be queued or running)'}. The rows it
       gates keep an earlier weekend&apos;s decision, not counted here.
     </p>

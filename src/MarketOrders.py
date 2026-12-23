@@ -609,7 +609,10 @@ def pick_of(followed, interval):
     The followed row for an interval: its point's pick; for an interval
     without a point (not settled yet, or a settlement gap) the pick of the
     next point after it - the record before both is the same, nothing
-    settled in between - else the plan's next_pick.
+    settled in between - else the plan's next_pick. A next point without a
+    model is a plan that waits (src/MarketSettle.py, picked_by "wait"): the
+    interval has no followed row either (2026-12-23; until then it took
+    next_pick, a row the plan did not follow that day).
     """
     if not followed:
         return None
@@ -618,8 +621,8 @@ def pick_of(followed, interval):
         if p[0] == interval:
             return p[1]
         if p[0] > interval and later is None:
-            later = p[1]
-    return later if later is not None else followed.get("next_pick")
+            later = p
+    return later[1] if later is not None else followed.get("next_pick")
 
 
 def shown_variant(day):
@@ -1539,6 +1542,11 @@ def _self_check():
     assert shown_variant("2026-10-14") == "edge" and shown_variant("2027-01-01") == ORDER_VARIANT_LOG[-1][1]
     assert pick_of({"points": [["2026-10-20", "A"], ["2026-10-22", "B"]], "next_pick": "C"}, "2026-10-21") == "B"
     assert pick_of({"points": [["2026-10-20", "A"]], "next_pick": "C"}, "2026-10-21") == "C"
+    # the plan waits (23 Dec 2026): an unsettled interval before a waiting point has no followed row, whatever
+    # next_pick says now; a waiting next_pick is none either
+    waiting = {"points": [["2026-10-20", "A", "book"], ["2026-10-22", None, "wait"], ["2026-10-23", "B", "book"]], "next_pick": "C"}
+    assert pick_of(waiting, "2026-10-21") is None and pick_of(waiting, "2026-10-22") is None and pick_of(waiting, "2026-10-24") == "C"
+    assert pick_of({"points": [["2026-10-20", "A", "book"]], "next_pick": None, "next_picked_by": "wait"}, "2026-10-21") is None
     print("windows merge, the three variants' limits, stats add up, the variant log and the pick for a day without a point behave")
 
     # the store end to end: cards from day files, publications (recorded, estimated), the export block's counts

@@ -43,6 +43,12 @@ Nov 2026):
 
 A flat or a missing call never opens a position and never closes one: flat
 breaks a run of up or down calls, a missing call leaves the runs as they are.
+A call is missing when its followed row made none, and when the followed
+record follows no row for the day - "no book ahead" (MarketSettle.followed_plan
+since 2026-12-22: the point's row is None, picked_by "wait"). Either way the
+day reads as no position to open: nothing is bought on a day without its own
+day call, even when earlier up calls had persisted (until 2026-12-22 the
+remembered run could open one), and nothing without an up week and month call.
 
 When an order is booked (18 Nov 2026): a reader looks at the card once a day,
 between 9 and 10 in the morning, and every instruction has to be one they can
@@ -77,13 +83,28 @@ Money: MarketSettle.Costs, the stake and costs of every other paper book
 (100 USDT at 0.1% a leg; 1,000 EUR in whole shares at Bolero's fee plus the
 stock exchange tax). One cost pair per position.
 
+Dividends (2026-12-23): the share prices are price-only and drop on an
+ex-dividend day. A share held over an ex-date (bought before it, not sold
+before it) gets the dividend after tax in its money, and so do the hold line
+and the shifted reruns; and the stop is read without the drop - on the
+ex-date the best close so far is lowered by the dividend's share of the
+price (ex_dividend), so an ex-dividend drop alone sells nothing. Ex-dates
+from MarketData.DIVIDENDS_FROM on (28 Dec 2026), a break of the shares'
+record; none before it since the trader's first day.
+
 Two comparisons, without which a result cannot be told from a rising market
 or from holding less:
 
   hold     every instrument bought on the trader's first day and kept
-  random   the trader's own positions - as many, as long, the same side - laid
-           at random over the same days (RANDOM_RUNS times): the mean, and
-           the share of those runs the trader beat
+  chance   the trader without skill (22 Dec 2026): its own day, week and
+           month calls moved to other days - one circular shift of the call
+           series, the same for every instrument - and traded again by the
+           same rules and stop over the same prices. Every shift is run
+           (game days - 1 of them; shifts_of) and the record states the
+           count: the mean, and the share of those reruns the trader beat,
+           a tie counting half. The share is shown only from
+           RANDOM_MIN_DAYS game days and RANDOM_MIN_POSITIONS positions;
+           below that the record is too short to read against chance.
 
 The rules can be changed from the market workbench (1 Dec 2026): "Try other
 rules" replays the record under other values and stores nothing (try_rules,
@@ -110,11 +131,11 @@ from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 try:
-    from src.MarketData import instruments, base_instrument_id, base_market
+    from src.MarketData import instruments, base_instrument_id, base_market, dividends, dividend_between, payments_in_prices
     from src.MarketGame import week_of, K_BINS
     from src import MarketSettle as settle
 except ImportError:  # imported from within src/
-    from MarketData import instruments, base_instrument_id, base_market
+    from MarketData import instruments, base_instrument_id, base_market, dividends, dividend_between, payments_in_prices
     from MarketGame import week_of, K_BINS
     import MarketSettle as settle
 
@@ -144,8 +165,23 @@ MONTH_GAME = {"crypto": "cryptomonth", "shares": "sharesmonth"}
 EXEC_HOURS = {"crypto": 9, "shares": 10}
 BRUSSELS = ZoneInfo("Europe/Brussels")
 TRADER_SCHEMA = 2      # 2: the per-day series (18 Nov 2026)
+# The reference "against chance" (decided 2026-12-22): the trader's calls shifted in time and traded again by the
+# rule engine (shift_reference). Before that date the trader's realised positions (side and length) were laid on
+# random days, each instrument on its own: a stopped position is short BECAUSE it lost, and the instruments move
+# together while the placements did not - a trader without skill read at or under 2.5% in about one case in ten.
+#   RANDOM_RUNS           the most shifts run (every shift while the record has at most that many game days + 1)
+#   RANDOM_MIN_DAYS       game days from which the share of shifts beaten is shown ...
+#   RANDOM_MIN_POSITIONS  ... and positions: under either the record is "too short to read against chance"
+#   RANDOM_LEAD           game days before the trader's first whose (shifted) calls a rerun reads, so that a call
+#                         can have persisted on the first day as it can for the trader (EDITABLE's largest persist)
+#   RANDOM_SEED           not used since 2026-12-22 (nothing is drawn); kept for callers that pass `seed`
 RANDOM_RUNS = 2000
 RANDOM_SEED = 20261117
+RANDOM_METHOD = "shift"
+RANDOM_MIN_DAYS = 60
+RANDOM_MIN_POSITIONS = 20
+RANDOM_LEAD = 10
+RANDOM_TIE = 1e-6      # two totals this close are a tie (the record's money is rounded to 4 decimals)
 
 REASONS = {
     "calls": "the week and month calls turned",
@@ -295,14 +331,36 @@ class Prices:
       after(day)       (high, low) from the decision to the end of the day
       close(day)       the day's close
       followable(day)  whether exec_price is a price a reader could get
+      dividend(after, upto)  the gross dividend per share of the ex-dates
+                       later than `after`, up to `upto` (`dividends`: {ex-date:
+                       amount}; none for crypto)
+
+    `taken_out` ({ex-date: amount}) are the special payments the share's
+    source has taken out of its older daily bars. The hourly bars are as
+    traded, so those before such an ex-date are put on the daily bars'
+    basis (2026-12-23): a share bought at an hourly price before ING's
+    January payment and valued at a daily close after it otherwise books
+    the payment as a loss, and no book credits it (MarketData.dividends
+    leaves it out, being in the prices).
     """
 
-    def __init__(self, market, daily, hourly=None):
+    def __init__(self, market, daily, hourly=None, dividends=None, taken_out=None):
         self.market = base_market(market)
         self.crypto = self.market == "crypto"
         self.daily = daily
         self.days = sorted(daily)
         self.hourly = hourly or {}
+        self.dividends = dividends or {}
+        for ex_date, amount in (taken_out or {}).items():
+            j = bisect.bisect_left(self.days, ex_date) - 1
+            if j < 0:
+                continue
+            close = self.daily[self.days[j]][3]        # the last close before it, the amount already out
+            factor = close / (close + amount)
+            self.hourly = {t: tuple(v * factor for v in bar) if t.date().isoformat() < ex_date else bar for t, bar in self.hourly.items()}
+
+    def dividend(self, after, upto):
+        return dividend_between(self.dividends, after, upto)
 
     def _hours(self, day):
         """The stored hourly bars of the day (the UTC day), split at the decision: (bar at the decision or None, bars before, bars from it on)."""
@@ -366,11 +424,32 @@ def stop_level(position, rules):
     Where the position's stop stands now, or None without a stop. With
     `trail` it is measured from the best close since the entry (position
     "best": the entry price until a close beats it), so it only ever moves
-    with the position; without, from the entry price.
+    with the position; without, from the entry price. Both are lowered on an
+    ex-dividend day the position is held over (ex_dividend).
     """
     if rules["stop"] is None:
         return None
-    return stop_price(position["best"] if rules.get("trail") else position["entry_price"], position["side"], rules["stop"])
+    return stop_price(position["best"] if rules.get("trail") else position.get("stop_from", position["entry_price"]), position["side"], rules["stop"])
+
+
+def paid_between(prices, after, upto):
+    """The gross dividend per share between two days by `prices`; 0 for prices that know of none."""
+    read = getattr(prices, "dividend", None)
+    return read(after, upto) if read is not None and after is not None else 0.0
+
+
+def ex_dividend(position, amount, close):
+    """
+    An open position on the morning of an ex-date (2026-12-23): (the position
+    with `amount` gross per share added to what it was paid, `close`), where
+    the prices its stop is read from - the best close, the entry price of a
+    fixed stop - and `close`, the last close before the ex-date, are lowered
+    by the dividend's share of that close. The stop then stands as far from
+    the price as it did the evening before.
+    """
+    factor = 1.0 - amount / close if close and 0 < amount < close else 1.0
+    return {**position, "best": position["best"] * factor, "stop_from": position.get("stop_from", position["entry_price"]) * factor,
+            "dividend": position.get("dividend", 0.0) + amount}, close and close * factor
 
 
 class Runs:
@@ -441,7 +520,9 @@ def trade(days, signal, prices, rules, running=None, start=None):
 
     Returns {positions, open, now}:
       positions  closed positions, each {side, entry, entry_price, exit,
-                 exit_price, reason, held, best}; `held` counts game days
+                 exit_price, reason, held, best}; `held` counts game days.
+                 One held over an ex-date also has `dividend`, the gross
+                 amount per share, and `best` without the drop (ex_dividend)
       open       the position still held after the last day (the same keys
                  without the exit), or None
       now        for `running`: {action, reason, side, stop}: 'buy',
@@ -476,12 +557,16 @@ def trade(days, signal, prices, rules, running=None, start=None):
             if (side > 0 and span[0] >= limit) or (side < 0 and span[1] <= limit):
                 close(day, limit, "take")
 
-    previous_close = None
+    previous_close = previous_day = None
     for day in days:
         rules = rules_on(day)      # a served change counts from its day on (RuleSchedule); the closures below read it
         day_word, week_word, month_word = signal(day)
         runs.read(day_word)
         price = prices.exec_price(day)
+        paid = paid_between(prices, previous_day, day) if position is not None else 0.0
+        if paid:       # held overnight into an ex-date: the dividend is the position's, also when it is sold this morning
+            position, previous_close = ex_dividend(position, paid, previous_close)
+        previous_day = day
         left_side = 0
         if position is not None:
             held = position
@@ -493,7 +578,9 @@ def trade(days, signal, prices, rules, running=None, start=None):
             if reason:
                 left_side = position["side"]
                 close(day, price, reason)
-        if position is None and price is not None and (start is None or day >= start):
+        # a day without its own day call opens nothing (2026-12-22): the run of earlier up calls is kept, but the
+        # followed record can now say "no book ahead" for days on end, and a remembered run is not a call for today
+        if position is None and price is not None and day_word is not None and (start is None or day >= start):
             side = enter_side(runs, week_word, month_word, rules)
             # no new position of the side just left on the same day; and with whole-day decisions only
             # (shares) none at all: never a buy and a sale on one day
@@ -517,25 +604,32 @@ def trade(days, signal, prices, rules, running=None, start=None):
         day_word, week_word, month_word = signal(running)
         runs.read(day_word)
         if position is not None:
-            reason = leave_reason(position, week_word, month_word, rules, previous_close)
+            asked, close_before = position, previous_close
+            paid = paid_between(prices, previous_day, running)      # the card's own day is an ex-date (the source can list it ahead)
+            if paid:
+                asked, close_before = ex_dividend(position, paid, previous_close)
+            reason = leave_reason(asked, week_word, month_word, rules, close_before)
             if reason:
                 now = {"action": "sell" if position["side"] > 0 else "cover", "reason": reason, "side": position["side"], "stop": None}
             else:
-                level = stop_level(position, rules)
+                level = stop_level(asked, rules)
                 now = {"action": "hold", "reason": None, "side": position["side"], "stop": None if level is None else round(level, 6)}
         else:
-            side = enter_side(runs, week_word, month_word, rules) if (start is None or running >= start) else 0
+            side = enter_side(runs, week_word, month_word, rules) if day_word is not None and (start is None or running >= start) else 0
             now = {"action": "buy" if side > 0 else ("short" if side < 0 else "wait"), "reason": None, "side": side, "stop": None}
         now.update({"day_call": day_word, "week_call": week_word, "month_call": month_word, "up_days": runs.up, "down_days": runs.down})
     return {"positions": positions, "open": position, "now": now}
 
 
-def position_money(costs, stake, side, entry_price, exit_price):
-    """(money, move in percent) of one position, or (None, None) when it cannot be priced or buys no whole share."""
+def position_money(costs, stake, side, entry_price, exit_price, dividend=0.0):
+    """
+    (money, move in percent) of one position, or (None, None) when it cannot be priced or buys no whole share. `dividend`:
+    the gross amount per share it was held over (MarketSettle.Costs.dividend: paid after tax); the move is the price's.
+    """
     if not entry_price or not exit_price or entry_price <= 0 or exit_price <= 0:
         return None, None
     ret = math.log(exit_price / entry_price)
-    money = costs.position(ret, stake, side, entry_price)
+    money = costs.position(ret, stake, side, entry_price, dividend)
     return (None, None) if money is None else (money, settle.move_pct(ret) * (1 if side > 0 else -1))
 
 
@@ -562,33 +656,95 @@ def day_values(days, prices, costs, stake, closed, still, first):
             if q.get("exit") is not None and q["exit"] <= day:
                 value += q.get("money") or 0.0
             else:
-                value += position_money(costs, stake, 1, q["entry_price"], known)[0] or 0.0
-        hold = (position_money(costs, stake, 1, first_price, known)[0] or 0.0) if first and day >= first else 0.0
+                value += position_money(costs, stake, 1, q["entry_price"], known, paid_between(prices, q["entry"], day))[0] or 0.0
+        hold = (position_money(costs, stake, 1, first_price, known, paid_between(prices, first, day))[0] or 0.0) if first and day >= first else 0.0
         out.append((value, hold))
     return out
 
 
-def random_placements(spans, n_days, rng):
+class Remembered:
     """
-    The trader's positions laid at random over `n_days`: `spans` are
-    (side, length in days) in any order; returns [(side, first index, index
-    of the exit decision)] without overlap, the order shuffled and the days
-    outside a position split at random between the gaps. A position's exit
-    index may equal n_days: still held at the end.
+    A Prices whose answers are kept (2026-12-22): the reference against
+    chance trades every day once per shift, and a Prices walks the day's
+    24 hourly bars on every question.
     """
-    spans = list(spans)
-    rng.shuffle(spans)
-    free = n_days - sum(length for _side, length in spans)
-    if free < 0:
+
+    def __init__(self, prices):
+        self.prices, self.kept = prices, {}
+
+    def _read(self, what, day):
+        key = (what, day)
+        if key not in self.kept:
+            self.kept[key] = getattr(self.prices, what)(day)
+        return self.kept[key]
+
+    def exec_price(self, day):
+        return self._read("exec_price", day)
+
+    def before(self, day):
+        return self._read("before", day)
+
+    def after(self, day):
+        return self._read("after", day)
+
+    def close(self, day):
+        return self._read("close", day)
+
+    def followable(self, day):
+        return self._read("followable", day)
+
+    def dividend(self, after, upto):
+        return paid_between(self.prices, after, upto)
+
+
+def shifts_of(n_days, runs=RANDOM_RUNS):
+    """
+    The shifts the reference against chance runs over a record of `n_days`
+    game days: every one, 1 .. n_days - 1 (a shift of n_days is the trader
+    itself), while they are at most `runs`; beyond that `runs` of them,
+    evenly spread. [] without two days or with `runs` 0.
+    """
+    every = max(0, n_days - 1)
+    if not runs or not every:
         return []
-    cuts = sorted(rng.randint(0, free) for _ in spans)
-    out, at, used = [], 0, 0
-    for (side, length), cut in zip(spans, cuts):
-        at += cut - used
-        used = cut
-        out.append((side, at, at + length))
-        at += length
-    return out
+    if every <= runs:
+        return list(range(1, every + 1))
+    return [1 + (j * every) // runs for j in range(runs)]
+
+
+def shift_reference(lead, days, words, prices, rules, costs, stake, shift, last_close=None):
+    """
+    One instrument's trader without skill (decided 2026-12-22): the calls of
+    `days` - `words[i]` is (day word, week word, month word) of days[i] -
+    moved `shift` game days round the record (a circular shift: day i reads
+    the call of day i + shift, the end running on into the start) and traded
+    again by trade() with the same rules, stop and prices. `lead` are the
+    game days just before days[0]: nothing is opened on them, their calls
+    (the same series, continued backwards) only let a call have persisted on
+    the first day. A missing call (None) moves with the others and opens
+    nothing.
+
+    Returns (money of every position, money of the long ones): each closed
+    position at its exit price, one still open at `last_close`, rounded as
+    the record rounds them. With shift 0 and no lead this is the trader.
+    """
+    m = len(days)
+    table = {d: words[(i - len(lead) + shift) % m] for i, d in enumerate(list(lead) + list(days))}
+    result = trade(list(lead) + list(days), table.__getitem__, prices, rules, start=days[0])
+    every = long = 0.0
+    for p in result["positions"] + ([result["open"]] if result["open"] is not None else []):
+        money = position_money(costs, stake, p["side"], p["entry_price"], p.get("exit_price", last_close), p.get("dividend", 0.0))[0]
+        money = 0.0 if money is None else round(money, 4)
+        every += money
+        long += money if p["side"] > 0 else 0.0
+    return every, long
+
+
+def share_beaten(total, others, tie=RANDOM_TIE):
+    """The share of `others` that `total` is above, a tie counting half; None without any."""
+    if not others:
+        return None
+    return (sum(1 for v in others if total > v + tie) + 0.5 * sum(1 for v in others if abs(total - v) <= tie)) / len(others)
 
 
 def _bars(conn, instrument_id):
@@ -737,10 +893,22 @@ def inputs(conn, market, path, k=K_BINS):
         return bool(day_live.get(day)) and week_live.get(wk, True)
 
     members = instruments(conn, base, active_only=False)
-    prices = {i["symbol"]: Prices(base, _bars(conn, base_instrument_id(conn, i)), _hourly(conn, base_instrument_id(conn, i)))
+    prices = {i["symbol"]: Prices(base, _bars(conn, base_instrument_id(conn, i)), _hourly(conn, base_instrument_id(conn, i)),
+                                  dividends(conn, base_instrument_id(conn, i)) if base == "shares" else None,
+                                  payments_in_prices(conn, base_instrument_id(conn, i)) if base == "shares" else None)
               for i in members}
+
+    # which of the three plans follows no row for the card's day because no book is ahead of the market ("wait",
+    # MarketSettle.followed_plan) - the card says so instead of listing the calls it misses (2026-12-23)
+    waits = {"day": running is not None and day_followed.get("next_picked_by") == "wait", "week": False, "month": False}
+    if running is not None:
+        if week_call_known(market, running):
+            wk, picked = week_of(running), {week_of(p[0]): p[2] for p in week_followed["points"]}
+            waits["week"] = picked[wk] == "wait" if wk in picked else wk == week_running and week_followed.get("next_picked_by") == "wait"
+        mo, picked = running[:7], {p[0][:7]: p[2] for p in month_followed["points"]}
+        waits["month"] = picked[mo] == "wait" if mo in picked else mo == month_running and month_followed.get("next_picked_by") == "wait"
     return {"days": days, "running": running, "symbols": [i["symbol"] for i in members if i["active"]], "signal": signal, "live": live, "prices": prices,
-            "day_model": day_model, "day_next_model": day_followed.get("next_pick"), "week_next_model": week_followed.get("next_pick"), "month_next_model": month_followed.get("next_pick")}
+            "waits": waits, "day_model": day_model, "day_next_model": day_followed.get("next_pick"), "week_next_model": week_followed.get("next_pick"), "month_next_model": month_followed.get("next_pick")}
 
 
 def _decided_in_time(decisions, symbol, day, actions, market="crypto"):
@@ -762,7 +930,21 @@ def trader_record(conn, market, path, k=K_BINS, rules=None, runs=RANDOM_RUNS, se
     'shares'): per instrument its closed positions with their money, the open
     position valued at the newest close as if sold there, and what the rules
     say for the day the card is for; the totals; and the two comparisons
-    (hold, random). `read` passes inputs() in (a grid reuses one reading).
+    (hold, and against chance: the calls shifted in time, shift_reference).
+    `read` passes inputs() in (a grid reuses one reading). `runs` is the most
+    shifts run (0: no reference); `seed` is not used since 2026-12-22.
+
+    Against chance, per view (totals["all"], totals["long"]):
+      random_method      "shift" (a record without it is from before
+                         2026-12-22: its random_* figures are the old
+                         placements' and are not to be shown)
+      random_runs        the shifts run (every one: game days - 1), 0
+                         without a position
+      random_mean        what the shifted reruns made on average
+      random_beaten_raw  the share of them the trader beat, a tie half
+      random_readable    at least RANDOM_MIN_DAYS game days and
+                         RANDOM_MIN_POSITIONS positions
+      random_beaten      random_beaten_raw when readable, else None
 
     `start`: the trader holds nothing before this day (trader_export: the
     first day with a stored decision); the comparisons run from it too.
@@ -784,19 +966,24 @@ def trader_record(conn, market, path, k=K_BINS, rules=None, runs=RANDOM_RUNS, se
     rules = schedule.on(data["running"] or (all_days[-1] if all_days else None)) if schedule else traded
     costs, stake = settle.costs_for(base), settle.stake_for(base)
     out = {"market": base, "rules": rules, "from": start, "first_day": days[0] if days else None, "last_day": days[-1] if days else None, "days": len(days),
-           "running": data["running"], "exec_hour": EXEC_HOURS[base], "symbols": {}, "stake": stake, "diverged": []}
+           "running": data["running"], "exec_hour": EXEC_HOURS[base], "symbols": {}, "stake": stake, "diverged": [],
+           # the plans that follow no row for the card's day: {"day", "week", "month"} -> bool (2026-12-23; api.js traderView)
+           "waits": {key: bool((data.get("waits") or {}).get(key)) for key in ("day", "week", "month")}}
     views = {"all": lambda side: True, "long": lambda side: side > 0}
-    sums = {v: {"closed": 0.0, "open": 0.0, "positions": 0, "wins": 0, "days_in": 0, "live": 0.0, "live_positions": 0, "random": [0.0] * runs, "spans": False}
+    # against chance (2026-12-22): one circular shift of the call series, the same for every instrument, per rerun
+    shifts = shifts_of(len(days), runs)
+    lead = [d for d in all_days if days and d < days[0]][-RANDOM_LEAD:]
+    sums = {v: {"closed": 0.0, "open": 0.0, "positions": 0, "wins": 0, "days_in": 0, "live": 0.0, "live_positions": 0, "random": [0.0] * len(shifts)}
             for v in views}
     hold_total = 0.0
     index = {d: i for i, d in enumerate(days)}
     worth = [[0.0, 0.0] for _ in days]      # per day: the long positions' and the hold's worth at its close (day_values)
     for n, symbol in enumerate(data["symbols"]):
-        prices = data["prices"][symbol]
+        prices = Remembered(data["prices"][symbol])
         result = trade(all_days, data["signal"](symbol), prices, traded, running=data["running"], start=start)
         closed = []
         for p in result["positions"]:
-            money, move = position_money(costs, stake, p["side"], p["entry_price"], p["exit_price"])
+            money, move = position_money(costs, stake, p["side"], p["entry_price"], p["exit_price"], p.get("dividend", 0.0))
             standing = (p["reason"] == "stop" and rules["intraday"]) or p["reason"] == "take"
             closed.append({**p, "money": None if money is None else round(money, 4), "move": move, "reason_text": REASONS[p["reason"]],
                            "followable": prices.followable(p["entry"]) and (standing or prices.followable(p["exit"])),
@@ -806,7 +993,7 @@ def trader_record(conn, market, path, k=K_BINS, rules=None, runs=RANDOM_RUNS, se
         last_close = prices.close(days[-1]) if days else None
         if result["open"] is not None:
             p = result["open"]
-            money, move = position_money(costs, stake, p["side"], p["entry_price"], last_close)
+            money, move = position_money(costs, stake, p["side"], p["entry_price"], last_close, p.get("dividend", 0.0))
             still = {**p, "last_close": last_close, "money": None if money is None else round(money, 4), "move": move,
                      "stop_price": None if rules["stop"] is None else round(stop_level(p, rules), 6),
                      "take_price": None if rules.get("take") is None else round(take_price(p["entry_price"], p["side"], rules["take"]), 6),
@@ -820,7 +1007,8 @@ def trader_record(conn, market, path, k=K_BINS, rules=None, runs=RANDOM_RUNS, se
                 out["diverged"].append({"symbol": symbol, "day": day, "stored": got["action"]})
         # hold: bought on the trader's first day, kept to the newest close
         first = next((d for d in days if prices.exec_price(d) is not None), None)
-        hold_money, hold_move = position_money(costs, stake, 1, prices.exec_price(first) if first else None, last_close)
+        hold_money, hold_move = position_money(costs, stake, 1, prices.exec_price(first) if first else None, last_close,
+                                              paid_between(prices, first, days[-1]) if first else 0.0)
         hold_total += hold_money or 0.0
         for i, (value, hold) in enumerate(day_values(days, prices, costs, stake, closed, still, first)):
             worth[i][0] += value
@@ -840,35 +1028,41 @@ def trader_record(conn, market, path, k=K_BINS, rules=None, runs=RANDOM_RUNS, se
             t["days_in"] += days_in
             t["live"] += sum(q["money"] or 0.0 for q in mine if q["live"]) + ((mine_open["money"] or 0.0) if mine_open and mine_open["live"] else 0.0)
             t["live_positions"] += sum(1 for q in mine if q["live"]) + (1 if mine_open and mine_open["live"] else 0)
-            # random: these positions (side and length) at random places, each booked at the day prices
-            spans = [(q["side"], max(1, index[q["exit"]] - index[q["entry"]])) for q in mine]
-            if mine_open is not None:
-                spans.append((mine_open["side"], len(days) - index[mine_open["entry"]]))
-            rng = random.Random(seed * 1000 + n * 10 + (0 if view == "all" else 1))
-            mean = 0.0
-            for r in range(runs if spans else 0):
-                total = 0.0
-                for side, first_i, end_i in random_placements(spans, len(days), rng):
-                    z = prices.exec_price(days[end_i]) if end_i < len(days) else last_close
-                    total += position_money(costs, stake, side, prices.exec_price(days[first_i]), z)[0] or 0.0
-                t["random"][r] += total
-                mean += total / runs
-            t["spans"] = t["spans"] or bool(spans)
             if view == "all":
-                entry.update({"closed_money": round(closed_money, 4), "open_money": None if still is None else still["money"], "days_in": days_in,
-                              "random_mean": round(mean, 4)})
+                entry.update({"closed_money": round(closed_money, 4), "open_money": None if still is None else still["money"], "days_in": days_in})
+        # against chance: this instrument's calls under every shift, added to the shift's total over the instruments
+        words = [data["signal"](symbol)(d) for d in days]
+        mean = 0.0
+        for j, shift in enumerate(shifts):
+            every, long = shift_reference(lead, days, words, prices, traded, costs, stake, shift, last_close)
+            sums["all"]["random"][j] += every
+            sums["long"]["random"][j] += long
+            mean += every / len(shifts)
+        entry["random_mean"] = round(mean, 4) if shifts else None
         out["symbols"][symbol] = entry
     out["totals"] = {"hold": round(hold_total, 4), "days_possible": len(days) * len(data["symbols"])}
     out["series"] = [{"date": d, "long": round(worth[i][0], 4), "hold": round(worth[i][1], 4)} for i, d in enumerate(days)]
     out["rule_changes"] = list(schedule.changes) if schedule else []
+    if costs.whole:       # the shares (2026-12-23): from which ex-date on dividends count; a record without it is price-only
+        out["dividends"] = settle.dividend_terms()
+    out["random_reference"] = {"method": RANDOM_METHOD, "min_days": RANDOM_MIN_DAYS, "min_positions": RANDOM_MIN_POSITIONS,
+                               "shifts": len(shifts), "of": max(0, len(days) - 1)}
     for view, t in sums.items():
         total = t["closed"] + t["open"]
+        # read against chance only with a position, and shown only from RANDOM_MIN_DAYS game days and
+        # RANDOM_MIN_POSITIONS positions (2026-12-22): a few shifts of a few positions rank a trader without skill
+        # at an extreme too often
+        held = bool(shifts) and t["positions"] > 0
+        beaten = share_beaten(total, t["random"]) if held else None
+        readable = held and len(days) >= RANDOM_MIN_DAYS and t["positions"] >= RANDOM_MIN_POSITIONS
         out["totals"][view] = {
             "total": round(total, 4), "closed": round(t["closed"], 4), "open": round(t["open"], 4), "positions": t["positions"], "wins": t["wins"],
             "days_in": t["days_in"], "live_total": round(t["live"], 4), "live_positions": t["live_positions"],
-            "random_mean": round(sum(t["random"]) / runs, 4) if t["spans"] and runs else None,
-            "random_beaten": round(sum(1 for v in t["random"] if total > v) / runs, 4) if t["spans"] and runs else None,
-            "random_runs": runs if t["spans"] else 0,
+            "random_mean": round(sum(t["random"]) / len(shifts), 4) if held else None,
+            "random_beaten": round(beaten, 4) if readable else None,
+            "random_beaten_raw": round(beaten, 4) if held else None,
+            "random_runs": len(shifts) if held else 0,
+            "random_method": RANDOM_METHOD, "random_readable": readable,
         }
     return out
 
@@ -965,10 +1159,11 @@ def print_replay(record, out=print):
     for symbol, s in record["symbols"].items():
         out(f"-- {symbol}: closed {s['closed_money']:+.2f}, open {0.0 if s['open_money'] is None else s['open_money']:+.2f} {unit}; "
             f"in the market {s['days_in']} of {record['days']} days; hold {0.0 if s['hold'] is None else s['hold']:+.2f} "
-            f"({s['hold_move']:+.1f}%); random {s['random_mean']:+.2f}")
+            f"({0.0 if s['hold_move'] is None else s['hold_move']:+.1f}%); calls shifted {0.0 if s.get('random_mean') is None else s['random_mean']:+.2f}")
         for p in s["positions"]:
             out(f"     {_side(p['side']):5} {p['entry']} at {p['entry_price']:.4f} -> {p['exit']} at {p['exit_price']:.4f}  {p['held']:3}d  "
                 f"{'' if p['move'] is None else format(p['move'], '+.2f') + '%':>8}  {0.0 if p['money'] is None else p['money']:+8.2f}  {p['reason_text']}"
+                f"{' (dividend ' + format(p['dividend'], '.2f') + ' a share, before tax)' if p.get('dividend') else ''}"
                 f"{'' if p['followable'] else '  (booked at 00:00 UTC: not followable)'}")
         if s["open"]:
             p = s["open"]
@@ -985,7 +1180,11 @@ def print_replay(record, out=print):
         out(f"== {label}: {v['total']:+.2f} {unit} (closed {v['closed']:+.2f}, open {v['open']:+.2f}) over {v['positions']} position(s), "
             f"{v['wins']} closed with a gain; in the market {v['days_in']} of {t['days_possible']} instrument-days")
         if v["random_mean"] is not None:
-            out(f"   the same positions at random ({v['random_runs']} runs): mean {v['random_mean']:+.2f} {unit}; the trader beat {v['random_beaten']:.0%} of them")
+            # against chance (2026-12-22): the calls shifted in time; the share is printed with its warning while the record is short
+            out(f"   against chance - the same calls moved to other days (one shift for every instrument) and traded by the same rules, "
+                f"{'every shift' if v['random_runs'] >= record['days'] - 1 else 'evenly spread shifts'}: {v['random_runs']} reruns, mean {v['random_mean']:+.2f} {unit}; "
+                f"the trader beat {v['random_beaten_raw']:.0%} of them (a tie counts half)"
+                f"{'' if v['random_readable'] else f' - too short to read against chance: under {RANDOM_MIN_DAYS} game days or {RANDOM_MIN_POSITIONS} positions'}")
     out(f"   hold everything: {t['hold']:+.2f} {unit}")
 
 
@@ -993,21 +1192,22 @@ def print_grid(conn, market, path, out=print):
     """How much the result leans on the rules: every combination of a few values, one line each."""
     data = inputs(conn, market, path)
     base = rules_for(market)
-    out(f"== {market}: the same record under other rules (total, positions, share of random runs beaten)")
+    out(f"== {market}: the same record under other rules (total, positions, share of shifted reruns beaten - not to be read under "
+        f"{RANDOM_MIN_DAYS} game days or {RANDOM_MIN_POSITIONS} positions)")
     for persist in (1, 2, 3):
         for take in (None, 0.05):
             cells = []
             for stop, trail in ((0.05, True), (base["stop"], True), (base["stop"], False), (None, False)):
                 r = trader_record(conn, market, path, rules=rules_for(market, persist=persist, take=take, stop=stop, trail=trail), runs=300, read=data)["totals"]["all"]
                 cells.append(f"stop {'none' if stop is None else format(stop, '.0%'):>4}{' moving' if trail else ' fixed ' if stop is not None else '       '}: "
-                             f"{r['total']:+8.2f} / {r['positions']:2} / {'-' if r['random_beaten'] is None else format(r['random_beaten'], '.0%'):>4}")
+                             f"{r['total']:+8.2f} / {r['positions']:2} / {'-' if r['random_beaten_raw'] is None else format(r['random_beaten_raw'], '.0%'):>4}")
             out(f"   persist {persist}, take {'off' if take is None else format(take, '.0%'):>3}:  " + "   ".join(cells))
 
 
 def _summary(record):
     """What a try compares: the totals of a record, its rules, and one line per instrument."""
     totals = record["totals"]
-    keep = ("total", "closed", "open", "positions", "wins", "days_in", "random_mean", "random_beaten")
+    keep = ("total", "closed", "open", "positions", "wins", "days_in", "random_mean", "random_beaten", "random_beaten_raw", "random_runs", "random_method", "random_readable")
     return {"rules": {key: record["rules"][key] for key in EDITABLE},
             "all": {key: totals["all"][key] for key in keep}, "long": {key: totals["long"][key] for key in keep},
             "hold": totals["hold"], "days_possible": totals["days_possible"],
@@ -1031,7 +1231,9 @@ def try_rules(conn, market, path, tried, runs=RANDOM_RUNS):
     served = trader_record(conn, base, path, rules=RuleSchedule(base, load_changes(path, base, previous)), runs=runs, read=data, start=start)
     other = trader_record(conn, base, path, rules=rules_for(base, **clean_rules(tried)), runs=runs, read=data, start=start)
     return {"market": base, "from": served["first_day"], "to": served["last_day"], "days": served["days"], "running": served["running"],
-            "random_runs": runs, "served": _summary(served), "tried": _summary(other)}
+            # the shifts run (2026-12-22: every shift of the calls, no longer `runs` random placements) and from when the share is shown
+            "random_runs": served["random_reference"]["shifts"], "random_min_days": RANDOM_MIN_DAYS, "random_min_positions": RANDOM_MIN_POSITIONS,
+            "served": _summary(served), "tried": _summary(other)}
 
 
 # ---------------------------------------------------------------------------
@@ -1077,6 +1279,15 @@ def _self_check():
     # a flat call breaks the run; a missing call does not
     assert run(["up", "flat", "up", "up"], "up", "up", shares)["open"]["entry"] == days[3]
     assert run(["up", None, "up", "up"], "up", "up", shares)["open"]["entry"] == days[2]
+    # a day without its own day call opens nothing, though the run of up calls before it stands (2026-12-22: the
+    # followed record's "no book ahead" is such a day) - bought on the next day that has an up call
+    waiting = run(["up", "up", None, None, "up"], ["down", "down", "up", "up", "up"], "up", shares)
+    assert waiting["positions"] == [] and waiting["open"]["entry"] == days[4], waiting
+    assert run(["up", "up", None, None], ["down", "down", "up", "up"], "up", shares)["open"] is None
+    assert run(["up", "up", None], ["down", "down", "up"], "up", shares, running=days[2])["now"]["action"] == "wait", "the card's day too"
+    assert run(["down", "down", None], ["up", "up", "down"], "down", crypto)["open"] is None, "nor a short"
+    # and it closes nothing: a held position stays through days without any call
+    assert run(["up", "up", None, None, None], ["up", "up", None, None, None], ["up", "up", None, None, None], shares)["open"]["entry"] == days[1]
     # without the week call or without the month call nothing is bought: down, flat or missing
     for other in ("down", "flat", None):
         assert run(["up"] * 4, other, "up", shares)["open"] is None and run(["up"] * 4, "up", other, shares)["open"] is None, other
@@ -1256,14 +1467,172 @@ def _self_check():
     assert values[2] == values[1], "a day without a close keeps the close before it"
     assert abs(values[3][0] - (-1.0 + at(120.0))) < 1e-9 and abs(values[3][1] - at(120.0)) < 1e-9, values
 
-    # 10. random placements: no overlap, every length kept, inside the days
-    rng = random.Random(1)
-    for _ in range(200):
-        placed = random_placements([(1, 3), (-1, 5), (1, 1)], 20, rng)
-        assert sorted(e - s for _side, s, e in placed) == [1, 3, 5] and all(0 <= s < e <= 20 for _side, s, e in placed)
-        ordered = sorted(placed, key=lambda x: x[1])
-        assert all(a[2] <= b[1] for a, b in zip(ordered, ordered[1:])), placed
-    assert random_placements([(1, 30)], 20, rng) == []
+    # 9c. dividends (2026-12-23): a share held over an ex-date whose total return is flat - bought at 100, the price
+    # stands still, drops by 9.00 on the ex-date and stands still again
+    flat_days = [f"2027-03-{d:02d}" for d in (1, 2, 3, 4, 5, 8, 9, 10)]
+    ex, tax = flat_days[4], settle.DIVIDEND_WITHHOLDING
+    still_bars = {d: (100.0,) * 4 if d < ex else (91.0,) * 4 for d in flat_days}
+    paying, silent = Prices("shares", still_bars, dividends={ex: 9.0}), Prices("shares", still_bars)
+    calls = lambda day: ("up", "up", "up")
+    r = trade(flat_days, calls, paying, shares, running="2027-03-11")
+    assert r["positions"] == [] and r["open"]["entry"] == flat_days[1] and r["open"]["dividend"] == 9.0 and abs(r["open"]["best"] - 91.0) < 1e-9, r
+    assert r["now"]["action"] == "hold" and abs(r["now"]["stop"] - 91.0 * 0.92) < 1e-6, r["now"]
+    price_only = trade(flat_days, calls, silent, shares)
+    assert [(p["exit"], p["reason"]) for p in price_only["positions"]] == [(flat_days[5], "stop")], "without the dividend the drop is read as a fall: a false stop"
+    assert trade(flat_days, calls, paying, rules_for("shares", trail=False))["positions"] == [], "a stop from the entry price is lowered too"
+    real = {**still_bars, **{d: (90.0, 90.0, 83.0, 83.5) for d in flat_days[5:]}}
+    fell = trade(flat_days, calls, Prices("shares", real, dividends={ex: 9.0}), shares)["positions"]
+    assert [(p["exit"], p["reason"]) for p in fell] == [(flat_days[6], "stop")], "a fall of 8% beyond the dividend still stops"
+    # the money: its costs and the tax on the dividend, nothing else - for the position, the hold line and the per-day worth
+    legs = share_costs.leg(1000.0) + share_costs.leg(910.0)
+    reading = {"days": flat_days, "running": None, "symbols": ["KBC"], "signal": lambda sym: calls, "prices": {"KBC": paying}}
+    got = trader_record(None, "shares", None, read=reading)
+    expected = -legs - 10 * 9.0 * tax
+    assert abs(got["totals"]["long"]["total"] - expected) < 1e-3 and abs(got["totals"]["hold"] - expected) < 1e-3, (got["totals"], expected)
+    assert abs(got["series"][-1]["long"] - expected) < 1e-3 and abs(got["series"][-1]["hold"] - expected) < 1e-3, got["series"][-1]
+    assert abs(got["series"][3]["long"] + 2 * share_costs.leg(1000.0)) < 1e-3, "before the ex-date: no dividend yet"
+    assert got["dividends"] == settle.dividend_terms() and got["symbols"]["KBC"]["open"]["move"] == -9.0, "the move shown stays the price's"
+    # the reruns against chance are paid too: with the same calls every day each shift is the trader itself
+    assert abs(got["totals"]["long"]["random_mean"] - expected) < 1e-3 and got["totals"]["long"]["random_beaten_raw"] == 0.5, got["totals"]["long"]
+    # who is paid: bought on the ex-date - no; sold on the morning of the ex-date - yes, and the stop is not read off the drop
+    assert "dividend" not in trade(flat_days, calls, paying, shares, start=ex)["open"]
+    turned = lambda day: ("up", "up", "up") if day < ex else ("flat", "down", "down")
+    sold = trade(flat_days, turned, paying, shares)["positions"]
+    assert [(p["exit"], p["reason"], p["dividend"]) for p in sold] == [(ex, "calls", 9.0)], sold
+    # the card's own day is a listed ex-date: the stop of that morning stands without the drop, the position is not paid yet
+    ahead = trade(flat_days[:4], calls, paying, shares, running=ex)
+    assert abs(ahead["now"]["stop"] - 91.0 * 0.92) < 1e-6 and "dividend" not in ahead["open"], ahead
+    # a stop level just not reached the evening before is not reached by the dividend alone
+    near = {**{d: (100.0,) * 4 for d in flat_days[:3]}, flat_days[3]: (92.1,) * 4, **{d: (88.1,) * 4 for d in flat_days[4:]}}
+    assert trade(flat_days, calls, Prices("shares", near, dividends={ex: 4.0}), shares)["positions"] == []
+    # a special payment the source took out of the older daily bars (2026-12-23): the hourly prices before it are put on
+    # their basis - bought at 50.00 as traded, 0.50 paid out, the price down by just that: no move, no loss
+    lowered = {d: (49.5,) * 4 for d in flat_days}
+    traded_at = {exec_instant(d, "shares"): (50.0,) * 3 if d < ex else (49.5,) * 3 for d in flat_days}
+    special = Prices("shares", lowered, traded_at, taken_out={ex: 0.5})
+    assert abs(special.exec_price(flat_days[3]) - 49.5) < 1e-9 and special.exec_price(ex) == 49.5 and special.close(flat_days[3]) == 49.5
+    assert Prices("shares", lowered, traded_at).exec_price(flat_days[3]) == 50.0 and abs(special.after(flat_days[3])[0] - 49.5) < 1e-9
+    # a paper short pays it in full
+    assert abs(position_money(share_costs, 1000.0, -1, 100.0, 91.0, 9.0)[0] + legs) < 1e-9
+    assert "dividends" not in trader_record(None, "crypto", None, read={**reading, "prices": {"KBC": Prices("crypto", still_bars)}})
+
+    # 9d. every plan waits (2026-12-23, three standard errors: most days): no call from any of the three. Nothing is
+    # opened, whatever had persisted before; a position still open is not sold by the missing calls - the stop and the
+    # longest hold sell it - and nothing is bought back after
+    flat_bars = {d: (100.0,) * 4 for d in flat_days}
+    then_waits = lambda day: ("up", "up", "up") if day < flat_days[2] else (None, None, None)
+    r = trade(flat_days, then_waits, Prices("shares", flat_bars), shares, running="2027-03-11")
+    assert r["positions"] == [] and r["open"]["entry"] == flat_days[1] and r["open"]["held"] == 7 and r["now"]["action"] == "hold" and r["now"]["stop"] == 92.0, r
+    r = trade(flat_days, then_waits, Prices("shares", {**flat_bars, **{d: (91.0,) * 4 for d in flat_days[4:]}}), shares, running="2027-03-11")
+    assert [(p["exit"], p["reason"]) for p in r["positions"]] == [(flat_days[5], "stop")] and r["open"] is None and r["now"]["action"] == "wait", r
+    r = trade(flat_days, then_waits, Prices("shares", flat_bars), rules_for("shares", longest=3), running="2027-03-11")
+    assert [(p["exit"], p["reason"]) for p in r["positions"]] == [(flat_days[4], "longest")] and r["open"] is None and r["now"]["action"] == "wait", r
+    r = trade(flat_days, lambda day: ("up", "up", "up") if day < flat_days[1] else (None, "up", "up"), Prices("shares", flat_bars), shares, running="2027-03-11")
+    assert r["open"] is None and r["positions"] == [] and r["now"]["action"] == "wait", "one up call, then a waiting day plan: nothing opened"
+    assert got["waits"] == {"day": False, "week": False, "month": False}, "a reading without the plans' states waits for none"
+    assert trader_record(None, "shares", None, read={**reading, "waits": {"day": True, "week": True, "month": False}})["waits"] == {"day": True, "week": True, "month": False}
+
+    # 10. against chance (2026-12-22): the calls shifted in time and traded again by the same rules - not the
+    # trader's realised positions laid on random days
+    assert shifts_of(0) == [] and shifts_of(1) == [] and shifts_of(5) == [1, 2, 3, 4] and shifts_of(5, 0) == [] and shifts_of(11, 5) == [1, 3, 5, 7, 9]
+    assert len(shifts_of(5000)) == RANDOM_RUNS and len(set(shifts_of(5000))) == RANDOM_RUNS and max(shifts_of(5000)) < 5000
+    assert share_beaten(1.0, [0.0, 1.0, 2.0, 1.0]) == 0.5 and share_beaten(3.0, [0.0, 1.0]) == 1.0 and share_beaten(1.0, []) is None, "a tie counts half"
+
+    class Walk(Flat):
+        def followable(self, day):
+            return day in self.table
+
+    def sessions(n):
+        out, d = [], date(2025, 1, 6)
+        while len(out) < n:
+            if d.weekday() < 5:
+                out.append(d.isoformat())
+            d += timedelta(days=1)
+        return out
+
+    def book(walk, words, symbols="ABC", n=50):
+        """A reading (inputs) of `n` sessions: walk(symbol, i) -> (open, high, low, close), words(symbol, i) -> the three calls."""
+        ds = sessions(n)
+        tables = {sym: {d: words(sym, i) for i, d in enumerate(ds)} for sym in symbols}
+        return {"days": ds, "running": None, "symbols": list(symbols), "signal": lambda sym: tables[sym].__getitem__,
+                "prices": {sym: Walk({d: walk(sym, i) for i, d in enumerate(ds)}) for sym in symbols}}
+
+    def no_skill(seed, n=50, symbols="ABC"):
+        """Calls drawn without a look at the prices (the same for every instrument) over correlated walks without drift."""
+        g, c = random.Random(seed), random.Random(seed * 7919 + 5)
+        common, paths = [g.gauss(0, 1) for _ in range(n)], {}
+        for sym in symbols:
+            price, path = 100.0, []
+            for i in range(n):
+                opened = price * math.exp(g.gauss(0, 0.006))
+                price *= math.exp(0.015 * (math.sqrt(0.6) * common[i] + math.sqrt(0.4) * g.gauss(0, 1)))
+                path.append((opened, max(opened, price) * 1.004, min(opened, price) * 0.996, price))
+            paths[sym] = path
+        calls, word, week, month = [], None, None, None
+        week_at, month_at = c.randrange(5), c.randrange(21)
+        for i in range(n):
+            word = c.choice(["up", "up", "flat", "down", "down"]) if word is None or c.random() < 0.5 else word
+            week = ("up" if c.random() < 0.6 else "down") if week is None or (i + week_at) % 5 == 0 else week
+            month = ("up" if c.random() < 0.7 else "down") if month is None or (i + month_at) % 21 == 0 else month
+            calls.append((word, week, month))
+        return book(lambda sym, i: paths[sym][i], lambda sym, i: calls[i], symbols, n)
+
+    reading = no_skill(3)
+    first = reading["days"][10]
+    record = trader_record(None, "shares", None, read=reading, start=first)
+    long = record["totals"]["long"]
+    # every shift is run and the count is in the record: 40 game days since the first, 39 shifts
+    assert record["days"] == 40 and long["positions"] > 0 and long["random_runs"] == 39 and long["random_method"] == "shift", long
+    assert record["random_reference"] == {"method": "shift", "min_days": 60, "min_positions": 20, "shifts": 39, "of": 39}, record["random_reference"]
+    # 40 game days: too short to read against chance - the share is kept apart, the shown one is None
+    assert long["random_readable"] is False and long["random_beaten"] is None and 0.0 <= long["random_beaten_raw"] <= 1.0 and long["random_mean"] is not None, long
+    # the trader is one draw of its own reference: unshifted, the rerun is the trader's own total
+    whole = trader_record(None, "shares", None, read=reading)
+    costs, stake = settle.costs_for("shares"), settle.stake_for("shares")
+    own = sum(shift_reference([], reading["days"], [reading["signal"](sym)(d) for d in reading["days"]], reading["prices"][sym], shares, costs, stake, 0,
+                              reading["prices"][sym].close(reading["days"][-1]))[1] for sym in reading["symbols"])
+    assert abs(own - whole["totals"]["long"]["total"]) < 1e-6 and whole["totals"]["long"]["random_runs"] == 49, (own, whole["totals"]["long"])
+    assert trader_record(None, "shares", None, read=reading, start=first, runs=0)["totals"]["long"]["random_beaten_raw"] is None, "runs 0: no reference"
+    # no position, no reading
+    idle = trader_record(None, "shares", None, read=book(lambda sym, i: (100.0, 100.5, 99.5, 100.0), lambda sym, i: ("flat", "up", "up")))["totals"]["long"]
+    assert (idle["positions"], idle["random_runs"], idle["random_mean"], idle["random_beaten_raw"], idle["random_readable"]) == (0, 0, None, None, False), idle
+    # the same calls every day: every shift is the trader itself - all ties, each counting half
+    climb = lambda sym, i: (100.0 + i, 100.5 + i, 99.5 + i, 100.4 + i)
+    same = trader_record(None, "shares", None, read=book(climb, lambda sym, i: ("up", "up", "up")))["totals"]["long"]
+    assert same["random_beaten_raw"] == 0.5 and abs(same["random_mean"] - same["total"]) < 1e-6, same
+    # shown from RANDOM_MIN_DAYS game days and RANDOM_MIN_POSITIONS positions, neither alone: with a longest hold of
+    # two days the same calls open a position every four sessions per instrument
+    churn = rules_for("shares", longest=2)
+    for n, symbols, shown in ((60, "ABCDE", True), (59, "ABCDE", False), (60, "A", False)):
+        t = trader_record(None, "shares", None, read=book(climb, lambda sym, i: ("up", "up", "up"), symbols, n), rules=churn)["totals"]["long"]
+        assert t["random_readable"] is shown and (t["random_beaten"] == 0.5) is shown and t["random_beaten_raw"] == 0.5, (n, symbols, t)
+        assert (t["positions"] >= RANDOM_MIN_POSITIONS) is (symbols != "A"), t
+    # calls that know the price are seen: up through each rise and down through each fall (stretches of uneven length,
+    # so that no shift lays the calls on the same stretches again)
+    stretches = [9, 6, 11, 5, 8, 7, 10, 4]
+    rising = [k % 2 == 0 for k, length in enumerate(stretches) for _ in range(length)]
+    level, wave = 100.0, []
+    for up in rising:
+        after = level * (1.012 if up else 0.988)
+        wave.append((level, max(level, after) + 0.01, min(level, after) - 0.01, after))
+        level = after
+    word = lambda sym, i: ("up", "up", "up") if rising[i] else ("down", "down", "down")
+    seen = trader_record(None, "shares", None, read=book(lambda sym, i: wave[i], word, "ABC", len(rising)))["totals"]["long"]
+    assert seen["total"] > 0 and seen["random_beaten_raw"] >= 0.95 and seen["random_mean"] < seen["total"], seen
+    # a missing call moves with the others and opens nothing: a followed record without a book ahead reads as no position
+    absent = trader_record(None, "shares", None, read=book(climb, lambda sym, i: (None, None, None) if i % 2 else ("up", None, "up")))
+    assert absent["totals"]["all"]["positions"] == 0 and all(e["open"] is None and e["positions"] == [] for e in absent["symbols"].values()), absent["totals"]
+    # calibration: 150 traders without skill (calls drawn without a look at the prices, the same for the three
+    # correlated instruments - the case the placements read worst) rank evenly among their own shifts. Under 10% and
+    # over 90% take about a tenth each; the placements of before 2026-12-22 put 36% and 19% there (60 sessions).
+    ranks = []
+    for seed in range(150):
+        got = trader_record(None, "shares", None, read=no_skill(seed), start=first)["totals"]["long"]["random_beaten_raw"]
+        if got is not None:
+            ranks.append(got)
+    low, high, middle = sum(1 for v in ranks if v <= 0.1) / len(ranks), sum(1 for v in ranks if v >= 0.9) / len(ranks), sum(ranks) / len(ranks)
+    # sampling error with some 140 traders: 0.289 / sqrt(140) = 0.024 on the mean, 0.026 on a share of a tenth
+    assert len(ranks) >= 120 and abs(middle - 0.5) < 0.075 and low < 0.19 and high < 0.19, (len(ranks), middle, low, high)
     print("paper trader: buys when the day, week and month calls agree, holds until the week and month calls are both against it, "
           "with a stop that follows the price; shares never buy and sell on one day, crypto only through a standing order")
 

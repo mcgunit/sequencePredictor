@@ -51,6 +51,36 @@ BOOSTING_PARAM_SUFFIXES = [
 ]
 
 
+def unread_suffixes(prefix, game):
+    """
+    The BOOSTING_PARAM_SUFFIXES the row under `prefix` does not read on `game` (2026-12-22): a value of one of
+    them changes no ticket and no sub-selection there, so the tuner does not search it (HyperoptBoost
+    .suggest_boosting_params builds its space per row and game from this) and a run no longer writes it as a tuned
+    value. Until then all twelve knobs were searched for every row on every game: lotto's XGBoostMultiLabel had 8
+    live knobs of 12, pick3's CatBoost 7, and the others were written back as tuned (catBoostMlTopK,
+    xgBoostMlSubsetTemperature on lotto).
+
+    - TopK: read by the per-position rows only, and there only to refill slots whose argmax picks collide
+      (_build_ticket) - a positional game keeps its picks as they are, and a multi-label row ranks by probability.
+    - ForceNested, SubsetMode, SubsetTemperature: read in generate_best_subset, which runs for keno sub-selections.
+    - MinChildWeight on CatBoost: passed as min_data_in_leaf, which the default symmetric trees ignore (two fits
+      that differ only in it give identical probabilities).
+    - BorderCount: CatBoost only (a run-level setting, never searched).
+    The self-check proves each on small fits, so a model change that makes one of them live fails there first.
+    """
+    prefix, text = str(prefix), str(game or "").lower()
+    unread = set()
+    if prefix.endswith("Ml") or helpers.is_positional_game(text):
+        unread.add("TopK")
+    if "keno" not in text:
+        unread.update(("ForceNested", "SubsetMode", "SubsetTemperature"))
+    if prefix.startswith("catBoost"):
+        unread.add("MinChildWeight")
+    else:
+        unread.add("BorderCount")
+    return unread
+
+
 def apply_boosting_params(model, params, prefix):
     """
     Applies every tuned boosting parameter found under `prefix` to `model`,
@@ -694,3 +724,103 @@ class MultiLabelBoostingPredictor(BoostingPredictorBase):
 
     def _score(self, draws, window):
         return self._number_probabilities(draws, window)
+
+
+def _self_check():
+    """
+    What unread_suffixes says, held against the models on small fits (2026-12-22):  python3 -m src.BoostingBase
+    A knob listed as unread changes no ticket, no score and no sub-selection of that row; a model change that makes
+    one of them live fails here, and the tuner's search space (built from the same table) has to follow.
+    """
+    import random
+    import BoostingBase as base          # the module the backends import (this file may be running as __main__)
+    from XGBoost import XGBoostPredictor, XGBoostMultiLabelPredictor
+    from LightGBM import LightGBMPredictor, LightGBMMultiLabelPredictor
+    from CatBoost import CatBoostPredictor, CatBoostMultiLabelPredictor
+
+    # 1. the table
+    every = {suffix for suffix, _, _ in base.BOOSTING_PARAM_SUFFIXES}
+    subset = {"ForceNested", "SubsetMode", "SubsetTemperature"}
+    assert base.unread_suffixes("xgBoost", "lotto") == subset | {"BorderCount"}
+    assert base.unread_suffixes("xgBoostMl", "lotto") == subset | {"BorderCount", "TopK"}
+    assert base.unread_suffixes("lightGbm", "keno") == {"BorderCount"} and base.unread_suffixes("lightGbmMl", "keno") == {"BorderCount", "TopK"}
+    assert base.unread_suffixes("xgBoost", "pick3") == subset | {"BorderCount", "TopK"} == base.unread_suffixes("lightGbm", "jokerplus")
+    assert base.unread_suffixes("catBoost", "lotto") == subset | {"MinChildWeight"}
+    assert base.unread_suffixes("catBoostMl", "keno") == {"MinChildWeight", "TopK"} and base.unread_suffixes("catBoost", "pick3") == subset | {"MinChildWeight", "TopK"}
+    assert all(base.unread_suffixes(prefix, game) <= every for prefix in ("xgBoost", "catBoostMl") for game in ("lotto", "keno", "pick3"))
+    assert base.unread_suffixes("xgBoost", None) == base.unread_suffixes("xgBoost", "lotto"), "no game named: a set game that is not keno"
+
+    rng = random.Random(11)
+    set_draws = [sorted(rng.sample(range(1, 21), 5)) for _ in range(70)]          # a set game: 5 of 20
+    digit_draws = [[rng.randint(0, 9) for _ in range(3)] for _ in range(90)]      # a positional game: three digits
+
+    def small(cls, **settings):
+        model = cls()
+        model.setEstimators(8)
+        model.setMaxDepth(2)
+        model.setPreviousDraws(2)
+        for setter, value in settings.items():
+            getattr(model, setter)(value)
+        return model
+
+    # 2. TopK: not read by a multi-label row, nor by a per-position row on a positional game
+    for cls in (XGBoostMultiLabelPredictor, LightGBMMultiLabelPredictor, CatBoostMultiLabelPredictor):
+        model = small(cls)
+        window = model.fit(set_draws)
+        model.setTopK(1)
+        low = model._predict(set_draws, window)
+        model.setTopK(30)
+        assert model._predict(set_draws, window) == low and len(low[0]) == 5, f"{cls.__name__}: TopK changed a multi-label ticket"
+    for cls in (XGBoostPredictor, LightGBMPredictor, CatBoostPredictor):
+        model = small(cls)
+        model.setSortedPrediction(False)
+        window = model.fit(digit_draws)
+        model.setTopK(1)
+        low = model._predict(digit_draws, window)
+        model.setTopK(30)
+        assert model._predict(digit_draws, window) == low and len(low[0]) == 3, f"{cls.__name__}: TopK changed a positional ticket"
+    #    ... and it is read where the space keeps it: the ranking that refills a set game's colliding picks
+    model = small(XGBoostPredictor)
+    window = model.fit(set_draws)
+    probabilities = model._position_probabilities(set_draws, window)
+    assert model._average_confidence(probabilities, top_k=1) != model._average_confidence(probabilities, top_k=16)
+
+    # 3. the subset knobs are read when sub-selections are asked for (keno), and only then
+    asked = []
+    original = base.helpers.generate_subset_from_scores
+    base.helpers.generate_subset_from_scores = lambda scores, ticket, size, mode="softmax", temperature=0.5: asked.append((size, mode, temperature)) or sorted(ticket)[:size]
+    try:
+        model = small(XGBoostMultiLabelPredictor)
+        window = model.fit(set_draws)
+        model._ensure_fitted = lambda *args: (set_draws, window)
+        model.setForceNested(True)
+        model.setSubsetSelectionMode("softmax")
+        model.setSubsetTemperature(0.07)
+        ticket, subsets = model.run(generateSubsets=[])
+        assert not asked and subsets == {} and len(ticket) == 5, "no sub-selection asked for: the three knobs are not read"
+        model.run(generateSubsets=[3])
+        assert asked == [(3, "top", 0.07)], f"ForceNested is the top read-out, whatever SubsetMode says: {asked}"
+        model.setForceNested(False)
+        model.run(generateSubsets=[3, 4])
+        assert asked[1:] == [(3, "softmax", 0.07), (4, "softmax", 0.07)], asked
+    finally:
+        base.helpers.generate_subset_from_scores = original
+
+    # 4. MinChildWeight: CatBoost's symmetric trees do not read it; XGBoost does (src/XGBoost.py caps it)
+    X = np.array([[float((i >> bit) & 1) for bit in range(6)] for i in range(64)] * 2)
+    y = np.array([int((i % 7) < 3) for i in range(128)])
+    outputs = []
+    for weight in (1.0, 10.0):
+        model = small(CatBoostMultiLabelPredictor, setMinChildWeight=weight)
+        outputs.append(model._fit_classifier(model._make_classifier(2), X, y).predict_proba(X))
+    assert float(np.max(np.abs(outputs[0] - outputs[1]))) == 0.0, "CatBoost's MinChildWeight changed a fit: it is read now"
+    assert small(XGBoostMultiLabelPredictor, setMinChildWeight=7.5)._make_classifier(2).get_params()["min_child_weight"] == 7.5
+
+    print("BoostingBase self-check OK: unread_suffixes holds on small fits - TopK changes no multi-label ticket and no "
+          "positional ticket (and is the refill ranking of a per-position row on a set game), the three subset knobs "
+          "are read only when sub-selections are asked for (ForceNested true is the top read-out), CatBoost fits the "
+          "same model at MinChildWeight 1 and 10")
+
+
+if __name__ == "__main__":
+    _self_check()

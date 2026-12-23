@@ -797,7 +797,10 @@ class Helpers():
           "avg_special_hits" (None for the other games). Joker+ "hits" are
           L + R (leading + trailing consecutive positional matches, the
           quantities the game pays on - see jokerplus_runs), and its special
-          hit is the zodiac sign (0/1).
+          hit is the zodiac sign (0/1). Pick3 "hits" are digits in place
+          (22 Dec 2026, is_positional_game; a series break for its avg_hits
+          and best_hits, which until then counted the distinct digits shared
+          whichever their place); that count stays as "avg_digits_shared".
 
         The full ranking is stored per game (not just the winner) so the UI
         can grow without regenerating anything; "draws" is included so small
@@ -907,6 +910,10 @@ class Helpers():
             # runs to, the run itself came after it - for the admin pages:
             # name -> (date, label).
             learningChecks = {}
+            # Each DL row's newest trainingRecord (src/WeightsStamp.py, 2026-12-22: the epochs its weights were
+            # trained since their last fresh start, that start's date, the newest draw fitted on), read and dated the
+            # same way: name -> (date, record).
+            trainingRecords = {}
 
             # One model row of one draw, scored: its hits, special and bonus hits, lotto multi-pick, the payout
             # games' bets - added to statsTable[name] (the per-row aggregates) and kept in rowsTable[name] (the day's
@@ -940,15 +947,29 @@ class Helpers():
                     # trailing consecutive matches pay.
                     leftRun, rightRun = self.jokerplus_runs(ticketMains, realResult[:realMainCount])
                     hits = leftRun + rightRun
-                elif is_market_game(game):
+                elif is_positional_game(game):
                     # a bin in the right instrument's slot; a bin is not a
-                    # number, so a set intersection would count noise
+                    # number, so a set intersection would count noise.
+                    # Pick3 too (22 Dec 2026): a digit in its place, as the
+                    # draw pages, the tuners and the lag analysis count it.
+                    # Until then its hits here were the distinct digits
+                    # shared, whichever their place: "3 hits" was no
+                    # straight, and the row test ran on a count that a
+                    # digit drawn in another position diluted (a +0.03 per
+                    # position edge: found in 45% of 100-draw records in
+                    # place, in 23% on the shared digits). A series break
+                    # for pick3's avg_hits and best_hits; the shared digits
+                    # stay beside them as digits_shared.
                     hits = sum(1 for p, a in zip(ticketMains, realResult[:realMainCount]) if int(p) == int(a))
                 else:
                     hits = len(ticketMainSet & set(map(int, realResult[:realMainCount])))
+                digitsShared = (len(ticketMainSet & set(map(int, realResult[:realMainCount])))
+                                if "pick3" in game else None)
                 entry["draws"] += 1
                 entry["hits_total"] += hits
                 entry["best_hits"] = max(entry["best_hits"], hits)
+                if digitsShared is not None:
+                    entry["digits_shared_total"] = entry.get("digits_shared_total", 0) + digitsShared
                 if specialCount > 0:
                     realSpecials = set(map(int, realResult[realMainCount:realMainCount + specialCount]))
                     entry["special_hits_total"] += len(set(map(int, ticketSpecials)) & realSpecials)
@@ -1041,6 +1062,8 @@ class Helpers():
                     # positions, lotto's 6 or 7 numbers; src/RowChance.py, 27 Oct 2026)
                     "ticketMains": [int(v) for v in ticketMains],
                     "hits": hits,
+                    # pick3: the distinct digits shared, whichever their place (None for every other game)
+                    "digits_shared": digitsShared,
                     "profit": rowProfit if rowBets else None,
                     "bets": rowBets,
                     "bet_list": betList,
@@ -1070,6 +1093,10 @@ class Helpers():
                     if isinstance(label, dict) and row.get("name") and (row["name"] not in learningChecks
                                                       or learningChecks[row["name"]][0] < madeOn):
                         learningChecks[row["name"]] = (madeOn, label)
+                    trained = row.get("trainingRecord") if isinstance(row, dict) else None
+                    if isinstance(trained, dict) and row.get("name") and (row["name"] not in trainingRecords
+                                                        or trainingRecords[row["name"]][0] < madeOn):
+                        trainingRecords[row["name"]] = (madeOn, trained)
 
                 realResult = dayData.get("realResult")
                 scoredModels = dayData.get("currentPrediction") or []
@@ -1170,6 +1197,11 @@ class Helpers():
                     "profit_total": round(entry["profit_total"], 2) if entry["bets"] else None,
                     "profit_per_bet": round(profitPerBet, 3) if profitPerBet is not None else None,
                     "bets": entry["bets"],
+                    # pick3 (22 Dec 2026): avg_hits and best_hits are digits in place; the distinct digits shared
+                    # per draw - what avg_hits was until then - under its own name. Left out for every other game,
+                    # and absent from a report written before: such a pick3 report's avg_hits is still the shared count.
+                    **({"avg_digits_shared": round(entry["digits_shared_total"] / entry["draws"], 3)}
+                       if entry.get("digits_shared_total") is not None and entry["draws"] else {}),
                 }
 
             models = []
@@ -1197,6 +1229,10 @@ class Helpers():
                     # file's date (25 Oct 2026); a label only - the ranking above does not read it
                     "learning_check": (dict(learningChecks[name][1], date=learningChecks[name][0].strftime("%Y-%m-%d"))
                                        if name in learningChecks else None),
+                    # DL rows: the newest training record as the day file stores it, plus that file's date
+                    # (2026-12-22); a record only - nothing ranks on it. None before that day and for every other row
+                    "training_record": (dict(trainingRecords[name][1], date=trainingRecords[name][0].strftime("%Y-%m-%d"))
+                                        if name in trainingRecords else None),
                 })
 
             if not models:
@@ -1471,6 +1507,12 @@ class Helpers():
         # ------------------------------------------------------------------
         MAX_LAG = 30
         HISTORY_RUNS = 60  # keep roughly two months of daily runs per model
+        # The nulls of the three watches below (src/WatchNulls.py, 2026-12-22): the phase-shift z among flat
+        # profiles, the dated crossings of the autoencoder's watch, the fair-count tests of the randomness watch.
+        try:
+            from src import WatchNulls
+        except ImportError:  # imported from within src/
+            import WatchNulls
 
         historyPath = os.path.join(databaseDir, "lagPeakHistory.json")
         try:
@@ -1516,7 +1558,7 @@ class Helpers():
 
             # Chronologically ordered (date, realResult, {model: mainTicket})
             days = []
-            latestAnomaly = None  # newest day's autoencoder anomalyWatch
+            anomalyDays = []  # (date, the day's autoencoder anomalyWatch without its score series)
             for fileName in os.listdir(gameDir):
                 if not fileName.endswith(".json"):
                     continue
@@ -1535,8 +1577,8 @@ class Helpers():
                     if model.get("name") and model.get("predictions") and model["predictions"][0]
                 }
                 days.append((fileDate, dayData.get("realResult") or [], tickets))
-                if dayData.get("anomalyWatch") and (latestAnomaly is None or fileDate > latestAnomaly[0]):
-                    latestAnomaly = (fileDate, dayData["anomalyWatch"])
+                if isinstance(dayData.get("anomalyWatch"), dict):
+                    anomalyDays.append((fileDate, {k: v for k, v in dayData["anomalyWatch"].items() if k != "scores"}))
             days.sort(key=lambda d: d[0])
 
             lagStats = {}  # model -> lag -> [hits_total, count]
@@ -1572,10 +1614,17 @@ class Helpers():
                 mean = sum(values) / len(values)
                 variance = sum((v - mean) ** 2 for v in values) / len(values)
                 std = variance ** 0.5
-                # How far the peak sticks out of its own lag profile. A flat
-                # profile (no timing information) gives z ~ 1 whatever lag
-                # happens to win; a genuinely shifted signal gives a large z.
+                # How far the peak sticks out of its own lag profile: the z of
+                # the HIGHEST of the scored lags, so a flat profile (no timing
+                # information) gives about 2 for 30 lags and 1.8 for 15,
+                # whatever lag happens to win - not "about 1", as this comment
+                # and the pages said until 2026-12-22. "z_quantile" is where
+                # the z falls among flat profiles of as many lags
+                # (WatchNulls.flat_peak, simulated once per lag count) and
+                # "z_flat" their median; a shifted signal sits in the top
+                # percent. An entry written before that date has neither.
                 zScore = round((peak["avg_hits"] - mean) / std, 2) if std > 0 else None
+                flat = WatchNulls.flat_peak(zScore, len(scored))
 
                 thisRun = {
                     "run": runDate,
@@ -1583,6 +1632,9 @@ class Helpers():
                     "avg_hits": peak["avg_hits"],
                     "n": peak["n"],
                     "z": zScore,
+                    "lags": len(scored),
+                    "z_flat": flat["flat"] if flat else None,
+                    "z_quantile": flat["quantile"] if flat else None,
                     "profile_mean": round(mean, 3),
                     # Marks which counting rule produced this entry - the
                     # migration on load drops anything without it.
@@ -1598,8 +1650,13 @@ class Helpers():
                 # identical history (measured over 5 runs), so an unchanged n
                 # means the run added zero new draws for this model - counting
                 # it as a fresh "vote" would certify stable noise as consensus.
+                # The kept history carries each run's quantile and not the
+                # two figures it follows from (the lag count and a flat
+                # profile's median stay on the report's peak): 60 runs of
+                # every row are stored twice, here and in the report
+                # (2026-12-22).
                 if not runs or runs[-1].get("n") != thisRun["n"]:
-                    runs.append(thisRun)
+                    runs.append({k: v for k, v in thisRun.items() if k not in ("lags", "z_flat")})
                 runs.sort(key=lambda r: r.get("run") or "")
                 gameHistory[name] = runs[-HISTORY_RUNS:]
 
@@ -1629,14 +1686,23 @@ class Helpers():
             # Autoencoder security layer (README "Unsupervised Anomaly
             # Detection"): surface the newest day's reconstruction-NLL watch.
             # Summary only - the full score series stays in that day's json.
-            if latestAnomaly is not None:
-                anomalyDate, watch = latestAnomaly
-                report["games"][game]["anomalyWatch"] = {
-                    "date": anomalyDate.strftime("%Y-%m-%d"),
-                    "latest_z": watch.get("latest_z"),
-                    "min_z_recent": watch.get("min_z_recent"),
-                    "alert": bool(watch.get("alert")),
-                }
+            # Since 2026-12-22 (WatchNulls.anomaly_record) a rule-2 watch
+            # also carries its calibrated thresholds and the dated record of
+            # its crossings: each draw judged once, on the day it was the
+            # newest, the count restarted where the history was re-cut. A
+            # day file of the old rule (lowest z of the last 30 draws under
+            # -3) gives date, latest_z, min_z_recent and alert as before.
+            if anomalyDays:
+                anomalyDays.sort(key=lambda d: d[0])
+                try:
+                    report["games"][game]["anomalyWatch"] = WatchNulls.anomaly_record(
+                        [(d.strftime("%Y-%m-%d"), watch) for d, watch in anomalyDays])
+                except Exception as e:
+                    anomalyDate, watch = anomalyDays[-1]
+                    report["games"][game]["anomalyWatch"] = {
+                        "date": anomalyDate.strftime("%Y-%m-%d"), "latest_z": watch.get("latest_z"),
+                        "min_z_recent": watch.get("min_z_recent"), "alert": bool(watch.get("alert"))}
+                    print(f"anomaly watch {game}: the dated record failed ({e.__class__.__name__}: {e}) - the newest day only")
 
             # --------------------------------------------------------------
             # Randomness watch (README "Entropy & Divergence Analysis"): the
@@ -1659,6 +1725,30 @@ class Helpers():
             # anomaly.
             # All distributions use add-0.5 smoothing so unseen numbers do
             # not blow KL up to infinity on small windows.
+            #
+            # Since 2026-12-22 (second audit; src/WatchNulls.py) the figures
+            # above are figures and no tripwire: "entropy under 0.95" and
+            # "KL above 0.1" were the same for every game and out of reach
+            # on the set games (a fair Lotto window sits 13 sd from 0.95).
+            # What rings instead, under "tests", each on "false_alarm" of
+            # the fair looks, for a lottery game:
+            # - window_vs_fair: the window's counts against the fair
+            #   expectation (per digit position on pick3 and Joker+);
+            # - history_vs_fair: the game's whole training history of
+            #   today's rules against it - the standing bias a comparison
+            #   with the game's own history cannot see;
+            # - window_vs_before: the window against the training history
+            #   BEFORE it.
+            # kl_vs_history is measured against that same base from this
+            # date on ("base": 'training'; 'stored' = the stored draws before
+            # the window when the training folder cannot be read; None and no
+            # KL when fewer than 30 draws precede the window) - until then
+            # the base was every stored draw, the window included (half of
+            # Lotto's 116). The labels of a lottery game are its range, not
+            # the numbers the stored draws happened to show. A market game
+            # has no fair draw and its days hang together: figures only
+            # ("no_test" says why). A failure here costs the tests, never
+            # the figures.
             # --------------------------------------------------------------
             WINDOW = 60
             MIN_WINDOW = 30
@@ -1732,26 +1822,99 @@ class Helpers():
                                  for pos in range(positionCount)]
                 else:
                     labelSets = [sorted({int(v) for res in allResults for v in res})]
-                baseDists = drawDistributions(allResults)
 
-                recentResults = allResults[-WINDOW:]
-                kl, klU, ent = klAndEntropy(drawDistributions(recentResults), baseDists, labelSets)
+                # The game's fair draw (None for a market) and the dated
+                # history the base is cut from: the training folder's draws
+                # of today's rules, else the stored draws themselves.
+                fairSpec = self._fair_draw_spec(game)
+                countSpec = fairSpec
+                if fairSpec is not None:
+                    labelSets = [list(range(fairSpec[1], fairSpec[2] + 1)) for _ in labelSets]
+                elif isPositional and positionCount and all(labelSets):
+                    countSpec = ("market", min(min(s) for s in labelSets), max(max(s) for s in labelSets), positionCount)
+                tally, baseSource = None, None
+                if countSpec is not None:
+                    try:
+                        trainingFolder = os.path.join(os.path.dirname(os.path.abspath(databaseDir)), "trainingData", game)
+                        dated = WatchNulls.read_history(trainingFolder, countSpec[3], self.era_start(trainingFolder))
+                        if dated:
+                            tally, baseSource = WatchNulls.Tally(dated, countSpec), "training"
+                        if tally is None or tally.before(realDays[-WINDOW][0]) < WatchNulls.MIN_BASE:
+                            tally, baseSource = WatchNulls.Tally([(d, resultMains(res)) for d, res in realDays], countSpec), "stored"
+                    except Exception as e:
+                        tally, baseSource = None, None
+                        print(f"randomness watch {game}: no base ({e.__class__.__name__}: {e})")
+
+                def baseBefore(firstDay):
+                    """(counts, draws) of the history dated before the window's first day; None under MIN_BASE draws."""
+                    if tally is None:
+                        return None
+                    held = tally.before(firstDay)
+                    return tally.counts(0, held) if held >= WatchNulls.MIN_BASE else None
+
+                def windowFigures(end):
+                    """KL against the draws before the window, KL against uniform, entropy, and the window's base."""
+                    windowDists = drawDistributions(allResults[end - WINDOW:end])
+                    base = baseBefore(realDays[end - WINDOW][0])
+                    wKl, wKlU, wEnt = klAndEntropy(
+                        windowDists, WatchNulls.as_dists(base[0], countSpec) if base else windowDists, labelSets)
+                    return (wKl if base else None), wKlU, wEnt, base
+
+                def fairTests(end, base, whole=False):
+                    """The fair-count tests of the window ending at `end` (WatchNulls); with whole, the history's too."""
+                    windowCounts, windowDraws, _ = WatchNulls.counts_of(allResults[end - WINDOW:end], fairSpec)
+                    found = {"window_vs_fair": WatchNulls.fair_test(windowCounts, windowDraws, fairSpec)}
+                    if whole:
+                        found["window_vs_before"] = (WatchNulls.drift_test(windowCounts, windowDraws, base[0], base[1], fairSpec)
+                                                     if base else None)
+                        found["history_vs_fair"] = None
+                        if tally is not None:
+                            # every draw of the history up to the window's last day, the window included
+                            held = tally.before(realDays[end - 1][0] + relativedelta(days=1))
+                            history = WatchNulls.fair_test(*tally.counts(0, held), fairSpec) if held else None
+                            if history:
+                                history.update({"source": baseSource, "from": tally.dates[0].strftime("%Y-%m-%d"),
+                                                "skipped": tally.skipped})
+                            found["history_vs_fair"] = history
+                    return found
+
+                rounded = lambda value: round(value, 4) if value is not None else None
+                kl, klU, ent, base = windowFigures(len(allResults))
+                tests, noTest = None, None
+                if fairSpec is None:
+                    noTest = "no fair draw: a market's bins are cut from its own returns" if is_market_game(game) else "no fair-draw rule for this game"
+                else:
+                    try:
+                        tests = fairTests(len(allResults), base, whole=True)
+                        rings = [key for key, t in tests.items() if t and t.get("p") is not None and t["p"] < WatchNulls.FALSE_ALARM]
+                        if rings:
+                            print(f"randomness watch {game}: " + ", ".join(f"{key} p={tests[key]['p']}" for key in rings)
+                                  + f" (each rings on {WatchNulls.FALSE_ALARM:.0%} of fair looks)")
+                    except Exception as e:
+                        tests, noTest = None, f"the tests failed ({e.__class__.__name__}: {e})"
+                        print(f"randomness watch {game}: {noTest}")
 
                 # Trend: same stats for windows ending 10, 20, ... draws ago,
-                # up to 12 checkpoints, oldest first.
+                # up to 12 checkpoints, oldest first; "p_fair" is that
+                # window's own test against the fair expectation.
                 trend = []
                 for back in range(110, -1, -10):
                     end = len(allResults) - back
                     if end < WINDOW:
                         continue
-                    windowResults = allResults[end - WINDOW:end]
-                    tKl, tKlU, tEnt = klAndEntropy(drawDistributions(windowResults), baseDists, labelSets)
-                    trend.append({
+                    tKl, tKlU, tEnt, tBase = windowFigures(end)
+                    point = {
                         "end_date": realDays[end - 1][0].strftime("%Y-%m-%d"),
-                        "kl_vs_history": round(tKl, 4),
-                        "kl_vs_uniform": round(tKlU, 4),
-                        "entropy_norm": round(tEnt, 4),
-                    })
+                        "kl_vs_history": rounded(tKl),
+                        "kl_vs_uniform": rounded(tKlU),
+                        "entropy_norm": rounded(tEnt),
+                    }
+                    if tests is not None:
+                        try:
+                            point["p_fair"] = (fairTests(end, tBase)["window_vs_fair"] or {}).get("p")
+                        except Exception:
+                            point["p_fair"] = None
+                    trend.append(point)
 
                 # Per model: predicted-number distribution over the recent
                 # days it actually predicted, against the real draws of those
@@ -1779,9 +1942,49 @@ class Helpers():
                     "kl_vs_history": round(kl, 4) if kl is not None else None,
                     "kl_vs_uniform": round(klU, 4) if klU is not None else None,
                     "entropy_norm": round(ent, 4) if ent is not None else None,
+                    # what kl_vs_history is measured against, and the tests that ring (2026-12-22)
+                    "base": baseSource if base else None,
+                    "base_draws": int(base[1]) if base else None,
+                    "false_alarm": WatchNulls.FALSE_ALARM if tests is not None else None,
+                    "tests": tests,
+                    "no_test": noTest,
                     "trend": trend,
                     "model_kl_vs_real": perModel,
                 }
+            elif self._fair_draw_spec(game) is not None:
+                # Fewer stored draws than a window (2026-12-22): there is no
+                # window to test and no figure to show, but the game's whole
+                # training history of today's rules is there - a bias that is
+                # always there does not wait for 60 day files (Viking Lotto:
+                # one draw a week). history_vs_fair alone, the window's two
+                # tests None, "window" None.
+                try:
+                    fairSpec = self._fair_draw_spec(game)
+                    trainingFolder = os.path.join(os.path.dirname(os.path.abspath(databaseDir)), "trainingData", game)
+                    dated = WatchNulls.read_history(trainingFolder, fairSpec[3], self.era_start(trainingFolder))
+                    tally = WatchNulls.Tally(dated, fairSpec) if dated else None
+                    history = WatchNulls.fair_test(*tally.counts(0, tally.draws), fairSpec) if tally is not None and tally.draws else None
+                    if history:
+                        history.update({"source": "training", "from": tally.dates[0].strftime("%Y-%m-%d"), "skipped": tally.skipped})
+                        if history.get("p") is not None and history["p"] < WatchNulls.FALSE_ALARM:
+                            print(f"randomness watch {game}: history_vs_fair p={history['p']}"
+                                  f" (rings on {WatchNulls.FALSE_ALARM:.0%} of fair looks)")
+                        report["games"][game]["randomnessWatch"] = {
+                            "window": None,
+                            "draws_total": len(realDays),
+                            "kl_vs_history": None,
+                            "kl_vs_uniform": None,
+                            "entropy_norm": None,
+                            "base": None,
+                            "base_draws": None,
+                            "false_alarm": WatchNulls.FALSE_ALARM,
+                            "tests": {"window_vs_fair": None, "window_vs_before": None, "history_vs_fair": history},
+                            "no_test": None,
+                            "trend": [],
+                            "model_kl_vs_real": {},
+                        }
+                except Exception as e:
+                    print(f"randomness watch {game}: no history test ({e.__class__.__name__}: {e})")
 
         try:
             with open(historyPath, "w") as outfile:
@@ -1796,17 +1999,23 @@ class Helpers():
         return report
 
     def build_vote_ensemble_predictions(self, rows, main_count, special_count, model_scores=None,
-                                        keno_subset_sizes=(), subset_mode="softmax", subset_temperature=0.5):
+                                        keno_subset_sizes=(), subset_mode="softmax", subset_temperature=0.5,
+                                        row_ranks=None):
         """
         The one vote-ensemble recipe shared by the served `WeightedEnsemble
         Model` / `SubsetEnsemble Model` rows (Predictor.py) and the subset
         tuner (HyperoptEnsemble.py), so a tuned subset is scored exactly the
-        way it will later be played: score-weighted vote over the given rows'
-        main tickets (count_number_frequencies_by_position - mains and
-        special columns voted separately), top-main_count numbers as the
-        ticket, the special column(s) appended from their own vote, and for
-        Keno the playable sub-selections sliced from the main vote with
-        generate_subset_from_scores.
+        way it will later be played: the weighted vote over the given rows
+        (count_vote_scores - mains and special columns voted separately),
+        top-main_count numbers as the ticket, the special column(s) appended
+        from their own vote, and for Keno the playable sub-selections sliced
+        from the same main vote with generate_subset_from_scores.
+
+        row_ranks ({row name: {number: rank share}}, src/VoteRows.vote_ranks;
+        decided 2026-12-22): a row named there votes with its own ranking of
+        the whole range instead of its ticket's membership - see
+        count_vote_scores. None, or a row without an entry: membership, the
+        vote until that day.
 
         rows: prediction entries ({"name", "predictions"}) that take part in
         the vote. Returns [main_ticket, *keno_subsets] or None when no ticket
@@ -1816,8 +2025,8 @@ class Helpers():
         if not rows or main_count <= 0:
             return None
 
-        main_frequencies, special_frequencies = self.count_number_frequencies_by_position(
-            {"newPrediction": rows}, main_count, model_scores=model_scores)
+        main_frequencies, special_frequencies = self.count_vote_scores(
+            {"newPrediction": rows}, main_count, model_scores=model_scores, row_ranks=row_ranks)
 
         main_ticket = self.build_weighted_ensemble_prediction(main_frequencies, main_count)
         if not main_ticket:
@@ -2547,16 +2756,34 @@ class Helpers():
             print(f"Failed to load weights from {weights_path}, training fresh: {e}")
             return False
 
-    def save_weights_with_fingerprint(self, model, model_path, fingerprint):
+    def save_weights_with_fingerprint(self, model, model_path, fingerprint, row=None, history=None):
         """Counterpart of load_weights_if_fingerprint_matches: persists the
         weights together with the architecture fingerprint they were trained
-        under (and WEIGHTS_VERSION)."""
+        under (and WEIGHTS_VERSION).
+
+        row and history (2026-12-22, src/WeightsStamp.py): the deep-learning
+        row that trained them and its fit's History. The weights then get a
+        stamp beside the fingerprint - the newest draw they were fitted on,
+        the epochs trained since their last fresh start and that start's
+        date - and the row its last_training_record. In a run for a day at or
+        before the stored weights' stamp, model_path is in the temporary
+        folder WeightsStamp.begin gave the row, so nothing stored is written
+        over. A caller without a row writes no stamp, as before."""
         model.save_weights(f"{model_path}.weights.h5")
         try:
             with open(f"{model_path}.fingerprint.json", "w") as outfile:
                 json.dump(self._versioned_fingerprint(fingerprint), outfile, indent=2)
         except Exception as e:
             print(f"Failed to write weights fingerprint for {model_path}: {e}")
+        if row is not None:
+            try:
+                try:
+                    import WeightsStamp as weightsStamp
+                except ImportError:  # imported as src.Helpers from the repository root
+                    from src import WeightsStamp as weightsStamp
+                weightsStamp.record(row, model, model_path, history)
+            except Exception as e:
+                print(f"Failed to write the weights stamp for {model_path}: {e}")
 
     @staticmethod
     def val_loss_callbacks(row, early_stopping, reduce_lr):
@@ -2620,6 +2847,9 @@ class Helpers():
                   f"(val_loss {loaded_loss:.4f} -> {best:.4f}) - keeping the trained weights")
             return history, best
         model.set_weights(loaded_weights)
+        # read by src/WeightsStamp.record (2026-12-22): this run's epochs were discarded, so the weights' epoch
+        # count does not grow
+        model._warm_start_restored = True
         print(f"Warm-start guard ({label}): no epoch beat the loaded weights (best val_loss {best:.4f}, "
               f"loaded {loaded_loss:.4f}) - restored the loaded weights")
         return history, loaded_loss
@@ -3851,6 +4081,96 @@ class Helpers():
                 special_frequencies[number] = special_frequencies.get(number, 0) + weight
 
         return main_frequencies, special_frequencies
+
+    def rank_normalised_scores(self, scores, low, high):
+        """
+        {number: rank share in [0, 1]} for every number of low..high, from a
+        row's own {number: score} (keys as ints or as the strings a day file
+        stores): 0 for the lowest score, 1 for the highest, tied scores the
+        mean of the places they share, and a number the row did not score (or
+        scored non-finite) tied below every scored one. A row whose scores
+        are all the same gives every number 0.5 and so moves no vote.
+
+        This is what a member contributes to the vote rows since 2026-12-22
+        (count_vote_scores): only the order of its scores counts, so a row
+        that scores in probabilities, one in counts and one in votes weigh
+        alike, and nothing of a row's scale or of how peaked it is carries
+        over.
+        """
+        low, high = int(low), int(high)
+        size = high - low + 1
+        if size <= 1:
+            return {low: 0.5} if size == 1 else {}
+        values = np.full(size, -np.inf)
+        for key, value in (scores or {}).items():
+            try:
+                number, value = int(key), float(value)
+            except (TypeError, ValueError):
+                continue
+            if low <= number <= high and math.isfinite(value):
+                values[number - low] = value
+        _, inverse, counts = np.unique(values, return_inverse=True, return_counts=True)
+        # the places 0..size-1 in score order; a group of ties shares the mean of its places
+        first = np.concatenate(([0], np.cumsum(counts)[:-1]))
+        shares = (first + (counts - 1) / 2.0) / (size - 1)
+        return {low + index: float(shares[group]) for index, group in enumerate(np.asarray(inverse).ravel())}
+
+    def count_vote_scores(self, json_data, main_count, model_scores=None, row_ranks=None):
+        """
+        The vote of the vote rows on a set game (decided 2026-12-22, second
+        audit): (main_scores, special_frequencies) like
+        count_number_frequencies_by_position, but a row named in row_ranks
+        ({row name: {number: rank share over the game's whole main range}},
+        rank_normalised_scores through src/VoteRows.vote_ranks) adds its
+        weight x that share to EVERY number of the range instead of its
+        weight to the numbers of its ticket.
+
+        Why: counting ticket membership let the tickets' shared structure
+        decide the vote. On a sorted game every per-position row's ticket
+        carries the modes of the order statistics (1, 4, 11, ..., 70 on
+        keno), so the keno vote held 1 and 70 on 60 of 60 days and its
+        5-number sub-selection held one of them on 60 of 60 (fair 8.3), and
+        the lotto vote shared 3.2 of 6 numbers with the OrderStatistics
+        Baseline (chance 0.8). A row's own ranking over the whole range - for
+        a per-position row the inclusion probability summed over the
+        positions, flat on a fair table - says what the row sees.
+
+        A row without an entry in row_ranks (it left no scores: the
+        HybridStatisticalModel, a day file from before 8 Nov 2026) votes its
+        ticket's membership as before, weight x 1 per ticket number. The
+        special columns are always voted by membership: the rows' scores
+        cover the main numbers only. With no row_ranks at all the result is
+        count_number_frequencies_by_position's.
+
+        The dict's order is the vote's tie-break (build_weighted_ensemble_
+        prediction keeps the first of equals): the ticket numbers in the
+        order the rows gave them, as before, then the rest of the range.
+        """
+        if not row_ranks:
+            return self.count_number_frequencies_by_position(json_data, main_count, model_scores=model_scores)
+        weight_for = self._build_model_weight_lookup(model_scores or {})
+        main_scores = {}
+        special_frequencies = {}
+        voters = []
+        for model in json_data.get("newPrediction", []):
+            predictions = model.get("predictions", [])
+            if not predictions:
+                continue
+            weight = weight_for(model.get("name"))
+            ranks = row_ranks.get(model.get("name"))
+            voters.append((weight, ranks, predictions[0][:main_count]))
+            for number in predictions[0][:main_count]:
+                main_scores.setdefault(number, 0.0)
+            for number in predictions[0][main_count:]:
+                special_frequencies[number] = special_frequencies.get(number, 0) + weight
+        for weight, ranks, main_row in voters:
+            if ranks:
+                for number, share in ranks.items():
+                    main_scores[number] = main_scores.get(number, 0.0) + weight * share
+            else:
+                for number in main_row:
+                    main_scores[number] = main_scores.get(number, 0.0) + weight
+        return main_scores, special_frequencies
 
 
     def build_weighted_ensemble_prediction(self, number_frequencies, ticket_size, sorted_prediction=True, name="WeightedEnsemble Model"):

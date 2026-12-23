@@ -4,7 +4,8 @@ import Tile from './Tile';
 
 // A row of six equal tiles on the paper trader's long positions (18 Nov 2026; the day and week games' figures
 // before it): what the record made, how that compares with holding, the closed positions won, how it stands
-// against the same positions on random days, the instruments, and what is open now.
+// against chance, the instruments, and what is open now. Against chance (22 Dec 2026): the trader's predictions moved
+// to other days and traded by the same rules; the share is shown only once the record is long enough to read.
 export default function StatusStrip({ status: s, unit, noun }: { status: TraderStatus; unit: string; noun: string }) {
   const none = s.positions === 0;
   const arrow = (v: number | null) => (isNum(v) ? (v > 0 ? '▲ ' : v < 0 ? '▼ ' : '') : '');
@@ -36,8 +37,8 @@ export default function StatusStrip({ status: s, unit, noun }: { status: TraderS
       <Tile
         label="Against chance"
         value={isNum(s.randomBeaten) ? share(s.randomBeaten) : DASH}
-        foot={isNum(s.randomMean) ? `random days ${money(s.randomMean)}` : 'after the first position'}
-        title={`The trader's own positions, as many and as long, laid on random days ${int(s.randomRuns)} times: the share of those draws the trader did better than, and what they made on average. Around 50% is what chance gives.`}
+        foot={isNum(s.randomBeaten) && isNum(s.randomMean) ? `${plural(s.randomRuns, 'shift')} ${money(s.randomMean)}` : (s.randomNote ?? 'after the first position')}
+        title={`The trader's own predictions moved to other days, one shift for every ${noun || 'instrument'}, and traded again by the same rules and stop: every shift is run${s.randomRuns ? ` (${int(s.randomRuns)})` : ''}. The figure is the share of them the trader did better than, a tie counting half, and what they made on average. Shown from about ${int(s.randomMin?.days ?? 60)} game days and ${int(s.randomMin?.positions ?? 20)} positions: a shorter record is too short to read against chance.`}
       />
       <Tile
         label={`Best ${noun || 'coin'}`}

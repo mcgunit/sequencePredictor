@@ -1,5 +1,5 @@
-import { getAdminControlsGame, type ControlsGameView, type Interval } from '../../api';
-import { DASH, count, dayYear, fixed, perUnit, short, signedFixed, stamp, weekday } from '../../format';
+import { getAdminControlsGame, type ControlsGameView, type Interval, type Q0Past, type Q2Sees } from '../../api';
+import { DASH, count, day, dayYear, fixed, perUnit, short, signedFixed, stamp, weekday } from '../../format';
 import { useLoad } from '../../hooks/useLoad';
 import Drawer, { Section } from '../../components/admin/Drawer';
 import Chip from '../../components/admin/Chip';
@@ -46,13 +46,36 @@ const BASELINES = ['random', 'global_frequency', 'column_frequency'];
 
 // Q0 (27 Oct 2026): every row the test reads - the family, lowest p first, and any followed or judged row - each with
 // its own figures on its line; then the old band as context, nothing read against it.
+// 22 Dec 2026 (src/RowChance.py), each only on a report that carries it:
+//   pick3      the hits are digits in place (test.series: the day the scale changed), and the column says so
+//   markets    a Forward column beside the block p - the row's hits on its own day minus the same ticket's on the next
+//              days, with its p, how far the row leans on days it has seen (seen - unseen) and the row against
+//              yesterday's outcome played today. Recorded: the block p stays the flag's and the verdict's test.
+//   verdicts   re-testable: a row's earlier verdicts under its line, "not confirmed" with its power (bits.freshText)
+//   a method change: the day a row's flags and follow-ups read from
 function Q0Section({ d }: { d: ControlsGameView }) {
   const q = d.q0;
   const t = q.test;
   const vs = nullWord(t?.method);
+  const inPlace = d.game === 'pick3' && Boolean(t?.series);
+  const hitsHead = inPlace ? `In place per ${perUnit(d.unit)}` : `Hits per ${perUnit(d.unit)}`;
+  const forward = t?.forward ?? null;
+  const levels = t?.verdictLevels ?? [];
+  const help = !t ? undefined : (
+    <>
+      {inPlace ? `Pick3 hits are digits in place (rule of ${day(t.series)}, applied to every stored draw): a digit counts in its own position only, 0.3 per draw by chance. Flags and verdicts taken on the digits shared were dropped and the Sundays tested again. ` : ''}
+      {forward !== null
+        ? `The block p is conservative for a row that follows recent outcomes: shuffled, its tickets meet days they were made from, so the shuffled level sits above what a row without skill reaches and p leans to 1. Forward: the row's hits on its own ${perUnit(d.unit)} minus the same ticket's on the next ${forward}, which it cannot have seen, with a one-sided sign-flip p; ${t.forwardUnder ?? 0} of ${t.family} compared rows read under 5% there. Seen − unseen: the ticket's hits on the ${forward} ${units(d.unit)} before its own minus those after - large for a row that follows recent outcomes. The forward p is recorded beside the block p and decides nothing yet: flags and verdicts stay on the block p until both have run side by side. `
+        : ''}
+      {levels.length
+        ? `A followed row is judged on new live ${units(d.unit)} only: as many as give ${Math.round((t.powerWanted ?? 0.5) * 100)}% power at +${Math.round((t.edge ?? 0.2) * 100)}% hits, at least ${t.minVerdict ?? DASH}, at most a year of the game's ${units(d.unit)} (${t.maxVerdict ?? DASH}). "Not confirmed" is not "random": the power beside it says how often that verdict would have confirmed a row with the stated edge. After it the row can be flagged again, on the ${units(d.unit)} after that verdict only, and is judged at a stricter level each time (${levels.join(', ')}). A verdict taken on fewer than ${count(t.minDraws, d.unit)} was reopened. When a row's method changes, its flags and follow-ups read from the first ${perUnit(d.unit)} of the new method.`
+        : ''}
+    </>
+  );
   return (
     <Section
       title="Q0 chance per row"
+      help={help}
       aside={
         t && t.family ? (
           <>
@@ -92,10 +115,11 @@ function Q0Section({ d }: { d: ControlsGameView }) {
               <tr>
                 <th>Row</th>
                 <th className="num hide-sm">Live</th>
-                <th className="num">Hits per {perUnit(d.unit)}</th>
+                <th className="num">{hitsHead}</th>
                 <th className="num hide-sm">{vs}</th>
                 <th className="num">p</th>
                 <th className="num hide-sm">Corrected</th>
+                {forward !== null ? <th className="num hide-sm">Forward</th> : null}
                 <th className="hide-sm">New {units(d.unit)}</th>
               </tr>
             </thead>
@@ -109,6 +133,7 @@ function Q0Section({ d }: { d: ControlsGameView }) {
                       {r.inFamily ? ` · corrected ${correctedText(r.pHolm)}` : ''}
                     </span>
                     {r.fresh ? <span className="sub show-sm">{freshText(r.fresh, d.unit, t?.method, t?.verdictAlpha)}</span> : null}
+                    {r.seriesBreak ? <span className="sub">method changed: flags read from {day(r.seriesBreak)}</span> : null}
                   </td>
                   <td className="num hide-sm">
                     {r.live}
@@ -124,13 +149,41 @@ function Q0Section({ d }: { d: ControlsGameView }) {
                     <b>{pText(r.p)}</b>
                   </td>
                   <td className="num hide-sm">{r.inFamily ? correctedText(r.pHolm) : <span className="mut">not compared</span>}</td>
+                  {forward !== null ? (
+                    <td className="num hide-sm">
+                      {r.forward ? (
+                        <>
+                          p {pText(r.forward.p)}
+                          <span className="sub">
+                            own − next {signedFixed(r.forward.diff)} · seen − unseen {signedFixed(r.forward.gap)}
+                          </span>
+                          <span className="sub">
+                            vs yesterday&apos;s outcome {signedFixed(r.forward.persistence.diff)}, p {pText(r.forward.persistence.p)}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="fnt">{DASH}</span>
+                      )}
+                    </td>
+                  ) : null}
                   <td className="hide-sm">
                     {r.fresh ? freshText(r.fresh, d.unit, t?.method, t?.verdictAlpha) : <span className="fnt">{DASH}</span>}
                     {r.fresh?.flagP !== null && r.fresh ? (
                       <span className="sub">
                         flagged on {count(r.fresh.flagDraws, d.unit)}: {fixed(r.fresh.flagMean)} vs {vs} {fixed(r.fresh.flagNull)}, p {pText(r.fresh.flagP)}
+                        {r.fresh.flagForwardP !== null ? ` · forward p ${pText(r.fresh.flagForwardP)}` : ''}
                       </span>
                     ) : null}
+                    {r.fresh && r.fresh.forwardP !== null ? (
+                      <span className="sub">
+                        verdict&apos;s forward p {pText(r.fresh.forwardP)} (own − next {signedFixed(r.fresh.forwardDiff)}), recorded
+                      </span>
+                    ) : null}
+                    {(r.fresh?.past ?? []).map((x, i) => (
+                      <span className="sub" key={i}>
+                        {pastText(x, d.unit, vs)}
+                      </span>
+                    ))}
                   </td>
                 </tr>
               ))}
@@ -143,6 +196,20 @@ function Q0Section({ d }: { d: ControlsGameView }) {
   );
 }
 
+// A row's earlier verdict in one line (22 Dec 2026): "attempt 1: not confirmed on 10 draws · 1.200 vs fair 0.800 ·
+// p 0.083 · draw of 12 Dec · too few draws: reopened".
+function pastText(x: Q0Past, unit: string, vs: string): string {
+  return [
+    `attempt ${x.attempt ?? 1}: ${x.state ?? 'judged'} on ${count(x.verdictLength, unit)}`,
+    `${fixed(x.mean)} vs ${vs} ${fixed(x.null)}`,
+    `p ${pText(x.p)}`,
+    x.verdictAt ? `${perUnit(unit)} of ${day(x.verdictAt)}` : '',
+    x.reopened ? `too few ${units(unit)}: reopened` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 // The old Q0 band, as context only: the best of 8 untuned rows on 120 fair draws plus 2 sd across seeds - what a
 // leaderboard over noise reaches, the selection effect. No row is read against it.
 function BandContext({ d }: { d: ControlsGameView }) {
@@ -152,7 +219,10 @@ function BandContext({ d }: { d: ControlsGameView }) {
   const { scale, ticks } = niceScale(modes.flatMap(([, m]) => [m.random, m.best !== null && m.sd !== null ? m.best - 2 * m.sd : m.best, m.ceiling]));
   // every row the control runs, with its own level in each control, baselines last
   const names = [...new Set(modes.flatMap(([, m]) => Object.keys(m.perRow)))].sort((x, y) => Number(BASELINES.includes(x)) - Number(BASELINES.includes(y)) || x.localeCompare(y));
-  const perUnitText = `hits per ${perUnit(d.unit)}`;
+  // pick3 since 22 Dec 2026: the band counts digits in place too (its record's own metric); a record from before is on
+  // the digits shared and is not read (controls.js), so the band is absent until the next control run
+  const inPlace = d.game === 'pick3' && Boolean(q.test?.series);
+  const perUnitText = inPlace ? `digits in place per ${perUnit(d.unit)}` : `hits per ${perUnit(d.unit)}`;
   return (
     <>
       <p className="line" style={{ marginTop: 12 }}>
@@ -165,7 +235,11 @@ function BandContext({ d }: { d: ControlsGameView }) {
             {b.missing.length ? ` · ${oneControlText(b)}: the rule takes the higher of synthetic and shuffled, so this band can be lower than the rule's` : ''}.
           </>
         ) : q.bandUnreadable ? (
-          'Its record could not be read.'
+          inPlace ? (
+            'Its record counts the digits shared, the scale until 22 Dec 2026, or could not be read: the next control run writes one on digits in place.'
+          ) : (
+            'Its record could not be read.'
+          )
         ) : (
           'No band record for this game yet.'
         )}
@@ -300,6 +374,7 @@ function Q2Section({ d }: { d: ControlsGameView }) {
         windows of {q.window ?? DASH} · the newest {q.drawsUsed !== null ? count(q.drawsUsed, d.unit) : `${count(q.drawsCap, d.unit)} at most`}
         {q.drawsUsed !== null && q.drawsCap !== null && q.drawsUsed < q.drawsCap ? ` (of ${q.drawsCap} asked: the history is shorter)` : ''} ·{' '}
         {q.windowsTrain ?? DASH} train / {q.windowsTest ?? DASH} test windows
+        {q.independentWindows !== null ? `, ${fixed(q.independentWindows, 0)} that share no ${perUnit(d.unit)}` : ''}
         {q.fewWindows ? ` (under ${q.minWindows ?? DASH}: too few draws, fixed by the history before the run)` : ''} · {q.features ?? DASH} features ·{' '}
         {q.seeds ?? DASH} seeds · {q.quantum ? 'quantum suite included' : 'classical suite only'} · {stamp(q.at)}
       </p>
@@ -311,6 +386,14 @@ function Q2Section({ d }: { d: ControlsGameView }) {
           ? ` Failed: a comparison scored fewer than 2 seeds${scored ? ` (real ${scored.real ?? DASH}, null ${scored.null ?? DASH}, shuffled ${scored.shuffled ?? DASH} of ${q.seeds ?? DASH})` : ''}, so there is no band - the run's log says why.`
           : ''}
       </p>
+      {/* 2026-12-23: "within" is worth what the experiment can see, so the smallest planted bias it saw stands with it */}
+      {q.sees ? (
+        <p className="line">
+          What &ldquo;within&rdquo; rules out: a bias this test saw in {share(q.sees.share)} of planted histories - {seesText(q.sees)}. A weaker one reads within too.
+        </p>
+      ) : q.rule >= 4 && q.status === 'within' ? (
+        <p className="line">What &ldquo;within&rdquo; rules out was not measured for this game.</p>
+      ) : null}
       <div className="lanes">
         <div className="lane axrow">
           <span />
@@ -352,7 +435,20 @@ function Q2Section({ d }: { d: ControlsGameView }) {
   );
 }
 
+// "5 numbers this many times as likely per pick: 1.75; this share of the draws keep 2 numbers of the draw before: 0.25"
+function seesText(s: Q2Sees): string {
+  return [s.frequency, s.serial]
+    .filter((k) => k !== null)
+    .map((k) => `${k.unit}: ${k.smallest === null ? 'not seen at any strength tried' : k.smallest}`)
+    .join('; ');
+}
 const share = (v: number | null) => (v === null ? DASH : `${Math.round(v * 100)}%`);
+// a row that is no probability forecast: its exact hit rate minus the frequencies' ticket's, in points (2026-12-23)
+export function hitRateText(x: Interval | null): string {
+  if (!x || x.mean === null) return 'not compared (no frequency ticket)';
+  const points = (v: number | null) => signedFixed(v === null ? null : v * 100, 1);
+  return `${points(x.mean)} (${points(x.lo)} to ${points(x.hi)}, ${x.verdict})`;
+}
 
 // One week in how many at least one of n base-model columns clears the noise band (mean + 2 sd, one-sided: 2.28%
 // each) by chance alone: 1 / (1 - 0.9772^n), at least 2 - the old card's weeksFor.
@@ -496,6 +592,7 @@ function RowsSection({ d }: { d: ControlsGameView }) {
   const forest = forestScale(scored.map((x) => x.vsReference as Interval));
   const { scale, ticks } = niceScale(forest.values);
   const offScale = scored.filter((x) => x.vsReference && forest.off(x.vsReference));
+  const notForecast = new Map((r?.notForecast ?? []).map((x) => [x.row, x])); // 2026-12-23: read on the exact hit rate
   return (
     <>
       <Section title="Market rows">
@@ -537,7 +634,9 @@ function RowsSection({ d }: { d: ControlsGameView }) {
                         {x.reference ? <span className="tag">reference</span> : null}
                         {x.frequency ? <span className="tag">the frequencies</span> : null}
                         {x.kind ? <span className="tag">{ROW_KIND[x.kind] ?? x.kind}</span> : null}
-                        <span className="sub">{x.logScore === null ? 'no log-score' : `log-score ${signedFixed(x.logScore)} ± ${fixed(x.se)}`}</span>
+                        <span className="sub">
+                          {notForecast.has(x.row) ? 'not a probability forecast' : x.logScore === null ? 'no log-score' : `log-score ${signedFixed(x.logScore)} ± ${fixed(x.se)}`}
+                        </span>
                         <span className="sub show-sm">
                           exact {share(x.exact)} · adjacent {share(x.adjacent)} · direction {share(x.direction)}
                         </span>
@@ -608,6 +707,12 @@ function RowsSection({ d }: { d: ControlsGameView }) {
                 <b>{r.errors} failed</b> (the report names none).
               </p>
             ) : null}
+            {r.notForecast.length ? (
+              <p className="line">
+                Not a probability forecast, so read on the exact hit rate minus that of the frequencies&apos; ticket (points, 95% interval):{' '}
+                {r.notForecast.map((x) => `${short(x.row)} ${hitRateText(x.vsFrequencyExact)}`).join('; ')}.
+              </p>
+            ) : null}
             {offScale.length ? (
               <p className="line">
                 Off the axis (more than {OFF_SCALE_WIDTHS} median interval widths from zero, so the others stay readable):{' '}
@@ -622,7 +727,8 @@ function RowsSection({ d }: { d: ControlsGameView }) {
               {units(d.unit)} rather than single ones, since a good or bad stretch carries over from one {perUnit(d.unit)} to the next. Each column holds
               many rows at once: about one in forty reads better by chance alone.{r.floor !== null ? ` A probability under ${r.floor} is scored as ${r.floor}.` : ''} Hit
               rates over the same {units(d.unit)}: the exact bin, the bin or a neighbour, and the direction. Profit and loss is left out (price units). Market
-              rows are the market models, lottery rows the lottery models run on this market, baselines the random and frequency picks.
+              rows are the market models, lottery rows the lottery models run on this market, baselines the random and frequency picks. A row that gives some
+              bin no chance at all is not a probability forecast: its log-score would measure the floor, so it has none and is read on its exact hit rate.
               </p>
               <p>
               In reports from 26 Oct 2026 on, the baselines are scored like every row: random gives every bin the same chance; column frequency gives each

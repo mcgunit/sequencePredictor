@@ -13,15 +13,19 @@ from datetime import datetime
 from src.Backtester import Backtester, BacktestTimeout
 from src.DataLoader import DataLoader
 from src.HyperoptRunner import (open_study, fail_stale_running_trials, has_completed_trials, optimize_study,
-                                install_sigterm_handler)
+                                install_sigterm_handler, design_points, design_stop, design_signature, enqueue_design,
+                                fail_waiting_trials, stored_trials_fit)
 from src.Markov import Markov
 from src.MarkovMonteCarlo import MarkovMonteCarlo
 from src.MarkovBayesian import MarkovBayesian
 from src.MarkovBayesianEnhanched import MarkovBayesianEnhanced
-from src.PoissonMonteCarlo import PoissonMonteCarlo
+from src.PoissonMonteCarlo import PoissonMonteCarlo, WINDOW_KEY as POISSON_WINDOW_KEY, DEFAULT_RECENT_DRAWS as POISSON_WINDOW
 from src.PoissonMarkov import PoissonMarkov
 from src.LaplaceMonteCarlo import LaplaceMonteCarlo
 from src.HybridStatisticalModel import HybridStatisticalModel
+from src.MultiPick import in_score_order
+from src.RowVariants import stash_scores
+from src.VoteRows import voting_rows, vote_ranks, weight_scores
 from src.ModelFactory import BASE_MODEL_NAMES, build_models, prepare_foundation_scores
 from src.MarketModels import GARCH_NAME, HMM_NAME, LOG_FLOOR, MARKET_DEFAULTS, build_market_models
 from src.TuningScore import score_rows, score_bets_by_day, attrs_for_trial, describe
@@ -204,10 +208,58 @@ def served_keno_subsets(model_name):
 # terminates its pool and the trial is recorded as PRUNED (see run_backtest).
 TRIAL_TIMEOUT_SECONDS = 1200
 KENO_DAY_TABLE_REFIT_EVERY = 7   # the keno day table's boosting refit cadence (build_keno_ensemble_day_data)
-# The weekly run's shape, shared with TuningControls.py so its control band is
-# measured with the same number of trials on the same window.
+# The run's shape until 2026-12-22 (15 trials on 90 draws for every row and game), still what TuningControls.py
+# reads for its control studies, and DEFAULT_DAYS is still two things that must not move with the tuning windows:
+# the window of a row or game the tables below do not name (the month games, a by-hand run), and the cut of the
+# keno meta rows' out-of-sample copies - TrainMetaLearner.py fits them on the table days before the newest
+# DEFAULT_DAYS draws, and the keno sub-selection step scores exactly those draws (scored_days).
 DEFAULT_TRIALS = 15
 DEFAULT_DAYS = 90
+
+# --- the default search (decision 2026-12-22, from the review of 61,788 past trials) ---------------------------
+# What the record showed for this tuner (73 studies, 14,985 trials, 16 weekends): within a run the spread of the 15
+# scores was smaller than one trial's standard error for every lottery row (only the Regime HMM exceeded it), the
+# gate replaced 20 of 584 row-weeks, and the replacement rate fell with the trial count the way the maximum of
+# noise does (2.1% at 15 trials, 0.6% at 3). The search cannot tell two settings apart on 90 draws. The default is
+# therefore: fewer searched settings (a setting that is fixed stays a suggest call with a one-value range, so the
+# served value is still scored as it is by the gate and a hand run can still widen it with --ranges), fewer trials,
+# more scored draws, and the same points every run.
+#
+# Trials per row and run: the points of the row's fixed design (src/HyperoptRunner.design_points - the same
+# configurations every run, enqueued, never sampled). A row without a searched setting has one point: its one
+# configuration is scored once, for the vote weight and the gate's record, and nothing is chosen. -t overrides the
+# count for every row of a run (duplicate points are left out, so such a row still runs one).
+ROW_TRIALS = {
+    "Markov": 8, "MarkovMonteCarlo": 8, "MarkovBayesian": 6, "MarkovBayesianEnhanced": 6, "PoissonMarkov": 2,
+    "PoissonMonteCarlo": 1, "LaPlaceMonteCarlo": 1, "HybridStatistical": 1,
+    "KenoSubsetTuning": 8, "Garch": 4, "RegimeHmm": 10,
+}
+# Scored draws per game (the window every trial and gate reference is backtested on; -d overrides it for a run).
+# 90 draws left a Lotto setting needing 0.25 hits a draw more than another (31% above chance) to stand two paired
+# standard errors apart; the longer windows about halve that. Not lengthened to make up for the lockbox: its days
+# inside the window are backtested and not scored, as before (about 296 scored of 360 on the daily games).
+SCORED_DAYS = {
+    "keno": 360, "pick3": 360, "jokerplus": 360, "crypto": 360, "shares": 360,
+    "lotto": 300, "euromillions": 300,
+    "eurodreams": 150, "vikinglotto": 150,
+    "cryptoweek": 100, "sharesweek": 200,
+}
+
+
+def row_trials(strategy_name):
+    """The design points a row is scored on per run (ROW_TRIALS; DEFAULT_TRIALS for a row the table does not name)."""
+    return ROW_TRIALS.get(strategy_name, DEFAULT_TRIALS)
+
+
+def scored_days(strategy_name, dataset_name):
+    """
+    The backtest window of a row on a game, in draws: SCORED_DAYS, DEFAULT_DAYS for a game it does not name (the
+    month games: window_draws shortens it further). KenoSubsetTuning always DEFAULT_DAYS: its meta rows are ranked by
+    copies fitted before the newest DEFAULT_DAYS draws, so a longer window would add days none of them may score.
+    """
+    if strategy_name == "KenoSubsetTuning":
+        return DEFAULT_DAYS
+    return SCORED_DAYS.get(dataset_name, DEFAULT_DAYS)
 # Champion/challenger gate (src/TuningGate.py), set from the CLI in __main__:
 # this run's best trial replaces the served parameters only if it beats them
 # and the untuned defaults, re-scored on the same window, by GATE_MARGIN.
@@ -430,7 +482,11 @@ def run_backtest(model_name, model, dataset_name, dataPath, game_cfg, subsets, d
     # the variety rule's fields (12 Nov 2026) on the same scored days: one ticket per draw, "<model>_prediction"
     model_summary["tuning"] = score_rows(results, model_name, payout=has_payout, positional=positional, game=dataset_name,
                                          proper=bool(proper), floor=LOG_FLOOR,
-                                         variety_line=VARIETY_LINE if variety_applies(dataset_name, proper) else None)
+                                         variety_line=VARIETY_LINE if variety_applies(dataset_name, proper) else None,
+                                         # dates (2026-12-23): the per-day series the gate pairs carries the draws' dates, as
+                                         # the boosting tuner's does - an out-of-sample day is counted by its date, never by
+                                         # a row index that moves when a missing draw is inserted into the past
+                                         dates=list(getattr(loader, "dates", []) or []))
     return model_summary
 
 
@@ -472,31 +528,93 @@ def finish_trial(trial, model_summary):
     return score_from_summary(model_summary)
 
 
+# HybridStatistical's fixed temperature and alpha (2026-12-22): the defaults Predictor.py's template carries
+HYBRID_TEMPERATURE = 0.918188590362822
+HYBRID_ALPHA = 0.7874157368729954
+
+
+def suggest_held(trial, name, choices, kept):
+    """
+    A list knob the default search holds to `kept` (2026-12-22), the way a run's own --choices holds one
+    (src/SearchRanges.RangedTrial): the trials pick among the kept values, and
+      - a gate reference (a FixedTrial: the served parameters, the defaults, a backtest of what is served) is asked
+        with the whole list, so a served value outside the kept ones is scored as it is - a list narrowed in the
+        suggest call itself makes FixedTrial refuse it, the incumbent then "could not be scored" and blocks nothing;
+      - a run that names the knob with --choices picks from the whole list through its own choices.
+    hyperoptSpaces.json (the probe) lists the kept values: what the default search picks from.
+    """
+    base, named = trial, False
+    while isinstance(base, sranges.RangedTrial):
+        named = named or isinstance(base._ranges.get(name), sranges.Choices)
+        base = base._trial
+    if named or isinstance(base, optuna.trial.FixedTrial):
+        return trial.suggest_categorical(name, list(choices))
+    return trial.suggest_categorical(name, [choice for choice in choices if choice in kept])
+
+
+# The chain's order per game (2026-12-22), for Markov and MarkovMonteCarlo alike: the orders at which at least 80% of
+# the next draw's lookups find a context seen five times or more (last 90 draws, production data). Order 2 reaches
+# that on keno, Joker+, crypto and shares, order 3 on pick3 only (91%); on Lotto order 2 has 29%, on the week games
+# 8% and 39%. A game the table does not name searches order 1. Not read in a set game's within-draw mode.
+MARKOV_MAX_ORDER = {"keno": 2, "jokerplus": 2, "crypto": 2, "shares": 2, "pick3": 3}
+# markovAlpha in the within-draw mode, which does not read it (nor the blend mode): one value, so the setting is on
+# every trial - the gate builds its references from the best trial's settings - and nothing is searched there.
+MARKOV_WITHIN_ALPHA = 0.5
+RECENCY_MODES = ["linear", "log", "constant"]
+BLEND_MODES = ["linear", "harmonic", "log"]
+
+
+def markov_order_range(dataset_name):
+    """(1, the highest chain order searched on this game)."""
+    return 1, MARKOV_MAX_ORDER.get(dataset_name, 1)
+
+
+def markov_mc_chain_ranges(dataset_name):
+    """{key: (low, high)} of markovMcOrder and markovMcMinOccurences for this game's MarkovMonteCarlo study."""
+    return {"markovMcOrder": markov_order_range(dataset_name), "markovMcMinOccurences": (1, 1)}
+
+
 def objective_markov(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, years_back):
     # Positional games (Pick3, Joker+): digits stay in drawn order and Markov
     # scores whole tickets by pair affinity - see Helpers.is_positional_game.
+    #
+    # The default search of 2026-12-22 (src/Markov.py was rewritten that day: a set game's ticket is the n best
+    # numbers by an untempered per-number score). Probed on that code, ten days a knob:
+    #   - markovSoftMaxTemperature and markovPairDecayFactor change no ticket on a set game: positional games only;
+    #   - markovMinOccurences is fixed at 1 (it applies to a context's total count since 21 Dec 2026; above 1 it is
+    #     a no-op or sends the lookup back to the plain frequencies, and the smoothing shrinks thin contexts anyway);
+    #   - markovSmoothingFactor is a pseudo-count and the only shrinkage: log 0.05-5 (0.01-1 linear until then);
+    #   - markovRecencyMode keeps its three modes (5-10 of 10 tickets change on the set games), the weight is 1.0;
+    #   - markovBlendMode is held to linear, where markovAlpha is read; neither is read in the within-draw mode;
+    #   - markovOrder per game (MARKOV_MAX_ORDER).
     is_positional = helpers.is_positional_game(dataset_name)
 
     model = Markov()
     model.setDataPath(dataPath)
-    model.setSoftMAxTemperature(trial.suggest_float('markovSoftMaxTemperature', 0.1, 1.0))
-    model.setMinOccurrences(trial.suggest_int('markovMinOccurences', 1, 20))
-    model.setAlpha(trial.suggest_float('markovAlpha', 0.1, 1.0))
-    model.setRecencyWeight(trial.suggest_float('markovRecencyWeight', 0.1, 2.0))
-    model.setRecencyMode(trial.suggest_categorical('markovRecencyMode', ["linear", "log", "constant"]))
-    model.setPairDecayFactor(trial.suggest_float('markovPairDecayFactor', 0.1, 1.0))
-    model.setSmoothingFactor(trial.suggest_float('markovSmoothingFactor', 0.01, 1.0))
-    # markovSubsetSelectionMode is no longer searched (7 Oct 2026): Markov.generate_best_subset was never
-    # reading it, and the stored 'softmax' would have sampled the keno subset almost uniformly; the subset is the top k.
-    model.setBlendMode(trial.suggest_categorical('markovBlendMode', ["linear", "harmonic", "log"]))
-    model.setMarkovOrder(trial.suggest_int('markovOrder', 1, 3))
-
-    model.setSortedPrediction(not is_positional)
-    model.setUsePairScoring(is_positional)
+    if is_positional:
+        model.setSoftMAxTemperature(trial.suggest_float('markovSoftMaxTemperature', 0.1, 1.0))
+    model.setMinOccurrences(trial.suggest_int('markovMinOccurences', 1, 1))
     # Which transition the chain learns (README, 5 Oct 2026): the set games
     # choose between the column definition and the 2025 within-draw one; a
     # positional game has only the column path.
-    model.setTransitionMode(trial.suggest_categorical('markovTransitionMode', ["column", "within"]) if not is_positional else "column")
+    transition_mode = trial.suggest_categorical('markovTransitionMode', ["column", "within"]) if not is_positional else "column"
+    model.setTransitionMode(transition_mode)
+    if transition_mode == "within":
+        model.setAlpha(trial.suggest_float('markovAlpha', MARKOV_WITHIN_ALPHA, MARKOV_WITHIN_ALPHA))
+    else:
+        model.setAlpha(trial.suggest_float('markovAlpha', 0.1, 1.0))
+    model.setRecencyWeight(trial.suggest_float('markovRecencyWeight', 1.0, 1.0))
+    model.setRecencyMode(trial.suggest_categorical('markovRecencyMode', RECENCY_MODES))
+    if is_positional:
+        model.setPairDecayFactor(trial.suggest_float('markovPairDecayFactor', 0.1, 1.0))
+    model.setSmoothingFactor(trial.suggest_float('markovSmoothingFactor', 0.05, 5.0, log=True))
+    # markovSubsetSelectionMode is no longer searched (7 Oct 2026): Markov.generate_best_subset was never
+    # reading it, and the stored 'softmax' would have sampled the keno subset almost uniformly; the subset is the top k.
+    model.setBlendMode(suggest_held(trial, 'markovBlendMode', BLEND_MODES, ["linear"]))
+    model.setMarkovOrder(trial.suggest_int('markovOrder', *markov_order_range(dataset_name)))
+
+    model.setSortedPrediction(not is_positional)
+    model.setUsePairScoring(is_positional)
     model.setPairScoringWeight(trial.suggest_float('markovPairScoringWeight', 0.1, 2.0) if is_positional else 0.0)
 
     subsets = []
@@ -508,60 +626,14 @@ def objective_markov(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, y
     return finish_trial(trial, run_backtest("markov", model, dataset_name, dataPath, game_cfg, subsets, days_to_rebuild, years_back))
 
 
-# MarkovMonteCarlo's chain: the (low, high) the study searches for its order and
-# for the count under which a transition is pruned. The week games search a
-# narrower box (25 Oct 2026, item 6). Until 21 Dec 2026 Markov._normalize_table
-# dropped every transition whose recency-weighted count was under
-# markovMcMinOccurences; since 21 Dec 2026 the minimum applies to the context's
-# total count and a kept context is smoothed (Markov._column_rows), so more
-# columns stay live than the shares below, measured under the old rule. Under the old rule,
-# and a column whose current context has none left falls back to its plain
-# frequencies - the chain then plays no part. The week games are short: 223
-# (cryptoweek) and 425 (sharesweek) weekly draws, so the 90 weeks of the tuning
-# window are predicted from 133-222 and 335-424 draws. Counted on that window
-# with constant weights (the lowest any recency mode gives - linear and log only
-# raise the counts), the share of a week's columns whose current context keeps
-# a transition:
-#   order 1, minimum 1/2/3/4/5/6:  cryptoweek 100/99/92/69/47/21%, sharesweek 100/100/100/100/99/85%
-#   order 2, minimum 1/2/3:        cryptoweek 84/19/1%,             sharesweek 96/42/8%
-#   order 3, minimum 1/2:          cryptoweek 18/0%,                sharesweek 28/1%
-# Nearly every order-2 or order-3 transition (100 or 1,000 contexts per column,
-# ten next values each) is seen only once or twice in the whole history (97-100%
-# of those seen at all), so past a minimum of 1 the chain is pruned on most
-# columns at those orders - and the 1-3 x 1-20 box let the sampler settle
-# there: cryptoweek's study put 32 of its 45 trials at order 3, and its served
-# order 3 / minimum 20 (log recency) falls back on every column of every week
-# of the window, as the untuned order 1 / minimum 9 did on 96% of them (every
-# column of the week, 1% of the columns live) - the column frequencies, whose
-# per-slot mode is the OrderStatistics Baseline's ticket (one ticket for the 31
-# back-built weeks of 8 Mar - 4 Oct 2026). sharesweek's served order 1 /
-# minimum 1 is live on every week and stays inside its box. The week games
-# search order 1, with the minimum up to the largest count that keeps nine
-# columns in ten live: 3 on cryptoweek, 5 on sharesweek. Every other game keeps
-# the full box. Safe under the gate: the served parameters and the defaults
-# are re-scored on the same objective whatever the box (a served value outside
-# it is scored as is, TuningGate.evaluate_reference), so the fallback stays
-# served unless a live chain beats it - on cryptoweek's window of 25 Oct it
-# scored 0.655 against 0.44-0.57 for 26 points of the new box, scored read-only
-# by this objective, so it may stay a while. The studies keep their names - the
-# codebase starts a fresh study when the objective's scale changes
-# (<game>-rl_ticket_gated, <game>-<variant>_slot_bound), and this objective is
-# unchanged: Optuna accepts a narrower int range on a stored parameter (only its
-# kind and log flag must match), the older trials stay as sampler history and
-# the gate judges only this run's trials.
-MARKOV_MC_CHAIN_RANGES = {"markovMcOrder": (1, 3), "markovMcMinOccurences": (1, 20)}
-MARKOV_MC_WEEK_CHAIN_RANGES = {
-    "cryptoweek": {"markovMcOrder": (1, 1), "markovMcMinOccurences": (1, 3)},
-    "sharesweek": {"markovMcOrder": (1, 1), "markovMcMinOccurences": (1, 5)},
-}
-
-
-def markov_mc_chain_ranges(dataset_name):
-    """{key: (low, high)} of markovMcOrder and markovMcMinOccurences for this game's MarkovMonteCarlo study."""
-    return MARKOV_MC_WEEK_CHAIN_RANGES.get(dataset_name, MARKOV_MC_CHAIN_RANGES)
-
-
 def objective_markov_mc(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, years_back):
+    # The same chain rules as Markov (2026-12-22): the minimum fixed at 1, the smoothing on log 0.05-5, the recency
+    # weight 1.0, the order per game. The week games' own boxes of 25 Oct 2026 (order 1, a minimum up to 3 and 5) were
+    # derived from the per-cell pruning that ended on 21 Dec 2026 and are gone: order 1, minimum 1, like every game
+    # MARKOV_MAX_ORDER does not name. The temperature stays on every game: this row votes over tickets sampled with
+    # it, set games included. markovMcNumSimulations is fixed at 1,000 (rank correlation with the score -0.01 over
+    # 2,220 trials; it sets the vote's noise and its cost). markovMcPairDecayFactor is no longer asked for: nothing
+    # reads it here (the base chain never scores pairs), on any game.
     is_positional = helpers.is_positional_game(dataset_name)
     chain = markov_mc_chain_ranges(dataset_name)
 
@@ -570,16 +642,15 @@ def objective_markov_mc(trial, dataset_name, dataPath, game_cfg, days_to_rebuild
     base.setSoftMAxTemperature(trial.suggest_float('markovMcSoftMaxTemperature', 0.1, 1.0))
     base.setMinOccurrences(trial.suggest_int('markovMcMinOccurences', *chain['markovMcMinOccurences']))
     base.setAlpha(trial.suggest_float('markovMcAlpha', 0.1, 1.0))
-    base.setRecencyWeight(trial.suggest_float('markovMcRecencyWeight', 0.1, 2.0))
-    base.setRecencyMode(trial.suggest_categorical('markovMcRecencyMode', ["linear", "log", "constant"]))
-    base.setPairDecayFactor(trial.suggest_float('markovMcPairDecayFactor', 0.1, 1.0))
-    base.setSmoothingFactor(trial.suggest_float('markovMcSmoothingFactor', 0.01, 1.0))
+    base.setRecencyWeight(trial.suggest_float('markovMcRecencyWeight', 1.0, 1.0))
+    base.setRecencyMode(trial.suggest_categorical('markovMcRecencyMode', RECENCY_MODES))
+    base.setSmoothingFactor(trial.suggest_float('markovMcSmoothingFactor', 0.05, 5.0, log=True))
     # suggested even where the range is one value, so a written challenger carries its order
     base.setMarkovOrder(trial.suggest_int('markovMcOrder', *chain['markovMcOrder']))
     base.setSortedPrediction(not is_positional)
 
     model = MarkovMonteCarlo(base)
-    model.setNumOfSimulations(trial.suggest_int('markovMcNumSimulations', 100, 2000, step=100))
+    model.setNumOfSimulations(trial.suggest_int('markovMcNumSimulations', 1000, 1000))
 
     subsets = []
     if "keno" in dataset_name:
@@ -591,10 +662,14 @@ def objective_markov_mc(trial, dataset_name, dataPath, game_cfg, days_to_rebuild
 
 
 def objective_markov_bayesian(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, years_back):
+    # 2026-12-22: no pruning (minimum 0) and the temperature on a log scale as the one sharpening knob. The
+    # between-draw transition counts match independent draws in mean and spread on every game, so a count threshold
+    # keeps the cells that came up more often by chance; at temperature 0.05 any threshold up to the expected count
+    # leaves the ticket unchanged on 96-100% of the days.
     model = MarkovBayesian()
     model.setDataPath(dataPath)
-    model.setSoftMAxTemperature(trial.suggest_float('markovBayesianSoftMaxTemperature', 0.05, 1.0))
-    model.setMinOccurrences(trial.suggest_int('markovBayesianMinOccurences', 3, 15))
+    model.setSoftMAxTemperature(trial.suggest_float('markovBayesianSoftMaxTemperature', 0.05, 1.0, log=True))
+    model.setMinOccurrences(trial.suggest_int('markovBayesianMinOccurences', 0, 0))
     model.setAlpha(trial.suggest_float('markovBayesianAlpha', 0.2, 0.9))
     model.setSortedPrediction(not helpers.is_positional_game(dataset_name))
 
@@ -608,11 +683,13 @@ def objective_markov_bayesian(trial, dataset_name, dataPath, game_cfg, days_to_r
 
 
 def objective_markov_bayesian_enhanced(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, years_back):
+    # 2026-12-22: as MarkovBayesian - no pruning, the temperature on a log scale. The 1-20 minimum made this a
+    # frequency-only row on Vikinglotto above 10 and on EuroDreams above 15 (2.6% and 21% of the cells kept at 10).
     model = MarkovBayesianEnhanced()
     model.setDataPath(dataPath)
-    model.setSoftMAxTemperature(trial.suggest_float('markovBayesianEnhancedSoftMaxTemperature', 0.1, 1.0))
+    model.setSoftMAxTemperature(trial.suggest_float('markovBayesianEnhancedSoftMaxTemperature', 0.1, 1.0, log=True))
     model.setAlpha(trial.suggest_float('markovBayesianEnhancedAlpha', 0.1, 1.0))
-    model.setMinOccurrences(trial.suggest_int('markovBayesianEnhancedMinOccurences', 1, 20))
+    model.setMinOccurrences(trial.suggest_int('markovBayesianEnhancedMinOccurences', 0, 0))
     model.setSortedPrediction(not helpers.is_positional_game(dataset_name))
 
     subsets = []
@@ -625,10 +702,16 @@ def objective_markov_bayesian_enhanced(trial, dataset_name, dataPath, game_cfg, 
 
 
 def objective_poisson_mc(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, years_back):
+    # Not searched since 2026-12-22 (code audit finding boost-foundation-ensemble-5): the row's ticket is the closed
+    # form of its per-position rates (src/PoissonMonteCarlo.py), so the simulation count is read by nothing and is
+    # no longer asked for, and the weight factor scales every rate alike - it never ranked a number. Both were
+    # searched for 16 weekends as if they were model parameters (rank correlation of the factor with the score: 0.056
+    # over 1,920 trials). The factor and the window are one-value ranges: the served values are still scored as they
+    # are, and the window is the one key every caller reads (PoissonMonteCarlo.WINDOW_KEY).
     model = PoissonMonteCarlo()
     model.setDataPath(dataPath)
-    model.setNumOfSimulations(trial.suggest_int('poissonMonteCarloNumberOfSimulations', 100, 1000, step=100))
-    model.setWeightFactor(trial.suggest_float('poissonMonteCarloWeightFactor', 0.1, 1.0))
+    model.setWeightFactor(trial.suggest_float('poissonMonteCarloWeightFactor', 1.0, 1.0))
+    model.setRecentDraws(trial.suggest_int(POISSON_WINDOW_KEY, POISSON_WINDOW, POISSON_WINDOW))
     model.setSortedPrediction(not helpers.is_positional_game(dataset_name))
 
     subsets = []
@@ -641,11 +724,14 @@ def objective_poisson_mc(trial, dataset_name, dataPath, game_cfg, days_to_rebuil
 
 
 def objective_poisson_markov(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, years_back):
+    # 2026-12-22: the weight is a real blend now (the ticket is the top of the normalised blend, src/PoissonMarkov.py;
+    # until then it was a switch at 0.5 - the same score in 158 of 158 groups of trials on one side of it), searched
+    # at its two design points 0.25 and 0.75. The simulation count is read by nothing (the Poisson part is its closed
+    # form) and is no longer asked for.
     model = PoissonMarkov()
     model.setDataPath(dataPath)
-    weight = trial.suggest_float('poissonMarkovWeight', 0.1, 1.0)
+    weight = trial.suggest_float('poissonMarkovWeight', 0.25, 0.75, step=0.5)
     model.setWeights(poisson_weight=weight, markov_weight=1 - weight)
-    model.setNumberOfSimulations(trial.suggest_int('poissonMarkovNumberOfSimulations', 100, 1000, step=100))
     model.setSortedPrediction(not helpers.is_positional_game(dataset_name))
 
     subsets = []
@@ -658,9 +744,12 @@ def objective_poisson_markov(trial, dataset_name, dataPath, game_cfg, days_to_re
 
 
 def objective_laplace_mc(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, years_back):
+    # Not searched since 2026-12-22: the simulation count is the row's only setting and it is not a model parameter -
+    # it sets how random the ticket is and what it costs (the Lotto ticket at 100, 300 and 1,000 simulations shares
+    # 22-31% of its numbers with the one at 2,000). One value, the default.
     model = LaplaceMonteCarlo()
     model.setDataPath(dataPath)
-    model.setNumOfSimulations(trial.suggest_int('laplaceMonteCarloNumberOfSimulations', 100, 1000, step=100))
+    model.setNumOfSimulations(trial.suggest_int('laplaceMonteCarloNumberOfSimulations', 900, 900))
     model.setSortedPrediction(not helpers.is_positional_game(dataset_name))
 
     subsets = []
@@ -673,12 +762,17 @@ def objective_laplace_mc(trial, dataset_name, dataPath, game_cfg, days_to_rebuil
 
 
 def objective_hybrid(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, years_back):
+    # Not searched since 2026-12-22: its four shared knobs showed rank correlations of 0.07 or less with the score
+    # over 975 trials, at 58 minutes a week. One value each: the temperature, alpha and simulation count of the
+    # defaults, and a minimum of 1 - the one value feeds two units (the Markov voter's context total and the
+    # MarkovBayesian voter's weighted cell count), and the default 19 pruned the MarkovBayesian voter to a frequency
+    # row on EuroDreams and Vikinglotto.
     model = HybridStatisticalModel()
     model.setDataPath(dataPath)
-    model.setSoftMaxTemperature(trial.suggest_float('hybridStatisticalModelSoftMaxTemperature', 0.1, 1.0))
-    model.setAlpha(trial.suggest_float('hybridStatisticalModelAlpha', 0.1, 1.0))
-    model.setMinOccurrences(trial.suggest_int('hybridStatisticalModelMinOcurrences', 1, 20))
-    model.setNumberOfSimulations(trial.suggest_int('hybridStatisticalModelNumberOfSimulations', 100, 1000, step=100))
+    model.setSoftMaxTemperature(trial.suggest_float('hybridStatisticalModelSoftMaxTemperature', HYBRID_TEMPERATURE, HYBRID_TEMPERATURE))
+    model.setAlpha(trial.suggest_float('hybridStatisticalModelAlpha', HYBRID_ALPHA, HYBRID_ALPHA))
+    model.setMinOccurrences(trial.suggest_int('hybridStatisticalModelMinOcurrences', 1, 1))
+    model.setNumberOfSimulations(trial.suggest_int('hybridStatisticalModelNumberOfSimulations', 900, 900))
     model.setSortedPrediction(not helpers.is_positional_game(dataset_name))
 
     subsets = []
@@ -710,11 +804,30 @@ def objective_hybrid(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, y
 # range keeps its floor at two (the Single ablation is the one-regime model),
 # and restarts/iterations/min_covar stay at their defaults for cost.
 
+# The default search of the market rows (2026-12-22). Their trials did show real differences, and the models were
+# not touched by the 21-22 Dec changes, so the boxes are narrowed on measured numbers (nats of log-score, run
+# effects removed):
+#   garchDist "t" (normal is 0.009-0.085 worse in all four markets) and garchMean "constant" (largest effect
+#   0.004): held to that one value; garchWindow stays searched on 1,250-3,000 - crypto's best sits at 1,250-1,500 in
+#   every run (+0.023, SE 0.005, over 1,500-2,000) and cryptoweek prefers 2,250-3,000;
+#   regimeHmmFeatures "returns" (best or within 0.002 of best in all four; the other sets cost 0.057-0.082 on
+#   crypto, 0.03 on shares) - on that set the single-regime ablation is a random walk with drift, which the gate
+#   record says ("features"); regimeHmmValidation 250 and regimeHmmWindow 1,500 (crypto's expanding window -0.060,
+#   shares at 750 -0.028; 1,500 within 0.007 of best); the two lookbacks are not read with "returns": one value
+#   each, so a served feature set that reads them is still scored with its served lookbacks;
+#   regimeHmmMax 3-6 on crypto (it improves up to the old bound: 130 of 150 trials and all 11 run-bests at 5), 2-4
+#   elsewhere; regimeHmmPenalty log 0.25-1 (above 1: -0.04 to -0.05 on crypto), except shares, which keeps 0.25-4
+#   (above 1 is +0.013, SE 0.005, and 4 of its 7 run-bests sit there); regimeHmmShrinkage 0.2-0.8 (the best bin was
+#   the top one of 0-0.5 in three markets).
+REGIME_HMM_MAX = {"crypto": (3, 6)}
+REGIME_HMM_PENALTY = {"shares": (0.25, 4.0)}
+
+
 def objective_garch(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, years_back):
     params = {
-        "garchMean": trial.suggest_categorical("garchMean", ["constant", "zero", "ar1"]),
-        "garchDist": trial.suggest_categorical("garchDist", ["t", "normal"]),
-        "garchWindow": trial.suggest_int("garchWindow", 500, 3000, step=250),
+        "garchMean": suggest_held(trial, "garchMean", ["constant", "zero", "ar1"], ["constant"]),
+        "garchDist": suggest_held(trial, "garchDist", ["t", "normal"], ["t"]),
+        "garchWindow": trial.suggest_int("garchWindow", 1250, 3000, step=250),
     }
     model = build_market_models(dataPath, params)[GARCH_NAME]
     return finish_trial(trial, run_backtest(GARCH_NAME, model, dataset_name, dataPath, game_cfg, [],
@@ -722,15 +835,16 @@ def objective_garch(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, ye
 
 
 def objective_regime_hmm(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, years_back):
+    penalty = REGIME_HMM_PENALTY.get(dataset_name, (0.25, 1.0))
     params = {
-        "regimeHmmMax": trial.suggest_int("regimeHmmMax", 2, 5),
-        "regimeHmmPenalty": trial.suggest_float("regimeHmmPenalty", 0.25, 4.0, log=True),
-        "regimeHmmValidation": trial.suggest_int("regimeHmmValidation", 120, 400, step=10),
-        "regimeHmmWindow": trial.suggest_categorical("regimeHmmWindow", [0, 750, 1000, 1500, 2000]),
-        "regimeHmmFeatures": trial.suggest_categorical("regimeHmmFeatures", ["returns,vol,mom", "returns,vol", "returns,mom", "returns"]),
-        "regimeHmmVolLookback": trial.suggest_int("regimeHmmVolLookback", 20, 120, step=10),
-        "regimeHmmMomLookback": trial.suggest_int("regimeHmmMomLookback", 5, 60, step=5),
-        "regimeHmmShrinkage": trial.suggest_float("regimeHmmShrinkage", 0.0, 0.5),
+        "regimeHmmMax": trial.suggest_int("regimeHmmMax", *REGIME_HMM_MAX.get(dataset_name, (2, 4))),
+        "regimeHmmPenalty": trial.suggest_float("regimeHmmPenalty", penalty[0], penalty[1], log=True),
+        "regimeHmmValidation": trial.suggest_int("regimeHmmValidation", 250, 250),
+        "regimeHmmWindow": suggest_held(trial, "regimeHmmWindow", [0, 750, 1000, 1500, 2000], [1500]),
+        "regimeHmmFeatures": suggest_held(trial, "regimeHmmFeatures", ["returns,vol,mom", "returns,vol", "returns,mom", "returns"], ["returns"]),
+        "regimeHmmVolLookback": trial.suggest_int("regimeHmmVolLookback", MARKET_DEFAULTS["regimeHmmVolLookback"], MARKET_DEFAULTS["regimeHmmVolLookback"]),
+        "regimeHmmMomLookback": trial.suggest_int("regimeHmmMomLookback", MARKET_DEFAULTS["regimeHmmMomLookback"], MARKET_DEFAULTS["regimeHmmMomLookback"]),
+        "regimeHmmShrinkage": trial.suggest_float("regimeHmmShrinkage", 0.2, 0.8),
     }
     model = build_market_models(dataPath, params)[HMM_NAME]
     return finish_trial(trial, run_backtest(HMM_NAME, model, dataset_name, dataPath, game_cfg, [],
@@ -759,6 +873,7 @@ KENO_SUBSET_META_ROWS = {
 # fitted on ("train_dates", newest "trained_through"). The day table uses that copy only, and only on days after its
 # newest training day; a row without a usable copy is left out of the step - not suggested, not scored, not gated.
 KENO_SUBSET_TUNING_GAMES = ("keno",)
+KENO_SUBSET_TEMPERATURE = 0.5   # the sub-selection's one temperature since 2026-12-22 (keno_subset_settings)
 KENO_SUBSET_TUNING_DIR = "subset_tuning"
 
 
@@ -792,11 +907,42 @@ def keno_subset_meta_rows(days):
     return [row for row in KENO_SUBSET_META_ROWS if any(day.get(f"{row}_ticket") is not None for day in days)]
 
 
+def keno_day_vote(row, model_names, dataset_name, draw_size, vote_scores):
+    """
+    (ticket, {number: vote}) of the WeightedEnsemble Model on one day-table row, (None, {}) without one - the vote
+    Predictor.addWeightedEnsemblePrediction serves on a set game (2026-12-23), over the rows the table can rebuild:
+    every row votes with its own rank-normalised scores over the whole range (src/VoteRows.vote_ranks, from the
+    scores Predictor.applyMultiPick leaves on it), a row without scores with its ticket, the yardstick not at all,
+    weighted by `vote_scores` (src/VoteRows.weight_scores: out-of-sample scores, none = equal weights), and the
+    votes as they are - generate_subset_from_scores' softmax reads their scale. Until then this step still counted
+    ticket membership under the in-sample modelScores and divided the counts by their sum, so the sub-selection mode
+    was tuned on a vote that is no longer served.
+    """
+    rows = []
+    for name in model_names:
+        ticket, scores = row.get(f"{name}_prediction"), row.get(f"{name}_scores")
+        if not ticket:
+            continue
+        entry = {"name": name, "predictions": [list(ticket)]}
+        if scores:
+            stash_scores(entry, scores)
+            entry["predictions"] = [in_score_order(ticket, None, scores)]    # as served: the vote's ties follow this order
+        rows.append(entry)
+    rows = voting_rows(rows)
+    if not rows:
+        return None, {}
+    votes, _specials = helpers.count_vote_scores({"newPrediction": rows}, draw_size, model_scores=vote_scores,
+                                                 row_ranks=vote_ranks(rows, dataset_name))
+    ticket = helpers.build_weighted_ensemble_prediction(votes, draw_size)
+    return (ticket["predictions"][0], votes) if ticket else (None, {})
+
+
 def build_keno_ensemble_day_data(dataset_name, dataPath, game_cfg, days_to_rebuild, years_back):
     """
     Backtests the 7 base models once, using their OWN already-tuned
     bestParams_<dataset_name>.json params (not re-tuned here), then
-    reconstructs - for each backtested day - the exact WeightedEnsemble Model
+    reconstructs - for each backtested day - the WeightedEnsemble Model
+    (keno_day_vote: the served recipe over the rows this table can rebuild)
     and MetaLearner Model main tickets and per-number score dicts Predictor.py
     would have produced that day. This is Keno-only (the only game with
     sub-selections), and everything here is independent of the subset
@@ -898,7 +1044,8 @@ def build_keno_ensemble_day_data(dataset_name, dataPath, game_cfg, days_to_rebui
     # (26 Oct 2026), like the rows' own trials - an empty table skips KenoSubsetTuning in __main__
     results = withhold_lockbox(results, getattr(loader, "dates", []))
 
-    model_scores = bestParams.get("modelScores", {})
+    # what the served vote is weighted with on a set game: the gate records' out-of-sample scores, never modelScores
+    vote_scores = weight_scores(dataset_name, bestParams, bestParams.get("modelScores", {}))
 
     from src.Lockbox import iso_day
     loaded_dates = list(getattr(loader, "dates", []) or [])
@@ -941,19 +1088,13 @@ def build_keno_ensemble_day_data(dataset_name, dataPath, game_cfg, days_to_rebui
     for row in results:
         actual = row.get("actual", [])
 
-        newPrediction = [
-            {"name": name, "predictions": [row.get(f"{name}_prediction", [])]}
-            for name in model_names
-        ]
-        weighted_scores = helpers.count_number_frequencies_from_new_prediction(
-            {"newPrediction": newPrediction}, model_scores=model_scores)
-        weighted_ticket_entry = helpers.build_weighted_ensemble_prediction(weighted_scores, game_cfg["draw_size"])
-        if not weighted_ticket_entry:
+        weighted_ticket, weighted_scores = keno_day_vote(row, model_names, dataset_name, game_cfg["draw_size"], vote_scores)
+        if not weighted_ticket:
             continue
 
         day = {
             "actual": actual,
-            "weighted_ticket": weighted_ticket_entry["predictions"][0],
+            "weighted_ticket": weighted_ticket,
             "weighted_scores": weighted_scores,
         }
         scored_day = row_day(row)
@@ -987,6 +1128,23 @@ def build_keno_ensemble_day_data(dataset_name, dataPath, game_cfg, days_to_rebui
     return {"subset_sizes": subset_sizes, "days": days, "meta_rows": meta_rows}
 
 
+def keno_subset_settings(trial, present):
+    """
+    {row: (mode, temperature)} of a trial: the weighted vote and every meta row in `present`. The mode only since
+    2026-12-22: the temperature is read in softmax mode alone and is one value, the default 0.5 (the step itself
+    stays for now: it scores out of sample only since 21 Dec 2026, and the one resolvable effect on record - softmax
+    hurting MetaLearnerV2 - is 16 trials of the in-sample period).
+    """
+    settings = {"weighted": (trial.suggest_categorical("weightedEnsembleSubsetMode", ["top", "softmax"]),
+                             trial.suggest_float("weightedEnsembleSubsetTemperature", KENO_SUBSET_TEMPERATURE, KENO_SUBSET_TEMPERATURE))}
+    for meta_row, (_filename, mode_key, temperature_key) in KENO_SUBSET_META_ROWS.items():
+        if meta_row not in present:
+            continue
+        settings[meta_row] = (trial.suggest_categorical(mode_key, ["top", "softmax"]),
+                              trial.suggest_float(temperature_key, KENO_SUBSET_TEMPERATURE, KENO_SUBSET_TEMPERATURE))
+    return settings
+
+
 def objective_keno_subset_tuning(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, years_back):
     """
     Tunes Helpers.generate_subset_from_scores' mode/temperature for
@@ -1015,14 +1173,16 @@ def objective_keno_subset_tuning(trial, dataset_name, dataPath, game_cfg, days_t
     # keys: until then its keys were drawn, written with a winning trial, and never tried on a single day
     present = cached.get("meta_rows")
     present = keno_subset_meta_rows(cached["days"]) if present is None else present
-    settings = {"weighted": (trial.suggest_categorical("weightedEnsembleSubsetMode", ["top", "softmax"]),
-                             trial.suggest_float("weightedEnsembleSubsetTemperature", 0.05, 2.0))}
-    for meta_row, (_filename, mode_key, temperature_key) in KENO_SUBSET_META_ROWS.items():
-        if meta_row not in present:
-            continue
-        settings[meta_row] = (trial.suggest_categorical(mode_key, ["top", "softmax"]),
-                              trial.suggest_float(temperature_key, 0.05, 2.0))
+    settings = keno_subset_settings(trial, present)
+    tuning = score_keno_subsets(cached, settings)
+    trial.set_user_attr("tuning", attrs_for_trial(tuning))
+    print(f"Trial {trial.number}: {describe(tuning)}{describe_variety(tuning)}")
+    return tuning["score"]
 
+
+def score_keno_subsets(cached, settings):
+    """The tuning record of one {row: (mode, temperature)} on the day table (a function of its own since 2026-12-22:
+    the fixed design reads a trial's settings and stops here)."""
     bets_by_day = []
     tickets_by_day = []   # the variety rule (12 Nov 2026): every subset a day's bets played, as that day's "ticket"
 
@@ -1046,14 +1206,15 @@ def objective_keno_subset_tuning(trial, dataset_name, dataPath, game_cfg, days_t
     # The same objective as the model strategies (src/TuningScore.py): a lower
     # confidence bound of the per-day capped profit per bet, not the raw mean
     # that one 6/6 in the window could decide.
-    tuning = score_bets_by_day(bets_by_day, payout=True)
+    # The days are named (2026-12-23), so the gate compares two settings on the paired day-by-day difference and counts
+    # the served setting's out-of-sample days; without them it fell back to two independent scores' standard errors,
+    # far too wide for two cuts of the same tickets
+    tuning = score_bets_by_day(bets_by_day, payout=True, keys=[day.get("day") for day in cached["days"]])
     # The variety rule (12 Nov 2026) on the subsets this candidate played: the whole day's set of subsets (every row,
     # every size) is that day's ticket. The day table's tickets move with the draws, so only a selection that ignores
     # them - which mode/temperature cannot do on its own - would repeat; the rule is the same gate as everywhere.
     tuning.update(tres.variety_of_tickets(tickets_by_day, VARIETY_LINE))
-    trial.set_user_attr("tuning", attrs_for_trial(tuning))
-    print(f"Trial {trial.number}: {describe(tuning)}{describe_variety(tuning)}")
-    return tuning["score"]
+    return tuning
 
 
 # Maps a -s/--strategies CLI name to its objective + the "use<X>" flag Predictor.py
@@ -1124,6 +1285,71 @@ SERVED_DEFAULTS = {
 # MarketModels.MARKET_DEFAULTS, and so does the gate, from the same table.
 SERVED_DEFAULTS.update(MARKET_DEFAULTS)
 
+# The settings the default search of 2026-12-22 fixes: {parameter: value, or {game: value} where the value or the
+# row is a game's own}. Each is a one-value range (or a list held to one value) in its objective. Two readers:
+#   - src/ResetServedParams.py, the one-time tool that resets the served values to these (dry run by default): the
+#     served markovBayesian*, hybridStatisticalModel* and markov*MinOccurences values were selected under the
+#     meaning they had before 21 Dec 2026 (Enhanced minimum 19 on Vikinglotto: a frequency-only row), and a fixed
+#     setting is never searched again, so the gate alone would leave them served;
+#   - the gate's "default" reference (SERVED_DEFAULTS below): a row reverted to its defaults is served these
+#     values, never the old-meaning ones of Predictor.py's template (markovMinOccurences 9, markovBayesian 14,
+#     Enhanced 19, Hybrid 19) or the market defaults this search rejects (the expanding window, three features).
+# _self_check_defaults holds this table against what the objectives ask for.
+_ORDER_ONE_GAMES = sorted(game for game in ALL_GAME_CONFIG if game not in MARKOV_MAX_ORDER)
+_MARKET_ROW_GAMES = sorted(MARKET_GAMES)
+# the rows that are not run on a positional game (DISABLED_FOR_POSITIONAL): their settings are the set games' own, so
+# the reset tool neither rewrites nor adds a key no row reads on pick3, Joker+ or a market game
+_SET_GAMES = sorted(game for game in ALL_GAME_CONFIG if not helpers.is_positional_game(game))
+FIXED_PARAMS = {
+    "markovMinOccurences": 1,
+    "markovRecencyWeight": 1.0,
+    "markovBlendMode": "linear",
+    "markovOrder": {game: 1 for game in _ORDER_ONE_GAMES},
+    "markovMcMinOccurences": 1,
+    "markovMcRecencyWeight": 1.0,
+    "markovMcNumSimulations": 1000,
+    "markovMcOrder": {game: 1 for game in _ORDER_ONE_GAMES},
+    "markovBayesianMinOccurences": {game: 0 for game in _SET_GAMES},
+    "markovBayesianEnhancedMinOccurences": {game: 0 for game in _SET_GAMES},
+    "poissonMonteCarloWeightFactor": 1.0,
+    POISSON_WINDOW_KEY: POISSON_WINDOW,
+    "laplaceMonteCarloNumberOfSimulations": 900,
+    "hybridStatisticalModelSoftMaxTemperature": {game: HYBRID_TEMPERATURE for game in _SET_GAMES},
+    "hybridStatisticalModelAlpha": {game: HYBRID_ALPHA for game in _SET_GAMES},
+    "hybridStatisticalModelMinOcurrences": {game: 1 for game in _SET_GAMES},
+    "hybridStatisticalModelNumberOfSimulations": {game: 900 for game in _SET_GAMES},
+    "weightedEnsembleSubsetTemperature": {"keno": KENO_SUBSET_TEMPERATURE},
+    **{temperature_key: {"keno": KENO_SUBSET_TEMPERATURE} for _f, _m, temperature_key in KENO_SUBSET_META_ROWS.values()},
+    "garchMean": {game: "constant" for game in _MARKET_ROW_GAMES},
+    "garchDist": {game: "t" for game in _MARKET_ROW_GAMES},
+    "regimeHmmFeatures": {game: "returns" for game in _MARKET_ROW_GAMES},
+    "regimeHmmValidation": {game: 250 for game in _MARKET_ROW_GAMES},
+    "regimeHmmWindow": {game: 1500 for game in _MARKET_ROW_GAMES},
+    # not read with "returns": reset with the feature set, to the values a challenger is written with
+    "regimeHmmVolLookback": {game: MARKET_DEFAULTS["regimeHmmVolLookback"] for game in _MARKET_ROW_GAMES},
+    "regimeHmmMomLookback": {game: MARKET_DEFAULTS["regimeHmmMomLookback"] for game in _MARKET_ROW_GAMES},
+}
+
+
+def fixed_value(name, dataset_name):
+    """(True, value) when the default search fixes `name` on this game, else (False, None)."""
+    if name not in FIXED_PARAMS:
+        return False, None
+    value = FIXED_PARAMS[name]
+    if isinstance(value, dict):
+        return (True, value[dataset_name]) if dataset_name in value else (False, None)
+    return True, value
+
+
+# the gate's defaults carry the fixed values (a per-game entry: the one value its games share)
+for _name, _value in FIXED_PARAMS.items():
+    if isinstance(_value, dict):
+        _values = list(_value.values())
+        if _values and all(v == _values[0] for v in _values):
+            SERVED_DEFAULTS[_name] = _values[0]
+    else:
+        SERVED_DEFAULTS[_name] = _value
+
 # "model_score": False keeps a strategy's served score out of modelScores:
 # the market rows are scored by a log-score (about -2.3 at ten bins), the
 # other rows of the same game by slot hits (about 0.7), and modelScores is
@@ -1184,6 +1410,95 @@ STRATEGY_DISPLAY_NAMES = {
     "Garch": GARCH_NAME,
     "RegimeHmm": HMM_NAME,
 }
+
+
+# The study attribute that names the fixed design a study holds (fresh_start_reason)
+DESIGN_ATTR = "design"
+# A row the table gives one point whose ranges a run widened by hand (--ranges, --choices) without -t
+HAND_TRIALS = 4
+
+
+def fixed_design(strategy_name, dataset_name, count, objective=None, key=None):
+    """
+    (points, distributions): the `count` points of the row's fixed design on this game (src/HyperoptRunner
+    .design_points: the same configurations every run, made from what the objective asks a trial for - duplicates
+    left out, so a row without a searched setting has one point) and the distributions it asked for. `objective`:
+    the row's own, or it with a run's ranges laid over it (sranges.with_ranges). Nothing is read or fitted: the
+    backtest, the market model build and the keno scoring are stubbed for the call.
+    """
+    objective = objective or STRATEGIES[strategy_name]["objective"]
+    game_cfg = ALL_GAME_CONFIG[dataset_name]
+    module = globals()
+    saved = {name: module[name] for name in ("run_backtest", "build_market_models", "score_keno_subsets")}
+    for name in saved:
+        module[name] = design_stop
+    # the keno step asks for the rows its day table holds: without a table (a check, a listing), every row
+    lent = strategy_name == "KenoSubsetTuning" and dataset_name not in _KENO_SUBSET_TUNING_CACHE
+    if lent:
+        _KENO_SUBSET_TUNING_CACHE[dataset_name] = {"subset_sizes": [], "days": [{}], "meta_rows": list(KENO_SUBSET_META_ROWS)}
+    try:
+        return design_points(lambda trial: objective(trial, dataset_name, "/nonexistent", game_cfg, DEFAULT_DAYS, None),
+                             count, key=key or f"{dataset_name}_{strategy_name}", with_distributions=True)
+    finally:
+        module.update(saved)
+        if lent:
+            _KENO_SUBSET_TUNING_CACHE.pop(dataset_name, None)
+
+
+def is_searched(distributions):
+    """Whether any setting of a design has more than one value."""
+    return any(not distribution.single() for distribution in distributions.values())
+
+
+# History (decision 2026-12-22). A lottery row's study starts fresh on every run: its earlier trials are archived
+# and removed first, by the rule of src/StudyArchive.py (the file is written, read back and compared before anything
+# is deleted) - the same rule the boosting, RL and quantum tuners follow and the Hyperopts page's "start fresh"
+# uses, so one sentence describes every tuner. With a fixed design nothing reads the earlier trials (the points are
+# enqueued, the sampler is never asked), and what they scored is another window: a study then holds one run on one
+# window, and "the study's best" means this run's. The same point's scores on earlier runs are in the archives,
+# each trial with its design and point (the "design" user attribute). --continue-history keeps the trials.
+# The market rows' studies continue (CONTINUED_ROWS): the two rows whose trials showed real differences - their
+# points' scores on successive windows stay together in the study, after the one fresh start their changed lists
+# force (fresh_start_reason).
+CONTINUED_ROWS = ("Garch", "RegimeHmm")
+
+
+def study_history(strategy_name, asked, run_stamp, continue_history=False):
+    """
+    The fresh start src/StudyArchive.ensure is asked for one study of a run ({'': stamp, row: stamp} or None: the
+    study continues). `asked`: what the run itself asked for (StudyArchive.asked: --fresh, --history-from, or None);
+    `run_stamp`: the run's own start. A lottery row gets the run's stamp on top - every run starts it fresh - unless
+    --continue-history; a row of CONTINUED_ROWS only what was asked.
+    """
+    if continue_history or strategy_name in CONTINUED_ROWS:
+        return asked
+    history = dict(asked or {})
+    history[""] = sarchive.latest(history.get(""), run_stamp)
+    return history
+
+
+def fresh_start_reason(study, distributions, signature, default_design):
+    """
+    Why a study that would continue must start fresh before the run all the same (None: it continues), 2026-12-22 -
+    a market row's study, or a lottery row's under --continue-history. Two things end its record (the tuner then
+    archives and removes the trials through src/StudyArchive.ensure, the rule every fresh start follows, and starts
+    an empty study):
+      - the stored trials cannot take this run's distributions: a scale turned to log, a list with other choices
+        (Optuna would refuse every trial);
+      - a run of the row's default design finds a study that carries another design, or none (the trials of before
+        2026-12-22, sampled under other ranges and methods).
+    A run with its own -t or ranges never ends the record for the second reason: its points are trials of their own
+    in the study (each trial names its design), and the default design's attribute stays.
+    """
+    if not study.get_trials(deepcopy=False):
+        return None
+    conflict = stored_trials_fit(study, distributions)
+    if conflict:
+        return f"its stored trials cannot take this run's settings ({conflict})"
+    if default_design and study.user_attrs.get(DESIGN_ATTR) != signature:
+        return ("it holds another design than the row's default one" if study.user_attrs.get(DESIGN_ATTR)
+                else "its trials are from before the fixed design")
+    return None
 
 
 def search_spaces():
@@ -1278,8 +1593,11 @@ def _self_check_ranges():
     assert "KenoSubsetTuning" not in spaces and "pick3" not in spaces["MarkovBayesian"] and set(spaces["Garch"]) == set(MARKET_GAMES) == set(MARKET_GAMES) & set(ALL_GAME_CONFIG)
     assert keys("Markov", "lotto")["markovAlpha"] == {"key": "markovAlpha", "kind": "float", "low": 0.1, "high": 1.0}
     assert "markovPairScoringWeight" in keys("Markov", "pick3") and "markovPairScoringWeight" not in keys("Markov", "lotto")
-    assert keys("MarkovMonteCarlo", "cryptoweek")["markovMcMinOccurences"]["high"] == 3
-    assert keys("MarkovMonteCarlo", "lotto")["markovMcNumSimulations"] == {"key": "markovMcNumSimulations", "kind": "int", "low": 100, "high": 2000, "step": 100}
+    assert keys("MarkovMonteCarlo", "cryptoweek")["markovMcMinOccurences"]["high"] == 1
+    assert keys("MarkovMonteCarlo", "lotto")["markovMcNumSimulations"] == {"key": "markovMcNumSimulations", "kind": "int", "low": 1000, "high": 1000}
+    # a bound of 0 is listed as 0 (2026-12-23: 0 == False dropped it, and the page's form had no minimum to show)
+    assert keys("MarkovBayesian", "lotto")["markovBayesianMinOccurences"] == {"key": "markovBayesianMinOccurences", "kind": "int", "low": 0, "high": 0}
+    assert keys("Markov", "lotto")["markovBlendMode"]["choices"] == ["linear"], "the listing shows what the default search picks from"
     assert keys("RegimeHmm", "crypto")["regimeHmmPenalty"]["log"] is True and keys("Garch", "shares")["garchMean"]["kind"] == "choice"
 
 
@@ -1301,22 +1619,17 @@ def _self_check():
             return lambda trial: objective_markov_mc(trial, game, "/nonexistent", GAME_CONFIG[game], DEFAULT_DAYS, None)
 
         def box(trial):
-            return {key: (trial.distributions[key].low, trial.distributions[key].high) for key in MARKOV_MC_CHAIN_RANGES}
+            return {key: (trial.distributions[key].low, trial.distributions[key].high) for key in ("markovMcOrder", "markovMcMinOccurences")}
 
-        for game, expected in (("cryptoweek", {"markovMcOrder": (1, 1), "markovMcMinOccurences": (1, 3)}),
-                               ("sharesweek", {"markovMcOrder": (1, 1), "markovMcMinOccurences": (1, 5)}),
-                               ("crypto", MARKOV_MC_CHAIN_RANGES), ("pick3", MARKOV_MC_CHAIN_RANGES), ("keno", MARKOV_MC_CHAIN_RANGES)):
+        # 2026-12-22: the minimum is 1 on every game and the order is the game's (MARKOV_MAX_ORDER); the week games'
+        # own boxes of 25 Oct 2026 (order 1, a minimum up to 3 and 5) are gone with the per-cell pruning they came from
+        for game, top in (("cryptoweek", 1), ("sharesweek", 1), ("lotto", 1), ("crypto", 2), ("keno", 2), ("pick3", 3)):
+            expected = {"markovMcOrder": (1, top), "markovMcMinOccurences": (1, 1)}
+            assert markov_mc_chain_ranges(game) == expected, (game, markov_mc_chain_ranges(game))
             study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=1))
             study.optimize(objective(game), n_trials=3)
             assert all(box(t) == expected for t in study.trials), (game, [box(t) for t in study.trials])
-        # a week game's existing study, filled under the old 1-3 x 1-20 box, continues under the narrow one:
-        # Optuna takes the narrower range, the sampler keeps the old trials as history, and every new trial -
-        # past TPE's ten start-up trials - stays inside the box and still records the order a written challenger needs
-        study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=1))
-        study.optimize(objective("crypto"), n_trials=12)
-        study.optimize(objective("cryptoweek"), n_trials=8)
-        new = study.trials[12:]
-        assert all(t.params["markovMcOrder"] == 1 and 1 <= t.params["markovMcMinOccurences"] <= 3 for t in new), [t.params for t in new]
+            assert all("markovMcPairDecayFactor" not in t.params and t.params["markovMcNumSimulations"] == 1000 for t in study.trials)
         # the gate re-scores what is served as it is, also outside the box (cryptoweek serves order 3 / minimum 20)
         served = {"markovMcSoftMaxTemperature": 0.414, "markovMcMinOccurences": 20, "markovMcAlpha": 0.73,
                   "markovMcRecencyWeight": 1.42, "markovMcRecencyMode": "log", "markovMcPairDecayFactor": 0.78,
@@ -1331,25 +1644,287 @@ def _self_check():
 
     _self_check_lockbox()
     _self_check_keno_subset_copies()
+    _self_check_keno_vote()
     _self_check_gate()
     _self_check_page()
     _self_check_ranges()
+    _self_check_defaults()
 
     # KenoSubsetTuning is a chain step of its own since 26 Oct 2026, after TrainMetaLearner.py (whose artifacts its day
     # table scores): a plain run leaves it out and keeps every other strategy in its order, -s can still name it
     assert "KenoSubsetTuning" in STRATEGIES and "KenoSubsetTuning" not in DEFAULT_STRATEGIES, DEFAULT_STRATEGIES
     assert DEFAULT_STRATEGIES == [name for name in STRATEGIES if name != "KenoSubsetTuning"], DEFAULT_STRATEGIES
-    print("HyperoptStatistics self-check OK: the week games search MarkovMonteCarlo at order 1 with a minimum count up to "
-          "3 (cryptoweek) and 5 (sharesweek), every other game the full 1-3 x 1-20 box; an existing study continues under "
-          "the narrower box, and a served value outside it is still scored as it is; the lockbox days are backtested but "
+    print("HyperoptStatistics self-check OK: the default search of 2026-12-22 - fixed settings as one-value ranges, held "
+          "lists that still score a served value outside them, trials per row and scored draws per game, the same design "
+          "points every run, enqueued; a lottery row's study starts fresh every run (its trials archived first), the "
+          "market rows' continue after the one fresh start their changed lists force; FIXED_PARAMS is what the objectives fix; MarkovMonteCarlo searches order 1 with a "
+          "minimum of 1 on the week games, and a served value outside a range is still scored as it is; the lockbox days are backtested but "
           "never scored - by a trial, a gate reference or the keno subset day table; the keno subset step ranks the meta "
           "rows with their out-of-sample copies only, on days after each copy's training days, and leaves a row without "
-          "one out of its trials and gate; a plain run leaves KenoSubsetTuning "
+          "one out of its trials and gate; its weighted vote is the served one and its days are paired in the gate; a plain run leaves KenoSubsetTuning "
           "to its own chain step after the retrain; the gate's one-SE margin keeps the 24 Oct replacements out, and "
           "--gate-se-margin 0 restores them; a default above the incumbent is served back without a margin; a "
           "candidate stuck on one ticket is flagged input-blind (lottery rows, not the market ones) and the gate passes "
           "it over; the result file goes running -> progress per trial -> current (trial, then the gate's references) "
           "-> done with the decision's writes, or failed")
+
+
+def _self_check_defaults():
+    """
+    The default search of 2026-12-22, without a backtest: the tables, what each objective asks for, the fixed design,
+    FIXED_PARAMS against the objectives, the gate's references on served values outside the new ranges, and the
+    study's fresh start - on a throwaway sqlite storage, with the trial processes the tuner really forks.
+    """
+    import tempfile
+    import warnings
+
+    # 1. trials per row, scored draws per game; DEFAULT_DAYS - the cut of the keno meta copies - is not raised
+    assert [row_trials(name) for name in ("Markov", "MarkovMonteCarlo", "MarkovBayesian", "MarkovBayesianEnhanced",
+                                          "PoissonMarkov", "RegimeHmm", "Garch", "KenoSubsetTuning")] == [8, 8, 6, 6, 2, 10, 4, 8]
+    assert [row_trials(name) for name in ("PoissonMonteCarlo", "LaPlaceMonteCarlo", "HybridStatistical")] == [1, 1, 1]
+    assert set(ROW_TRIALS) == set(STRATEGIES), "every row has its count"
+    assert [scored_days("Markov", game) for game in ("keno", "pick3", "jokerplus", "crypto", "shares")] == [360] * 5
+    assert [scored_days("Markov", game) for game in ("lotto", "euromillions", "eurodreams", "vikinglotto", "cryptoweek", "sharesweek")] \
+        == [300, 300, 150, 150, 100, 200]
+    assert scored_days("RegimeHmm", "crypto") == 360 and scored_days("Garch", "cryptomonth") == DEFAULT_DAYS
+    assert DEFAULT_DAYS == 90 and scored_days("KenoSubsetTuning", "keno") == DEFAULT_DAYS, "the keno meta copies' cut"
+    assert set(SCORED_DAYS) == set(GAME_CONFIG), "every scheduled game has its window"
+
+    def design(strategy, game, count=None, objective=None):
+        return fixed_design(strategy, game, row_trials(strategy) if count is None else count, objective)
+
+    def space(strategy, game):
+        return design(strategy, game, 8)[1]
+
+    def span(distribution):
+        return distribution.low, distribution.high
+
+    # 2. what the objectives ask for
+    lotto, pick3 = space("Markov", "lotto"), space("Markov", "pick3")
+    assert span(lotto["markovMinOccurences"]) == (1, 1) and span(lotto["markovRecencyWeight"]) == (1.0, 1.0)
+    assert span(lotto["markovSmoothingFactor"]) == (0.05, 5.0) and lotto["markovSmoothingFactor"].log is True
+    assert "markovSoftMaxTemperature" not in lotto and "markovPairDecayFactor" not in lotto, "dead on a set game"
+    assert span(pick3["markovSoftMaxTemperature"]) == (0.1, 1.0) and span(pick3["markovPairDecayFactor"]) == (0.1, 1.0)
+    assert lotto["markovRecencyMode"].choices == ("linear", "log", "constant") and lotto["markovBlendMode"].choices == ("linear",)
+    assert [span(space("Markov", game)["markovOrder"]) for game in ("lotto", "eurodreams", "cryptoweek", "sharesweek", "keno", "jokerplus", "crypto", "pick3")] \
+        == [(1, 1), (1, 1), (1, 1), (1, 1), (1, 2), (1, 2), (1, 2), (1, 3)]
+    mc = space("MarkovMonteCarlo", "sharesweek")
+    assert span(mc["markovMcOrder"]) == (1, 1) and span(mc["markovMcMinOccurences"]) == (1, 1) and "markovMcPairDecayFactor" not in mc
+    assert span(mc["markovMcNumSimulations"]) == (1000, 1000) and mc["markovMcSmoothingFactor"].log and "markovMcSoftMaxTemperature" in mc
+    bayes, enhanced = space("MarkovBayesian", "lotto"), space("MarkovBayesianEnhanced", "vikinglotto")
+    assert span(bayes["markovBayesianMinOccurences"]) == (0, 0) and bayes["markovBayesianSoftMaxTemperature"].log \
+        and span(bayes["markovBayesianSoftMaxTemperature"]) == (0.05, 1.0) and span(bayes["markovBayesianAlpha"]) == (0.2, 0.9)
+    assert span(enhanced["markovBayesianEnhancedMinOccurences"]) == (0, 0) and enhanced["markovBayesianEnhancedSoftMaxTemperature"].log \
+        and span(enhanced["markovBayesianEnhancedSoftMaxTemperature"]) == (0.1, 1.0)
+    assert design("PoissonMarkov", "lotto")[0] != [] and sorted(p["poissonMarkovWeight"] for p in design("PoissonMarkov", "lotto")[0]) == [0.25, 0.75]
+    assert sorted(p["poissonMarkovWeight"] for p in design("PoissonMarkov", "keno", 15)[0]) == [0.25, 0.75], "duplicates are left out"
+    assert "poissonMarkovNumberOfSimulations" not in space("PoissonMarkov", "lotto"), "read by nothing since the closed form"
+    for strategy in ("PoissonMonteCarlo", "LaPlaceMonteCarlo", "HybridStatistical"):
+        points, distributions = design(strategy, "lotto", 15)
+        assert len(points) == 1 and not is_searched(distributions), (strategy, points)
+    assert design("PoissonMonteCarlo", "pick3")[0] == [{"poissonMonteCarloWeightFactor": 1.0, POISSON_WINDOW_KEY: 100}]
+    assert design("HybridStatistical", "keno")[0][0]["hybridStatisticalModelMinOcurrences"] == 1
+    garch_points, garch = design("Garch", "crypto")
+    assert len(garch_points) == 4 and garch["garchMean"].choices == ("constant",) and garch["garchDist"].choices == ("t",)
+    assert span(garch["garchWindow"]) == (1250, 3000) and all(p["garchWindow"] % 250 == 0 for p in garch_points)
+    hmm = {game: space("RegimeHmm", game) for game in ("crypto", "shares", "cryptoweek", "sharesweek")}
+    assert [span(hmm[g]["regimeHmmMax"]) for g in hmm] == [(3, 6), (2, 4), (2, 4), (2, 4)]
+    assert [span(hmm[g]["regimeHmmPenalty"]) for g in hmm] == [(0.25, 1.0), (0.25, 4.0), (0.25, 1.0), (0.25, 1.0)]
+    assert all(hmm[g]["regimeHmmFeatures"].choices == ("returns",) and hmm[g]["regimeHmmWindow"].choices == (1500,)
+               and span(hmm[g]["regimeHmmValidation"]) == (250, 250) and span(hmm[g]["regimeHmmShrinkage"]) == (0.2, 0.8) for g in hmm)
+    assert len(design("RegimeHmm", "crypto")[0]) == 10
+    keno_points, keno = design("KenoSubsetTuning", "keno")
+    assert len(keno_points) == 8 and span(keno["weightedEnsembleSubsetTemperature"]) == (0.5, 0.5) \
+        and {p["metaLearnerV2SubsetMode"] for p in keno_points} == {"top", "softmax"}
+
+    # 3. the design: the same points on every call, each setting spread over its range on the points that ask for it
+    points, _ = design("Markov", "lotto")
+    assert points == design("Markov", "lotto")[0] and len(points) == 8 and design_signature(points) == design_signature(design("Markov", "lotto")[0])
+    assert design("Markov", "euromillions")[0] != points, "another row and game, another design"
+    within = [p for p in points if p["markovTransitionMode"] == "within"]
+    column = [p for p in points if p["markovTransitionMode"] == "column"]
+    assert len(within) == len(column) == 4 and all(p["markovAlpha"] == MARKOV_WITHIN_ALPHA for p in within)
+    alphas = sorted(p["markovAlpha"] for p in column)
+    assert alphas[0] < 0.33 and alphas[-1] > 0.77 and len(set(alphas)) == 4, alphas     # the whole range, on its own branch
+    smoothing = sorted(p["markovSmoothingFactor"] for p in points)
+    assert smoothing[0] < 0.09 and smoothing[-1] > 2.8 and len(set(smoothing)) == 8, smoothing
+    assert sorted(sum(p["markovRecencyMode"] == mode for p in points) for mode in RECENCY_MODES) == [2, 3, 3]
+    assert all(p["markovMinOccurences"] == 1 and p["markovBlendMode"] == "linear" and p["markovOrder"] == 1 for p in points)
+    # a run's own ranges (--ranges, --choices) move the design; the row's default one is untouched
+    ranged = sranges.with_ranges(objective_markov, sranges.parse("markovMinOccurences,1,9", "markovBlendMode,2,log,harmonic"))
+    moved = design("Markov", "lotto", 8, ranged)[0]
+    assert len({p["markovMinOccurences"] for p in moved}) > 3 and {p["markovBlendMode"] for p in moved} == {"harmonic", "log"}, moved
+
+    # 4. FIXED_PARAMS is exactly what the objectives fix, row by row and game by game
+    seen = set()
+    for name, strategy in STRATEGIES.items():
+        for game in ALL_GAME_CONFIG:
+            if (strategy.get("games") and game not in strategy["games"]) or (helpers.is_positional_game(game) and name in DISABLED_FOR_POSITIONAL):
+                continue
+            row_points, distributions = design(name, game, 8)
+            fixed = {key: row_points[0][key] for key in distributions
+                     if all(key in p for p in row_points) and len({p[key] for p in row_points}) == 1}
+            for key in distributions:
+                is_fixed, value = fixed_value(key, game)
+                assert is_fixed == (key in fixed), (name, game, key, is_fixed, fixed.get(key))
+                if is_fixed:
+                    assert value == fixed[key] and type(value) is type(fixed[key]), (name, game, key, value, fixed[key])
+                    assert SERVED_DEFAULTS[key] == value, (key, SERVED_DEFAULTS[key], value)     # a revert serves it
+                    seen.add(key)
+                assert key in SERVED_DEFAULTS, f"the gate has no default for {key}"
+    assert seen == set(FIXED_PARAMS), (seen ^ set(FIXED_PARAMS))
+    assert fixed_value("markovOrder", "lotto") == (True, 1) and fixed_value("markovOrder", "pick3") == (False, None) \
+        and fixed_value("garchDist", "lotto") == (False, None) and fixed_value("markovAlpha", "lotto") == (False, None)
+
+    # 5. the gate's references: what production serves today outside the new ranges and lists is scored as it is
+    module = globals()
+    saved = {name: module[name] for name in ("run_backtest", "finish_trial", "build_market_models")}
+    asked = {}
+    module["run_backtest"] = lambda *args, **kwargs: {}
+    module["finish_trial"] = lambda trial, summary: 1.0
+    module["build_market_models"] = lambda dataPath, params: (asked.update(params) or {GARCH_NAME: None, HMM_NAME: None})
+    try:
+        served = {"markovSoftMaxTemperature": 0.42, "markovMinOccurences": 9, "markovAlpha": 0.2, "markovRecencyWeight": 1.59,
+                  "markovRecencyMode": "constant", "markovPairDecayFactor": 0.35, "markovSmoothingFactor": 0.01, "markovBlendMode": "log",
+                  "markovOrder": 3, "markovTransitionMode": "column", "markovPairScoringWeight": 0.0,
+                  "markovMcSoftMaxTemperature": 0.4, "markovMcMinOccurences": 20, "markovMcAlpha": 0.7, "markovMcRecencyWeight": 1.4,
+                  "markovMcRecencyMode": "log", "markovMcSmoothingFactor": 0.37, "markovMcOrder": 3, "markovMcNumSimulations": 1900,
+                  "markovBayesianSoftMaxTemperature": 0.24, "markovBayesianMinOccurences": 14, "markovBayesianAlpha": 0.15,
+                  "markovBayesianEnhancedSoftMaxTemperature": 0.42, "markovBayesianEnhancedAlpha": 0.4, "markovBayesianEnhancedMinOccurences": 19,
+                  "poissonMonteCarloWeightFactor": 0.308, POISSON_WINDOW_KEY: 300, "poissonMarkovWeight": 0.48,
+                  "laplaceMonteCarloNumberOfSimulations": 100, "hybridStatisticalModelSoftMaxTemperature": 0.3,
+                  "hybridStatisticalModelAlpha": 0.5, "hybridStatisticalModelMinOcurrences": 19, "hybridStatisticalModelNumberOfSimulations": 300,
+                  "garchMean": "ar1", "garchDist": "normal", "garchWindow": 500, "regimeHmmMax": 5, "regimeHmmPenalty": 3.0,
+                  "regimeHmmValidation": 400, "regimeHmmWindow": 0, "regimeHmmFeatures": "returns,vol,mom", "regimeHmmVolLookback": 90,
+                  "regimeHmmMomLookback": 30, "regimeHmmShrinkage": 0.05}
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            for name, strategy in STRATEGIES.items():
+                if name == "KenoSubsetTuning":
+                    continue
+                game = "crypto" if strategy.get("games") else "lotto"
+                fixed = optuna.trial.FixedTrial(dict(served))
+                assert strategy["objective"](fixed, game, "/nonexistent", ALL_GAME_CONFIG[game], 30, None) == 1.0, name
+                assert all(fixed.params[key] == served[key] for key in fixed.params), (name, fixed.params)
+        # ... and the market rows are built with the served values, the lookbacks a served feature set reads included
+        assert asked["regimeHmmFeatures"] == "returns,vol,mom" and asked["regimeHmmVolLookback"] == 90 and asked["garchDist"] == "normal", asked
+        # a within-mode reference does not need the alpha's range: any served alpha is scored
+        fixed = optuna.trial.FixedTrial({**served, "markovTransitionMode": "within", "markovAlpha": 0.91})
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            assert objective_markov(fixed, "lotto", "/nonexistent", GAME_CONFIG["lotto"], 30, None) == 1.0 and fixed.params["markovAlpha"] == 0.91
+
+        # 6. the study: enqueued points; a lottery row starts fresh every run, a market row's record continues
+        module["finish_trial"] = lambda trial, summary: float(trial.params.get("markovSmoothingFactor", trial.params.get("garchWindow", 0)))
+        verbosity = optuna.logging.get_verbosity()
+        optuna.logging.set_verbosity(optuna.logging.WARNING)
+        try:
+            with tempfile.TemporaryDirectory(dir="/dev/shm" if os.path.isdir("/dev/shm") and os.access("/dev/shm", os.W_OK) else None) as scratch:
+                storage = f"sqlite:///{os.path.join(scratch, 'db.sqlite3')}"
+                archive_dir = os.path.join(scratch, sarchive.ARCHIVE_DIR)
+                archived = lambda: sorted(sarchive.read_archive(os.path.join(archive_dir, f))["trialCount"]
+                                          for f in (os.listdir(archive_dir) if os.path.isdir(archive_dir) else []) if f.endswith(".json.gz"))
+                # six runs' stamps, in the past: a study that starts fresh by itself is stamped now, after them
+                s1, s2, s3, s4, s5, s6 = (f"202612{day}T060000Z" for day in ("01", "02", "03", "04", "05", "06"))
+                assert study_history("Markov", None, s1) == {"": s1} and study_history("KenoSubsetTuning", None, s1) == {"": s1}
+                assert study_history("Markov", {"": s3, "Markov": s1}, s2) == {"": s3, "Markov": s1}, "a later stamp of the run counts as it did"
+                assert study_history("Markov", {"Markov": s1}, s2) == {"Markov": s1, "": s2}
+                assert study_history("Markov", None, s1, continue_history=True) is None
+                assert study_history("Garch", None, s1) is None and study_history("RegimeHmm", {"": s1}, s2) == {"": s1}, "the market rows continue"
+                assert set(CONTINUED_ROWS) == {"Garch", "RegimeHmm"} and set(CONTINUED_ROWS) < set(STRATEGIES)
+
+                def one_run(name, strategy, game, points_now, distributions_now, stamp, default_design=True, continue_history=False):
+                    """The sequence __main__ runs for one study, without its gate."""
+                    run = lambda trial: STRATEGIES[strategy]["objective"](trial, game, "/nonexistent", ALL_GAME_CONFIG[game], 30, None)
+                    sarchive.ensure(name, storage, study_history(strategy, None, stamp, continue_history), tuner="statistics",
+                                    game=game, row=strategy, log=None)
+                    study = open_study(name, storage, quiet=True)
+                    reason = fresh_start_reason(study, distributions_now, design_signature(points_now), default_design)
+                    if reason:
+                        sarchive.ensure(name, storage, {"": sarchive.stamp_now()}, tuner="statistics", game=game, row=strategy, log=None)
+                        study = open_study(name, storage, quiet=True)
+                    if default_design:
+                        study.set_user_attr(DESIGN_ATTR, design_signature(points_now))
+                    fail_stale_running_trials(study)
+                    fail_waiting_trials(study)
+                    known = {t.number for t in study.get_trials(deepcopy=False)}
+                    enqueue_design(study, points_now, key=name)
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore")
+                        optimize_study(name, storage, run, len(points_now), parallel=1, ramp_seconds=0)
+                    study = open_study(name, storage, quiet=True)
+                    return reason, [t for t in study.get_trials(deepcopy=False) if t.number not in known], study
+
+                # --- a lottery row: lotto Markov ---
+                name = "lotto_Markov"
+                points, distributions = fixed_design("Markov", "lotto", 3, key=name)
+                signature = design_signature(points)
+                lottery = lambda stamp, pts=points, **kw: one_run(name, "Markov", "lotto", pts, distributions, stamp, **kw)
+                # a study of before 22 Dec 2026: the smoothing on a linear scale, the blend mode from three values
+                old = open_study(name, storage, quiet=True)
+                old.optimize(lambda trial: (trial.suggest_float("markovSmoothingFactor", 0.01, 1.0),
+                                            trial.suggest_categorical("markovBlendMode", BLEND_MODES))[0], n_trials=4)
+                why = fresh_start_reason(open_study(name, storage, quiet=True), distributions, signature, True)
+                assert why and "cannot take this run's settings" in why and "markov" in why, why
+                assert fresh_start_reason(open_study(name, storage, quiet=True), distributions, signature, False) == why, "a hand run too"
+                # the first run: the old trials are archived and removed, the design's points are the study
+                reason, mine, study = lottery(s1)
+                assert reason is None and len(study.trials) == 3 and archived() == [4], (reason, len(study.trials), archived())
+                assert [t.params for t in mine] == points and all(t.state == optuna.trial.TrialState.COMPLETE for t in mine), [t.params for t in mine]
+                assert [t.user_attrs["design"]["point"] for t in mine] == [0, 1, 2] and mine[0].user_attrs["design"]["signature"] == signature
+                assert study.user_attrs[DESIGN_ATTR] == signature and study.user_attrs[sarchive.ATTR] == s1
+                # the next run starts fresh again: the same points, the study holds this run alone, the last run's
+                # trials - and a point a killed run enqueued and never started - are in the archive
+                study.enqueue_trial({"markovSmoothingFactor": 0.123})
+                reason, mine, study = lottery(s2)
+                assert reason is None and [t.params for t in study.trials] == points and len(mine) == 3 and archived() == [4, 4], archived()
+                assert study.user_attrs[sarchive.ATTR] == s2
+                newest = max(os.listdir(archive_dir))
+                kept = sarchive.read_archive(os.path.join(archive_dir, newest))["trials"]
+                assert [t["userAttrs"]["design"]["point"] for t in kept[:3]] == [0, 1, 2], "an archived trial names its design point"
+                # --continue-history keeps the trials: the same points again in the same study; a point left waiting is failed
+                study.enqueue_trial({"markovSmoothingFactor": 0.123})
+                reason, mine, study = lottery(s3, continue_history=True)
+                assert reason is None and [t.params for t in mine if t.state == optuna.trial.TrialState.COMPLETE] == points
+                assert len(study.trials) == 3 + 1 + 3 and study.trials[3].state == optuna.trial.TrialState.FAIL, [t.state for t in study.trials]
+                # ... a hand run with its own count adds its points and leaves the row's design in place
+                more = fixed_design("Markov", "lotto", 2, key=name)[0]
+                reason, mine, study = lottery(s4, pts=more, default_design=False, continue_history=True)
+                assert reason is None and len(mine) == 2 and study.user_attrs[DESIGN_ATTR] == signature and len(study.trials) == 9
+                # ... and when the row's default design changed (another count, other ranges) the study starts fresh by itself
+                other = fixed_design("Markov", "lotto", 4, key=name)[0]
+                reason, mine, study = lottery(s5, pts=other, continue_history=True)
+                assert reason == "it holds another design than the row's default one" and len(study.trials) == 4, (reason, len(study.trials))
+                assert archived() == [4, 4, 9], archived()
+                # trials of before the fixed design that Optuna could still take: fresh for the default design only
+                plain = "lotto_PoissonMarkov"
+                open_study(plain, storage, quiet=True).optimize(lambda trial: trial.suggest_float("poissonMarkovWeight", 0.1, 1.0), n_trials=2)
+                pm_points, pm_distributions = fixed_design("PoissonMarkov", "lotto", 2, key=plain)
+                before = open_study(plain, storage, quiet=True)
+                assert fresh_start_reason(before, pm_distributions, design_signature(pm_points), True) == "its trials are from before the fixed design"
+                assert fresh_start_reason(before, pm_distributions, design_signature(pm_points), False) is None
+
+                # --- a market row: crypto GARCH continues after the one fresh start its changed lists force ---
+                name = "crypto_Garch"
+                g_points, g_distributions = fixed_design("Garch", "crypto", 2, key=name)
+                market = lambda stamp, **kw: one_run(name, "Garch", "crypto", g_points, g_distributions, stamp, **kw)
+                open_study(name, storage, quiet=True).optimize(
+                    lambda trial: (trial.suggest_int("garchWindow", 500, 3000, step=250), trial.suggest_categorical("garchDist", ["t", "normal"]),
+                                   trial.suggest_categorical("garchMean", ["constant", "zero", "ar1"]))[0], n_trials=5)
+                reason, mine, study = market(s1)
+                assert reason and "cannot take this run's settings" in reason and len(study.trials) == 2 and archived() == [4, 4, 5, 9], (reason, archived())
+                reason, mine, study = market(s2)
+                assert reason is None and len(study.trials) == 4 and [t.params for t in study.trials] == g_points + g_points, "the record continues"
+                assert [t.user_attrs["design"]["point"] for t in study.trials] == [0, 1, 0, 1] and archived() == [4, 4, 5, 9]
+                # a run asked to start fresh (--fresh, the page's "start fresh") starts a market row's study fresh too
+                later = "20991231T000000Z"       # after the stamp its own fresh start got a moment ago
+                assert study_history("Garch", {"": later}, s3) == {"": later}
+                sarchive.ensure(name, storage, study_history("Garch", {"": later}, s3), tuner="statistics", game="crypto", row="Garch", log=None)
+                assert len(open_study(name, storage, quiet=True).trials) == 0 and archived() == [4, 4, 4, 5, 9]
+        finally:
+            optuna.logging.set_verbosity(verbosity)
+    finally:
+        module.update(saved)
 
 
 def _self_check_gate():
@@ -1619,6 +2194,8 @@ def _self_check_lockbox():
         assert lockbox_days("/nonexistent", lotto, DEFAULT_DAYS) == (22, 68), "the count __main__ logs and records"
         tuning = run_backtest("markov", None, "lotto", "/nonexistent", lotto, [], DEFAULT_DAYS, None)["tuning"]
         assert tuning["days"] == 68 and tuning["hits_mean"] == 1.0 and tuning["score_se"] == 0.0, tuning
+        # each scored day of the series carries its draw's date (2026-12-23), the lockbox days are not in it
+        assert tuning["day_dates"] == [dates[i].date().isoformat() for i in range(10, 100) if i not in locked], tuning.get("day_dates")
         # a gate reference is the objective driven by a FixedTrial (TuningGate.evaluate_reference): the same 68 days,
         # so the incumbent, the default and the standard error a margin is taken in never see the lockbox either
         with warnings.catch_warnings():
@@ -1654,11 +2231,14 @@ def _check_keno_scores(i):
     return {n: ((n * 7 + i) % 70) / 70.0 for n in range(1, 71)}
 
 
-def _check_keno_day_table(root, dates, days=DEFAULT_DAYS, names=("Markov Model",)):
+def _check_keno_day_table(root, dates, days=DEFAULT_DAYS, names=("Markov Model",), scores_of=None, tickets_of=None):
     """
     build_keno_ensemble_day_data on `root` (its data/models/keno is what the step reads), with a stub DataLoader and
-    Backtester over `dates`: every row carries "<name>_scores" for the given base models. Returns (table, log lines).
+    Backtester over `dates`: every row carries "<name>_scores" for the given base models (scores_of(name, i), None: the
+    row left none; tickets_of(name, i): its ticket, by default the top of the scores). Returns (table, log lines).
     """
+    scores_of = scores_of or (lambda name, i: _check_keno_scores(i))
+    tickets_of = tickets_of or (lambda name, i: sorted(scores_of(name, i), key=lambda n: -scores_of(name, i)[n])[:20])
     import contextlib
     import io
 
@@ -1680,8 +2260,9 @@ def _check_keno_day_table(root, dates, days=DEFAULT_DAYS, names=("Markov Model",
             for i in range(start_index, end_index):
                 row = {"index": i, "actual": [(i + k) % 70 + 1 for k in range(20)]}
                 for name in names:
-                    row[f"{name}_scores"] = _check_keno_scores(i)
-                    row[f"{name}_prediction"] = sorted(_check_keno_scores(i), key=lambda n: -_check_keno_scores(i)[n])[:20]
+                    if scores_of(name, i):
+                        row[f"{name}_scores"] = scores_of(name, i)
+                    row[f"{name}_prediction"] = tickets_of(name, i)
                 rows.append(row)
             return rows
 
@@ -1700,6 +2281,69 @@ def _check_keno_day_table(root, dates, days=DEFAULT_DAYS, names=("Markov Model",
         os.chdir(here)
         module.update(saved)
     return table, said.getvalue().splitlines()
+
+
+def _self_check_keno_vote():
+    """
+    The keno step tunes the vote that is served (2026-12-23): on 90 stub days its weighted ticket and every
+    sub-selection cut from it - top, and softmax from the same random state - are those of the row
+    Predictor.addWeightedEnsemblePrediction assembles from the same rows, with the OrderStatistics Baseline in the day
+    and an out-of-sample score in one gate record. Three rows: two whose tickets are the modes of the order statistics
+    but whose own scores say otherwise, one that left no scores.
+    """
+    import tempfile
+    from datetime import timedelta
+    import numpy as np
+    import Predictor
+
+    modes = [1, 4, 8, 12, 15, 19, 23, 26, 30, 34, 37, 41, 45, 48, 52, 56, 59, 63, 67, 70]
+    names = ("Markov Model", "PoissonMonteCarlo Model", "Chronos Model")
+
+    def scores_of(name, i):
+        if name == "Chronos Model":
+            return None
+        return {n: float(v) for n, v in enumerate(np.random.default_rng([i, len(name)]).random(70), start=1)}
+
+    def tickets_of(name, i):
+        return list(modes) if name != "Chronos Model" else sorted((i + 3 * k) % 70 + 1 for k in range(20))
+
+    served = {"use_5": True, "use_9": True, **{f"use_{n}": False for n in (6, 7, 8, 10)}, "knob": 1,
+              "modelScores": {"Markov Model": 0.9, "PoissonMonteCarlo Model": 0.1, "Chronos Model": 0.1},
+              "tuningGate": {name: {"servedScoreOos": score, "served_params": {"knob": 1}}
+                             for name, score in zip(names, (0.1, 0.4, 0.2))}}
+    dates = [datetime(2026, 8, 1) + timedelta(days=i) for i in range(120)]
+    with tempfile.TemporaryDirectory() as root:
+        with open(os.path.join(root, "bestParams_keno.json"), "w") as out:
+            json.dump(served, out)
+        table, _lines = _check_keno_day_table(root, dates, names=names, scores_of=scores_of, tickets_of=tickets_of)
+    assert len(table["days"]) == 90, len(table["days"])
+    as_membership = 0
+    for i, day in zip(range(30, 120), table["days"]):
+        for mode in ("top", "softmax"):
+            rows = [{"name": name, "predictions": [tickets_of(name, i)]} for name in names]
+            rows.append({"name": "OrderStatistics Baseline", "predictions": [list(modes)]})
+            for row in rows[:-1]:
+                Predictor.applyMultiPick("keno", row, scores_of(row["name"], i))
+            Predictor.applyMultiPick("keno", rows[-1], {n: 1.0 for n in modes})
+            current = {"newPrediction": rows}
+            np.random.seed(i)
+            Predictor.addWeightedEnsemblePrediction(current, "keno", model_scores=served["modelScores"],
+                                                    bestParams_json_object={**served, "weightedEnsembleSubsetMode": mode})
+            row = current["newPrediction"][-1]
+            assert row["name"] == "WeightedEnsemble Model" and set(row["predictions"][0]) == set(day["weighted_ticket"]), (i, row)
+            np.random.seed(i)
+            cut = [helpers.generate_subset_from_scores(day["weighted_scores"], day["weighted_ticket"], size, mode=mode,
+                                                       temperature=KENO_SUBSET_TEMPERATURE) for size in (5, 9)]
+            assert [sorted(s) for s in row["predictions"][1:]] == cut, (i, mode, row["predictions"][1:], cut)
+        old = helpers.build_weighted_ensemble_prediction(helpers.count_number_frequencies_from_new_prediction(
+            {"newPrediction": [{"name": name, "predictions": [tickets_of(name, i)]} for name in names]},
+            model_scores=served["modelScores"]), 20)["predictions"][0]
+        as_membership += set(old) == set(day["weighted_ticket"])
+    assert as_membership == 0, "the membership vote under modelScores was another ticket on every one of these days"
+
+    # the step's score names its days: two settings are compared day by day, and a served one is followed out of sample
+    tuning = score_keno_subsets({"subset_sizes": [5], "days": table["days"]}, {"weighted": ("top", 0.5)})
+    assert tuning["day_keys"] == tuning["day_dates"] == [d.date().isoformat() for d in dates[30:]] and len(tuning["day_values"]) == 90, tuning
 
 
 def _self_check_keno_subset_copies():
@@ -1817,11 +2461,17 @@ if __name__ == "__main__":
         )
 
         parser.add_argument(
-            '-d', '--days', type=int, default=DEFAULT_DAYS,
-            help='Backtest window in draws, for every trial and for the gate\'s references. Was 31 '
-                 'until September 2026, when the objective turned out to be decided by whether one '
-                 'jackpot fell inside the window (README "Hyperopt & backtesting").')
-        parser.add_argument('-t', '--trials', type=int, default=DEFAULT_TRIALS)
+            '-d', '--days', type=int, default=None,
+            help='Backtest window in draws, for every trial and for the gate\'s references. Default (22 Dec 2026): '
+                 'per game, SCORED_DAYS - 360 for the daily games, 300 for Lotto and EuroMillions, 150 for EuroDreams '
+                 'and Vikinglotto, 100 and 200 for the week games; the keno sub-selection step and any other game '
+                 f'{DEFAULT_DAYS}. Given, it is the window of every row and game of the run.')
+        parser.add_argument(
+            '-t', '--trials', type=int, default=None,
+            help='Points of the fixed design per study. Default (22 Dec 2026): per row, ROW_TRIALS - Markov and '
+                 'MarkovMonteCarlo 8, MarkovBayesian and Enhanced 6, PoissonMarkov 2, GARCH 4, Regime HMM 10, the keno '
+                 'sub-selections 8, and one for a row without a searched setting. Given, it is the count for every row '
+                 'of the run (a row without a searched setting still runs its one configuration).')
         parser.add_argument(
             '--gate-margin', type=float, default=0.0,
             help='How much this run\'s best trial must beat the served parameters AND the untuned '
@@ -1830,8 +2480,9 @@ if __name__ == "__main__":
                  'two margins applies).')
         parser.add_argument(
             '--gate-se-margin', type=float, default=GATE_SE_MARGIN,
-            help='The margin in standard errors of the challenger\'s own score (since 27 Oct 2026). 0 = any gain '
-                 'replaces, the rule until then.')
+            help='The margin in standard errors (27 Oct 2026), since 22 Dec 2026 of the paired day-by-day difference '
+                 'against each reference and on top of what the best of the run\'s trials gains by being chosen '
+                 '(src/TuningGate.py). 0 = any gain replaces.')
         parser.add_argument(
             '--gate-revert-margin', type=float, default=GATE_REVERT_MARGIN,
             help='How much the untuned defaults must score above the served parameters to be served back when the '
@@ -1889,9 +2540,15 @@ if __name__ == "__main__":
             help='Run the studies as <game>_<strategy>-<tag> (letters and digits): a study of its own, so the trials '
                  'of another search box do not steer this one. The Hyperopts page passes one with changed ranges.')
 
-        # History (2026-12-22, src/StudyArchive.py): --fresh / --history-from - continue the studies (default)
-        # or archive and remove their trials first
+        # History (2026-12-22, src/StudyArchive.py): --fresh / --history-from, and this tuner's own default - a
+        # lottery row's study starts fresh every run, a market row's continues (study_history)
         sarchive.add_arguments(parser)
+        parser.add_argument(
+            '--continue-history', action='store_true',
+            help='Keep the lottery rows\' earlier trials. Default (22 Dec 2026): a lottery row\'s study starts fresh '
+                 'on every run - its trials are archived (data/hyperoptArchive/) and removed first - and the studies '
+                 'of GARCH and the Regime HMM continue. A study whose stored trials cannot take this run\'s ranges '
+                 '(a changed scale or list) starts fresh even with this.')
 
         args = parser.parse_args()
 
@@ -1900,14 +2557,20 @@ if __name__ == "__main__":
         current_year = datetime.now().year
         print("Current Year:", current_year)
 
-        daysToRebuild = int(args.days)
-        n_trials = int(args.trials)
+        DAYS_ASKED = int(args.days) if args.days is not None else None
+        TRIALS_ASKED = int(args.trials) if args.trials is not None else None
         TRIAL_TIMEOUT_SECONDS = int(args.trial_timeout)
         GATE_ENABLED = not args.no_gate
         GATE_MARGIN = float(args.gate_margin)
         GATE_SE_MARGIN = float(args.gate_se_margin)
         GATE_REVERT_MARGIN = float(args.gate_revert_margin)
         HISTORY = sarchive.asked(args)
+        RUN_STAMP = sarchive.stamp_now()
+        CONTINUE_HISTORY = bool(args.continue_history)
+        print("History: " + ("the earlier trials are kept (--continue-history), except in a study whose stored trials cannot "
+                             "take this run's ranges" if CONTINUE_HISTORY else
+                             "a lottery row's study starts fresh - its earlier trials are archived and removed first; "
+                             f"the studies of {' and '.join(CONTINUED_ROWS)} continue"))
         years_back = None  # None = all available data
         pushToGit = bool(args.save)
         RESULT_FILE = args.result_file or None
@@ -1967,18 +2630,15 @@ if __name__ == "__main__":
                 if "keno" in dataset_name:
                     print(f"Keno subset sizes served (use_<n>): {SERVED_KENO_SUBSETS}")
 
-                # The lockbox (src/Lockbox.py): how many of the window's days
+                # The lockbox (src/Lockbox.py): how many of a window's days
                 # the objective withholds, for the log and the gate records.
                 # The window is not lengthened to make up for them - fewer
                 # scored days and a wider standard error until the overlap
-                # ages out (26 Oct 2026). A game left with no day to score is
-                # skipped, like the quantum tuner skips an empty table.
-                lockboxWithheld, scoredDays = lockbox_days(dataPath, game_cfg, daysToRebuild, years_back)
-                if LOCKBOX:
-                    print(describe_lockbox_withheld(dataset_name, LOCKBOX, lockboxWithheld, scoredDays))
-                    if lockboxWithheld and not scoredDays:
-                        print(f"Skipping {dataset_name}: every day of the {daysToRebuild}-day window falls inside the lockbox")
-                        continue
+                # ages out (26 Oct 2026). Per window since 2026-12-22: a
+                # row's window is its game's (scored_days), the keno
+                # sub-selection step keeps DEFAULT_DAYS. A row left with no
+                # day to score is skipped.
+                lockboxWindows = {}
 
                 is_positional = helpers.is_positional_game(dataset_name)
                 profits = {}
@@ -2001,6 +2661,19 @@ if __name__ == "__main__":
 
                     studyName = sranges.study_name(f"{dataset_name}_{strategy_name}", STUDY_TAG)
                     display_name = STRATEGY_DISPLAY_NAMES.get(strategy_name, strategy_name)
+                    # this row's window on this game (SCORED_DAYS; -d for the whole run) and its lockbox days
+                    daysToRebuild = DAYS_ASKED if DAYS_ASKED is not None else scored_days(strategy_name, dataset_name)
+                    if daysToRebuild not in lockboxWindows:
+                        lockboxWindows[daysToRebuild] = lockbox_days(dataPath, game_cfg, daysToRebuild, years_back)
+                        if LOCKBOX:
+                            print(describe_lockbox_withheld(dataset_name, LOCKBOX, *lockboxWindows[daysToRebuild]))
+                    lockboxWithheld, scoredDays = lockboxWindows[daysToRebuild]
+                    if LOCKBOX and lockboxWithheld and not scoredDays:
+                        print(f"Skipping {strategy_name} for {dataset_name}: every day of the {daysToRebuild}-day window falls inside the lockbox")
+                        continue
+                    # the run's own search ranges (--ranges), laid over the objective's suggest calls
+                    rangedObjective = sranges.with_ranges(strategy["objective"], RANGES)
+                    n_trials = TRIALS_ASKED if TRIALS_ASKED is not None else row_trials(strategy_name)
                     # the Hyperopts page's result file (12 Nov 2026): this study's entry, and bestParams as it was
                     # before the study - what its decision changed is written as the difference (writes_between)
                     RESULT_KEY = studyName
@@ -2029,19 +2702,51 @@ if __name__ == "__main__":
                                                          "nothing written", finishedAt=tres.now_iso())
                             continue
 
-                        # History (2026-12-22): a run asked to start fresh - or a row marked so on the Hyperopts
-                        # page since this study's trials - has the study archived and removed before it is opened
-                        sarchive.ensure(studyName, optunaDatabase, HISTORY, tuner="statistics", game=dataset_name,
+                        # The row's fixed design (2026-12-22): the points this run scores - the same every run
+                        # of the default search, so a configuration is scored on new draws run after run. Made
+                        # after the keno day table: the keno step asks only for the rows the table holds.
+                        designPoints, designDistributions = fixed_design(strategy_name, dataset_name, n_trials,
+                                                                         rangedObjective, key=studyName)
+                        if len(designPoints) == 1 and is_searched(designDistributions) and TRIALS_ASKED is None \
+                                and row_trials(strategy_name) <= 1:
+                            # a row the default search does not search, widened by hand without a count
+                            designPoints, designDistributions = fixed_design(strategy_name, dataset_name, HAND_TRIALS,
+                                                                             rangedObjective, key=studyName)
+                        n_trials = len(designPoints)
+                        designSignature = design_signature(designPoints)
+                        defaultDesign = not RANGES and TRIALS_ASKED is None
+                        print(f"{studyName}: {n_trials} point(s) of the fixed design {designSignature} on {daysToRebuild} draws"
+                              + ("" if is_searched(designDistributions) else
+                                 " - no searched setting: the one configuration is scored for the vote weight and the record"))
+                        tres.safe_write_result(RESULT_FILE, studyName, wanted=n_trials)
+
+                        # History (2026-12-22): a lottery row's study starts fresh on every run, a market row's
+                        # when the run asked for it - or the row was marked so on the Hyperopts page since this
+                        # study's trials (study_history): the study is archived and removed before it is opened
+                        sarchive.ensure(studyName, optunaDatabase,
+                                        study_history(strategy_name, HISTORY, RUN_STAMP, CONTINUE_HISTORY),
+                                        tuner="statistics", game=dataset_name,
                                         row=strategy_name, tag=STUDY_TAG, result_file=RESULT_FILE)
                         study = open_study(studyName, optunaDatabase)
+                        # ... and a study that continues starts fresh by itself when it cannot (fresh_start_reason):
+                        # its trials are archived and removed by the same rule, never dropped
+                        freshWhy = fresh_start_reason(study, designDistributions, designSignature, defaultDesign)
+                        if freshWhy:
+                            print(f"{studyName}: starting fresh - {freshWhy}")
+                            sarchive.ensure(studyName, optunaDatabase, {"": sarchive.stamp_now()}, tuner="statistics",
+                                            game=dataset_name, row=strategy_name, tag=STUDY_TAG, result_file=RESULT_FILE)
+                            study = open_study(studyName, optunaDatabase)
+                        if defaultDesign:
+                            study.set_user_attr(DESIGN_ATTR, designSignature)
                         fail_stale_running_trials(study)
+                        fail_waiting_trials(study)
                         # Trials that exist before this run - the gate compares
                         # only what this run adds (TuningGate.run_trials).
                         known_trials = {t.number for t in study.get_trials(deepcopy=False)}
+                        enqueue_design(study, designPoints, key=studyName)
 
-                        # the run's own search ranges (--ranges), laid over the objective's suggest calls
-                        objective = lambda trial, strategy=strategy, dataset_name=dataset_name, dataPath=dataPath, \
-                                           game_cfg=game_cfg: sranges.with_ranges(strategy["objective"], RANGES)(
+                        objective = lambda trial, rangedObjective=rangedObjective, dataset_name=dataset_name, dataPath=dataPath, \
+                                           game_cfg=game_cfg, daysToRebuild=daysToRebuild: rangedObjective(
                             trial, dataset_name, dataPath, game_cfg, daysToRebuild, years_back)
 
                         # the page's progress after every finished trial (HyperoptRunner's on_trial_done, coordinator)
@@ -2099,8 +2804,14 @@ if __name__ == "__main__":
                             evaluate=gate_evaluate(objective, TRIAL_TIMEOUT_SECONDS + 120, studyName, daysToRebuild)
                             if RESULT_FILE else None,
                             variety=varietyRows,
-                            variety_rule=tres.variety_rule(VARIETY_LINE, "draws") if varietyRows else None)
+                            variety_rule=tres.variety_rule(VARIETY_LINE, "draws") if varietyRows else None,
+                            # the margin's selection term (src/TuningGate.py, 2026-12-22): the challenger is the best
+                            # of this run's design points; the row's name finds its record of the run before
+                            n_trials=n_trials, row=display_name)
                         print(outcome["summary"])
+                        # which fixed design the challenger was the best of
+                        outcome["record"]["design"] = {"signature": designSignature, "points": n_trials,
+                                                       "searched": is_searched(designDistributions)}
                         existingData.setdefault("tuningGate", {})[display_name] = outcome["record"]
                         if outcome["params"] is not None:
                             existingData.update(outcome["params"])

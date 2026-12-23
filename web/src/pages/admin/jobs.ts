@@ -44,14 +44,17 @@ export const PLAN_GROUPS: { plan: string | null; label: string; name: string; da
 ];
 
 // When a job of a weekly plan starts: the first when its weekday's predictor finishes (the schedule's own words), each
-// other one after the job before it in the plan; with its place in the plan. null for the daily job.
+// other one after the job before it in the plan that runs on the same day; with its place in the plan. null for the daily job.
+// The tuners run every fourth Saturday since 26 Dec 2026 (dueDay: the day a job runs next): between them the retrain starts
+// the chain, so it follows no tuner then.
 export function afterText(job: JobLine, d: JobsView): { when: string; place: string } | null {
   if (!job.plan) return null;
   const plan = d.jobs.filter((j) => j.plan === job.plan);
   const at = plan.findIndex((j) => j.key === job.key);
   const name = PLAN_GROUPS.find((g) => g.plan === job.plan)?.name ?? 'its plan';
-  const before = at > 0 ? plan[at - 1] : null;
-  return { when: before ? `after ${jobLabel(before.key, before.name)}` : job.trigger ?? 'with its plan', place: `${at + 1} of ${plan.length} in ${name}` };
+  const before = plan.slice(0, Math.max(0, at)).filter((j) => !j.dueDay || !job.dueDay || j.dueDay === job.dueDay).pop() ?? null;
+  const every = job.everyWeeks ? `, every ${job.everyWeeks.weeks} weeks${job.dueDay ? ` (next ${weekday(job.dueDay)})` : ''}` : '';
+  return { when: before ? `after ${jobLabel(before.key, before.name)}${every}` : job.trigger ?? 'with its plan', place: `${at + 1} of ${plan.length} in ${name}` };
 }
 
 const s = (n: number) => (n === 1 ? '' : 's');
@@ -168,10 +171,11 @@ export function runAsk(job: JobLine, d: JobsView): Ask {
       // a monthly job (the Q0 band since 1 Nov 2026) only when that day is the first of its weekday in the month
       const today = brusselsDay(new Date(finish).toISOString());
       const firstOfMonth = Number(today.slice(8, 10)) <= 7;
-      const jobs = d.jobs.filter((j) => j.plan === plan && (!j.monthly || firstOfMonth || (j.monthly.since !== null && today < j.monthly.since)));
+      // ... and a four-weekly one (the tuners since 26 Dec 2026) only when that day is one of its own
+      const jobs = d.jobs.filter((j) => j.plan === plan && (!j.monthly || firstOfMonth || (j.monthly.since !== null && today < j.monthly.since)) && (!j.everyWeeks || !j.dueDay || j.dueDay === today));
       const hours = jobs.reduce((sum, j) => sum + (j.usual && isNum(j.usual.median) ? j.usual.median : 0), 0) / 60;
       const what = plan === 'weeklyTuning' ? "this week's tuning chain" : "this week's Sunday controls";
-      timed.push(`Finishing about ${stamp(new Date(finish).toISOString())}, it starts ${what} if it has not run yet (${jobs.length} jobs${hours >= 1 ? `, about ${Math.round(hours)} h by their medians` : ''}).`);
+      timed.push(`Finishing about ${stamp(new Date(finish).toISOString())}, it starts ${what} if it has not run yet (${jobs.length} job${s(jobs.length)}${hours >= 1 ? `, about ${Math.round(hours)} h by their medians` : ''}).`);
     }
   }
   lines.push(...timed);
@@ -197,8 +201,8 @@ export function stopAsk(r: Running, d: JobsView): Ask {
 }
 
 // Cancel: when it was queued and why, and what it costs. The schedule remembers an occurrence when it queues it, so a
-// job it queued is not queued again for that slot: the day's predictions are not made, and a weekly job waits for next
-// week's plan. A job queued by Run now leaves its scheduled runs as they were.
+// job it queued is not queued again for that slot: the day's predictions are not made, and a weekly job waits for its
+// next plan day (dueAfter). A job queued by Run now leaves its scheduled runs as they were.
 export function cancelAsk(q: QueueItem, d: JobsView): Ask {
   const label = jobLabel(q.key, q.name);
   const job = d.jobs.find((j) => j.key === q.key) ?? null;
@@ -213,7 +217,8 @@ export function cancelAsk(q: QueueItem, d: JobsView): Ask {
   } else if (plan && isNum(plan.day) && d.builtAt) {
     const [today] = brussels(Date.parse(d.builtAt));
     const days = (plan.day - WEEKDAYS.indexOf(today) + 7) % 7 || 7;
-    cost = `This week's run is skipped: next on ${weekday(brusselsDay(d.builtAt, days))}, when that day's predictor finishes (or by Run now).`;
+    // a monthly or four-weekly job is not queued by next week's plan: the server names its own next day
+    cost = `This ${job?.everyWeeks || job?.monthly ? "plan's" : "week's"} run is skipped: next on ${weekday(job?.dueAfter ?? brusselsDay(d.builtAt, days))}, when that day's predictor finishes (or by Run now).`;
   } else {
     cost = `It runs again ${job?.trigger ?? 'with its plan next week'}, or by Run now.`;
   }

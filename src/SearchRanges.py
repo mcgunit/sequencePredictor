@@ -174,7 +174,9 @@ class ProbeTrial:
 
     def _add(self, name, value, **knob):
         if name not in self.params:
-            self.knobs.append({"key": name, **{k: v for k, v in knob.items() if v not in (None, False)}})
+            # `v not in (None, False)` dropped a bound of 0 as well (0 == False): markovBayesianMinOccurences, fixed
+            # at 0, was listed without a minimum and a maximum (2026-12-23)
+            self.knobs.append({"key": name, **{k: v for k, v in knob.items() if v is not None and v is not False}})
             self.params[name] = value
         return self.params[name]
 

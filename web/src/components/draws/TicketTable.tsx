@@ -3,7 +3,7 @@ import { DASH, isNum, money, pct, rate, short, stamp, unsigned } from '../../for
 import { binInterval, type DrawResult, type LiveMark, type MarketDay, type Row, type Shape, type Ticket } from '../../workbench';
 import { Legend, Scroll } from '../admin/Card';
 import Chip, { ManualChip } from '../admin/Chip';
-import { backtestTip, backtestWords, heldTip, heldWords } from '../lottery/Marks';
+import { MonthStrip, backtestTip, backtestWords, heldTip, heldWords } from '../lottery/Marks';
 import { specialsLabel, type Mode } from './text';
 
 // Every row's tickets in the old History table's grid (24 Oct 2026: "the table with the hits like it was"):
@@ -72,6 +72,7 @@ function NameCell({ row, mode, ranked, showTop, rankWhose, first }: { row: Row; 
               backtest: {backtestWords(row.backtest)}
             </span>
           ) : null}
+          <MonthStrip b={row.backtest} />
         </>
       ) : null}
       {mode === 'admin' && ranked ? <span className="sub">{row.rank ? `#${row.rank} ${rankWhose}` : `not ${rankWhose}`}</span> : null}

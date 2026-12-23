@@ -305,6 +305,91 @@ ok(allowedQueue(mixed, 'dry') !== mixed && allowedQueue(mixed, 'on') !== mixed, 
     'the next band: the next first Sunday');
 }
 
+// --- the tuners every four weeks (22 Dec 2026, the decision) ------------------
+// From 26 Dec 2026 the six tuning steps run only on the Saturdays whose ISO week number is a multiple of four; the
+// retrain every Saturday. The occurrence's Saturday decides, also for a catch-up on Sunday or Monday.
+{
+  const { planKeysOn, planDayOf, runsOnDay, nextMonthlyDay, isoWeekOf, cadenceText, TUNING_EVERY } = jobs._internals;
+  const on = (day) => planKeysOn(CHAIN_PLAN, day);
+  const tuners = CHAIN_KEYS.filter((k) => k !== 'trainMetaLearner');
+  ok(TUNING_EVERY.weeks === 4 && TUNING_EVERY.since === '2026-12-26'
+    && jobs.JOBS.filter((j) => j.everyWeeks).map((j) => j.key).join() === tuners.join() && jobs.JOBS.filter((j) => j.everyWeeks).every((j) => j.everyWeeks === TUNING_EVERY && j.plan === CHAIN_PLAN),
+    'the six tuning steps of the chain carry the four-week cadence, the retrain and every other job do not');
+  ok(isoWeekOf('2026-12-26') === 52 && isoWeekOf('2027-01-02') === 53 && isoWeekOf('2027-01-09') === 1 && isoWeekOf('2027-01-30') === 4
+    && isoWeekOf('2027-02-27') === 8 && isoWeekOf('2027-12-25') === 51 && isoWeekOf('2028-01-01') === 52, 'ISO week numbers of Saturdays, across the 53-week year 2026');
+  ok(on('2026-12-26').keys.join() === CHAIN_KEYS.join() && on('2026-12-26').skipped.length === 0,
+    'Saturday 26 Dec 2026 (week 52) runs the whole chain, in its order');
+  ok(['2027-01-02', '2027-01-09', '2027-01-16', '2027-01-23'].every((d) => on(d).keys.join() === 'trainMetaLearner'
+    && on(d).skipped.map((x) => `${x.key}:${x.next}`).join() === tuners.map((k) => `${k}:2027-01-30`).join()),
+    'the Saturdays between (weeks 53, 1, 2, 3) run the retrain alone and name the Saturday the tuners run next');
+  ok(on('2027-01-30').keys.join() === CHAIN_KEYS.join() && on('2027-02-27').keys.join() === CHAIN_KEYS.join()
+    && ['2027-02-06', '2027-02-13', '2027-02-20'].every((d) => on(d).keys.join() === 'trainMetaLearner'),
+    'weeks 4 and 8 run the tuners, exactly four weeks apart inside a year');
+  // over a whole year: 13 tuning Saturdays in 52 weeks, never two closer than four weeks, never more than five apart
+  const saturdays = [];
+  for (let d = new Date('2026-12-26T12:00:00'); dayId(d) <= '2028-01-01'; d.setDate(d.getDate() + 7)) saturdays.push(dayId(d));
+  const tuned = saturdays.filter((d) => runsOnDay(byKey.hyperoptStatistics, d));
+  const gaps = tuned.slice(1).map((d, i) => Math.round((new Date(`${d}T12:00:00`) - new Date(`${tuned[i]}T12:00:00`)) / (7 * 86400000)));
+  ok(tuned.length === 14 && gaps.join() === [5, ...Array(12).fill(4)].join() && tuned[tuned.length - 1] === '2028-01-01',
+    `26 Dec 2026 to 1 Jan 2028: every four weeks, the one gap of five across the 53-week year: ${tuned.join(' ')}`);
+  ok(CHAIN_KEYS.every((k) => runsOnDay(byKey[k], '2026-12-19') && runsOnDay(byKey[k], '2026-11-07')) && on('2026-12-19').keys.join() === CHAIN_KEYS.join(),
+    'before 26 Dec 2026 the tuners were weekly - an earlier Saturday (week 51) is read as it ran');
+  ok(planDayOf(CHAIN_PLAN, at('2027-01-03T08:00:00')) === '2027-01-02' && planDayOf(CHAIN_PLAN, at('2027-02-01T08:30:00')) === '2027-01-30',
+    'a catch-up on Sunday or Monday morning is the Saturday before\'s occurrence: its week decides');
+  ok(nextMonthlyDay(byKey.hyperoptBoost, '2026-12-26') === '2027-01-30' && nextMonthlyDay(byKey.kenoSubsetTuning, '2027-01-02') === '2027-01-30'
+    && nextMonthlyDay(byKey.hyperoptQuantum, '2026-12-12') === '2026-12-19', 'the next tuning Saturday');
+  ok(cadenceText(byKey.hyperoptStatistics) === 'every 4 weeks' && cadenceText(byKey.nullControls) === 'monthly' && cadenceText(byKey.trainMetaLearner) === '',
+    'how a job that does not run every week says so');
+  ok(CONTROL_KEYS.every((k) => !byKey[k].everyWeeks) && planKeysOn(CONTROLS_PLAN, '2027-01-10').keys.join() === 'randomnessDiscrimination,featureControl,marketRows',
+    'the Sunday controls are untouched: weekly, the band monthly');
+  ok(tuners.every((k) => /four weeks/.test(byKey[k].description) && /26 Dec 2026/.test(byKey[k].description)) && /every Saturday/.test(byKey.trainMetaLearner.description),
+    'the Jobs page says which steps run every four weeks and that the retrain is weekly');
+  // the hand-run path follows the same rule: the six tuner lines stand under the week guard, the retrain and the controls do not
+  const guarded = runHyperopt.split('\n').map((line, i, all) => ({ line, guarded: all[i - 1] === 'if [ "$TUNERS" = 1 ]; then' && all[i + 1] === 'fi' }));
+  const guardOf = (job) => guarded.find((g) => g.line === lineOf(job));
+  ok(tuners.every((k) => guardOf(byKey[k]) && guardOf(byKey[k]).guarded) && guardOf(byKey.trainMetaLearner) && !guardOf(byKey.trainMetaLearner).guarded
+    && CONTROL_KEYS.every((k) => guardOf(byKey[k]) && !guardOf(byKey[k]).guarded),
+    'runHyperopt.sh runs the six tuning steps only under its week guard, the retrain and the controls every time');
+  ok(runHyperopt.includes('if [ $((10#$(date +%V) % 4)) -eq 0 ]; then TUNERS=1; else TUNERS=0; fi') && runHyperopt.indexOf('date +%V) % 4') < runHyperopt.indexOf(lineOf(byKey.hyperoptStatistics)),
+    'the guard is the ISO week number modulo four (base 10: weeks 08 and 09), read once before the first step');
+}
+
+// --- the four-week cadence on the Jobs page (2026-12-23): system.js names each plan job's next days, and the page's words
+// (web/src/pages/admin/jobs.ts, compiled with the web app's esbuild) follow them -----------------------------------------
+{
+  const system = require('../system');
+  const web = (...p) => path.join(__dirname, '..', 'web', ...p);
+  const esbuild = require(web('node_modules', 'esbuild'));
+  const built = esbuild.buildSync({ stdin: { contents: "export { afterText, cancelAsk, runAsk } from './src/pages/admin/jobs';", resolveDir: web(), loader: 'ts' }, bundle: true, write: false, format: 'cjs', platform: 'node' });
+  const page = { exports: {} };
+  new Function('module', 'exports', 'require', built.outputFiles[0].text)(page, page.exports, require);   // eslint-disable-line no-new-func
+  const { afterText, cancelAsk, runAsk } = page.exports;
+  const viewAt = (iso) => {
+    const now = new Date(iso);
+    const status = { mode: 'on', modeReason: 'test', lock: null, current: null, queue: [], kept: 0, history: [],
+      jobs: jobs.JOBS.map((job) => ({ key: job.key, name: job.name, description: job.description, command: '', logFile: null, next: jobs._internals.nextDueText(job, now), nextAt: null, plan: job.plan || null, refusal: null })) };
+    const v = system.jobsView({ status, jobs: jobs.JOBS, slices: {}, services: [], serviceLogs: {}, now });
+    return { ...v, retries: [], jobs: v.jobs.map((j) => ({ ...j, usual: j.group === 'lottery' ? { median: 30, min: 20, max: 40, n: 3, basis: '' } : null })) };
+  };
+  const of = (v, key) => v.jobs.find((j) => j.key === key);
+  const mid = viewAt('2027-01-06T10:00:00Z');   // Wednesday of ISO week 1
+  ok(of(mid, 'hyperoptBoost').everyWeeks.weeks === 4 && of(mid, 'hyperoptBoost').dueDay === '2027-01-30' && of(mid, 'trainMetaLearner').dueDay === '2027-01-09'
+    && of(mid, 'trainMetaLearner').everyWeeks === null && of(mid, 'nullControls').dueDay === '2027-02-07' && of(mid, 'pick3Predictor').dueDay === null,
+    'the Jobs view names the next plan day each weekly job runs on');
+  ok(/^after Tuning: statistical( models)?, every 4 weeks \(next Sat 30 Jan\)$/.test(afterText(of(mid, 'hyperoptBoost'), mid).when) && afterText(of(mid, 'hyperoptStatistics'), mid).when === "when Saturday's predictor finishes, every 4 weeks (next: 2027-01-30)",
+    `a tuner says every 4 weeks and its Saturday: ${afterText(of(mid, 'hyperoptBoost'), mid).when}`);
+  ok(afterText(of(mid, 'trainMetaLearner'), mid).when === "when Saturday's predictor finishes", 'between two tuning weekends the retrain starts the chain: it follows no tuner');
+  const before = viewAt('2027-01-27T10:00:00Z');
+  ok(/^after Tuning: quantum/.test(afterText(of(before, 'trainMetaLearner'), before).when), 'in the week of a tuning Saturday it follows the quantum tuner');
+  // cancelled on its Saturday: the next one is four weeks on, the retrain's a week
+  const sat = viewAt('2027-01-30T10:00:00Z');
+  const cancelled = (key) => cancelAsk({ key, name: key, queuedAt: '2027-01-30T08:00:00Z', waitedMinutes: 120, manual: false, reason: 'x' }, sat).lines[1];
+  ok(/next on Sat 27 Feb/.test(cancelled('hyperoptRLTicket')) && /next on Sat 6 Feb/.test(cancelled('trainMetaLearner')), `a cancelled tuner waits for its own next Saturday: ${cancelled('hyperoptRLTicket')}`);
+  // Run now of a lottery job that would finish on a Saturday: the chain it starts is the retrain alone, or all seven steps
+  const starts = (v) => runAsk(of(v, 'pick3Predictor'), v).lines.find((l) => /tuning chain/.test(l)) || '';
+  ok(/\(1 job[,)]/.test(starts(viewAt('2027-01-09T10:00:00Z'))) && /\(7 jobs[,)]/.test(starts(viewAt('2027-01-30T10:00:00Z'))), `what a Saturday's last lottery game starts: ${starts(viewAt('2027-01-09T10:00:00Z'))}`);
+}
+
 // --- occurrence identity ----------------------------------------------------
 // Ids are the only thing standing between "ran once" and "ran twice", so they
 // must not drift with the year boundary.
@@ -326,7 +411,18 @@ ok(nextDaily(at('2026-09-23T10:00:00'), { hour: 9, minute: 0 }).getTime() === at
     && nextDueText(byKey.nullControls, at('2026-11-03T12:00:00')).endsWith('(next: 2026-12-06)')
     && nextDueText(byKey.nullControls, at('2026-11-08T12:00:00')).endsWith('(next: 2026-12-06)'),
     'the monthly band says which Sunday it runs next');
-  ok(CHAIN_KEYS.every((k) => nextDueText(byKey[k], anyNow) === "when Saturday's predictor finishes"), 'the chain jobs still say Saturday');
+  ok(nextDueText(byKey.trainMetaLearner, anyNow) === "when Saturday's predictor finishes"
+    && nextDueText(byKey.trainMetaLearner, at('2027-01-05T12:00:00')) === "when Saturday's predictor finishes", 'the retrain still says Saturday, every week');
+  // the tuners every four weeks since 26 Dec 2026 (the decision of 22 Dec 2026): the Jobs page names the Saturday
+  const tuners = CHAIN_KEYS.filter((k) => k !== 'trainMetaLearner');
+  ok(tuners.every((k) => nextDueText(byKey[k], at('2026-12-22T12:00:00')) === "when Saturday's predictor finishes, every 4 weeks (next: 2026-12-26)")
+    && tuners.every((k) => nextDueText(byKey[k], at('2026-12-26T07:00:00')).endsWith('(next: 2026-12-26)'))
+    && tuners.every((k) => nextDueText(byKey[k], at('2026-12-28T12:00:00')).endsWith('(next: 2027-01-30)'))
+    && tuners.every((k) => nextDueText(byKey[k], at('2027-01-09T07:00:00')).endsWith('(next: 2027-01-30)'))
+    && tuners.every((k) => nextDueText(byKey[k], at('2027-01-31T12:00:00')).endsWith('(next: 2027-02-27)')),
+    'the tuners say every 4 weeks and which Saturday is next');
+  ok(tuners.every((k) => nextDueText(byKey[k], anyNow) === "when Saturday's predictor finishes, every 4 weeks (next: 2026-09-26)"),
+    'before 26 Dec 2026 every Saturday was one of theirs (26 Sep 2026, a Saturday evening: that day)');
   // Every scheduled entry point takes process.lock, or the scheduler's "one
   // job at a time behind the same lock" promise is void for it.
   jobs.JOBS.forEach((job) => {
@@ -382,6 +478,33 @@ ok(nextDaily(at('2026-09-23T10:00:00'), { hour: 9, minute: 0 }).getTime() === at
     ok(catchUp === first, `a Monday-morning catch-up of a first Sunday queues it too: ${catchUp}`);
     ok(/weeklyControls@2026-W45 leaves out Monthly controls: null histories \(Q0 band, context\): monthly, not this one - next on 2026-12-06/.test(logText),
       'and the log says the band was left out, and when it runs next');
+    // the tuning chain every four weeks (22 Dec 2026): week 52 queues the seven steps, week 1 the retrain alone
+    console.log = () => {};
+    const tuners4 = CHAIN_KEYS.filter((k) => k !== 'trainMetaLearner');
+    c.enqueuePlan(CHAIN_PLAN, `${CHAIN_PLAN}@2026-W52`, 'test', at('2026-12-26T10:30:00'));
+    const tuningWeek = queued();
+    c.state().queue.length = 0;
+    c.enqueuePlan(CHAIN_PLAN, `${CHAIN_PLAN}@2027-W01`, 'test', at('2027-01-09T10:30:00'));
+    const offWeek = queued();
+    c.state().queue.length = 0;
+    c.enqueuePlan(CHAIN_PLAN, `${CHAIN_PLAN}@2027-W04`, 'test', at('2027-02-01T08:00:00'));
+    const tuningCatchUp = queued();
+    c.state().queue.length = 0;
+    // Run now in a week the plan leaves the tuners out (23 Dec 2026): the cadence is the plan's alone - nothing refuses the
+    // job, and it is queued as a hand run; by the plan the same day queues the retrain only (offWeek above)
+    const offWeekHand = tuners4.map((k) => copy.runRefusal(k, 'on') === null && c.enqueue(k, 'started by hand (tester)', true));
+    const handQueue = c.state().queue.map((q) => `${q.key}:${q.manual}`).join();
+    c.state().queue.length = 0;
+    console.log = quiet;
+    const chainLog = fs.readFileSync(path.join(dir, 'log', 'scheduler.log'), 'utf-8');
+    ok(tuningWeek === CHAIN_KEYS.join(), `a tuning Saturday queues the whole chain: ${tuningWeek}`);
+    ok(offWeekHand.every(Boolean) && handQueue === tuners4.map((k) => `${k}:true`).join() && !/runsOnDay|everyWeeks/.test(`${copy.runNow}${copy.runRefusal}`),
+      `Run now starts a tuner in any week: ${handQueue}`);
+    ok(offWeek === 'trainMetaLearner', `a Saturday between queues the retrain alone: ${offWeek}`);
+    ok(tuningCatchUp === CHAIN_KEYS.join(), `a Monday-morning catch-up of a tuning Saturday queues the whole chain: ${tuningCatchUp}`);
+    ok(/weeklyTuning@2027-W01 leaves out Weekly tuning: statistical models: every 4 weeks, not this one - next on 2027-01-30; Weekly tuning: boosting models: every 4 weeks, not this one - next on 2027-01-30/.test(chainLog)
+      && /Weekly tuning: keno sub-selections: every 4 weeks, not this one - next on 2027-01-30/.test(chainLog) && !/weeklyTuning@2026-W52 leaves out/.test(chainLog),
+      'and the log says which steps were left out, and the Saturday they run next');
   } finally {
     console.log = quiet;
     if (copy) copy.stop();

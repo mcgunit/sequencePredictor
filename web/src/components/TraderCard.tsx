@@ -113,6 +113,11 @@ export default function TraderCard({ trader, noun, unit, quotes }: { trader: Tra
       </div>
       <div className="card-f stack">
         <div className="plines">
+          {trader.lines.wait && !trader.past ? (
+            <p>
+              <span className="lbl">Waiting.</span> {trader.lines.wait}
+            </p>
+          ) : null}
           <p>
             <span className="lbl">The trader&apos;s record so far (paper money, long positions).</span> {trader.lines.record}
           </p>

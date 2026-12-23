@@ -383,8 +383,22 @@ function drawView(dirs, game, date, scope, hist, report, extra = {}, now = new D
 const isUp = (p, k) => (p.size !== null && p.size !== undefined ? p.size > 0 : (p.bin !== null && p.bin >= k / 2));
 // the word of a call that is not up; a sized row that is not up is flat whatever its bin
 const callWord = (p, k) => (p.size !== null && p.size !== undefined ? 'flat' : (p.bin !== null && p.bin < k / 2 - 1 ? 'down' : 'flat'));
-// a book against buying everything under the same rule: the difference of the two figures as printed (to the cent)
-const aheadOf = (book, bench) => (num(book) === null || num(bench) === null ? null : r2(r2(book) - r2(bench)));
+// A followed record against the SAME exposure (markets.matchedExposure, decision 2026-12-22): as many positions as
+// the plan took, at each day's mean market position, with the standard error of the difference over the days and the
+// verdict - 'ahead' / 'behind' only outside one standard error. Until then the cards printed a book's total minus
+// buying everything as "ahead of it": the positions not taken, not the calls. Buying everything stays on the cards as
+// a labelled fact with its own position count. approximate: a record from before the change (no exposure, no market
+// positions: the position count and the active instruments stand in). null without a day.
+function matchedOf(points, instruments) {
+  const { items, approximate } = markets.followedItems(points, instruments);
+  const m = markets.matchedExposure(items);
+  return m.days ? { days: m.days, matched: r2(m.matched), diff: r2(m.diff), se: r2(m.se), verdict: m.verdict, exposure: r2(m.exposure),
+    marketPositions: m.marketPositions, unmatched: m.unmatched, approximate } : null;
+}
+const activeCount = (v) => v.instruments.filter((i) => i.active).length;
+// a row's edge as the plan ranks it (MarketSettle.book_edge): per position against the market on the same instruments
+// and days over the last settled days; null on a record from before 2026-12-22
+const edgeOf = (m) => (m && m.planEdge !== null ? { mean: r4(m.planEdge), se: r4(m.planEdgeSe), bound: r4(m.planBound), positions: m.planPositions, days: m.planDays } : null);
 const lastTotal = (points) => (points && points.length ? points[points.length - 1].total : null);
 const ticketModels = (instruments) => { const names = new Set(); instruments.forEach((i) => i.next.forEach((p) => names.add(p.model))); return names.size; };
 // one call as the plan tables read it: the bin, a sized row's size, up / flat / down, and its band as prices and as
@@ -415,14 +429,30 @@ function ownBookOf(model, bench, f) {
   while (at >= 0 && end + 1 < bench.length && inside(bench[end + 1].date)) end += 1;
   // the running totals' difference, so a book over every day ends on the market's own total
   const market = at < 0 ? null : bench[end].total - (at > 0 ? bench[at - 1].total : 0);
-  return { days: model.days, firstDay: first, lastDay: last, market, record: f ? recordOf({ ...f, points: f.points.filter((p) => inside(p.date)) }) : null };
+  // the positions that market total is made of, over the same days (null on a record without them)
+  const own = f ? f.points.filter((p) => inside(p.date)) : [];
+  const marketPositions = own.length && own.every((p) => p.marketPositions !== null) ? own.reduce((s, p) => s + p.marketPositions, 0) : null;
+  return { days: model.days, firstDay: first, lastDay: last, market, marketPositions, record: f ? recordOf({ ...f, points: own }) : null };
 }
-// "Following this card so far": what doing what the card said made, live days only, against buying everything
-function soFarOf(f) {
+// "Following this card so far": what doing what the card said made, live days only; buying everything as a labelled
+// fact (marketPositions), and the comparison on the same exposure (matched)
+function soFarOf(f, instruments) {
   if (!f) return null;
   const rec = recordOf(f);
+  const matched = matchedOf(f.points.filter((p) => p.live), instruments);
   return { liveDays: f.liveDays, positions: f.livePositions, firstLive: f.firstLive, lastLive: rec ? rec.lastLive : null,
-    total: r2(f.liveTotal), market: r2(f.liveMarket), ahead: aheadOf(f.liveTotal, f.liveMarket) };
+    total: r2(f.liveTotal), market: r2(f.liveMarket), marketPositions: matched ? matched.marketPositions : null, matched };
+}
+// The pick's words for a card (markets.pickPlan / pickWeek): its state - 'book', 'exact' (the rule before
+// markets.PLAN_RULE_FROM), 'wait' (the edge rule: no book ahead of the market) - which rule made it and since when,
+// and under the edge rule the row nearest to being followed with its figures (the picked row itself when one is).
+function pickOf(pick, v, minTrades) {
+  const ranked = v.models.filter((m) => m.planBound !== null && m.planDays !== null && m.planDays >= markets.MIN_RANK_DAYS && m.planPositions !== null && m.planPositions >= minTrades)
+    .sort((a, b) => b.planBound - a.planBound);
+  const f = v.trading ? v.trading.followed : null;
+  return { state: pick.state, edgeRule: pick.edgeRule, ruleFrom: pick.ruleFrom, minDays: markets.MIN_RANK_DAYS, window: f ? f.window : null,
+    ranked: ranked.length, aboveZero: ranked.filter((m) => m.planBound > 0).length,
+    nearest: pick.edgeRule && ranked.length ? { model: ranked[0].name, ...edgeOf(ranked[0]) } : null };
 }
 
 // Today's plan (C2): the model followed and why, its book and the record behind it, following the card so far, and per
@@ -432,13 +462,23 @@ function soFarOf(f) {
 function planOf(market, view, now) {
   const pick = markets.pickPlan(view, market);
   const day = markets.nextGameDay(market, view.madeOn);
-  if (!day || !pick.model) return null;
+  if (!day || (!pick.model && pick.state !== 'wait')) return null;
   const t = view.trading;
   const bench = t ? (market === 'crypto' ? t.benchmark : (t.open ? t.open.benchmark : [])) : [];
   const closeAt = markets.closeMoment(market, day);
   const openAt = markets.openMoment(market, day);
   const closed = Boolean(closeAt && now >= closeAt);
   const f = t ? t.followed : null;
+  const head = {
+    // calendarKnown: a share day in a year Euronext has published its calendar for; otherwise the day is "normally" this one
+    day, calendarKnown: market === 'crypto' || markets.EURONEXT_PUBLISHED_YEARS.has(day.slice(0, 4)),
+    madeOn: view.madeOn, madeAt: isoUtc(view.madeAt), openAt: isoDate(openAt), closeAt: isoDate(closeAt), closed, opened: Boolean(openAt && now >= openAt),
+    status: markets.dayStatus(market, day, now),
+    rule: pick.ruleName, minTrades: markets.MIN_PLAN_TRADES, models: ticketModels(view.instruments) || view.models.length,
+    pick: pickOf(pick, view, markets.MIN_PLAN_TRADES), soFar: soFarOf(f, activeCount(view)),
+  };
+  // no book ahead of the market (the edge rule, 2026-12-22): the plan follows no row and the card has no order
+  if (!pick.model) return { ...head, model: null, byBook: false, book: null, record: null, rows: [] };
   const own = ownBookOf(pick.model, bench, f);
   const rows = view.instruments.filter((i) => i.active).map((inst) => {
     const base = inst.nextBase !== null && inst.nextBase !== undefined ? inst.nextBase : inst.lastClose;
@@ -453,17 +493,15 @@ function planOf(market, view, now) {
     return { symbol: inst.symbol, base, call: c, order, up: inst.next.filter((p) => isUp(p, view.k)).length, of: inst.next.length };
   });
   return {
-    // calendarKnown: a share day in a year Euronext has published its calendar for; otherwise the day is "normally" this one
-    day, calendarKnown: market === 'crypto' || markets.EURONEXT_PUBLISHED_YEARS.has(day.slice(0, 4)),
-    madeOn: view.madeOn, madeAt: isoUtc(view.madeAt), openAt: isoDate(openAt), closeAt: isoDate(closeAt), closed, opened: Boolean(openAt && now >= openAt),
-    status: markets.dayStatus(market, day, now),
-    model: pick.model.name, byBook: pick.byBook, rule: pick.ruleName, minTrades: markets.MIN_PLAN_TRADES, models: ticketModels(view.instruments) || view.models.length,
-    // the book, its days and its market are the picked model's own window; record: what those days are
+    ...head,
+    model: pick.model.name, byBook: pick.byBook,
+    // the book, its days and its market are the picked model's own window, the market with its own position count;
+    // edge: the row's positions against the market's on the same instruments and days; record: what those days are
     book: pick.byBook
       ? { total: r2(pick.model[pick.key]), positions: pick.model[pick.tradesKey], stake: t ? t.stake : null, settledDays: own.days, firstDay: own.firstDay, lastDay: own.lastDay,
-        market: r2(own.market), ahead: aheadOf(pick.model[pick.key], own.market) }
+        market: r2(own.market), marketPositions: own.marketPositions, edge: edgeOf(pick.model) }
       : { exact: r4(pick.model.exact), scoredDays: own.days, firstDay: own.firstDay, lastDay: own.lastDay },
-    record: own.record, soFar: soFarOf(f), rows,
+    record: own.record, rows,
   };
 }
 
@@ -480,11 +518,21 @@ function weekOf(market, view, now) {
   const closeAt = endDay ? markets.closeMoment(market, endDay) : null;
   const openAt = first ? markets.openMoment(market, first) : null;
   const pick = markets.pickWeek(w, market);
-  if (!pick.model || !endDay || !closeAt || !openAt) return null;
+  if ((!pick.model && pick.state !== 'wait') || !endDay || !closeAt || !openAt) return null;
   const closed = now >= closeAt;
   const started = now >= openAt;
   const bench = w.trading ? (market === 'crypto' ? w.trading.benchmark : (w.trading.open ? w.trading.open.benchmark : [])) : [];
   const f = w.trading ? w.trading.followed : null;
+  const head = {
+    weekEnd: endDay, firstDay: first, madeOn: w.madeOn, madeAt: isoUtc(w.madeAt), openAt: isoDate(openAt), closeAt: isoDate(closeAt), started, closed,
+    hoursLeft: closed ? 0 : r2((closeAt - now) / 3600000), status: markets.dayStatusWeek(now, openAt, closeAt), settledWeeks: w.scoredDays,
+    rule: pick.ruleName, minTrades: markets.MIN_WEEK_TRADES, models: ticketModels(w.instruments) || w.models.length,
+    pick: pickOf(pick, w, markets.MIN_WEEK_TRADES), soFar: soFarOf(f, activeCount(w)),
+    // the user pages follow the week with the guard from this week on (markets.GUARD_SHOWN_FROM); the card shows the plain call
+    guard: { from: markets.GUARD_SHOWN_FROM, applies: first >= markets.GUARD_SHOWN_FROM },
+  };
+  // no weekly book ahead of the market (the edge rule, 2026-12-22): no row is followed this week
+  if (!pick.model) return { ...head, model: null, byBook: false, book: null, record: null, rows: [] };
   const own = ownBookOf(pick.model, bench, f);
   const rows = w.instruments.filter((i) => i.active).map((inst) => {
     const base = inst.nextBase !== null && inst.nextBase !== undefined ? inst.nextBase : inst.lastClose;
@@ -508,16 +556,13 @@ function weekOf(market, view, now) {
     return { symbol: inst.symbol, base, call: c, soFar, order, up: inst.next.filter((p) => isUp(p, w.k)).length, of: inst.next.length };
   });
   return {
-    weekEnd: endDay, firstDay: first, madeOn: w.madeOn, madeAt: isoUtc(w.madeAt), openAt: isoDate(openAt), closeAt: isoDate(closeAt), started, closed,
-    hoursLeft: closed ? 0 : r2((closeAt - now) / 3600000), status: markets.dayStatusWeek(now, openAt, closeAt), settledWeeks: w.scoredDays,
-    model: pick.model.name, byBook: pick.byBook, rule: pick.ruleName, minTrades: markets.MIN_WEEK_TRADES, models: ticketModels(w.instruments) || w.models.length,
+    ...head,
+    model: pick.model.name, byBook: pick.byBook,
     book: pick.byBook
       ? { total: r2(pick.model[pick.key]), positions: pick.model[pick.tradesKey], stake: w.trading ? w.trading.stake : null, settledWeeks: own.days, firstDay: own.firstDay, lastDay: own.lastDay,
-        market: r2(own.market), ahead: aheadOf(pick.model[pick.key], own.market) }
+        market: r2(own.market), marketPositions: own.marketPositions, edge: edgeOf(pick.model) }
       : { exact: r4(pick.model.exact), settledWeeks: own.days, firstDay: own.firstDay, lastDay: own.lastDay },
-    // the user pages follow the week with the guard from this week on (markets.GUARD_SHOWN_FROM); the card shows the plain call
-    guard: { from: markets.GUARD_SHOWN_FROM, applies: first >= markets.GUARD_SHOWN_FROM },
-    record: own.record, soFar: soFarOf(f), rows,
+    record: own.record, rows,
   };
 }
 
@@ -525,16 +570,21 @@ function weekOf(market, view, now) {
 // buying everything - the client adds the running totals -, and apart the days too late to follow and the back-built
 // start, each with its totals (not in the live total).
 const FOLLOWED_COLUMNS = ['date', 'model', 'pickedBy', 'positions', 'pnl', 'market'];
-function followedOf(f, { rule, week }) {
+function followedOf(f, { rule, week, instruments }) {
   if (!f || !f.points.length) return null;
   // four decimals: the page adds the running totals, which then end on the record's own total as the old page's did
   // (it summed the unrounded results; cents would drift by one or two over a month)
   const pts = (arr) => arr.map((p) => [p.date, p.model, p.pickedBy, p.positions, r4(p.pnl), r4(p.market)]);
   const group = (arr) => ({ n: arr.length, total: r2(arr.reduce((s, p) => s + p.pnl, 0)), market: r2(arr.reduce((s, p) => s + (p.market || 0), 0)), points: pts(arr) });
   const live = f.points.filter((p) => p.live);
+  const matched = matchedOf(live, instruments);
   return {
     rule, week, minTrades: f.minTrades, firstLive: f.firstLive, liveDays: f.liveDays, positions: f.livePositions,
-    total: r2(f.liveTotal), market: r2(f.liveMarket), ahead: aheadOf(f.liveTotal, f.liveMarket),
+    // buying everything: a labelled fact with its own position count; matched: the comparison on the same exposure.
+    // ruleFrom: the first day (a week by its first day) picked by the edge rule (markets.PLAN_RULE_FROM): the series
+    // break of this record; waited: the live days the plan followed no row since
+    total: r2(f.liveTotal), market: r2(f.liveMarket), marketPositions: matched ? matched.marketPositions : null, matched,
+    ruleFrom: f.ruleFrom || markets.PLAN_RULE_FROM, minDays: f.minDays, window: f.window, waited: live.filter((p) => p.pickedBy === 'wait').length,
     columns: FOLLOWED_COLUMNS, live: pts(live),
     late: group(f.points.filter((p) => !p.live && f.firstLive && p.date > f.firstLive)),
     backBuilt: group(f.points.filter((p) => !p.live && (!f.firstLive || p.date < f.firstLive))),
@@ -549,10 +599,13 @@ function booksOf(view) {
   if (!t || !t.dates.length) return null;
   const sized = new Set(view.instruments.flatMap((i) => i.next.filter((p) => p.size !== null).map((p) => p.model)));
   const seasoned = view.models.filter((m) => m.days !== null && m.days >= markets.MIN_RANK_DAYS);
-  const bestBy = (key, skip = () => false) => {
+  // positions: the best row's own count under the rule, read next to the market's (marketPositions; 2026-12-22 - a
+  // total against the market's says nothing without the two counts: the row that trades least pays least)
+  const bestBy = (key, skip = () => false, tradesKey = null) => {
     const m = seasoned.filter((x) => x[key] !== null && !skip(x)).sort((a, b) => b[key] - a[key])[0];
-    return m ? { model: m.name, total: r2(m[key]) } : null;
+    return m ? { model: m.name, total: r2(m[key]), positions: tradesKey ? m[tradesKey] : null } : null;
   };
+  const mp = t.marketPositions || { daily: null, open: null };
   const rules = ['daily', 'hold'];
   if (t.open) rules.push('open');
   if (t.short && t.short.daily) { rules.push('daily_ls', 'hold_ls'); if (t.open && t.short.open) rules.push('open_ls'); }
@@ -561,10 +614,10 @@ function booksOf(view) {
     minDays: markets.MIN_RANK_DAYS, seasonedRows: seasoned.length, rules,
     ruleText: { daily: t.rule, hold: t.holdRule, open: t.openRule || null, short: t.shortRule || null },
     headline: {
-      daily: { best: bestBy('pnlCash'), market: r2(lastTotal(t.benchmark)) },
-      hold: { best: bestBy('holdTotal'), market: r2(lastTotal(t.hold.benchmark)) },
-      open: t.open ? { best: bestBy('openTotal'), market: r2(lastTotal(t.open.benchmark)) } : null,
-      longShort: t.short && t.short.daily ? { best: bestBy('shortTotal', (m) => sized.has(m.name)), bought: r2(lastTotal(t.benchmark)), sold: r2(lastTotal(t.short.daily.sold)) } : null,
+      daily: { best: bestBy('pnlCash', undefined, 'trades'), market: r2(lastTotal(t.benchmark)), marketPositions: mp.daily },
+      hold: { best: bestBy('holdTotal', undefined, 'holdTrades'), market: r2(lastTotal(t.hold.benchmark)), marketPositions: null },
+      open: t.open ? { best: bestBy('openTotal', undefined, 'openTrades'), market: r2(lastTotal(t.open.benchmark)), marketPositions: mp.open } : null,
+      longShort: t.short && t.short.daily ? { best: bestBy('shortTotal', (m) => sized.has(m.name), 'shortTrades'), bought: r2(lastTotal(t.benchmark)), sold: r2(lastTotal(t.short.daily.sold)) } : null,
     },
     best: view.best,
   };
@@ -615,12 +668,35 @@ function modelsOf(view) {
   return view.models.map((m) => ({
     name: m.name, days: m.days, firstDay: m.firstDay, lastDay: m.lastDay, sized: sized.has(m.name),
     exact: r4(m.exact), adjacent: r4(m.adjacent), direction: r4(m.direction), aboveExact: m.aboveExact, aboveAdjacent: m.aboveAdjacent, aboveDirection: m.aboveDirection,
+    // the row's own line: the frequency baseline's rates on its scored slots (null on a record from before 2026-12-22)
+    line: { exact: r4(m.line.exact), adjacent: r4(m.line.adjacent), direction: r4(m.line.direction) },
+    // the plan's ranking figures of the row (markets.pickByEdge reads them)
+    edge: edgeOf(m),
     daily: { trades: m.trades, winRate: r4(m.winRate), total: r2(m.pnlCash), perTrade: r2(m.pnlCashPerTrade) },
     hold: { trades: m.holdTrades, winRate: r4(m.holdWinRate), total: r2(m.holdTotal), perTrade: r2(m.holdPerTrade) },
     open: m.openTotal === null ? null : { trades: m.openTrades, winRate: r4(m.openWinRate), total: r2(m.openTotal), perTrade: r2(m.openPerTrade) },
     longShort: m.shortTotal === null ? null : { trades: m.shortTrades, winRate: r4(m.shortWinRate), total: r2(m.shortTotal), perTrade: r2(m.shortPerTrade),
       hold: r2(m.shortHoldTotal), open: r2(m.shortOpenTotal) },
   }));
+}
+
+// The scored days' mean exact rate against the frequency baseline's on the same days (decision 2026-12-22, audit
+// js-numbers-6). The card counted the days whose mean was above 10%; the stored bins are not uniform, so the level was
+// wrong and a count of days is no reading. Here: the difference per day (the mean over every row minus the baseline's
+// exact rate that day, MarketSettle.daily_series), its mean and its standard error over the days - a day is one
+// observation - and `above` only beyond the record's one-sided margin (chance_line.z standard errors) with its minimum
+// of days. null without a day that carries the line (a record from before the change).
+function accuracyAgainst(daily, chanceLine) {
+  const pairs = list(daily).map((d) => [num(d.exact_mean), num(d.chance_exact)]).filter(([m, b]) => m !== null && b !== null);
+  const n = pairs.length;
+  if (!n) return null;
+  const mean = pairs.reduce((a, [m]) => a + m, 0) / n;
+  const baseline = pairs.reduce((a, [, b]) => a + b, 0) / n;
+  const diff = mean - baseline;
+  const se = n >= 2 ? Math.sqrt(pairs.reduce((a, [m, b]) => a + (m - b - diff) * (m - b - diff), 0) / (n - 1) / n) : null;
+  const z = chanceLine && num(chanceLine.z) !== null ? chanceLine.z : markets.CHANCE_Z;
+  const minDays = chanceLine && num(chanceLine.minDays) !== null ? chanceLine.minDays : markets.MIN_RANK_DAYS;
+  return { days: n, mean: r4(mean), baseline: r4(baseline), diff: r4(diff), se: r4(se), minDays, above: se !== null && n >= minDays && diff > z * se };
 }
 
 // The guard on the week positions (C15): week by week, the guarded book against the plain week and buying everything,
@@ -636,7 +712,11 @@ function guardOf(view) {
     const plain = plainBy[p.date] || null;
     const before = p.date < markets.GUARD_SHOWN_FROM;
     const counted = before ? Boolean(plain && plain.live) : p.live;
+    // sell: the week's sell rule - 'close' (a guard sale at the close of the day called flat or down, until
+    // MarketSettle.GUARD_ENTRY_SELL_FROM) or 'entry' (at that day's start); closeRule: the week under the old rule,
+    // the old series' own line (the week's own money before the break)
     return { date: p.date, model: p.model, positions: p.positions, guard: r2(p.pnl), plain: plain ? r2(plain.pnl) : null, market: r2(p.market),
+      sell: p.sell, closeRule: r2(p.closePnl),
       userPages: counted ? (before ? 'plain week' : 'guard') : 'not counted', afterTheFact: Boolean(g.forwardFrom && p.date < g.forwardFrom), live: p.live };
   });
   // the live totals from the unrounded weeks, rounded once (as the old page, Following the plan and the week card;
@@ -644,7 +724,10 @@ function guardOf(view) {
   const live = guarded.filter((p) => p.live);
   const sum = (f) => r2(live.reduce((s, p) => s + (num(f(p)) || 0), 0));
   return { rule: g.rule, forwardFrom: g.forwardFrom, shownFrom: markets.GUARD_SHOWN_FROM,
+    // the sell rule's break (2026-12-22): its first week's first day and the new rule's words; null on an older record
+    sellFrom: g.sellFrom, ruleEntry: g.ruleEntry || null, entryWeeks: guarded.filter((p) => p.sell === 'entry').length,
     live: { weeks: live.length, guard: sum((p) => p.pnl), plain: sum((p) => (plainBy[p.date] ? plainBy[p.date].pnl : null)), market: sum((p) => p.market),
+      closeRule: sum((p) => p.closePnl),
       afterTheFact: live.filter((p) => g.forwardFrom && p.date < g.forwardFrom).length }, weeks };
 }
 
@@ -761,7 +844,7 @@ function workbenchOf(market, view, now = new Date()) {
   if (week) week.orders = shadow ? shadow.week : null;
   return {
     market, builtAt: isoDate(now), title: meta.title, noun: meta.noun, unit: meta.unit, calendar: meta.calendar, weekGame: markets.WEEK_GAMES[market],
-    k: view.k, chance: view.chance, fee: view.fee, generatedAt: isoUtc(view.generatedAt), newestGameDay: view.newestGameDay, madeOn: view.madeOn, madeAt: isoUtc(view.madeAt),
+    k: view.k, chance: view.chance, chanceLine: view.chanceLine, fee: view.fee, generatedAt: isoUtc(view.generatedAt), newestGameDay: view.newestGameDay, madeOn: view.madeOn, madeAt: isoUtc(view.madeAt),
     scoredDays: view.scoredDays, stake: t ? t.stake : null, feePerLeg: t ? t.feePerLeg : null, currency: t ? t.currency : meta.unit, best: view.best,
     // how a position is sized and charged, said by the record (MarketSettle.cost_terms); null on older records
     costsText: t && t.costs && t.costs.text ? t.costs.text : null,
@@ -771,13 +854,18 @@ function workbenchOf(market, view, now = new Date()) {
     plan,
     week,
     followed: {
-      day: followedOf(t ? t.followed : null, { rule: market === 'crypto' ? 'daily round trip' : 'open to close', week: false }),
-      week: followedOf(view.week && view.week.trading ? view.week.trading.followed : null, { rule: market === 'crypto' ? 'weekly round trip' : 'Monday open to Friday close', week: true }),
+      day: followedOf(t ? t.followed : null, { rule: market === 'crypto' ? 'daily round trip' : 'open to close', week: false, instruments: activeCount(view) }),
+      week: followedOf(view.week && view.week.trading ? view.week.trading.followed : null,
+        { rule: market === 'crypto' ? 'weekly round trip' : 'Monday open to Friday close', week: true, instruments: view.week ? activeCount(view.week) : activeCount(view) }),
     },
     books: booksOf(view),
     models: modelsOf(view),
-    accuracy: { chance: view.chance.exact, columns: ['date', 'mean', 'best', 'bestModel'],
-      days: view.daily.map((d) => [d.date, r4(d.exact_mean), r4(d.best_exact), d.best_model || null]) },
+    // line: the frequency baseline's exact rate each day (MarketSettle.daily_series, 2026-12-22; null on an older
+    // record) - what the day's mean is read against; chance stays the design's 1 in K; against: the days' means
+    // against that line (accuracyAgainst), null on a record without it
+    accuracy: { chance: view.chance.exact, columns: ['date', 'mean', 'best', 'bestModel', 'line'],
+      days: view.daily.map((d) => [d.date, r4(d.exact_mean), r4(d.best_exact), d.best_model || null, r4(d.chance_exact)]),
+      against: accuracyAgainst(view.daily, view.chanceLine) },
     days: view.days.slice(0, DAYS_IN_DETAIL).map((d) => ({ date: d.date, best: d.best, exactMean: r4(d.exactMean),
       instruments: d.instruments.map((i) => ({ symbol: i.symbol, ret: r6(i.ret), bin: i.bin })) })),
     guard: guardOf(view),

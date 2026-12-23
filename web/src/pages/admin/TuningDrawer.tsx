@@ -7,13 +7,14 @@ import { Legend } from '../../components/admin/Card';
 import DotStrip, { Axis, niceScale } from '../../components/admin/DotStrip';
 import { Failed, Loading } from '../../components/admin/States';
 import { isMarketGame, joinParts, units } from './bits';
-import { kText, kindLong, letterOf, marginKOf, marginText } from './gates';
+import { IN_SAMPLE, OUT_OF_SAMPLE, kText, kindLong, letterOf, marginKOf, marginText } from './gates';
 
 // One game's tuning gates (GET /api/admin/tuning/:game): one line per tuned row - the decision, the default ◆, the
 // incumbent ○ with ± 1 SE and the challenger ● on one axis per tuner and score kind, the bar the challenger had to
 // clear, the score kind with its window and trials, and the row's last four weekends as letters. The scores are the
 // tuners' own gate scores, never hits per draw; keno's capped profit is above a fair ticket, with the raw profit per bet
-// next to it.
+// next to it. The two kinds of score are labelled (22 Dec 2026): the three on the axis are in-sample - the window the
+// decision is taken on - and each row says what its served set scores out of sample, on the draws after its install.
 export default function TuningDrawer({ game, onClose }: { game: string; onClose: () => void }) {
   const load = useLoad(() => getAdminTuningGame(game), [game]);
   const d = load.kind === 'ok' ? load.data : null;
@@ -46,7 +47,7 @@ function Body({ d }: { d: TuningGameView }) {
   if (d.untuned && !d.rows.length) {
     return (
       <section className="dsec">
-        <p className="line">Not tuned yet: no tuner has written this game&apos;s settings, so its rows run on their defaults until the next weekend&apos;s tuning.</p>
+        <p className="line">Not tuned yet: no tuner has written this game&apos;s settings, so its rows run on their defaults until the next tuning weekend (every fourth Saturday).</p>
       </section>
     );
   }
@@ -59,13 +60,19 @@ function Body({ d }: { d: TuningGameView }) {
         </p>
         <Legend
           items={[
-            { mark: 'dia', label: 'default' },
-            { mark: 'hol', label: 'incumbent' },
+            { mark: 'dia', label: `default (${IN_SAMPLE})` },
+            { mark: 'hol', label: `incumbent (${IN_SAMPLE})` },
             { mark: 'se', label: '± 1 SE of the incumbent' },
-            { mark: 'dot', label: 'challenger' },
-            { mark: 'tick', label: 'bar: the better of incumbent and default + margin' },
+            { mark: 'dot', label: `challenger (${IN_SAMPLE})` },
+            { mark: 'tick', label: 'bar: the higher of incumbent and default, each + its margin' },
           ]}
         />
+        <p className="line">
+          <b>In-sample</b>: all three scores are taken on the window the decision is made on. The incumbent was picked on nearly the same draws, so it
+          keeps the luck it was picked for: an incumbent above its default is not evidence that it is better. <b>Out-of-sample</b>: each row&apos;s last line
+          gives what its served set scores on the draws dated after the record that installed it, once 20 of them were scored - the figure to judge a
+          served set by. A record from before 22 Dec 2026 does not say when its set was installed, so that count starts at the first record that does.
+        </p>
         <p className="line">
           Each score is its tuner&apos;s gate score over the gate window, not hits per draw: a bound is the mean minus one standard error, so it sits below the
           row&apos;s own mean; the quantum tuner&apos;s holdout scores are means on its own holdout. &quot;Over the bar&quot; is the gain that decided, in standard errors
@@ -78,7 +85,7 @@ function Body({ d }: { d: TuningGameView }) {
             : ''}
         </p>
         <p className="line">
-          Last weekends, newest first: {d.weekends.length ? d.weekends.map((w) => weekday(w)).join(' · ') : DASH} · R replaced · K kept · V reverted · – not decided
+          Last tuning weekends, newest first: {d.weekends.length ? d.weekends.map((w) => weekday(w)).join(' · ') : DASH} · R replaced · K kept · V reverted · – not decided
           that weekend · ? not read
           {d.historyError ? ` · earlier weekends not available: ${d.historyError}` : ''}
         </p>
@@ -111,6 +118,8 @@ function Group({ tuner, kind, rows, d }: { tuner: string; kind: string | null; r
     marginZero: rows.filter((r) => !(isNum(r.margin) && r.margin > 0) && !(isNum(r.marginK) && r.marginK > 0)).length,
     marginOneSe: rows.filter((r) => isNum(r.marginSe) && Math.abs(r.marginSe - 1) < 0.01).length,
     marginSeCounts,
+    // the rows whose k sits on top of the selection term (since 22 Dec 2026)
+    selectionAware: rows.filter((r) => isNum(r.marginTotalSe) && isNum(r.marginK) && r.marginK > 0).length,
   };
   // a keno capped-profit group: every score above a fair ticket of this capped value per bet
   const fair = rows.map((r) => r.challenger.fairPerBet).find(isNum) ?? null;
@@ -158,14 +167,47 @@ const se = (v: number | null) => (isNum(v) ? `${signedFixed(v, 2)} SE` : DASH);
 // the margin in score units and in the challenger's standard errors (2.5 for the quantum tuner since 27 Oct 2026); a
 // row that asked for k SE but whose challenger had no SE was kept for want of one (TuningGate fails closed). A run
 // without a scored trial records its k too, with no challenger at all - kept for that reason, not for an SE
+// Since 22 Dec 2026 the k sits on top of the selection term - what the best of the run's N trials gains by being chosen -
+// and both are standard errors of the difference against the reference: "(margin 0.1212 = 1.42 for the best of 8 trials
+// + 1 SE, of the paired difference)"; the basis is said when it is not the paired one. On a short paired window the sum
+// is widened to the Student-t value for the days compared (the record's factor), and the line says to what
 function marginWords(r: GateRow): string {
   if (isNum(r.marginK) && r.marginK > 0 && !isNum(r.marginSe)) {
     const asked = `margin ${kText(r.marginK)} SE asked`;
     if (!isNum(r.challenger.score)) return `(${asked}, no trial scored this run)`;
     return r.decision === 'kept' ? `(${asked}, the challenger has no SE: kept)` : `(${asked}, the challenger has no SE)`;
   }
+  if (isNum(r.margin) && r.margin > 0 && isNum(r.marginTotalSe) && isNum(r.marginK) && r.marginK > 0) {
+    const n = isNum(r.nTrials) ? r.nTrials : null;
+    const selection = isNum(r.selectionSe) && r.selectionSe > 0 ? `${fixed(r.selectionSe, 2)} for the best of ${n ?? 'its'} trials + ` : '';
+    const basis =
+      r.marginBasis === 'paired' ? 'of the paired difference'
+      : r.marginBasis === 'unpaired' ? 'of the unpaired difference (no shared day series)'
+      : r.marginBasis === 'own' ? 'of the challenger’s own score (the reference has no SE)'
+      : 'of the difference';
+    const sides = [r.margins?.incumbent, r.margins?.default].filter((m): m is NonNullable<typeof m> => Boolean(m) && isNum(m?.factor));
+    const widest = sides.length ? sides.reduce((a, b) => ((b.factor ?? 0) > (a.factor ?? 0) ? b : a)) : null;
+    const widened =
+      widest && isNum(widest.factor) && widest.factor - r.marginTotalSe >= 0.005
+        ? `, widened to ${fixed(widest.factor, 2)} SE${isNum(widest.days) ? ` for ${widest.days} paired days` : ''}`
+        : '';
+    return `(margin ${fixed(r.margin)} = ${selection}${kText(r.marginK)} SE, ${basis}${widened})`;
+  }
   if (isNum(r.margin) && r.margin > 0) return `(margin ${fixed(r.margin)}${isNum(r.marginSe) ? ` = ${kText(r.marginSe)} SE` : ''})`;
   return '(margin 0)';
+}
+// What the served set scores out of sample, in one line: its score on the draws dated after its install once enough
+// were scored; until then how many there are; on a record from before 22 Dec 2026, that it was not followed yet
+function oosWords(r: GateRow, unit: string): string {
+  const head = `served set, ${OUT_OF_SAMPLE}`;
+  if (!r.oos && !r.installed) return `${head}: not recorded yet - this record is from before 22 Dec 2026, the count starts at the row's next decision`;
+  if (r.decision !== 'kept') return `${head}: not yet - installed by this decision, ${r.oos?.needed ?? 20} scored ${units(unit)} needed`;
+  const o = r.oos;
+  if (!o) return `${head}: not yet`;
+  const since = o.since ? ` since ${day(o.since)}${o.kind === 'first seen' ? ' (first followed then)' : ''}` : '';
+  if (isNum(r.servedScoreOos)) return `${head}: ${fixed(r.servedScoreOos)} (mean ${fixed(o.mean)} − 1 SE ${fixed(o.se)}) over ${count(o.days, unit)}${since}`;
+  if (o.since) return `${head}: not yet - ${o.days} of ${o.needed} scored ${units(unit)}${since}`;
+  return `${head}: not yet - ${o.reason ?? 'counted from this record on'}`;
 }
 
 function GateLine({ r, scale, grid, d }: { r: GateRow; scale: { min: number; max: number }; grid: number[]; d: TuningGameView }) {
@@ -191,7 +233,7 @@ function GateLine({ r, scale, grid, d }: { r: GateRow; scale: { min: number; max
           { at: r.default.score, kind: 'diamond' },
           { at: r.challenger.score, kind: 'dot' },
         ]}
-        label={`${short1}: default ${fixed(r.default.score)}, incumbent ${fixed(inc.score)} plus or minus ${fixed(inc.se)}, challenger ${fixed(r.challenger.score)}, bar ${fixed(r.bar)}, ${r.decision}`}
+        label={`${short1}, in-sample scores: default ${fixed(r.default.score)}, incumbent ${fixed(inc.score)} plus or minus ${fixed(inc.se)}, challenger ${fixed(r.challenger.score)}, bar ${fixed(r.bar)}, ${r.decision}`}
       />
       <span className="gf">
         {joinParts([
@@ -203,8 +245,11 @@ function GateLine({ r, scale, grid, d }: { r: GateRow; scale: { min: number; max
           isNum(r.runTrials) ? `${r.runTrials} trials this run${isNum(r.studyTrials) ? ` (${r.studyTrials} in the study)` : ''}` : '',
           r.date ? `decided ${day(r.date)}` : '',
         ])}
-        <br />◆ {fixed(r.default.score)} ○ {fixed(inc.score)} ± {fixed(inc.se)} ● {fixed(r.challenger.score)} ± {fixed(r.challenger.se)} · bar {fixed(r.bar)}{' '}
+        <br />
+        {IN_SAMPLE}: ◆ {fixed(r.default.score)} ○ {fixed(inc.score)} ± {fixed(inc.se)} ● {fixed(r.challenger.score)} ± {fixed(r.challenger.se)} · bar {fixed(r.bar)}{' '}
         {marginWords(r)}: <b>{se(r.gainBarSe)} over the bar</b> · {se(r.gainSe)} over the incumbent
+        <br />
+        {oosWords(r, d.unit)}
         {r.decision === 'reverted' && r.revertMargin === 0 && isNum(r.default.score) && isNum(inc.score) && r.default.score > inc.score ? (
           <>
             <br />

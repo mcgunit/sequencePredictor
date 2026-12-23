@@ -57,8 +57,8 @@ python3 Predictor.py -a true -g lotto
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-a`, `--ai` | `false` | `true` enables the heavy deep-learning rows (LSTM, TCN, unified). Without it only the lightweight rows run, and a `SubsetEnsemble Model` selection that contains a missing row is skipped for that day. |
-| `-g`, `--games` | all eleven games | Comma-separated list: `euromillions,lotto,eurodreams,jokerplus,keno,pick3,vikinglotto,crypto,shares,cryptoweek,sharesweek`. |
+| `-a`, `--ai` | `false` | `true` enables the heavy deep-learning rows (LSTM, TCN, unified). Without it only the lightweight rows run. A `SubsetEnsemble Model` selection of five rows or more then votes with the rows that ran, as long as at least half of it did; a smaller selection with a missing row is skipped for that day. |
+| `-g`, `--games` | all thirteen games | Comma-separated list: `euromillions,lotto,eurodreams,jokerplus,keno,pick3,vikinglotto,crypto,shares,cryptoweek,sharesweek,cryptomonth,sharesmonth`. |
 | `--dl-model-seconds` | 240 | Training budget per deep-learning model per day; see [models](models.md). |
 | `--dl-timeout` | 0 (auto) | Deadline of the whole per-day deep-learning child; see [models](models.md). |
 | `-b`, `--boost` | `true` | Enables the gradient boosting rows. |
@@ -71,7 +71,7 @@ Every Python entry point takes the same `process.lock` in the repository root, s
 Two shell scripts are the hand-run path of the scheduled jobs. Both `cd` into a fixed checkout path, written in the script.
 
 - `runPredictor.sh` runs `python3 Predictor.py -a true` for all games in one go, into `log/predictor.log`.
-- `runHyperopt.sh` waits up to six hours for `process.lock`, then runs the weekly tuning chain and the four control experiments in the scheduler's order, with the same arguments and log files. It runs the null band every time; the schedule runs it monthly.
+- `runHyperopt.sh` waits up to six hours for `process.lock`, then runs the weekly tuning chain and the four control experiments in the scheduler's order, with the same arguments and log files. In a week without tuning it leaves the six tuning steps out, as the schedule does; `TUNERS=1 ./runHyperopt.sh` runs them in any week and `TUNERS=0` leaves them out. It runs the null band every time; the schedule runs it monthly.
 
 `test/jobs.test.js` fails when the commands, logs or order of `runHyperopt.sh` and the schedule drift apart.
 
@@ -132,7 +132,20 @@ pm2 startup
 pm2 restart sequencePredictor
 ```
 
-A restart is needed to pick up: a new `web/dist`, a change to `.env`, a change to the job list in `jobs.js`, and a change of the machine's time zone (Node fixes its zone at start).
+A restart is needed to pick up: a new `web/dist`, a change to `.env`, a change to any of the server's JavaScript files (the job list in `jobs.js` among them), and a change of the machine's time zone (Node fixes its zone at start).
+
+### Order of a deploy
+
+`Predictor.py` and the tuners start with a `git pull`, and every job reads its Python code from disk. The server reads its own code only at a restart. A change that is on the branch the server follows is therefore run by the next job, also when the web build, a one-time step or the restart has not been done yet. A change that needs any of these is deployed in one go:
+
+1. `touch config/scheduler.disabled`, so that nothing new starts, and wait until `process.lock` is free.
+2. Back up what the one-time steps change (`bestParams_*.json`, `db.sqlite3`).
+3. Bring the code into the checkout, and run `npm run build:web` when `web/` changed.
+4. Run the one-time steps, for example [the reset of served values](#resetting-served-values) and [the study archive](#archiving-studies-by-hand), and commit the changed `bestParams_*.json`.
+5. Push, remove `config/scheduler.disabled` and restart the server.
+6. When the base rows or their columns changed, start `trainMetaLearner` with *Run now*: the served meta-learners stay fitted on the old columns until then, and nothing checks for that.
+
+The dated rules of the market plan and the guarded week ([markets](markets.md)) are constants in the code. The followed record is computed again at every export, so a rule that is deployed after its date changes days already shown; its date is moved first.
 
 ### Optuna dashboard
 
@@ -154,7 +167,8 @@ Each machine that tunes keeps its own Optuna studies. They are not synced.
 | this server, fallback | `<localDir>/hyperopt/db.sqlite3` | a page hyperopt that could not run on the DL360 |
 
 - A worker's file is copied from this server's `db.sqlite3` at the first hyperopt there, when the folder has none, and kept from then on. Trials of a page run stay on the worker; trials of the weekly chain stay here.
-- Archives of studies started fresh are in `data/hyperoptArchive/` beside each `db.sqlite3` (`<study>-<UTC stamp>.json.gz`). The folder ignores itself for git, and the copy to a worker replaces only `data/trainingData` and `data/database` under `data/`, so an archive stays on the machine that wrote it.
+- Every run of the statistics, boosting, RL, quantum and ensemble tuners starts its studies fresh: the earlier trials are archived first and then removed. `--continue-history` keeps them where this run's settings still fit (the ensemble tuner has no such flag). The deep-learning studies and the statistics tuner's GARCH and Regime HMM studies continue from run to run.
+- Archives of studies started fresh are in `data/hyperoptArchive/` beside each `db.sqlite3` (`<study>-<UTC stamp>.json.gz`). The folder ignores itself for git, and the copy to a worker replaces only `data/trainingData` and `data/database` under `data/`, so an archive stays on the machine that wrote it. Nothing prunes the folder; the estimate is about 50 MB for the first run and 3 MB for each scheduled run after it. The tuners do not compact `db.sqlite3` after a fresh start, so the file keeps its size.
 - `config/hyperoptFresh.json` on this server holds the rows' fresh-start stamps. The History switch and the stamps are described in [tuning](tuning.md) (*What a rerun continues*).
 
 ### Archiving studies by hand
@@ -181,6 +195,49 @@ python3 src/StudyArchive.py --all --write            # archive and remove
 - Each machine is cleaned on its own. Studies left on a worker keep steering the page runs there.
 
 Self-check: `python3 -m src.StudyArchive --self-check`, part of `npm test`.
+
+### Resetting served values
+
+A tuner searches some settings and holds the others at a fixed value (`FIXED_PARAMS`). A value that an earlier search left in `bestParams_<game>.json` stays served until it is reset. `src/ResetServedParams.py` puts those settings back to the tuners' fixed values.
+
+```
+python3 -m src.ResetServedParams                                             # dry run: every value it would change
+python3 -m src.ResetServedParams --write                                     # apply
+python3 -m src.ResetServedParams --tuner HyperoptStatistics --add-missing    # dry run, with the fixed settings a file lacks
+```
+
+- `--tuner` names tuners, separated by commas. The default is `HyperoptStatistics`, `HyperoptBoost`, `HyperoptRLTicket`, `HyperoptEnsemble` and `HyperoptQuantum`. `HyperoptDeepLearning` takes part only when named, because another model size throws the trained weights away. `--game` limits the games and `--root` names another checkout.
+- `--add-missing` is meant for `HyperoptStatistics`; for the other tuners it would also write settings on games that do not run those rows.
+- The gate's records and the manual overrides are not touched.
+- `--write` is refused (status 3) while a job holds `process.lock`, and holds the lock itself. Status 2 means that a tuner's table could not be read or that two tuners disagree; nothing is written then.
+- It commits nothing: the changed files are committed by hand.
+
+Self-check: `python3 -m src.ResetServedParams --self-check`, part of `npm test`.
+
+### The planted control by hand
+
+`src/PlantedControl.py` trains a deep-learning row on a history with a planted signal and says whether the row can learn it ([models](models.md)). The deep-learning tuner runs it itself (`--planted-control off|strongest|ladder|full`, default `ladder`). By hand:
+
+```
+python3 -m src.PlantedControl --game pick3 --model unified_lstm_tcn_model --record
+python3 -m src.PlantedControl                                                # self-check, without TensorFlow
+python3 -m src.PlantedControl --train-check                                  # a short real training, about two minutes on a CPU
+```
+
+- `--mode` (`strongest`, `ladder`, `full`) sets how many signal strengths are tried, `--jobs` how many seeds run side by side, `--device` `cpu` or `gpu`, and `--out` writes the result to a file. `--set name=value` tries another setting of the row.
+- `--record` keeps the verdict in `config/plantedControls.json`, which the Models and Hyperopts pages read (`GET /api/admin/hyperopts?view=planted`). It needs `--game`, no `--set` and the full schedule, and keeps only the verdicts *passed* and *blind*.
+- Measured on this server's CPU with three seeds side by side: 17 minutes for `UnifiedLstmTcn` on two strengths; 23 minutes for TCN, 8 for GNN and 2 for the Autoencoder on the full ladder.
+
+### Files the jobs keep
+
+| Path | Content | In git |
+|---|---|---|
+| `data/hyperoptArchive/` | archived studies | no |
+| `config/plantedControls.json` | the planted control's verdict per game and deep-learning row | no |
+| `data/models/<row>/model_<game>.keras.stamp.json` | the weights stamp: the newest draw the stored weights were trained on, and their epochs since the last fresh start (`src/WeightsStamp.py`) | yes |
+| `data/markets.sqlite3` | the market store, with the shares' dividends ([markets](markets.md)) | no |
+
+The weights stamp keeps later draws out of a rebuilt day: a day at or before the newest draw the stored weights know is trained from fresh weights in a temporary folder, and the stored weights stay as they are.
 
 ## The web app (`web/`, served under `/app`)
 
@@ -216,7 +273,7 @@ Every signed-in reader sees the user pages:
 |---|---|---|
 | Home | `/app/` | the choice between Lottery, Crypto and Stocks, each with its headline |
 | Lottery | `/app/lottery` | per game the coming draw's top five rows and each past draw's top five as ranked before it |
-| Crypto | `/app/crypto` | the crypto plan and its record ([markets](markets.md)) |
+| Crypto | `/app/crypto` | the paper trader's instructions for the coins and its record ([markets](markets.md)) |
 | Stocks | `/app/shares` | the same for the shares |
 | Council | `/app/council` | the ask box and the reader's own sessions |
 | Account | `/app/account` | own password and own sign-ins (from the name at the foot of the menu) |
@@ -426,7 +483,7 @@ The server starts the daily predictors, the weekly tuning chain and the weekly c
 - The seven lottery games each have a job of their own: `euromillionsPredictor`, `lottoPredictor`, `eurodreamsPredictor`, `jokerplusPredictor`, `kenoPredictor`, `pick3Predictor` and `vikinglottoPredictor`. All seven are due at 06:00 and run one after the other in that order. A game that fails, hangs or gets no data costs only its own run: the other games are made, each with its own log, its own retries and its own push of its day files.
 - The lottery morning is usually done by about 10:30, before the first sales close.
 - The Council rows' job is queued when a lottery game's job ends and no other lottery game is running or queued. A game that waits for a retry is not waited for: the job is queued again when that retry ends and adds only what is missing. It is queued ahead of the weekly plans. A run without data queues nothing.
-- The backtest record's job is queued with the Council rows and runs behind them, on this server. It keeps every month it backtested with a row's current settings, so a usual morning takes seconds; rows whose settings changed are backtested anew, and no new row is started after two hours. See [tuning](tuning.md), *The backtest record*.
+- The backtest record's job is queued with the Council rows and runs behind them, on this server. It keeps every month it backtested with a row's current settings and method, so a usual morning takes seconds; rows whose settings or method changed (`BacktestRecord.METHOD`, raised by hand when the code of a covered row changes what it plays) are backtested anew, and no new row is started after two hours. See [tuning](tuning.md), *The backtest record*.
 - The Council rows' job first switches the CPU worker on, with the same marked wake as a control, so the machine switches itself off when idle again; a model loads on its first question, which takes up to a few minutes. It holds `process.lock` while it runs. A game whose newest day file already holds the rows is skipped. The rows of a game are committed and pushed when that game is done, only its day file and its record in `data/council/`.
 - The two machines answer side by side. On one machine the members are asked one after the other, each for every game, and the head combines when all have answered. A machine that holds one model at a time, as the GPU worker's card does, loads each model once a morning that way, and the CPU worker is never left without a question long enough to switch itself off.
 - A member on the GPU worker is left out for the day while a hyperopt or a backtest runs on that machine (`guards` in `src/llmCouncil/rows.json`: the job looks at their pid files over SSH). A check that cannot be made counts as taken. The log names the member and the reason.
@@ -445,19 +502,26 @@ The server starts the daily predictors, the weekly tuning chain and the weekly c
 
 Started when Saturday's lottery predictor finishes, in this order ([tuning](tuning.md) documents each step):
 
-| Key | Command | Log |
-|---|---|---|
-| `hyperoptStatistics` | `HyperoptStatistics.py` | `hyperoptStatistics.log` |
-| `hyperoptBoost` | `HyperoptBoost.py` | `hyperoptBoost.log` |
-| `hyperoptRLTicket` | `HyperoptRLTicket.py` | `hyperoptRLTicket.log` |
-| `hyperoptEnsemble` | `HyperoptEnsemble.py` | `hyperoptEnsemble.log` |
-| `hyperoptQuantum` | `HyperoptQuantum.py` | `hyperoptQuantum.log` |
-| `trainMetaLearner` | `TrainMetaLearner.py` | `TrainMetaLearner.log` |
-| `kenoSubsetTuning` | `HyperoptStatistics.py -g keno -s KenoSubsetTuning` | `kenoSubsetTuning.log` |
+| Key | Command | When | Log |
+|---|---|---|---|
+| `hyperoptStatistics` | `HyperoptStatistics.py` | every four weeks | `hyperoptStatistics.log` |
+| `hyperoptBoost` | `HyperoptBoost.py` | every four weeks | `hyperoptBoost.log` |
+| `hyperoptRLTicket` | `HyperoptRLTicket.py` | every four weeks | `hyperoptRLTicket.log` |
+| `hyperoptEnsemble` | `HyperoptEnsemble.py` | every four weeks | `hyperoptEnsemble.log` |
+| `hyperoptQuantum` | `HyperoptQuantum.py` | every four weeks | `hyperoptQuantum.log` |
+| `trainMetaLearner` | `TrainMetaLearner.py` | every Saturday | `TrainMetaLearner.log` |
+| `kenoSubsetTuning` | `HyperoptStatistics.py -g keno -s KenoSubsetTuning` | every four weeks | `kenoSubsetTuning.log` |
+
+The tuners run in the ISO weeks whose number is divisible by four (`TUNING_EVERY` in `jobs.js`): 26 December 2026, 30 January 2027 (five weeks later, because 2026 has 53 ISO weeks), 27 February 2027. On the other Saturdays the chain is the meta-learner alone, because Sunday's feature control reads its table. In those weeks:
+
+- the scheduler log says which tuners are left out and when they run next;
+- the Jobs & services page shows *every 4 weeks* with the next Saturday, and the Tuning gates page names that Saturday too;
+- This week lists the tuners as not due, never as missing;
+- *Run now* starts a tuner in any week.
 
 The order is load-bearing: the quantum tuner runs before the retrain so the retrain sees fresh parameters, and the keno sub-selection step runs last because it scores the artifacts the retrain has just written.
 
-The chain's commands carry no history flag. A tuner of the chain reads `config/hyperoptFresh.json` itself: a row started fresh from the Hyperopts page has its study on this server archived and removed the first time the chain tunes that row afterwards, with one log line per study ([tuning](tuning.md), *What a rerun continues*).
+The chain's commands carry no history flag. The studies start fresh at every run (see *Where the studies are*), except those of GARCH and the Regime HMM: these continue, unless the row was started fresh from the Hyperopts page: the tuner reads `config/hyperoptFresh.json` itself and archives and removes that study the first time the chain tunes the row afterwards, with one log line per study ([tuning](tuning.md), *What a rerun continues*).
 
 ### The weekly control experiments (Sunday)
 
@@ -472,10 +536,10 @@ Started when Sunday's lottery predictor finishes, in this order ([research](rese
 
 - The controls are measurements of the rows, never inputs to them, and take hours; that is why they have their own day instead of the tail of the chain.
 - The null band is monthly: it is queued only by the plan occurrence whose Sunday is day 1 to 7 of its month (`monthly` in `jobs.js`). A catch-up on Monday or Tuesday counts as the Sunday before. The scheduler log says when it is left out, dry run included.
-- The feature control reads the meta-learner table the Saturday chain caches and the market rows read the tuned market values, so the controls come after the chain. A table of an older format (`TrainMetaLearner.META_TABLE_FORMAT`, 4 since 22 December 2026) is refused, so a deploy between the Saturday chain and the Sunday control leaves that Sunday's feature control without games; the next chain writes new tables. A table collected under other label ranges than the game has now is refused the same way, for that game only.
+- The feature control reads the meta-learner table the Saturday chain caches and the market rows read the tuned market values, so the controls come after the chain. A table of an older format (`TrainMetaLearner.META_TABLE_FORMAT`, 5 since 23 December 2026) is refused, so a deploy between the Saturday chain and the Sunday control leaves that Sunday's feature control without games; the next chain writes new tables. A table collected under other label ranges than the game has now is refused the same way, for that game only.
 - When the plan's last job (`marketRows`) finishes, whatever its exit code, the week's reading is written to `data/readings/<sunday>.json`. On a week without a fresh band the reading carries the latest band with its own date.
 - On a first Sunday the three weekly controls start only after the band, so they and the reading land later.
-- This week (`/app/admin`) expects the band only of a first Sunday's weekend; on the others it lists it as not due, with the Sunday it runs next. A step that carries `since` in `jobs.js` is expected only of the weekends from that day on.
+- This week (`/app/admin`) expects the band only of a first Sunday's weekend; on the others it lists it as not due, with the Sunday it runs next. The tuners are read the same way in a week without tuning. A step that carries `since` in `jobs.js` is expected only of the weekends from that day on.
 - With a CPU worker set up, the controls run on that machine instead; see *The Sunday controls on the DL360*.
 
 ### The backtest job
@@ -533,7 +597,7 @@ All are for the administrator only, POST, and checked for the form token.
 - `config/runs/`: per run a pid file while it runs and an exit file when it ends; swept after 7 days.
 - `log/scheduler.log` and the job logs: rotated at 10 MB, one older file kept.
 - The scheduler ticks every 10 seconds.
-- `test/jobs.test.js` pins `TZ=Europe/Brussels` and walks the slots, the plan triggers, the monthly rule, the mirror of `runHyperopt.sh`, the retries of a run without data, the notifications the schedule raises and what a restart does with the run it finds (adopted, or closed). It sets its own scheduler mode, whatever `SCHEDULER` the shell holds.
+- `test/jobs.test.js` pins `TZ=Europe/Brussels` and walks the slots, the plan triggers, the monthly rule, the four-week rule of the tuners, the mirror of `runHyperopt.sh`, the retries of a run without data, the notifications the schedule raises and what a restart does with the run it finds (adopted, or closed). It sets its own scheduler mode, whatever `SCHEDULER` the shell holds.
 
 ## Notifications
 
@@ -651,6 +715,7 @@ No job downloads weights: they are fetched at 950 kB/s or copied from the main s
 ### Stop and restarts
 
 - *Stop* sends SIGTERM to the script alone, not its process group, which would cut the ssh session first. The script signals the remote run, which stops its training child and writes *stopped*; while the machine is still starting, the script writes *stopped* itself.
+- A stopped deep-learning hyperopt is taken up again by a run with the same settings and History on *Continue*. For the other tuners the finished trials stay in the study only until the row's next run, which starts it fresh (GARCH and the Regime HMM continue). The run's message says which of the two holds.
 - A run survives a server restart (`setsid`) and is adopted at the next start, as the scheduler's jobs are. A run lost with the server shows as *ended*.
 
 ### Hyperopts on the workers
@@ -712,10 +777,15 @@ npm test
 
 `npm test` is the test suite. It runs, one after the other and stopping at the first failure:
 
-- the twenty-eight Node tests in `test/*.test.js`: announcements, jobs, jobs-remote, notifications, readings, council, controls, prizes, params, backtests, backtestGuide, llmManager, workers, hyperopts, traderRules, docs, markets, api, admin, workbench, lottery, backtestRecord, standing, phasewhatif, pipeline, system, server, switchover;
-- the Python self-checks: `python3 -m src.<Module>` for the modules that carry one (for example `src.TuningScore`, `src.TuningResult`, `src.TuningGate`, `src.Lockbox`, `src.PrizeTables`, `src.MarketSettle`, `src.MarketOrders`, `src.Markov`, `src.MarkovMonteCarlo`, `src.Helpers`; `src.StudyArchive` takes `--self-check`), the `_self_check()` of `src.DataFetcher` and the `_self_check()` of the entry points `NullControls`, `RandomnessDiscrimination`, `HyperoptEnsemble`, `HyperoptStatistics`, `HyperoptBoost`, `HyperoptRLTicket`, `MarketRows` and `SwitchSharesEuronext`.
+- the thirty-one Node tests in `test/*.test.js`: announcements, jobs, jobs-remote, notifications, readings, council, controls, prizes, params, backtests, backtestGuide, llmManager, workers, hyperopts, traderRules, docs, markets, api, admin, workbench, lottery, backtestRecord, standing, phasewhatif, pipeline, system, server, switchover, gates, marketRowsApi, marketRowsForecast;
+- the Python self-checks: `python3 -m src.<Module>` for the modules that carry one (for example `src.TuningScore`, `src.TuningResult`, `src.TuningGate`, `src.Lockbox`, `src.PrizeTables`, `src.MarketSettle`, `src.MarketOrders`, `src.Markov`, `src.MarkovMonteCarlo`, `src.Helpers`, `src.WeightsStamp`, `src.WatchNulls`, `src.PlantedControl`; `src.StudyArchive` and `src.ResetServedParams` take `--self-check`), the `_self_check()` of `src.DataFetcher` and the self-checks of the entry points, among them `NullControls`, `RandomnessDiscrimination`, `TuningControls`, the six tuners, `Predictor`, `RunBacktest`, `MarketRows` and `SwitchSharesEuronext`.
 
 The full list is the `test` script in `package.json`. Each test can be run on its own, for example `node test/jobs.test.js` or `python3 -m src.TuningResult`.
+
+Two checks need more than `npm test` gives them and are run by hand:
+
+- `python3 src/FoundationModel.py --worker-check [chronos|timesfm|both] [--quick]`: a real forecast with the installed foundation libraries and weights;
+- `python3 -m src.PlantedControl --train-check`: a short real training of the planted control.
 
 The `test/` folder also holds `trainingData`, `database`, `models` and `backtestResults` folders, to try a model without touching the real data.
 
@@ -761,7 +831,7 @@ Run from the repository root, on `data/trainingData/<game>`. It is a dry run unl
 - the fingerprint of every deep-learning backtest pinned on or after its date, so *Run again* refuses those backtests (`src/BacktestPin.py`, see [Run again](tuning.md#run-again));
 - the day files in `data/database/<game>`: the tool makes none. A draw within the last 31 draws (`daysToRebuild`) gets one on the next run with a new draw, as a hole in the rebuild window; an older one gets none;
 - nothing already made: the tickets for the next draw are not made again, and the game's models read the row from its next draw on;
-- the cached meta-learner score tables, until the next weekly chain recollects them. They are recollected, with their dates, by the next weekly chain; until then the Sunday feature control dates the rows of a table written before 20 December 2026 by position, and those of a newer one by date ([research](research.md)).
+- the cached meta-learner score tables, until the next Saturday retrain recollects them with their dates. Until then the Sunday feature control dates the rows of a table written before 20 December 2026 by position, and those of a newer one by date ([research](research.md)).
 
 The tool prints the last two as notes when it adds a row older than the newest stored draw; a dry run prints them as what would follow once written.
 

@@ -245,13 +245,23 @@ export interface LiveMark {
 }
 // A row's or a combination's backtest record (roadmap item 13): in how many past calendar months its ticket ended in
 // profit, with the count for random tickets - or "not tested yet". The words are the server's (backtestRecord.js).
+// Only months whose draws the settings were not chosen on count (23 Dec 2026); the others are in `strip`, greyed.
+export interface BacktestMonth {
+  month: string; // "2026-03"
+  profit: boolean;
+  counts: boolean; // false: left out, the settings were chosen on its draws or that is not known
+  tuned: boolean; // left out for sure (true) or because it is not known (false)
+}
 export interface Backtest {
   tested: boolean;
   brief: string; // "backtest 3 of 10"
   text: string; // "profit in 3 of 10 backtested months; random tickets: 2.1 on average"
   detail: string; // what it is and its limit, for the tooltip
   inProfit: number | null; // its backtested calendar months that ended in profit; null: not tested
-  months: number | null; // the months backtested
+  months: number | null; // the backtested months that count; null: not tested, or none counts yet
+  leftOut: number; // the backtested months that do not count
+  firstClean: string | null; // "2027-01": the first month after the settings were chosen; null: not known, or nothing to wait for
+  strip: BacktestMonth[]; // every backtested month
   ahead: boolean; // more months in profit than random tickets played the same way
   changed: boolean; // its settings have changed since the backtest
   slow: boolean; // not tested: replaying it takes longer than the daily job has
@@ -266,9 +276,12 @@ export function backtestOf(v: unknown): Backtest | null {
   const months = opt(b.months);
   const random = opt(b.random);
   const known = tested && inProfit !== null && months !== null && months > 0;
+  const strip = str(b.strip).split(',').map((x) => /^(\d\d)(\d\d)([+-])([tu]?)$/.exec(x)).filter((m): m is RegExpExecArray => m !== null)
+    .map((m) => ({ month: `20${m[1]}-${m[2]}`, profit: m[3] === '+', counts: m[4] === '', tuned: m[4] === 't' }));
   return {
     tested, brief: str(b.brief, text), text, detail: str(b.detail),
     inProfit: known ? inProfit : null, months: known ? months : null,
+    leftOut: opt(b.leftOut) ?? 0, firstClean: /^\d{4}-\d\d$/.test(str(b.firstClean)) ? str(b.firstClean) : null, strip,
     ahead: known && random !== null && inProfit > random, changed: b.changed === true, slow: b.slow === true,
   };
 }
@@ -530,6 +543,42 @@ function callOf(v: unknown): Call | null {
   return { bin: opt(c.bin), size: opt(c.size), up: bool(c.up), word, price: opt(c.price),
     band: { low: opt(o(c.band).low), high: opt(o(c.band).high) }, move: { low: opt(o(c.move).low), high: opt(o(c.move).high) } };
 }
+// A plan against the SAME exposure (markets.js matchedExposure, 22 Dec 2026): as many positions as the plan took, at each
+// day's mean market position. diff is the plan minus that, se its standard error over the days; the verdict is 'ahead'
+// or 'behind' only outside one standard error, null with fewer than two days. approximate: a record from before the
+// change, matched on its position count.
+export interface Matched {
+  days: number;
+  matched: number | null;
+  diff: number | null;
+  se: number | null;
+  verdict: 'ahead' | 'behind' | 'no difference' | null;
+  exposure: number | null;
+  marketPositions: number | null;
+  unmatched: number;
+  approximate: boolean;
+}
+// A row's edge as the plan ranks it (MarketSettle.book_edge): per position, its money minus the market's on the same
+// instruments and days, over its scored days in the window; bound = mean minus three standard errors (MarketSettle.PLAN_MARGIN_SE)
+export interface Edge {
+  mean: number | null;
+  se: number | null;
+  bound: number | null;
+  positions: number | null;
+  days: number | null;
+}
+// The pick behind a card (markets.js pickPlan / pickWeek): 'book', 'exact' (the rule before ruleFrom: the best exact
+// rate while no book was long enough), 'wait' (the edge rule: no book ahead of the market, no row followed) or 'none'
+export interface Pick {
+  state: 'book' | 'exact' | 'wait' | 'none';
+  edgeRule: boolean; // the card's day is on or after ruleFrom
+  ruleFrom: string | null;
+  minDays: number;
+  window: number | null; // the settled days (weeks) the edge is read over
+  ranked: number; // rows with the minimum days and positions
+  aboveZero: number; // of them, with a bound above zero
+  nearest: (Edge & { model: string }) | null; // under the edge rule: the row with the highest bound (the followed one when there is one)
+}
 export interface BookLine {
   total: number | null;
   positions: number | null;
@@ -538,7 +587,8 @@ export interface BookLine {
   firstDay: string | null; // its first and last (a week by its end)
   lastDay: string | null;
   market: number | null; // buying everything over the same days
-  ahead: number | null;
+  marketPositions: number | null; // the positions that market total is made of (null on a record from before 22 Dec 2026)
+  edge: Edge | null;
   exact: number | null; // picked by exact rate instead of a book
 }
 export interface RecordMix {
@@ -554,8 +604,9 @@ export interface SoFar {
   firstLive: string | null;
   lastLive: string | null;
   total: number | null;
-  market: number | null;
-  ahead: number | null;
+  market: number | null; // buying everything, a fact beside the total: marketPositions says how many positions it is
+  marketPositions: number | null;
+  matched: Matched | null; // the comparison
 }
 export interface Plan {
   day: string;
@@ -567,12 +618,13 @@ export interface Plan {
   closed: boolean;
   opened: boolean;
   status: string;
-  model: string;
+  model: string | null; // null: the plan waits (no book ahead of the market)
   byBook: boolean;
   rule: string;
   minTrades: number;
   models: number;
-  book: BookLine;
+  pick: Pick;
+  book: BookLine | null; // null when the plan waits
   record: RecordMix | null;
   soFar: SoFar | null;
   rows: { symbol: string; base: number | null; call: Call | null; order: string; up: number; of: number }[];
@@ -670,12 +722,13 @@ export interface WeekCard {
   hoursLeft: number | null;
   status: string;
   settledWeeks: number | null;
-  model: string;
+  model: string | null; // null: no weekly book ahead of the market, no row followed this week
   byBook: boolean;
   rule: string;
   minTrades: number;
   models: number;
-  book: BookLine;
+  pick: Pick;
+  book: BookLine | null;
   guard: { from: string | null; applies: boolean };
   record: RecordMix | null;
   soFar: SoFar | null;
@@ -690,7 +743,8 @@ export interface WeekCard {
   }[];
   orders: OrderShadow | null; // the user's week order card as it would read now (shadow)
 }
-export type FollowedPoint = [string, string | null, 'book' | 'exact' | null, number, number | null, number | null]; // date, model, pickedBy, positions, pnl, market
+// date, model, pickedBy, positions, pnl, market; pickedBy 'wait': the plan followed no row that day (no book ahead)
+export type FollowedPoint = [string, string | null, 'book' | 'exact' | 'wait' | null, number, number | null, number | null];
 export interface Followed {
   rule: string;
   week: boolean;
@@ -700,12 +754,27 @@ export interface Followed {
   positions: number | null;
   total: number | null;
   market: number | null;
-  ahead: number | null;
+  marketPositions: number | null;
+  matched: Matched | null;
+  ruleFrom: string | null; // the first day (a week by its first day) picked by the edge rule: the record's series break
+  minDays: number | null;
+  window: number | null;
+  waited: number; // live days the plan followed no row
   live: FollowedPoint[]; // oldest first
   late: { n: number; total: number | null; market: number | null; points: FollowedPoint[] };
   backBuilt: { n: number; total: number | null; market: number | null; points: FollowedPoint[] };
 }
 export type BookRule = 'daily' | 'hold' | 'open' | 'daily_ls' | 'hold_ls' | 'open_ls';
+export interface BookBest {
+  model: string;
+  total: number | null;
+  positions: number | null;
+}
+export interface BookHead {
+  best: BookBest | null;
+  market: number | null;
+  marketPositions: number | null;
+}
 const BOOK_RULES: BookRule[] = ['daily', 'hold', 'open', 'daily_ls', 'hold_ls', 'open_ls'];
 export interface Books {
   days: number;
@@ -718,11 +787,12 @@ export interface Books {
   seasonedRows: number | null;
   rules: BookRule[];
   ruleText: { daily: string; hold: string; open: string | null; short: string };
+  // positions / marketPositions (22 Dec 2026): a best total reads beside the market's only with both counts
   headline: {
-    daily: { best: { model: string; total: number | null } | null; market: number | null } | null;
-    hold: { best: { model: string; total: number | null } | null; market: number | null } | null;
-    open: { best: { model: string; total: number | null } | null; market: number | null } | null;
-    longShort: { best: { model: string; total: number | null } | null; bought: number | null; sold: number | null } | null;
+    daily: BookHead | null;
+    hold: BookHead | null;
+    open: BookHead | null;
+    longShort: { best: BookBest | null; bought: number | null; sold: number | null } | null;
   };
   best: string | null;
 }
@@ -741,9 +811,13 @@ export interface ModelRow {
   exact: number | null;
   adjacent: number | null;
   direction: number | null;
+  // above (22 Dec 2026): beyond a one-sided binomial margin over the row's OWN line, with the minimum days - never a
+  // bare rate > 10%. line: the frequency baseline's rates on the row's scored slots (null on an older record)
   aboveExact: boolean;
   aboveAdjacent: boolean;
   aboveDirection: boolean;
+  line: { exact: number | null; adjacent: number | null; direction: number | null };
+  edge: Edge | null;
   daily: BookFigures | null;
   hold: BookFigures | null;
   open: BookFigures | null;
@@ -756,6 +830,10 @@ export interface GuardWeek {
   guard: number | null;
   plain: number | null;
   market: number | null;
+  // sell (22 Dec 2026): 'close' - a guard sale at the close of the day called flat or down - or 'entry' - at that
+  // day's start; closeRule: the week's money under the close rule (the week's own money before the break)
+  sell: 'close' | 'entry';
+  closeRule: number | null;
   userPages: string;
   afterTheFact: boolean;
   live: boolean;
@@ -764,7 +842,10 @@ export interface GuardCard {
   rule: string;
   forwardFrom: string | null;
   shownFrom: string | null;
-  live: { weeks: number; guard: number | null; plain: number | null; market: number | null; afterTheFact: number };
+  sellFrom: string | null; // the first week (by its first day) sold at the entry; null on an older record
+  ruleEntry: string | null;
+  entryWeeks: number;
+  live: { weeks: number; guard: number | null; plain: number | null; market: number | null; closeRule: number | null; afterTheFact: number };
   weeks: GuardWeek[]; // newest first
 }
 export interface RegimeLine {
@@ -788,7 +869,9 @@ export interface Workbench {
   calendar: string;
   weekGame: string | null;
   k: number;
-  chance: { exact: number | null; adjacent: number | null; direction: number | null };
+  chance: { exact: number | null; adjacent: number | null; direction: number | null }; // the design's levels (1 in K ...)
+  // what the rows' own lines are (22 Dec 2026): null on a record from before, where no rate is marked
+  chanceLine: { kind: string; text: string; z: number; minDays: number } | null;
   fee: number | null;
   generatedAt: string | null;
   newestGameDay: string | null;
@@ -807,7 +890,13 @@ export interface Workbench {
   followed: { day: Followed | null; week: Followed | null };
   books: Books | null;
   models: ModelRow[];
-  accuracy: { chance: number | null; days: { date: string; mean: number | null; best: number | null; bestModel: string | null }[] };
+  accuracy: {
+    chance: number | null;
+    days: { date: string; mean: number | null; best: number | null; bestModel: string | null; line: number | null }[];
+    // the days' mean against the frequency baseline's exact rate on the same days: the mean difference and its standard
+    // error over the days; above only beyond the one-sided margin with minDays days. null on an older record
+    against: { days: number; mean: number | null; baseline: number | null; diff: number | null; se: number | null; minDays: number; above: boolean } | null;
+  };
   days: { date: string; best: string | null; exactMean: number | null; instruments: { symbol: string; ret: number | null; bin: number | null }[] }[];
   guard: GuardCard | null;
   orders: Orders | null; // the crypto order book (Admin; the user pages from shownFrom on)
@@ -818,10 +907,31 @@ export interface Workbench {
     best: { name: string; bins: (number | null)[]; exact: number | null; adjacent: number | null; direction: number | null; positions: number | null } | null;
   } | null;
 }
-function bookLineOf(v: unknown): BookLine {
+const VERDICTS = ['ahead', 'behind', 'no difference'];
+function matchedOf(v: unknown): Matched | null {
+  if (!has(v)) return null;
+  const m = o(v);
+  return { days: num(m.days, 0), matched: opt(m.matched), diff: opt(m.diff), se: opt(m.se), verdict: VERDICTS.includes(m.verdict as string) ? (m.verdict as Matched['verdict']) : null,
+    exposure: opt(m.exposure), marketPositions: opt(m.marketPositions), unmatched: num(m.unmatched, 0), approximate: bool(m.approximate) };
+}
+function edgeOf(v: unknown): Edge | null {
+  if (!has(v)) return null;
+  const e = o(v);
+  return { mean: opt(e.mean), se: opt(e.se), bound: opt(e.bound), positions: opt(e.positions), days: opt(e.days) };
+}
+// a payload without the pick (an older server): the state follows byBook, as the card read it then
+function pickOf(v: unknown, byBook: boolean): Pick {
+  const p = o(v);
+  const state = p.state === 'book' || p.state === 'exact' || p.state === 'wait' || p.state === 'none' ? p.state : byBook ? 'book' : 'exact';
+  const near = edgeOf(p.nearest);
+  return { state, edgeRule: bool(p.edgeRule), ruleFrom: ostr(p.ruleFrom), minDays: num(p.minDays, 10), window: opt(p.window), ranked: num(p.ranked, 0), aboveZero: num(p.aboveZero, 0),
+    nearest: near && ostr(o(p.nearest).model) ? { ...near, model: str(o(p.nearest).model) } : null };
+}
+function bookLineOf(v: unknown): BookLine | null {
+  if (!has(v)) return null;
   const b = o(v);
   return { total: opt(b.total), positions: opt(b.positions), stake: opt(b.stake), settled: opt(b.settledDays) ?? opt(b.settledWeeks) ?? opt(b.scoredDays),
-    firstDay: ostr(b.firstDay), lastDay: ostr(b.lastDay), market: opt(b.market), ahead: opt(b.ahead), exact: opt(b.exact) };
+    firstDay: ostr(b.firstDay), lastDay: ostr(b.lastDay), market: opt(b.market), marketPositions: opt(b.marketPositions), edge: edgeOf(b.edge), exact: opt(b.exact) };
 }
 function recordMixOf(v: unknown): RecordMix | null {
   if (!has(v)) return null;
@@ -831,11 +941,12 @@ function recordMixOf(v: unknown): RecordMix | null {
 function soFarOf(v: unknown): SoFar | null {
   if (!has(v)) return null;
   const s = o(v);
-  return { liveDays: num(s.liveDays, 0), positions: opt(s.positions), firstLive: ostr(s.firstLive), lastLive: ostr(s.lastLive), total: opt(s.total), market: opt(s.market), ahead: opt(s.ahead) };
+  return { liveDays: num(s.liveDays, 0), positions: opt(s.positions), firstLive: ostr(s.firstLive), lastLive: ostr(s.lastLive), total: opt(s.total), market: opt(s.market),
+    marketPositions: opt(s.marketPositions), matched: matchedOf(s.matched) };
 }
 function pointOf(v: unknown): FollowedPoint | null {
   if (!Array.isArray(v)) return null;
-  const by = v[2] === 'book' || v[2] === 'exact' ? v[2] : null;
+  const by = v[2] === 'book' || v[2] === 'exact' || v[2] === 'wait' ? v[2] : null;
   return [str(v[0]), ostr(v[1]), by, num(v[3], 0), opt(v[4]), opt(v[5])];
 }
 const pointsOf = (v: unknown): FollowedPoint[] => arr(v).map(pointOf).filter((x): x is FollowedPoint => x !== null && x[0] !== '');
@@ -845,7 +956,9 @@ function followedOf(v: unknown): Followed | null {
   const part = (x: unknown) => ({ n: num(o(x).n, 0), total: opt(o(x).total), market: opt(o(x).market), points: pointsOf(o(x).points) });
   return {
     rule: str(f.rule), week: bool(f.week), minTrades: num(f.minTrades, 0), firstLive: ostr(f.firstLive), liveDays: num(f.liveDays, 0), positions: opt(f.positions),
-    total: opt(f.total), market: opt(f.market), ahead: opt(f.ahead), live: pointsOf(f.live), late: part(f.late), backBuilt: part(f.backBuilt),
+    total: opt(f.total), market: opt(f.market), marketPositions: opt(f.marketPositions), matched: matchedOf(f.matched),
+    ruleFrom: ostr(f.ruleFrom), minDays: opt(f.minDays), window: opt(f.window), waited: num(f.waited, 0),
+    live: pointsOf(f.live), late: part(f.late), backBuilt: part(f.backBuilt),
   };
 }
 function bookFiguresOf(v: unknown): BookFigures | null {
@@ -924,10 +1037,11 @@ export function normOrderDetail(raw: unknown, game: 'day' | 'week'): OrderDetail
     publications: arr(r.publications).filter(has).map((p) => ({ madeOn: str(o(p).madeOn), interval: str(o(p).interval), publishedAt: ostr(o(p).publishedAt), estimated: bool(o(p).estimated) })),
   };
 }
-function headOf(v: unknown) {
+const bookBestOf = (v: unknown): BookBest | null => (has(v) ? { model: str(o(v).model), total: opt(o(v).total), positions: opt(o(v).positions) } : null);
+function headOf(v: unknown): BookHead | null {
   if (!has(v)) return null;
   const h = o(v);
-  return { best: has(h.best) ? { model: str(o(h.best).model), total: opt(o(h.best).total) } : null, market: opt(h.market) };
+  return { best: bookBestOf(h.best), market: opt(h.market), marketPositions: opt(h.marketPositions) };
 }
 export function normWorkbench(raw: unknown, market: string): Workbench {
   const r = o(raw);
@@ -942,7 +1056,9 @@ export function normWorkbench(raw: unknown, market: string): Workbench {
   const exBest = o(ex.best);
   return {
     market: str(r.market, market), builtAt: ostr(r.builtAt), title: str(r.title), noun: str(r.noun, 'instrument'), unit: str(r.unit), calendar: str(r.calendar),
-    weekGame: ostr(r.weekGame), k: num(r.k, 10), chance: chanceOf(r.chance), fee: opt(r.fee), generatedAt: ostr(r.generatedAt), newestGameDay: ostr(r.newestGameDay),
+    weekGame: ostr(r.weekGame), k: num(r.k, 10), chance: chanceOf(r.chance),
+    chanceLine: has(r.chanceLine) ? { kind: str(o(r.chanceLine).kind), text: str(o(r.chanceLine).text), z: num(o(r.chanceLine).z, 1.6449), minDays: num(o(r.chanceLine).minDays, 10) } : null,
+    fee: opt(r.fee), generatedAt: ostr(r.generatedAt), newestGameDay: ostr(r.newestGameDay),
     madeOn: ostr(r.madeOn), madeAt: ostr(r.madeAt), scoredDays: opt(r.scoredDays), stake: opt(r.stake), feePerLeg: opt(r.feePerLeg), costsText: ostr(r.costsText), currency: str(r.currency, str(r.unit)),
     best: ostr(r.best),
     instruments: arr(r.instruments).filter(has).map((x, i) => {
@@ -953,8 +1069,8 @@ export function normWorkbench(raw: unknown, market: string): Workbench {
     plan: has(r.plan)
       ? {
           day: str(p.day), calendarKnown: p.calendarKnown !== false, madeOn: ostr(p.madeOn), madeAt: ostr(p.madeAt), openAt: ostr(p.openAt), closeAt: ostr(p.closeAt),
-          closed: bool(p.closed), opened: bool(p.opened), status: str(p.status), model: str(p.model), byBook: bool(p.byBook), rule: str(p.rule), minTrades: num(p.minTrades, 10),
-          models: num(p.models, 0), book: bookLineOf(p.book), record: recordMixOf(p.record), soFar: soFarOf(p.soFar), orders: shadowOf(p.orders),
+          closed: bool(p.closed), opened: bool(p.opened), status: str(p.status), model: ostr(p.model), byBook: bool(p.byBook), rule: str(p.rule), minTrades: num(p.minTrades, 10),
+          models: num(p.models, 0), pick: pickOf(p.pick, bool(p.byBook)), book: bookLineOf(p.book), record: recordMixOf(p.record), soFar: soFarOf(p.soFar), orders: shadowOf(p.orders),
           rows: arr(p.rows).filter(has).map((x) => {
             const q = o(x);
             return { symbol: str(q.symbol), base: opt(q.base), call: callOf(q.call), order: str(q.order), up: num(q.up, 0), of: num(q.of, 0) };
@@ -965,7 +1081,7 @@ export function normWorkbench(raw: unknown, market: string): Workbench {
       ? {
           weekEnd: str(w.weekEnd), firstDay: ostr(w.firstDay), madeOn: ostr(w.madeOn), madeAt: ostr(w.madeAt), openAt: ostr(w.openAt), closeAt: ostr(w.closeAt),
           started: bool(w.started), closed: bool(w.closed), hoursLeft: opt(w.hoursLeft), status: str(w.status), settledWeeks: opt(w.settledWeeks),
-          model: str(w.model), byBook: bool(w.byBook), rule: str(w.rule), minTrades: num(w.minTrades, 5), models: num(w.models, 0), book: bookLineOf(w.book),
+          model: ostr(w.model), byBook: bool(w.byBook), rule: str(w.rule), minTrades: num(w.minTrades, 5), models: num(w.models, 0), pick: pickOf(w.pick, bool(w.byBook)), book: bookLineOf(w.book),
           guard: { from: ostr(o(w.guard).from), applies: bool(o(w.guard).applies) }, record: recordMixOf(w.record), soFar: soFarOf(w.soFar), orders: shadowOf(w.orders),
           rows: arr(w.rows).filter(has).map((x) => {
             const q = o(x);
@@ -986,7 +1102,7 @@ export function normWorkbench(raw: unknown, market: string): Workbench {
           ruleText: { daily: str(o(b.ruleText).daily), hold: str(o(b.ruleText).hold), open: ostr(o(b.ruleText).open), short: str(o(b.ruleText).short) },
           headline: {
             daily: headOf(hl.daily), hold: headOf(hl.hold), open: headOf(hl.open),
-            longShort: has(hl.longShort) ? { best: has(ls.best) ? { model: str(o(ls.best).model), total: opt(o(ls.best).total) } : null, bought: opt(ls.bought), sold: opt(ls.sold) } : null,
+            longShort: has(hl.longShort) ? { best: bookBestOf(ls.best), bought: opt(ls.bought), sold: opt(ls.sold) } : null,
           },
           best: ostr(b.best),
         }
@@ -997,6 +1113,7 @@ export function normWorkbench(raw: unknown, market: string): Workbench {
       return {
         name: str(m.name), days: opt(m.days), firstDay: ostr(m.firstDay), lastDay: ostr(m.lastDay), sized: bool(m.sized),
         exact: opt(m.exact), adjacent: opt(m.adjacent), direction: opt(m.direction), aboveExact: bool(m.aboveExact), aboveAdjacent: bool(m.aboveAdjacent), aboveDirection: bool(m.aboveDirection),
+        line: { exact: opt(o(m.line).exact), adjacent: opt(o(m.line).adjacent), direction: opt(o(m.line).direction) }, edge: edgeOf(m.edge),
         daily: bookFiguresOf(m.daily), hold: bookFiguresOf(m.hold), open: bookFiguresOf(m.open),
         longShort: has(m.longShort) ? { ...(bookFiguresOf(m.longShort) as BookFigures), hold: opt(l.hold), open: opt(l.open) } : null,
       };
@@ -1005,7 +1122,11 @@ export function normWorkbench(raw: unknown, market: string): Workbench {
       chance: opt(acc.chance),
       days: arr(acc.days)
         .filter((d): d is unknown[] => Array.isArray(d) && typeof d[0] === 'string')
-        .map((d) => ({ date: d[0] as string, mean: opt(d[1]), best: opt(d[2]), bestModel: ostr(d[3]) })),
+        .map((d) => ({ date: d[0] as string, mean: opt(d[1]), best: opt(d[2]), bestModel: ostr(d[3]), line: opt(d[4]) })),
+      against: has(acc.against)
+        ? { days: num(o(acc.against).days, 0), mean: opt(o(acc.against).mean), baseline: opt(o(acc.against).baseline), diff: opt(o(acc.against).diff), se: opt(o(acc.against).se),
+            minDays: num(o(acc.against).minDays, 10), above: bool(o(acc.against).above) }
+        : null,
     },
     days: arr(r.days).filter(has).map((x) => {
       const d = o(x);
@@ -1014,10 +1135,13 @@ export function normWorkbench(raw: unknown, market: string): Workbench {
     guard: has(r.guard)
       ? {
           rule: str(g.rule), forwardFrom: ostr(g.forwardFrom), shownFrom: ostr(g.shownFrom),
-          live: { weeks: num(o(g.live).weeks, 0), guard: opt(o(g.live).guard), plain: opt(o(g.live).plain), market: opt(o(g.live).market), afterTheFact: num(o(g.live).afterTheFact, 0) },
+          sellFrom: ostr(g.sellFrom), ruleEntry: ostr(g.ruleEntry), entryWeeks: num(g.entryWeeks, 0),
+          live: { weeks: num(o(g.live).weeks, 0), guard: opt(o(g.live).guard), plain: opt(o(g.live).plain), market: opt(o(g.live).market), closeRule: opt(o(g.live).closeRule),
+            afterTheFact: num(o(g.live).afterTheFact, 0) },
           weeks: arr(g.weeks).filter(has).map((x) => {
             const q = o(x);
             return { date: str(q.date), model: ostr(q.model), positions: opt(q.positions), guard: opt(q.guard), plain: opt(q.plain), market: opt(q.market),
+              sell: q.sell === 'entry' ? ('entry' as const) : ('close' as const), closeRule: opt(q.closeRule),
               userPages: str(q.userPages), afterTheFact: bool(q.afterTheFact), live: bool(q.live) };
           }),
         }

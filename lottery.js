@@ -35,10 +35,11 @@
 // record scores a rewritten ticket as it stood at the close instead. The coming draw shows its sales close, and says
 // when its tickets were made after it: then they are for reading, not for playing.
 //
-// Home's two markets are api.js marketView's status - Following the plan against buying everything over the same
-// days, with its window - and today's positions, counted: the figures of /app/crypto and /app/shares in about 1 KB
-// instead of two whole views (27 KB on 23 Oct). One small answer for a phone rather than three routes combined in the
-// page (the choice of 23 Oct, batch 5).
+// Home's two markets are the paper trader's status as /app/crypto and /app/shares show it (api.js traderView, through
+// marketView with the trader's record; decided 22 Dec 2026): its record, against holding, against chance, and what is
+// open, to buy and to sell - a few hundred bytes instead of two whole views (27 KB on 23 Oct). Until that day Home
+// showed the day and week plan's record, which left the market pages on 18 Nov: it stays on the admin workbench only.
+// One small answer for a phone rather than three routes combined in the page (the choice of 23 Oct, batch 5).
 //
 // Caching: the day files are read once per change (workbench.js, keyed by modification time and size), the History
 // ranking once per change (ranking.js), its git versions once per sha (rankhistory.js, memory and a gitignored cache
@@ -346,42 +347,50 @@ function overviewOf(dirs, hist, report, now = new Date()) {
 
 // --- GET /api/home ---------------------------------------------------------------------------------------------------
 // Lottery: per game the next draw and today's five in rank order, each with its first played ticket only (Home shows one
-// line of numbers per row, no words - 2 Nov 2026), and the last draw's figures over the five ranked before it. Crypto and Shares: api.js marketView's headline - following the plan (the
-// day and week positions together, live days only) against buying everything over the same days, its window (since,
-// through, days) - and today's positions: to buy (now or at the open) and held.
+// line of numbers per row, no words - 2 Nov 2026), and the last draw's figures over the five ranked before it. Crypto and Shares: the paper
+// trader's status, the market page's own (decided 22 Dec 2026): the view is built exactly as GET /api/markets/:market
+// builds it - with the trader's record - and the card takes the figures of its status tiles: the long positions'
+// total since the trader's first day, against holding, against chance (null with its note while the record is too
+// short to read), and what is open, to buy and to sell on the card's day. `trader` is null while no trader record
+// exists. The day and week plan's record (status.liveTotal, ahead, openToBuy, openHeld) is not sent any more: the
+// market pages show none of those cards since 18 Nov 2026, so Home counted positions a reader could not see.
 function marketHeadline(dirs, market, now) {
   const record = recordOf(dirs.marketsDir, market);
   if (!record) return { market, empty: 'no record yet' };
-  const v = api.marketView(market, record, recordOf(dirs.marketsDir, markets.WEEK_GAMES[market]), now);
+  const v = api.marketView(market, record, recordOf(dirs.marketsDir, markets.WEEK_GAMES[market]), now, { trader: api.loadTrader(dirs.marketsDir, market) });
   if (!v) return { market, empty: 'no record yet' };
-  const s = v.status;
+  const t = v.trader, s = t ? t.status : null;
   return {
     market, title: v.title, unit: v.unit,
-    plan: { since: s.since, through: v.daily.length ? v.daily[v.daily.length - 1].date : null, days: s.days, positions: s.positions,
-      total: s.liveTotal, market: s.liveMarket, ahead: s.ahead, paperNote: s.paperNote, entryNote: s.entryNote },
-    today: { date: v.day ? v.day.date : null, state: v.day ? v.day.stateText : null, toBuy: s.openToBuy, held: s.openHeld },
+    trader: t ? { since: s.since, days: s.days, positions: s.positions, total: s.total, hold: s.hold, ahead: s.ahead,
+      randomBeaten: s.randomBeaten, randomRuns: s.randomRuns, randomNote: s.randomNote || null,
+      open: s.open, toBuy: s.toBuy, toSell: s.toSell, day: t.day, past: t.past } : null,
   };
 }
-// Home's summary of a game (2 Nov 2026): the best row by raw total profit on its live tickets (saved before each
-// draw's sales close) - for the jackpot games, which have no money record (their prizes depend on the pool), by
-// average hits on the same tickets - among the rows with at least the ranking's minimum of live draws; and the best
-// combination exactly as the admin's Best combination per game card has it (every established row, every scored draw;
-// for the payout games its total profit, for the others the best line held per draw), with its luck control's p value.
-// Raw profit, as asked: one big prize can carry a row's total.
+// Home's summary of a game (2 Nov 2026): the best row on its live tickets (saved before each draw's sales close)
+// among the rows with at least the ranking's minimum N of live draws - and the best combination exactly as the
+// admin's Best combination per game card has it (every established row, every scored draw; for the payout games its
+// total profit, for the others the best line held per draw), with its luck control's p value.
+// The best row (decision of 22 Dec 2026, rankings.bestOf): the highest raw total profit over each row's own newest N
+// live draws - average hits over them where no row has money there. Until then the total over the whole live record
+// decided; the records run from 15 to 101 draws within one game and every game loses money per bet, so the row with
+// the fewest draws won. Still raw profit, as asked on 2 Nov: one big prize can carry a window. best.value is the
+// window's figure and best.window its N; best.total and best.draws are the row's whole live record, shown beside it.
 // st: the game's standing reader (standing.forGame, roadmap item 16) - how long the best model and the best
-// combination have held their place
+// combination have held their place, and the rows' windows (st.windowOf), so the name here is the name it counts.
+// Without it (the report alone) the comparison is on the whole record and best.window is null.
 function summaryOf(report, game, bt = null, st = null) {
   const info = report && report.games ? report.games[game] : null;
   if (!info) return null;
   const minDraws = num((info.live && info.live.minDrawsForRanking) ?? info.minDrawsForRanking) || 1;
-  // a variant row ("· Sampled", "· Memorise") is administrators only: never the best model here (24 Nov 2026)
-  const rows = list(info.models).filter((m) => m && m.live && !rankings.isVariantRow(m.name) && num(m.live.draws) >= minDraws);
-  const money = rows.some((m) => num(m.live.profit_total) !== null);
-  const value = (m) => (money ? num(m.live.profit_total) : num(m.live.avg_hits));
-  const ranked = rows.filter((m) => value(m) !== null).sort((a, b) => value(b) - value(a) || String(a.name).localeCompare(String(b.name)));
+  const found = rankings.bestOf(info, st ? st.windowOf : null);
+  // the unit without a best row: money when an eligible row has a profit (as before)
+  const money = found && found.value !== null ? found.money
+    : list(info.models).some((m) => m && m.live && !rankings.isVariantRow(m.name) && num(m.live.draws) >= minDraws && num(m.live.profit_total) !== null);
   // bt: the game's backtest record (backtestRecord.forGame, roadmap item 13) - the count beside both, "not tested yet" without one
-  const best = ranked.length ? { name: ranked[0].name, value: round2(value(ranked[0])), draws: num(ranked[0].live.draws), ...(bt ? { backtest: bt.row(ranked[0].name) } : {}),
-    ...(st ? { standing: { ...st.best(ranked[0].name), detail: st.note } } : {}) } : null;
+  const best = found && found.value !== null ? { name: found.name, value: round2(found.value), draws: found.draws, total: found.total === null ? null : round2(found.total), window: found.window,
+    ...(bt ? { backtest: bt.row(found.name) } : {}),
+    ...(st ? { standing: { ...st.best(found.name), detail: st.note } } : {}) } : null;
   const combo = info.combinations && info.combinations.best ? info.combinations.best : null;
   const comboMoney = info.combinations && info.combinations.metric === 'profit_per_draw';
   const comboValue = combo ? num(comboMoney ? combo.profit_total : combo.avg_best_hits) : null;

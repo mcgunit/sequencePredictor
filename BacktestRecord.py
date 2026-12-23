@@ -16,7 +16,11 @@ pages read it through backtestRecord.js: "profit in 3 of 10 backtested months; a
                   backtested anew, all ten months.
   not covered     the quantum rows, the ensembles, the meta-learners, the RL rows, the Council rows and - until they
                   run on the workers - the deep-learning rows: they have no entry, and the pages say "not tested yet".
-  the limit       the tuners chose a row's settings with these months in view, so the count flatters a tuned row.
+  what counts     a month whose draws the row's settings were chosen on says how well they fit, not what the row would
+                  have earned (decision 2026-12-22, built 2026-12-23): every month is marked clean, tuned on or unknown
+                  (src/BacktestMonths.py, tuned_on), and only the clean ones count. For a tuned row that is read
+                  forward: the months after the tuning that chose its settings. The marks are written on every run,
+                  without a backtest.
 
 Runs last in the weekend chain (jobs.js), behind the tuners, and holds process.lock like every pipeline script. With
 --budget it starts no new row once the time is up; the next run goes on where this one stopped.
@@ -46,6 +50,13 @@ MONEY = {"vikinglotto": 2}
 # marked after 70 minutes behind a row that took 50): one cut off with less is left for the next run, and a mark
 # given with less is not honoured.
 SLOW_SECONDS = 6600
+# The method the rows' months were backtested with (2026-12-23). A row's months stand as long as its settings are the
+# served ones, but a row can change without a setting changing: PoissonMarkov's blend, PoissonMonteCarlo's window, the
+# Markov rows' per-number mass on the set games and the code defaults of the settings a file does not hold all changed
+# on 21-23 Dec 2026, and months backtested before that are another method's. An entry of an older method is backtested
+# anew, all its months, as if its settings had changed; the entries from before this number carry none. Raise it when
+# the code of a covered row changes what it plays.
+METHOD = 2
 WORKER_DIR = "worker"   # data/backtestRecord/worker/: the files copied back from the CPU worker's weekly run
 CATBOOST_SHARE = 8        # run_parallel: the threads a CatBoost month gets at most (HyperoptBoost.CATBOOST_MAX_THREADS)
 TASK_SECONDS = 48 * 3600   # run_parallel: one row's month has no limit worth the name
@@ -113,6 +124,62 @@ def served_now(values, from_default, params):
         elif key not in (from_default or []):
             return False   # it had a tuned or manual value then, and has none now
     return True
+
+
+def stands(entry, params):
+    """True when a row's backtested months are still its own: this method's, on the settings it is served with now."""
+    return bool(entry) and entry.get("method", 1) == METHOD and served_now(entry.get("values"), entry.get("fromDefault"), params)
+
+
+def fixed_by_search(rb, row, game):
+    """{name: value} the row's tuner fixes on this game by the default search (its FIXED_PARAMS); None: it cannot be read."""
+    try:
+        table = getattr(rb.resolve(row, game)[0], "FIXED_PARAMS", None) or {}
+    except Exception as error:  # noqa: BLE001 - the marks must not cost the run: every value is then taken for a fixed one
+        log(f"  {game} {row}: the tuner's fixed values could not be read ({type(error).__name__}: {error})")
+        return None
+    return {name: value[game] if isinstance(value, dict) else value for name, value in table.items()
+            if not isinstance(value, dict) or game in value}
+
+
+def mark_row(root, game, row, entry, months, tuned, params, context, lockbox, today=None, earlier=None):
+    """
+    Writes entry["tunedOn"]: which of the months the row's settings were chosen on (2026-12-23, BacktestMonths.tuned_on).
+    The marks belong to the settings that were backtested, so they are renewed only while those are the served ones; a
+    row whose settings changed since keeps the marks it has. One without marks then says "unknown" up to its backtest.
+    `earlier`: the marks of the run before, for the same settings (default: the entry's own).
+    """
+    import RunBacktest as rb
+    from src import BacktestMonths as bm
+    from src import ParamOverrides
+    if not entry.get("months"):
+        entry.pop("tunedOn", None)
+        return entry
+    today = today or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    values, from_default = entry.get("values") or {}, entry.get("fromDefault") or []
+    if served_now(values, from_default, params):
+        fixed = fixed_by_search(rb, row, game)
+        entry["tunedOn"] = bm.tuned_on(
+            months, values, from_default, tuned, (tuned.get("tuningGate") or {}).get(row),
+            ParamOverrides.game_entry(root, game)["overrides"], values if fixed is None else fixed,
+            [day for day, _ in context["draws"]], today, lockbox, earlier if earlier is not None else entry.get("tunedOn"))
+    elif not entry.get("tunedOn"):
+        sources = [{"kind": bm.UNKNOWN, "from": None, "through": str(entry.get("testedAt") or today)[:10]}]
+        marks, first = bm.month_marks(months, sources, lockbox)
+        entry["tunedOn"] = {"marks": marks, "firstClean": first, "through": sources[0]["through"],
+                            "why": "the settings have been replaced since, and how they were chosen was not kept"}
+    return entry
+
+
+def said(entry):
+    """The log's words for a row's count: the clean months, and the ones left out."""
+    from src import BacktestMonths as bm
+    won, played = bm.profit_months(bm.clean_months(entry))
+    left_out = bm.profit_months(entry.get("months") or {})[1] - played
+    if not played:
+        return (f"no month outside the tuning window yet, the first clean one is {(entry.get('tunedOn') or {}).get('firstClean')}"
+                f" ({left_out} left out)")
+    return f"profit in {won} of {played}" + (f" ({left_out} left out: tuned on)" if left_out else "")
 
 
 def full_draws(root, game, config):
@@ -265,7 +332,7 @@ def run_game(root, game, months, lockbox, only_rows=None, deadline=None, sims=No
     config = GAME_CONFIG[game]
     record = load_record(root, game)
     context = game_context(root, game, config)
-    _tuned, params, _manual = rb.served_params(root, game, "served")
+    tuned, params, _manual = rb.served_params(root, game, "served")
     rows = [row for row in list(rb.STATISTICS_ROWS) + list(rb.BOOSTING_ROWS)
             if game in rb.games_for(row) and (not only_rows or row in only_rows)]
     old_rows = record.get("rows") or {}
@@ -273,11 +340,16 @@ def run_game(root, game, months, lockbox, only_rows=None, deadline=None, sims=No
               "random": random_section(game, months, config, context, record, sims),
               "rows": {name: entry for name, entry in old_rows.items() if name in rb.covered() and game in rb.games_for(name)}}
     done = kept = left = 0
+
+    def mark(name, entry, earlier=None):
+        return mark_row(root, game, name, entry, months, tuned, params, context, lockbox, today, earlier)
+    for name, entry in record["rows"].items():   # the kept rows too, and those this run does not get to
+        mark(name, entry)
     # a row that failed before goes behind the others: it cannot hold them up again
     rows = sorted(rows, key=lambda name: 1 if (record["rows"].get(name) or {}).get("error") else 0)
     for row in rows:
         entry = record["rows"].get(row) or {}
-        same = bool(entry) and served_now(entry.get("values"), entry.get("fromDefault"), params)
+        same = stands(entry, params)
         if (entry.get("slow") or {}).get("allowed", 0) >= SLOW_SECONDS and same:
             kept += 1   # too slow on these settings: not started again until they change
             continue
@@ -296,7 +368,7 @@ def run_game(root, game, months, lockbox, only_rows=None, deadline=None, sims=No
             allowed = (deadline - time.time()) if deadline else 6 * 3600
             totals, plays, values, from_default = run_row(root, game, row, missing, params, context, allowed)
         except Exception as error:  # noqa: BLE001 - one row's failure is said on the row; the others go on
-            failed = {"error": f"{type(error).__name__}: {error}", "errorAt": now_iso()}
+            failed = {"error": f"{type(error).__name__}: {error}", "errorAt": now_iso(), "method": METHOD}
             if type(error).__name__ == "TrialPruned":   # the walk was cut off at its time limit
                 if allowed >= SLOW_SECONDS and hasattr(error, "backtest_values"):
                     failed.update(slow={"at": now_iso(), "seconds": round(time.time() - started), "allowed": round(allowed)},
@@ -317,11 +389,12 @@ def run_game(root, game, months, lockbox, only_rows=None, deadline=None, sims=No
         all_months = {**have, **totals}
         if len(all_months) < len(months):   # the kept months were dropped just above: the next run backtests them
             left += 1
-        record["rows"][row] = {"values": values, "fromDefault": from_default, "plays": plays or entry.get("plays") or [],
+        record["rows"][row] = {"method": METHOD, "values": values, "fromDefault": from_default, "plays": plays or entry.get("plays") or [],
                                "months": {m: all_months[m] for m in months if m in all_months},
                                "testedAt": now_iso(), "seconds": round(time.time() - started)}
-        won, played = bm.profit_months(record["rows"][row]["months"])
-        log(f"  {game} {row}: {len(missing)} month(s) backtested in {round(time.time() - started)} s - profit in {won} of {played}")
+        # the marks of the run before are of these settings only when the settings are the same
+        mark(row, record["rows"][row], (entry.get("tunedOn") if entry.get("values") == values else None) or {})
+        log(f"  {game} {row}: {len(missing)} month(s) backtested in {round(time.time() - started)} s - {said(record['rows'][row])}")
         done += 1
         write_record(root, game, {**record, "updatedAt": now_iso()})
     write_record(root, game, {**record, "updatedAt": now_iso()})
@@ -419,13 +492,15 @@ def run_parallel(root, games, workers, only_rows=None, today=None, sims=None, la
                 free[0] += threads
                 gate.notify_all()
     records, params_of, plan = {}, {}, []   # plan: (game, row, month)
+    marked = {}   # game -> what mark_row reads
     kept = 0
     for game in games:
         config = GAME_CONFIG[game]
         old = load_record(root, game)
         context = game_context(root, game, config)
-        _tuned, params, _manual = rb.served_params(root, game, "served")
+        tuned, params, _manual = rb.served_params(root, game, "served")
         params_of[game] = params
+        marked[game] = (months, tuned, params, context, lockbox, today)
         rows = [row for row in list(rb.STATISTICS_ROWS) + list(rb.BOOSTING_ROWS)
                 if game in rb.games_for(row) and (not only_rows or row in only_rows)]
         old_rows = old.get("rows") or {}
@@ -434,7 +509,7 @@ def run_parallel(root, games, workers, only_rows=None, today=None, sims=None, la
                          "rows": {name: entry for name, entry in old_rows.items() if name in rb.covered() and game in rb.games_for(name)}}
         for row in rows:
             entry = records[game]["rows"].get(row) or {}
-            same = bool(entry) and served_now(entry.get("values"), entry.get("fromDefault"), params)
+            same = stands(entry, params)
             have = {m: t for m, t in (entry.get("months") or {}).items() if m in months} if same else {}
             if same and entry.get("months") is not None:
                 entry["months"] = have
@@ -445,6 +520,8 @@ def run_parallel(root, games, workers, only_rows=None, today=None, sims=None, la
                 plan.extend((game, row, month) for month in missing)
             else:
                 kept += 1
+        for name, entry in records[game]["rows"].items():
+            mark_row(root, game, name, entry, *marked[game])
         write_record(root, game, {**records[game], "updatedAt": now_iso()})
     plan.sort(key=lambda task: task[1].startswith("CatBoost"))   # stable: the CatBoost months behind the others
     cat = sum(1 for _g, row, _m in plan if row.startswith("CatBoost"))
@@ -480,21 +557,21 @@ def run_parallel(root, games, workers, only_rows=None, today=None, sims=None, la
             if not agree and parts:
                 failed.setdefault(key, []).append("the months were backtested on settings that differ from the served ones")
             if agree:
-                all_months = dict(entry.get("months") or {})
+                all_months, before = dict(entry.get("months") or {}), entry.get("tunedOn") or {}
                 plays = set(entry.get("plays") or [])
                 for part in parts:
                     all_months.update(part["months"])
                     plays.update(part["plays"])
-                entry = {"values": values, "fromDefault": parts[0]["fromDefault"], "plays": sorted(plays, key=lambda p: (len(p), p)),
+                entry = {"method": METHOD, "values": values, "fromDefault": parts[0]["fromDefault"], "plays": sorted(plays, key=lambda p: (len(p), p)),
                          "months": {m: all_months[m] for m in months if m in all_months}, "testedAt": now_iso(),
                          "seconds": sum(p.get("seconds", 0) for p in parts) + (entry.get("seconds") or 0 if entry.get("months") else 0),
                          "worker": True}
+                mark_row(root, game, row, entry, *marked[game], before)
             if failed.get(key):
-                entry = {**entry, "error": "; ".join(failed[key])[:500], "errorAt": now_iso()}
+                entry = {**entry, "error": "; ".join(failed[key])[:500], "errorAt": now_iso(), "method": METHOD}
             records[game]["rows"][row] = entry
-            won, played = bm.profit_months(entry.get("months") or {})
             log(f"  {game} {row}: {len(parts)} month(s) backtested ({sum(p.get('seconds', 0) for p in parts)} s of processor time)"
-                + (f" - profit in {won} of {played}" if entry.get("months") else "")
+                + (f" - {said(entry)}" if entry.get("months") else "")
                 + (f" - {len(failed[key])} failed: {failed[key][0]}" if failed.get(key) else "")
                 + (f" - {late[key]} month(s) not started, out of time" if late.get(key) else ""))
             write_record(root, game, {**records[game], "updatedAt": now_iso()})
@@ -599,6 +676,55 @@ def _self_check():
             done, kept, left = run_game(scratch, "pick3", first["months"], first["lockbox"], rows, None, 40)
             assert (done, kept, left) == (0, 2, 0), (done, kept, left)
             assert load_record(scratch, "pick3")["rows"]["Markov Model"]["testedAt"] == stamp
+            # months of an older method (2026-12-23): the settings are the served ones, the code that played them is not -
+            # that row alone is backtested anew, by the daily run and by the worker's
+            stale = load_record(scratch, "pick3")
+            other, dated = stale["rows"][rows[1]], stale["rows"][rows[1]]["months"]
+            assert other.pop("method") == METHOD and entry["method"] == METHOD
+            other["months"] = {m: {**t, "profit": 9999.0} for m, t in dated.items()}
+            write_record(scratch, "pick3", stale)
+            assert run_game(scratch, "pick3", first["months"], first["lockbox"], rows, None, 40) == (1, 1, 0), "the stale row alone"
+            fresh = load_record(scratch, "pick3")["rows"]
+            assert fresh[rows[1]]["months"] == dated and fresh[rows[1]]["method"] == METHOD and fresh[rows[0]]["testedAt"] == stamp, fresh[rows[1]]
+            assert not stands({"months": dated}, {}) and not stands({}, {}) and stands({"months": dated, "method": METHOD}, {})
+            # the marks (2026-12-23): written on every run without a backtest - a record written before them gets them,
+            # and a new decision of the gate moves them; the settings' own months stay as they were backtested
+            path = os.path.join(scratch, "bestParams_pick3.json")
+            served = json.load(open(path)) if os.path.exists(path) else {}
+            old = load_record(scratch, "pick3")
+            for name in rows:
+                assert sorted(old["rows"][name]["tunedOn"]["marks"]) == first["months"], old["rows"][name].get("tunedOn")
+                del old["rows"][name]["tunedOn"]
+            write_record(scratch, "pick3", old)
+            decided = {"date": "2026-11-21T12:00:00+00:00", "decision": "replaced", "window_days": 60, "run_trials": 8, "study_trials": 8}
+            with open(path, "w") as handle:
+                json.dump({**served, **{k: v for k, v in entry["values"].items()}, "tuningGate": {"Markov Model": decided}}, handle)
+            before = globals()["fixed_by_search"]
+            globals()["fixed_by_search"] = lambda *_: {}   # the search's fixed values have a check of their own below
+            try:
+                assert run_game(scratch, "pick3", first["months"], first["lockbox"], rows, None, 40, today="2026-11-22")[0] == 0
+                marks = load_record(scratch, "pick3")["rows"]["Markov Model"]
+                assert marks["testedAt"] == stamp and marks["months"] == entry["months"], "nothing backtested again"
+                assert [m for m in first["months"] if marks["tunedOn"]["marks"][m] != "clean"] == ["2026-09", "2026-10"], marks["tunedOn"]
+                assert marks["tunedOn"]["firstClean"] == "2026-12" and said(marks).endswith("(2 left out: tuned on)"), (marks["tunedOn"], said(marks))
+                with open(path, "w") as handle:   # tuned on the default search's 360 draws
+                    json.dump({**served, **entry["values"], "tuningGate": {"Markov Model": {**decided, "window_days": 500}}}, handle)
+                run_game(scratch, "pick3", first["months"], first["lockbox"], rows, None, 40, today="2026-11-22")
+                marks = load_record(scratch, "pick3")["rows"]["Markov Model"]
+                assert set(marks["tunedOn"]["marks"].values()) == {"tuned"} and said(marks).startswith("no month outside the tuning window yet, the first clean one is 2026-12"), said(marks)
+            finally:
+                globals()["fixed_by_search"] = before
+            import RunBacktest as _marks_rb
+            assert fixed_by_search(_marks_rb, "Markov Model", "pick3").get("markovMinOccurences") == 1 and "markovBayesianMinOccurences" not in fixed_by_search(_marks_rb, "Markov Model", "pick3")
+            assert fixed_by_search(_marks_rb, "No Model", "pick3") is None
+            # settings replaced since, on a record without marks: nothing of it counts up to its backtest
+            gone = mark_row(scratch, "pick3", "Markov Model", {"months": dict(entry["months"]), "values": {"markovAlpha": -1}, "testedAt": "2026-11-02T10:00:00Z"},
+                            first["months"], {}, {"markovAlpha": 5}, {"draws": []}, first["lockbox"])
+            assert set(gone["tunedOn"]["marks"].values()) == {"unknown"} and gone["tunedOn"]["firstClean"] == "2026-12", gone["tunedOn"]
+            kept_marks = mark_row(scratch, "pick3", "Markov Model", {**gone, "tunedOn": {"marks": {"2026-10": "clean"}}}, first["months"], {}, {"markovAlpha": 5}, {"draws": []}, None)
+            assert kept_marks["tunedOn"] == {"marks": {"2026-10": "clean"}}, "and marks it has stay with the settings they are of"
+            with open(path, "w") as handle:
+                json.dump(served, handle)
             # a changed setting: that row alone is backtested anew, all its months
             path = os.path.join(scratch, "bestParams_pick3.json")
             params = json.load(open(path)) if os.path.exists(path) else {}
@@ -628,6 +754,7 @@ def _self_check():
                 return {"months": totals, "plays": plays, "values": values, "fromDefault": from_default, "seconds": 1}
             run_parallel(scratch, ["pick3"], 1, rows, "2026-11-22", 40, launch=in_process)
             beside = load_record(scratch, "pick3")
+            assert all(sorted(beside["rows"][name]["tunedOn"]["marks"]) == beside["months"] for name in rows), "the worker's run marks its months too"
             assert sorted(beside["rows"]) == sorted(rows) and beside["rows"]["Markov Model"].get("worker") is True, sorted(beside["rows"])
             for name in rows:
                 serial, apart = load_rows_first[name]["months"], beside["rows"][name]["months"]

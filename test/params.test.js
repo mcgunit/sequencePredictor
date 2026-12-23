@@ -218,4 +218,50 @@ params.GAMES.forEach((game) => {
   fs.rmSync(root, { recursive: true, force: true });
 }
 
+// --- the LSTM rows' six bare keys the network never reads (2026-12-23, audit finding dl-core-and-fixes-5) ---------
+// optimizer_type, l2Regularization and bidirectional_lstm_units were tuned and overridable on the LSTM card;
+// num_lstm_layers, num_bidirectional_layers and useFinalLSTMLayer sat there too. src/LSTM.py reads none of them:
+// "Stored but not read", no manual value, and a manual value set before is listed as having no effect - its removal
+// retrains nothing.
+{
+  const DEAD = ['optimizer_type', 'l2Regularization', 'bidirectional_lstm_units', 'num_lstm_layers', 'num_bidirectional_layers', 'useFinalLSTMLayer'];
+  DEAD.forEach((k) => ok(typeof params.UNREAD[k] === 'string' && /^not read/.test(params.UNREAD[k]), `${k}: stored but not read`));
+  // the predictor's side of the same list (src/ParamOverrides.NOT_READ: no "manual" label on the rows, "no effect" in the log)
+  const po = fs.readFileSync(path.join(__dirname, '..', 'src', 'ParamOverrides.py'), 'utf-8');
+  const notRead = [...(po.match(/^NOT_READ = \(([\s\S]*?)\)$/m) || ['', ''])[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+  ok(JSON.stringify(notRead.sort()) === JSON.stringify([...DEAD].sort()), `src/ParamOverrides.NOT_READ is the same six keys: ${notRead.join(', ')}`);
+  const lstmPy = fs.readFileSync(path.join(__dirname, '..', 'src', 'LSTM.py'), 'utf-8');
+  const outOfFingerprint = [...(lstmPy.match(/^UNREAD_FINGERPRINT_KEYS = \(([\s\S]*?)\)$/m) || ['', ''])[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+  ok(DEAD.filter((k) => k !== 'optimizer_type' && k !== 'l2Regularization').every((k) => outOfFingerprint.includes(k))
+    && /^UNREAD_SETTINGS = \("optimizer_type", "l2Regularization"\) \+ UNREAD_FINGERPRINT_KEYS$/m.test(lstmPy),
+  `src/LSTM.py names them as unread and keeps them out of the weights fingerprint: ${outOfFingerprint.join(', ')}`);
+  const lstmFamily = params.FAMILIES.find((f) => f.rows[0] === 'LSTM Base Model');
+  ok(DEAD.every((k) => !lstmFamily.keys.includes(k)) && ['lstm_units', 'windowSize', 'learningRate', 'dropout', 'batchSize'].every((k) => lstmFamily.keys.includes(k)),
+    'the LSTM card keeps the keys the network reads');
+  const file = { yearsOfHistory: 10, lstm_units: 32, windowSize: 12, learningRate: 0.001, optimizer_type: 'adagrad', l2Regularization: 0.0093,
+    bidirectional_lstm_units: 128, num_lstm_layers: 1, num_bidirectional_layers: 1, useFinalLSTMLayer: false, unifiedLstmTcn_l2Regularization: 0.0001 };
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'params-unread-'));
+  fs.writeFileSync(path.join(root, 'bestParams_pick3.json'), JSON.stringify(file));
+  fs.mkdirSync(path.join(root, 'config'));
+  // production's pick3 holds such a manual value since 3 Dec 2026 (optimizer_type = adam over the tuned adagrad)
+  fs.writeFileSync(path.join(root, params.OVERRIDES_FILE), JSON.stringify({ version: 1, games: { pick3: { overrides: {
+    optimizer_type: { value: 'adam', rows: ['LSTM Base Model', 'LSTM Smoothed Model'], tuned: 'adagrad', by: 'alice', at: '2026-12-03T10:00:00.000Z', note: 'tried in backtest' } } } } }));
+  const view = params.gameView(root, 'pick3');
+  ok(DEAD.every((k) => view.unread.some((u) => u.key === k)) && view.unread.length === DEAD.length, `the six keys are on "Stored but not read" (${view.unread.map((u) => u.key).join(', ')})`);
+  const lstm = view.groups.flatMap((g) => g.cards).find((c) => c.id === 'lstm-base-model');
+  ok(lstm.params.map((x) => x.key).sort().join() === 'learningRate,lstm_units,validationShare,windowSize', `the LSTM card: the read keys only (${lstm.params.map((x) => x.key).join(', ')})`);
+  ok(lstm.manual === 0, 'a manual value on an unread key is no manual setting of the card');
+  const ult = view.groups.flatMap((g) => g.cards).find((c) => c.id === 'unifiedlstmtcn-model');
+  ok(ult.params.some((x) => x.key === 'unifiedLstmTcn_l2Regularization' && x.read && x.editable), 'a prefixed row reads its own L2 penalty: unchanged');
+  const listed = view.overrides.find((x) => x.key === 'optimizer_type');
+  ok(listed && listed.orphan === true && /^not read/.test(listed.unread) && listed.retrains.length === 0 && listed.tuned === 'adagrad',
+    `the old manual value is listed as without effect: ${JSON.stringify(listed)}`);
+  DEAD.forEach((k) => ok(/cannot be overridden/.test(params.setOverride(root, 'pick3', k, k === 'optimizer_type' ? 'adam' : 1, null, 'x', new Date('2026-12-23T10:00:00Z')).message), `${k}: no new manual value`));
+  const r = params.releaseOverride(root, 'pick3', 'optimizer_type', 'carol', new Date('2026-12-23T10:00:00Z'));
+  const left = JSON.parse(fs.readFileSync(path.join(root, params.OVERRIDES_FILE), 'utf-8')).games.pick3;
+  ok(r.ok && /had no effect and nothing retrains/.test(r.message) && !/new weights/.test(r.message) && !left.overrides.optimizer_type && !(left.fresh || {})['LSTM Base Model'],
+    `its removal asks for no fresh retrain (${r.message})`);
+  fs.rmSync(root, { recursive: true, force: true });
+}
+
 console.log(`params.test.js: ${checks} checks passed`);

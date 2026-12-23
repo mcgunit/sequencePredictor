@@ -76,6 +76,71 @@ ok(unchecked.test === null && unchecked.error === 'liveness not checked: git fai
   'a lottery game whose liveness could not be judged: no test, its reason, no row read as tested');
 ok(controls.describeChance(null) === null && controls.FRESH_STATES.join() === 'running,stopped,confirmed,not confirmed', 'no ranking, nothing; the fresh states');
 
+// The row test since 22 Dec 2026 (src/RowChance.py): what the report writes beside the fields above, read as written.
+//   a fresh record's attempt (of attempts), its level, the verdict's power at +edge hits, the earlier verdicts (past),
+//   a follow-up started again at a method change (freshFrom, setAside), a market row's forward p beside the block p of
+//   its flag and of its verdict; a market row's forward block; a row's series break; the game's rule (verdictLevels,
+//   edge, powerWanted, minVerdict, maxVerdict, series; forward and forwardUnder for a market)
+const retested = { since: '2026-11-22', flagDraws: 31, flagP: 0.041, flagMean: 1.1, flagNull: 0.8, verdictLength: 104, draws: 104, last: '2026-12-19', state: 'not confirmed',
+  verdictAt: '2026-12-19', decidedOn: '2026-12-20', p: 0.31, mean: 0.83, null: 0.8, attempt: 2, attempts: 3, alpha: 0.005, power: 0.3742, edge: 0.16,
+  past: [{ attempt: 1, state: 'not confirmed', since: '2026-10-18', verdictAt: '2026-11-07', verdictLength: 10, p: 0.72, mean: 0.7, null: 0.8, reopened: true },
+    { attempt: 1, state: 'not confirmed', since: '2026-10-18', verdictAt: '2026-11-18', verdictLength: 52, p: 'x', mean: 0.8, null: 0.8 }, null, 7] };
+const restarted = { ...autoencoder.fresh, attempt: 1, attempts: 3, alpha: 0.01, power: 0.4437, edge: 0.18, reopened: true, freshFrom: '2026-12-25', seriesBreak: '2026-12-25', setAside: 16 };
+const followerForward = { diff: 0.0212, p: 0.31, days: 67, seen: 0.736, unseen: 0.64, gap: 0.096, persistence: { diff: -0.05, p: 0.8, days: 67 } };
+const marketInfo = { metric: 'avg_hits', minDrawsForRanking: 10,
+  chance: { ...lottoChance, method: 'permutation', permutations: 20000, block: 7, verdictLevels: [0.01, 0.005, 0.0025, 'x'], edge: 0.2, powerWanted: 0.5, minVerdict: 52, maxVerdict: 156,
+    series: null, forward: 6, forwardUnder: 2 },
+  models: [{ name: 'Follower Model', draws: 68, chance: { ...markov, forward: followerForward,
+    fresh: { ...retested, flagForwardP: 0.2, forwardP: 0.44, forwardDiff: -0.01 } } },
+  { name: 'Plain Model', draws: 68, chance: { ...markov, forward: { diff: 0.1 } } },
+  { name: 'Changed Model', draws: 68, chance: { ...markov, seriesBreak: '2026-12-25', fresh: restarted } }] };
+const mc = controls.describeChance(marketInfo);
+const followerFresh = mc.rows['Follower Model'].fresh;
+ok(followerFresh.state === 'not confirmed' && followerFresh.attempt === 2 && followerFresh.attempts === 3 && followerFresh.alpha === 0.005 && followerFresh.power === 0.3742
+  && followerFresh.edge === 0.16 && followerFresh.verdictLength === 104 && followerFresh.p === 0.31,
+  `"not confirmed" is read with its draws, its attempt, its level and its power at the stated edge: ${JSON.stringify(followerFresh)}`);
+ok(followerFresh.past.length === 2 && followerFresh.past[0].reopened === true && followerFresh.past[0].verdictLength === 10 && followerFresh.past[1].reopened === false
+  && followerFresh.past[1].p === null && followerFresh.past[1].verdictAt === '2026-11-18',
+  'the earlier verdicts: each with its length and figures, a short one marked reopened; what is no verdict is dropped, a p that is no number reads null');
+ok(followerFresh.flagForwardP === 0.2 && followerFresh.forwardP === 0.44 && followerFresh.forwardDiff === -0.01, 'a market verdict keeps the forward p beside its block p, at the flag and at the verdict');
+ok(JSON.stringify(mc.rows['Follower Model'].forward) === JSON.stringify({ diff: 0.0212, p: 0.31, days: 67, seen: 0.736, unseen: 0.64, gap: 0.096, persistence: { diff: -0.05, p: 0.8, days: 67 } })
+  && mc.rows['Follower Model'].p === 0.3655 && mc.rows['Plain Model'].forward === undefined,
+  'a market row\'s forward difference with the seen-minus-unseen gap, beside its block p; a block without a p is none');
+const changed = mc.rows['Changed Model'];
+ok(changed.seriesBreak === '2026-12-25' && changed.fresh.freshFrom === '2026-12-25' && changed.fresh.setAside === 16 && changed.fresh.reopened === true && changed.fresh.state === 'running'
+  && changed.fresh.past === undefined && changed.fresh.forwardP === undefined,
+  `a follow-up started again at a method change: the day and the draws set aside: ${JSON.stringify(changed.fresh)}`);
+ok(JSON.stringify(mc.test.verdictLevels) === '[0.01,0.005,0.0025]' && mc.test.edge === 0.2 && mc.test.powerWanted === 0.5 && mc.test.minVerdict === 52 && mc.test.maxVerdict === 156
+  && mc.test.series === null && mc.test.forward === 6 && mc.test.forwardUnder === 2,
+  `the game's rule: each attempt's level, the edge and the power a verdict's length is set for, the forward days: ${JSON.stringify(mc.test)}`);
+ok(controls.describeChance({ ...info, chance: { ...lottoChance, verdictLevels: [0.01, 0.005, 0.0025], series: '2026-12-22' } }).test.series === '2026-12-22'
+  && controls.describeChance({ ...info, chance: { ...lottoChance, verdictLevels: [0.01], series: '22 Dec' } }).test.series === null
+  && controls.describeChance({ ...info, chance: { ...lottoChance, verdictLevels: [0.01] } }).test.forward === undefined,
+  'a game whose hit scale changed carries the date (pick3); a lottery game has no forward figures');
+// a report from before 22 Dec 2026 reads as it did: no key is invented (an attempt-less record is a first attempt at 0.01)
+ok(dc.test.verdictLevels === undefined && dc.test.series === undefined && dc.rows['Autoencoder Model'].forward === undefined && dc.rows['Autoencoder Model'].seriesBreak === undefined
+  && JSON.stringify(Object.keys(dc.rows['Autoencoder Model'].fresh)) === JSON.stringify(['state', 'since', 'flagDraws', 'flagP', 'flagMean', 'flagNull', 'verdictLength', 'draws', 'last',
+    'verdictAt', 'decidedOn', 'p', 'mean', 'null']),
+  'a report from before 22 Dec 2026: the fresh record and the summary exactly as they were read');
+
+// pick3's band (NullControls.py) counts digits in place since 22 Dec 2026: a record of that scale says so in its metric
+// and is read; one from before counted the distinct digits shared (about 0.8 a draw against 0.3) and is not read, so no
+// band stands beside figures it was not measured in. Every other game's record is read whatever its metric says.
+const pickRecord = (metric) => ({ report: { rows_compared: 8, row_mean: 0.3, best_row_mean: 0.34, best_row_sd_across_seeds: 0.02, random_baseline: 0.3, seeds: [1, 2, 3], days: 120,
+  generated_at: '2026-12-27T10:00:00', ...(metric ? { metric } : {}) }, per_seed: [] });
+write('results/pick3-shuffled.json', pickRecord('hits per draw'));
+ok(Object.keys(controls.loadNullControls(dir, 'pick3')).length === 0, 'pick3: a band record on the digits shared (hits per draw) is not read');
+write('results/pick3-shuffled.json', pickRecord(null));
+ok(Object.keys(controls.loadNullControls(dir, 'pick3')).length === 0, 'pick3: nor one that names no metric (written before the field existed)');
+write('results/pick3-shuffled.json', pickRecord(controls.PICK3_METRIC));
+const pickBand = controls.nullBand(controls.loadNullControls(dir, 'pick3'));
+ok(controls.PICK3_METRIC === 'digits in place per draw' && pickBand.from === 'shuffled' && pickBand.metric === 'digits in place per draw' && Math.abs(pickBand.ceiling - 0.38) < 1e-9,
+  `pick3: a record on digits in place is read, with its metric as the band's label: ${JSON.stringify(pickBand)}`);
+ok(Object.keys(lotto).length === 2 && band.metric === 'hits per draw', 'every other game: read as before');
+// NullControls.py writes that very text (PICK3_METRIC), so the reader and the writer cannot drift apart unseen
+ok(new RegExp(`^PICK3_METRIC = "${controls.PICK3_METRIC}"$`, 'm').test(fs.readFileSync(path.join(__dirname, '..', 'NullControls.py'), 'utf-8')),
+  'NullControls.py writes the metric the page reads');
+
 // --- Q2 ---------------------------------------------------------------------
 const verdict = (over) => Object.assign({
   metric: 'best AUC of the classifier suite, per repetition',

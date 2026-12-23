@@ -8,7 +8,8 @@
 //   GET /api/admin/models                 Best model per game, with each game's top five (the users' rows)
 //   GET /api/admin/models/:game           one game's ranking, its lotto multi-pick table and its best combination
 //   GET /api/admin/phase-shift[/:game]    the tracked lag peaks (the old "Phase-shift check" card)
-//   GET /api/admin/randomness[/:game]     the Randomness watch (entropy, KL, the autoencoder, the Q2 verdict)
+//   GET /api/admin/randomness[/:game]     the Randomness watch (the fair-count tests, the autoencoder, the Q2 verdict;
+//                                         entropy and KL as figures)
 //   GET /api/admin/week                   This week: the weekend's runs, today's predictor, the tuners, the controls
 //                                         matrix with each cell's run of weeks, since Monday (phase P2)
 //   GET /api/admin/tuning[/:game]         Tuning gates: this weekend's decisions by tuner and by game, one game's
@@ -61,11 +62,18 @@ const UNIT = { lotto: 'draws', euromillions: 'draws', eurodreams: 'draws', vikin
   keno: 'days', crypto: 'days', shares: 'trading days', cryptoweek: 'weeks', sharesweek: 'weeks', cryptomonth: 'months', sharesmonth: 'months' };
 // the feature-control variants by their short code, as on the mockup's dots
 const VARIANT_CODE = { logistic: 'lr', gradient_boosting: 'gb', quantum_kernel: 'qk', quantum_vqc: 'qv', classical_svm: 'svm' };
-// the Randomness watch tripwires (server.js generateRandomnessWatch): deliberately loose, an alarm and not a verdict
-const ENTROPY_LOW = 0.95;
-const KL_HIGH = 0.1;
-const AE_WINDOW = 30;   // Predictor.py: the autoencoder's minimum z over the last 30 scored draws
-const AE_ALERT_Z = -3;
+// The Randomness watch has no fixed tripwire (decision 2026-12-22, second audit). Until then it rang on "entropy under
+// 0.95" or "KL against the stored draws above 0.1" - the same two numbers for every game, out of reach on the set
+// games (a fair Lotto window sits 13 sd from 0.95), so "normal" said nothing - and on the autoencoder's "lowest z of
+// the last 30 draws under -3", which held one crossing for 30 draws. What rings now is written by the report
+// (src/WatchNulls.py): three fair-count tests per lottery game, each ringing on the report's own false_alarm share of
+// fair looks, and the autoencoder's rule 2 (the newest draw's NLL the lowest or the highest of the scored draws).
+// Entropy and KL stay as figures. A report from before that day carries no test: nothing of it rings here, and its
+// autoencoder line is shown as the old rule read it, marked as that rule.
+const WATCH_TESTS = { window: 'window_vs_fair', history: 'history_vs_fair', change: 'window_vs_before' };
+const AE_OLD_WINDOW = 30;   // rule 1, until 2026-12-22: the autoencoder's lowest z over the last 30 scored draws, alert under -3
+const AE_OLD_Z = -3;
+const FLAT_ABOVE = 0.95;    // the phase-shift summary counts the rows whose z lies above this share of flat profiles
 // the phase-shift card (Helpers.py): draws +1 .. +30 per run, the last 60 runs kept, a lag "tracked" from 3 runs
 // with at least half of them agreeing; the trail shows the newest 8 steps
 const LAG_MAX = 30;
@@ -181,13 +189,17 @@ function readRegimes(dirs, game) {
 const readReport = (dirs) => rankings.loadReport(dirs.databaseDir);
 // Market games: the row the users' page (/app/crypto, /app/shares, api.js) follows - the daily plan for crypto and
 // shares, the week card for cryptoweek and sharesweek, by best book (markets.js pickPlan / pickWeek) - which is not
-// the History ranking's top five. null for a lottery game or a market without its record.
+// the History ranking's top five. From 28 Dec 2026 the plan may follow no row (markets.js, the edge rule: no book is
+// ahead of the market): row null, waits true, and the models line says so instead of saying nothing (2026-12-23).
+// null for a lottery game or a market without its record.
 function followsOf(game, record) {
   if (!isMarketGame(game) || !record) return null;
   const market = game.replace(/week$/, '');
   const week = game !== market;
   const pick = (week ? markets.pickWeek : markets.pickPlan)(markets.describeMarket(record), market);
-  return pick.model ? { row: pick.model.name, page: market === 'crypto' ? 'Crypto' : 'Stocks', book: week ? 'week' : 'daily', byBook: pick.byBook, rule: pick.ruleName } : null;
+  if (!pick.model && pick.state !== 'wait') return null;
+  return { row: pick.model ? pick.model.name : null, waits: !pick.model, page: market === 'crypto' ? 'Crypto' : 'Stocks', book: week ? 'week' : 'daily',
+    byBook: pick.byBook, rule: pick.ruleName };
 }
 function readFollows(dirs, game) {
   if (!isMarketGame(game)) return null;
@@ -259,8 +271,10 @@ function rankingBasis(info) {
 // Since 27 Oct 2026 (B3 of the 26 Oct weekly reading) Q0 is the daily report's row test (src/RowChance.py, read through
 // controls.describeChance): each row on its live draws, on the card's own hit scale, against the fair draw (lottery,
 // exact) or its own tickets shuffled within blocks of 7 live days (markets); Holm over the game's family (the rows with
-// minDrawsForRanking live draws); a row that read p < 0.05 on a Sunday is followed and judged once on as many new live
-// draws as flagged it (confirmed at p < 0.01). Until then a row was "above" when its hits over every stored draw beat
+// minDrawsForRanking live draws); a row that read p < 0.05 on a Sunday is followed and judged on new live draws
+// (confirmed at p < 0.01) - since 22 Dec 2026 on as many as the power asks for, and after 'not confirmed' it can be
+// flagged and judged again at a stricter level (until then: once, on as many as flagged it). Pick3's hits are digits
+// in place since that day. Until 27 Oct a row was "above" when its hits over every stored draw beat
 // the game's band - which, under fair draws, put a lotto row above in 98% of weeks and re-read one record week after
 // week. The band (NullControls.py) stays as context (band, the drawer's chart); it labels, greys and counts nothing.
 // Only a CONFIRMED row counts anywhere a colour, chip, streak or headline appears; under 5% and holds are this week's
@@ -277,6 +291,11 @@ function q0Lines(game, info, chance) {
     const out = { row: name, mean: r3(c.mean), live: c.draws, notLive: c.notLive, null: r3(c.null), p: c.p, pHolm: c.pHolm, inFamily: c.inFamily };
     if (recovered(name) !== undefined) out.recovered = recovered(name);
     if (c.fresh) out.fresh = c.fresh;
+    // 22 Dec 2026: a market row's forward difference beside its block p (recorded, the block p stays the test), and the
+    // first draw of a row's current method when it has a series break
+    if (c.forward) out.forward = { diff: r3(c.forward.diff), p: c.forward.p, days: c.forward.days, seen: r3(c.forward.seen), unseen: r3(c.forward.unseen),
+      gap: r3(c.forward.gap), persistence: { diff: r3(c.forward.persistence.diff), p: c.forward.persistence.p } };
+    if (c.seriesBreak) out.seriesBreak = c.seriesBreak;
     return out;
   };
 }
@@ -315,8 +334,23 @@ function q0Of(game, reports, info, unreadable = []) {
 // The overview's Q0 without what only the drawer reads (the page stays well under its size: 11 games, every week): a
 // fresh record's flag figures and decision day, the band's ceiling - the overview keeps the band's basis and times (what
 // a NullControls run wrote), and the control a band from one is missing.
-const slimLine = (r) => (r && r.fresh ? { ...r, fresh: Object.fromEntries(Object.entries(r.fresh).filter(([k]) => !['flagP', 'flagMean', 'flagNull', 'decidedOn'].includes(k))) } : r);
-const slimQ0 = (q0) => ({ ...q0, lowest: slimLine(q0.lowest), rows: q0.rows.map(slimLine),
+// (22 Dec 2026: nor a row's earlier verdicts, its forward figures and the forward p of its flag and verdict - the drawer's)
+const SLIM_FRESH = ['flagP', 'flagMean', 'flagNull', 'decidedOn', 'past', 'flagForwardP', 'forwardP', 'forwardDiff'];
+const slimLine = (r) => {
+  if (!r || (!r.fresh && !r.forward)) return r;
+  const { forward, ...out } = r;
+  if (r.fresh) out.fresh = Object.fromEntries(Object.entries(r.fresh).filter(([k, v]) => v !== null && !SLIM_FRESH.includes(k)
+    && !(SLIM_OPEN.includes(k) && !['confirmed', 'not confirmed'].includes(r.fresh.state))));
+  return out;
+};
+// 2026-12-23: the page writes the level, the power and the edge beside a verdict only, the lowest row's fresh record on
+// the row's own line, and the verdict's rule in the drawer - with every reopened row running again on production's
+// record these took the overview from 37 to 45 KB, past its 40
+const SLIM_OPEN = ['alpha', 'power', 'edge', 'flagDraws'];
+const SLIM_TEST = ['verdictLevels', 'edge', 'powerWanted', 'minVerdict', 'maxVerdict', 'series', 'forward', 'forwardUnder'];
+const slimTest = (t) => t && Object.fromEntries(Object.entries(t).filter(([k]) => !SLIM_TEST.includes(k)));
+const slimLowest = (r) => { if (!r) return r; const { fresh, ...out } = slimLine(r); return out; };
+const slimQ0 = (q0) => ({ ...q0, test: slimTest(q0.test), lowest: slimLowest(q0.lowest), rows: q0.rows.map(slimLine),
   band: q0.band && { from: q0.band.from, rows: q0.band.rows, seeds: q0.band.seeds, history: q0.band.history, at: q0.band.at, modes: q0.band.modes, missing: q0.band.missing } });
 // The drawer's table: every family row and every followed or judged row, lowest p first.
 function q0Table(game, info) {
@@ -407,6 +441,14 @@ function rowsOf(record) {
     // per interval column: the model rows held against it (the reference included), how many read 'better', and how
     // many chance alone gives (markets.js comparisonsOf, 2026-12-21): the page's chance figure per column
     comparisons: d.comparisons,
+    // rows that put zero on a bin (MarketRows.py probability_forecast false, 2026-12-22): no probability forecast, so
+    // no log-score and no log-score verdict (they are in none of the lists above); each is read on its exact hit rate
+    // against the frequencies' ticket instead (points of exact rate, 95% interval). [] on a report from before the mark.
+    notForecast: (Array.isArray(record.rows) ? record.rows : []).filter((r) => r && r.probability_forecast === false).map((r) => {
+      const x = r.vs_frequency_exact && num(r.vs_frequency_exact.mean) !== null ? r.vs_frequency_exact : null;
+      return { row: String(r.name), exact: r3(num(r.exact_rate)),
+        vsFrequencyExact: x ? { mean: r4(num(x.mean)), lo: r4(num(x.lo)), hi: r4(num(x.hi)), verdict: String(x.verdict || '') } : null };
+    }),
     errors: Object.keys(d.errors).length, hmmFeatures: d.hmmFeatures, at: isoUtc(d.generatedAt),
   };
 }
@@ -519,14 +561,17 @@ function controlsOverview(inputs, report, now = new Date()) {
     builtAt: isoUtc(now.toISOString()),
     rankingAt: isoUtc(report && report.generatedAt),
     meta: {
-      q0: { rule: Q0_RULE, metric: 'hits per draw (week games: per week), on live draws',
+      q0: { rule: Q0_RULE, metric: 'hits per draw (week games: per week; pick3: digits in place since 22 Dec 2026), on live draws',
         test: 'each ranked row on its live draws: lottery against the exact fair-draw null (the hits a fair draw gives tickets of the same shape), '
-          + 'markets against its own tickets shuffled within blocks of 7 live days (weeks), outcomes fixed, 20,000 times; p one-sided; '
-          + 'Holm over the rows with at least minDraws live draws',
+          + 'markets against its own tickets shuffled within blocks of 7 live days (weeks), outcomes fixed, 20,000 times - conservative for a row '
+          + 'that follows recent outcomes, so the forward difference (own day minus the same ticket on the next 6 days, sign-flip p) is recorded '
+          + 'beside it since 22 Dec 2026 and decides nothing yet; p one-sided; Holm over the rows with at least minDraws live draws',
         under: 'raw p < 0.05, next to what chance puts there (lottery: the sum of each row\'s discrete level; markets: rows x 0.05)',
         holds: 'still under 0.05 after Holm\'s correction for the rows compared - a figure, never a colour or a streak',
-        followed: 'from the first Sunday a row\'s live record read p < 0.05; judged once on as many new live draws as flagged it (at least minDraws, '
-          + 'at most 52): confirmed at p < 0.01, not confirmed otherwise; stopped after four weeks without a new live draw',
+        followed: 'from the first Sunday a row\'s live record read p < 0.05; judged on new live draws - as many as give 50% power at +20% hits, '
+          + '52 to a year of the game\'s draws: confirmed at p < 0.01, not confirmed otherwise (with that verdict\'s power); after not confirmed '
+          + 'flagged again on the draws after the verdict only and judged at 0.005, then 0.0025 (since 22 Dec 2026; until then judged once on as '
+          + 'many draws as flagged it); stopped after four weeks without a new live draw',
         headline: 'the confirmed rows of the hit-ranked games; the payout games are tested on hits, information only',
         band: 'context only: the best of 8 untuned rows on 120 fair draws + 2 sd across seeds, the higher of synthetic and shuffled (NullControls.py)',
         rows: range(q0s.map((g) => g.q0.band.rows)), history: range(q0s.map((g) => g.q0.band.history)),
@@ -536,7 +581,7 @@ function controlsOverview(inputs, report, now = new Date()) {
           + 'notLive = back-built or late (and a second row of one name on a draw)' },
       // rule: version 2 (the records from 1 Nov 2026 on), version 3 from 22 Nov 2026 on (the margin on the shuffled bound);
       // k comes from each record's own seed count, so it is not named
-      q2: { metric: 'best AUC of the classifier suite, mean over seeds', axis: [0.5, 1.0], fewWindows: controls.FEW_WINDOWS,
+      q2: { metric: 'best 0.5 + |AUC - 0.5| of the classifier suite, mean over seeds (rule 4, from 22 Dec 2026 on; the best AUC before)', axis: [0.5, 1.0], fewWindows: controls.FEW_WINDOWS,
         rule: 'above = the real mean above the null bound (null mean + k sd: the 97.7% bound for one fair run, k from the seed count: 2.19 at 20) '
           + `and above the shuffled control's bound (shuffled mean + k sd, the same way; from 22 Nov 2026 on plus two standard errors of that bound); too few draws under ${controls.FEW_WINDOWS} test windows, `
           + 'fixed by the history before the run; failed when a comparison scored fewer than 2 seeds' },
@@ -586,6 +631,11 @@ function buildModes(reports) {
   });
   return modes;
 }
+function q2Sees(x) {
+  if (!x || typeof x !== 'object') return null;
+  const kind = (k) => (k && typeof k === 'object' ? { smallest: num(k.smallest), unit: String(k.unit || '') } : null);
+  return { share: num(x.share), measured: x.measured ? String(x.measured) : null, frequency: kind(x.frequency), serial: kind(x.serial) };
+}
 function q2Full(rec) {
   let q2 = null;
   if (rec) {
@@ -600,7 +650,11 @@ function q2Full(rec) {
       shuffledMean: r4(v.shuffled_max_of_suite_mean), shuffledSd: r4(v.shuffled_max_of_suite_sd), thresholdExact: r4(d.threshold), shuffledK: r2(d.shuffledK),
       seedsScored: scored ? { real: num(scored.real), null: num(scored.null), shuffled: num(scored.shuffled) } : null,
       perSeed: { real: list(v.per_seed_real).map(r4), null: list(v.per_seed_null).map(r4), shuffled: list(v.per_seed_shuffled).map(r4) },
-      aboveBand: Boolean(v.above_null_band), survivesShuffled: Boolean(v.survives_marginals_control) };
+      aboveBand: Boolean(v.above_null_band), survivesShuffled: Boolean(v.survives_marginals_control),
+      // rule 4 (2026-12-23 on the page): the held-out windows that share no draw, and what a "within" rules out - the
+      // smallest planted bias of each kind this experiment saw in `share` of the planted histories (null: not measured
+      // for this game, or a record from before)
+      independentWindows: num(v.independent_windows_test), sees: q2Sees(v.smallest_detected) };
   }
   return q2;
 }
@@ -691,6 +745,25 @@ function learningOf(m) {
   if (basis === 'training' && (c.verdict === 'learns' || !training)) return null;
   return { verdict: c.verdict, valLoss: r4(c.valLoss), baselineLoss: r4(c.baselineLoss), margin: r4(c.margin), sameTicket: r3(c.sameTicket),
     inputBlind: basis === 'validation' && c.inputBlind === true, windows: num(c.windows), date, basis, training };
+}
+// A deep-learning row's newest training record (src/WeightsStamp.py, 2026-12-22), as Helpers.py writes it on the row's
+// modelPerformance.json entry (training_record, null for every other row and before that day): how much the weights
+// behind the row's newest ticket were trained - the epochs of that run, the epochs since their last fresh start and
+// that start's draw date (null: from before the record, then countedFrom says since which draw the epochs are counted),
+// the newest draw they were fitted on - and whether the ticket came from the row's stored weights (liveWeights) or,
+// on a day made again, from fresh ones in a temporary folder. date: the day file that carries it. A record only:
+// nothing here ranks, hides or reweights on it.
+function trainedOf(m) {
+  const t = m && m.training_record;
+  if (!t || typeof t !== 'object') return null;
+  const day = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+  const count = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
+  if (count(t.cumulativeEpochs) === null) return null;
+  return {
+    epochs: count(t.epochs), cumulativeEpochs: count(t.cumulativeEpochs), runs: count(t.runs), freshStart: day(t.freshStart), countedFrom: day(t.countedFrom),
+    fittedThrough: day(t.fittedThrough), warmStart: t.warmStart === true, liveWeights: t.liveWeights !== false, restored: t.restored === true,
+    validationShare: typeof t.validationShare === 'number' && Number.isFinite(t.validationShare) ? t.validationShare : null, date: day(t.date),
+  };
 }
 // The numbers of a check on the training draws (src/LearningCheck.check_training, 20 Dec 2026), passed small: a few
 // numbers, the two facts beside the verdict (inputBlind: one ticket whatever its input; near: within two standard
@@ -791,6 +864,17 @@ function multiPickOf(info, keep) {
     }),
   };
 }
+// The smallest edge a combination control finds about 80% of the time (22 Dec 2026), from what the report stores of
+// its replicates: their mean and 95th percentile. The control calls a set at the 5% level, so the set's value has to
+// pass the 95th percentile; with the replicates' spread taken as normal - sd = (p95 - mean) / 1.645 - and the same
+// spread around a real edge, a value clears it 4 times in 5 when its mean lies 0.842 sd above it. So the edge over
+// the control's mean is (p95 - mean) x (1 + 0.842 / 1.645) = 1.512 x (p95 - mean), in the value's unit. Approximate:
+// 100 replicates fix a 95th percentile loosely, and a profit's spread is skewed by its prizes. null without both figures.
+const COMBO_POWER_FACTOR = 1 + 0.8416 / 1.6449;
+function comboMinEdge(mean, p95) {
+  if (mean === null || p95 === null || !(p95 > mean)) return null;
+  return Math.round(COMBO_POWER_FACTOR * (p95 - mean) * 1000) / 1000;
+}
 function combinationOf(info) {
   const combo = info.combinations;
   if (!combo) return null;
@@ -815,8 +899,14 @@ function combinationOf(info) {
     control: !c ? null : (c.p_value !== undefined
       ? (() => {
         const kind = c.null === 'fair' || c.null === 'shuffled' ? c.null : 'timing';
+        // A p above 0.05 is no finding of "no edge" (22 Dec 2026): on 20 to 100 draws the control misses most real
+        // edges, so the pages read "not distinguishable from a fair draw on N draws" and do not grey the row (a
+        // random verdict needs as much proof as a signal). draws: the N. minEdge: the smallest edge over the
+        // control's own mean it would find about 80% of the time at this record length, from its replicates' spread
+        // (comboMinEdge) - null where the stored control lacks the mean or the 95th percentile, or sees timing only.
         return { null: kind, replicates: c.replicates ?? c.shuffles ?? null, bestMean: num(c.best_mean), bestP95: num(c.best_p95), pValue: num(c.p_value),
-          consistentWithLuck: kind !== 'timing' && num(c.p_value) > 0.05 };
+          consistentWithLuck: kind !== 'timing' && num(c.p_value) > 0.05,
+          draws: num(combo.best.draws), minEdge: kind === 'timing' ? null : comboMinEdge(num(c.best_mean), num(c.best_p95)) };
       })()
       : { error: c.error || 'not available' }),
     ranking: (combo.ranking || []).map(line),
@@ -871,7 +961,12 @@ function modelsGame(report, game, scope = 'all', input = {}, { today = null, fol
       chance: line(m.name),
       since: since ? (sm ? { value: num(sm[info.metric]), draws: sm.draws, young: sm.draws < since.minDrawsForRanking } : null) : undefined,
       learning: learningOf(m),
+      trained: trainedOf(m),
     };
+    // pick3 (22 Dec 2026): avgHits and bestDay are digits in place; the distinct digits shared per draw - what avgHits
+    // was until then - beside them. Only on a report that wrote the column: an older pick3 report's avgHits is still
+    // the shared count, and the page labels it as before.
+    if (num(r.avg_digits_shared) !== null) out.digitsShared = num(r.avg_digits_shared);
     const keys = manualFor(manual, m.name);
     if (keys) out.manual = keys.slice().sort();
     if (game === 'keno') {
@@ -902,15 +997,21 @@ function modelsGame(report, game, scope = 'all', input = {}, { today = null, fol
 // --- GET /api/admin/phase-shift ------------------------------------------------------
 // One row of the old card: this run's peak, how often the most frequent peak won across the kept runs, and the
 // peak trail run-length encoded (a stable peak reads +30 x5, a drift +26 -> +28 -> +30), the newest TRAIL_SHOWN steps.
+// The z is the z of the HIGHEST of the scored lags, so a flat profile gives about 2 on 30 lags and never "about 1"
+// (2026-12-22): the peak carries how many lags were scored (lags), the median z of a flat profile of as many (zFlat)
+// and the share of flat profiles with a lower z (zQuantile), as the report wrote them (src/WatchNulls.flat_peak) -
+// null on a report or a run from before that day.
 function lagRow(name, row) {
   const peak = row.peak || {};
   const runs = num(row.runs) || 0;
   const share = runs ? (num(row.consensus_runs) || 0) / runs : 0;
-  // a step is [lag, runs, first run, last run, avg hits, z] - the last two of its newest run (LAG_META.trailFields)
+  // a step is [lag, runs, first run, last run, avg hits, z, z quantile] - the last three of its newest run
+  // (LAG_META.trailFields); a run recorded before 2026-12-22 has no quantile and its step ends at the z
   const segments = [];
   (row.history || []).forEach((r) => {
-    const last = segments[segments.length - 1];
-    if (last && last[0] === r.lag) { last[1] += 1; last[3] = r.run; last[4] = num(r.avg_hits); last[5] = num(r.z); } else segments.push([r.lag, 1, r.run, r.run, num(r.avg_hits), num(r.z)]);
+    let last = segments[segments.length - 1];
+    if (last && last[0] === r.lag) { last[1] += 1; last[3] = r.run; last[4] = num(r.avg_hits); last[5] = num(r.z); last.length = 6; } else { last = [r.lag, 1, r.run, r.run, num(r.avg_hits), num(r.z)]; segments.push(last); }
+    if (num(r.z_quantile) !== null) last[6] = r2(r.z_quantile);   // two decimals: a step is one of up to 8 per row on a page of 87 rows
   });
   // Helpers.py records a run only when the peak's n changed: a scan that added no draw is not a run. Its peak is then
   // the newest recorded run's, dated by that run; the report date is only when it was scanned.
@@ -919,9 +1020,10 @@ function lagRow(name, row) {
   return {
     row: name,
     peak: { lag: peak.lag, avgHits: num(peak.avg_hits), z: num(peak.z), n: num(peak.n), profileMean: num(peak.profile_mean),
+      lags: num(peak.lags), zFlat: num(peak.z_flat), zQuantile: num(peak.z_quantile),
       run: (unchanged ? newest.run : peak.run) || null, scanned: peak.run || null, unchanged },
     runs, mostFrequent: { lag: num(row.consensus_lag), runs: num(row.consensus_runs) || 0, share: r3(share) },
-    // several runs agreeing on one lag; no control measures what this share or z reach by chance
+    // several runs agreeing on one lag; no control measures what this share reaches by chance
     tracked: runs >= 3 && share >= 0.5,
     trail: segments.slice(-TRAIL_SHOWN), earlierSteps: Math.max(0, segments.length - TRAIL_SHOWN),
   };
@@ -935,11 +1037,14 @@ const byRanking = (report, game) => {
   };
 };
 const LAG_META = { lags: `+1 .. +${LAG_MAX} (+1 is the draw the prediction was made for)`, runsKept: LAG_RUNS_KEPT, trailShown: TRAIL_SHOWN,
-  trailFields: ['lag', 'runs', 'from', 'to', 'avgHits', 'z'],
+  trailFields: ['lag', 'runs', 'from', 'to', 'avgHits', 'z', 'zQuantile'],
   tracked: 'at least 3 runs, and the most frequent peak in at least half of them',
-  // near 1: the old card's reading of a flat profile (server.js "how to read the peaks")
-  z: "how far the run's peak sticks out of the row's own lag profile; near 1 the profile is flat, so the hits come from number frequency rather than timing",
-  control: 'none: no control measures what z or the tracked share reach by chance' };
+  // 2026-12-22: the z of the highest of n lags is about 2 on a flat profile of 30, not "near 1" as the old card read it
+  z: "how far the run's peak sticks out of the row's own lag profile: the z of the highest of its scored lags, so a flat profile gives about 2 on 30 lags (1.8 on 15), whatever lag wins - a z near that is number frequency rather than timing",
+  // what the z is held against: flat profiles of as many independent lags, simulated once per lag count
+  flat: "among flat: the share of flat profiles of as many lags with a lower z; a row's lags share its tickets, so a high share is worth a look and no proof - the peak recurring across runs stays the evidence",
+  flatAbove: FLAT_ABOVE,
+  control: 'none for the tracked share: no control measures what that share reaches by chance' };
 function phaseShiftSummary(report, today = {}, now = new Date()) {
   const games = GAMES.filter((g) => gameInfo(report, g) && gameInfo(report, g).lagAnalysis && Object.keys(gameInfo(report, g).lagAnalysis).length).map((game) => {
     const la = gameInfo(report, game).lagAnalysis;
@@ -956,7 +1061,12 @@ function phaseShiftSummary(report, today = {}, now = new Date()) {
       byLag[k].rows += 1;
       if (r.tracked) byLag[k].tracked += 1;
     });
-    return { game, group: groupOf(game), unit: UNIT[game], rows: rows.length, tracked: tracked.length,
+    // how many rows' z lies above FLAT_ABOVE of the flat profiles, and how many chance alone puts there (the rows
+    // share their draws, so "about"); null on a report from before 2026-12-22
+    const read = rows.filter((r) => r.peak.zQuantile !== null);
+    const flat = read.length ? { rows: read.length, above: read.filter((r) => r.peak.zQuantile > FLAT_ABOVE).length,
+      expected: Math.round(read.length * (1 - FLAT_ABOVE) * 10) / 10, medianZ: r2(median(read.map((r) => r.peak.z))), medianFlat: r2(median(read.map((r) => r.peak.zFlat))) } : null;
+    return { game, group: groupOf(game), unit: UNIT[game], rows: rows.length, tracked: tracked.length, flat,
       topTracked: rows.filter((r) => top.includes(r.row) && r.tracked).length, newestRun: latest(rows.map((r) => r.peak.run)),
       scanned: latest(rows.map((r) => r.peak.scanned)), runs: range(rows.map((r) => r.runs)),
       commonLags: Object.values(byLag).sort((a, b) => b.rows - a.rows || b.tracked - a.tracked || a.lag - b.lag).slice(0, 3) };
@@ -975,34 +1085,101 @@ function phaseShiftGame(report, game, scope = 'all', today = null, now = new Dat
 }
 
 // --- GET /api/admin/randomness ------------------------------------------------------
-// Per game the tripwires over the newest draws, and the weekly Q2 verdict next to them (the controlled test of the
-// same question). The status says which tripwire is up, never just "watch".
-function randomnessOf(game, info, q2Record) {
+// Per game what can ring on the newest draws - the report's fair-count tests and the autoencoder's watch - and the
+// weekly Q2 verdict next to them (the controlled test of the same question). The status says which one rings, never
+// just "watch"; a game where nothing can ring reads 'untested', never a "normal" that cannot change (2026-12-22).
+
+// One fair-count test of the report (src/WatchNulls.fair_test / drift_test) as the pages read it; null when the
+// report has none: a market game, a report from before 2026-12-22, or too few draws before the window. p: the chance
+// of counts this uneven on fair draws; sees: the smallest bias of one number the test finds in half of its looks, in
+// times its fair chance (the window against its own past has none). full: the drawer's extra - the statistic, each
+// digit position's own p, the number furthest from its expected count.
+function watchTest(t, full) {
+  if (!t || typeof t !== 'object' || num(t.p) === null) return null;
+  const out = { p: num(t.p), draws: num(t.draws), sees: num(t.sees) };
+  if (num(t.base_draws) !== null) out.baseDraws = num(t.base_draws);
+  if (t.from) { out.from = String(t.from); out.source = t.source === 'stored' ? 'stored' : 'training'; }
+  if (num(t.position) !== null) out.position = num(t.position);
+  if (!full) return out;
+  out.stat = num(t.stat); out.df = num(t.df);
+  if (Array.isArray(t.positions)) out.positions = t.positions.map(num);
+  if (num(t.skipped)) out.skipped = num(t.skipped);
+  const m = t.most && typeof t.most === 'object' ? t.most : null;
+  if (m) out.most = { position: num(m.position), number: num(m.number), count: num(m.count), expected: num(m.expected), z: r2(m.z) };
+  return out;
+}
+// The autoencoder's watch as the report carries it (src/WatchNulls.anomaly_record). Rule 2 (2026-12-22): the newest
+// draw alone is judged - its NLL the lowest ('low') or the highest ('high') of the pool of scored draws - so it
+// rings on falseAlarm of fair draws; alert is that crossing, on its own draw only, and the record counts every
+// crossing once with its date (looks, crossingsTotal, expected by chance, since; reset: the day a re-cut history
+// restarted the count). A record without a rule is the old one - "lowest z of the last 30 draws under -3", held for
+// 30 draws and never calibrated: its figures are passed as that rule read them (oldAlert) and alert stays false, so
+// an old record rings nothing.
+function anomalyOf(aw, full) {
+  if (!aw || typeof aw !== 'object') return null;
+  const rule = num(aw.rule) || 1;
+  const out = { rule, date: aw.date || null, latestZ: r3(aw.latest_z), minZ: num(aw.min_z_recent) };
+  if (rule < 2) return { ...out, alert: false, oldAlert: Boolean(aw.alert), window: AE_OLD_WINDOW, judged: false };
+  const side = (v) => (v === 'low' || v === 'high' ? v : null);
+  Object.assign(out, { alert: Boolean(aw.alert) && side(aw.crossing) !== null, judged: aw.judged === true, pool: num(aw.pool), poolMin: num(aw.pool_min),
+    rank: num(aw.rank), falseAlarm: num(aw.false_alarm), crossing: side(aw.crossing), looks: num(aw.looks) || 0, crossingsTotal: num(aw.crossings_total) || 0,
+    expected: num(aw.expected), since: aw.since || null, reset: aw.reset || null });
+  if (full) out.crossings = (Array.isArray(aw.crossings) ? aw.crossings : []).filter((c) => c && side(c.side)).map((c) => ({ date: c.date || null, side: c.side, z: num(c.z) }));
+  return out;
+}
+function randomnessOf(game, info, q2Record, full = false) {
   const rw = info.randomnessWatch || null;
-  const aw = info.anomalyWatch || null;
+  const ae = anomalyOf(info.anomalyWatch, full);
   const q2 = q2Of(q2Record);
-  const reasons = [];
-  if (rw && num(rw.entropy_norm) !== null && rw.entropy_norm < ENTROPY_LOW) reasons.push('entropy');
-  if (rw && num(rw.kl_vs_history) !== null && rw.kl_vs_history > KL_HIGH) reasons.push('kl');
-  if (aw && aw.alert) reasons.push('ae');
-  if (q2 && q2.status === 'above') reasons.push('q2');
+  const falseAlarm = rw ? num(rw.false_alarm) : null;
+  const written = rw && rw.tests && typeof rw.tests === 'object' && falseAlarm !== null ? rw.tests : null;
+  const tests = written ? Object.fromEntries(Object.entries(WATCH_TESTS).map(([key, name]) => [key, watchTest(written[name], full)])) : null;
+  // canRing: what is able to ring for this game today; reasons: what does
+  const canRing = []; const reasons = [];
+  Object.keys(WATCH_TESTS).forEach((key) => {
+    if (!tests || !tests[key]) return;
+    canRing.push(key);
+    if (tests[key].p < falseAlarm) reasons.push(key);
+  });
+  if (ae && ae.judged) { canRing.push('ae'); if (ae.alert) reasons.push('ae'); }
+  if (q2 && !['too few draws', 'failed'].includes(q2.status)) { canRing.push('q2'); if (q2.status === 'above') reasons.push('q2'); }
   return {
-    game, group: groupOf(game), unit: UNIT[game], status: reasons.length ? 'watch' : 'normal', reasons,
+    game, group: groupOf(game), unit: UNIT[game], status: reasons.length ? 'watch' : canRing.length ? 'quiet' : 'untested', reasons, canRing,
     window: rw ? num(rw.window) : null, drawsTotal: rw ? num(rw.draws_total) : null,
+    // figures, no tripwire. klHistory: against the draws before the window (base 'training' | 'stored', baseDraws of
+    // them) since 2026-12-22; an older report measured it against every stored draw, the window included (base null)
     entropy: rw ? num(rw.entropy_norm) : null, klHistory: rw ? num(rw.kl_vs_history) : null, klUniform: rw ? num(rw.kl_vs_uniform) : null,
-    ae: aw ? { minZ: num(aw.min_z_recent), latestZ: r3(aw.latest_z), date: aw.date || null, alert: Boolean(aw.alert), window: AE_WINDOW } : null,
+    base: rw && (rw.base === 'training' || rw.base === 'stored') ? rw.base : null, baseDraws: rw ? num(rw.base_draws) : null,
+    falseAlarm, tests,
+    // why a game with figures has no test: the report's own reason (a market has no fair draw), or its age
+    noTest: !rw || tests ? null : String(rw.no_test || 'report from before 22 Dec 2026: no test yet'),
+    ae,
     q2: q2 ? (() => {
       const d = controls.describeDiscrimination(q2Record);
       return { ...q2, label: d.label, realSd: r3(d.realSd), nullMean: r3(d.nullMean), nullSd: r3(d.nullSd) };
     })() : null,
-    trend: rw && Array.isArray(rw.trend) ? rw.trend.map((t) => ({ end: t.end_date, entropy: num(t.entropy_norm), klHistory: num(t.kl_vs_history), klUniform: num(t.kl_vs_uniform) })) : [],
+    trend: rw && Array.isArray(rw.trend) ? rw.trend.map((t) => {
+      const point = { end: t.end_date, entropy: num(t.entropy_norm), klHistory: num(t.kl_vs_history), klUniform: num(t.kl_vs_uniform) };
+      if (t.p_fair !== undefined) point.pFair = num(t.p_fair);   // that window's own test against the fair draw
+      return point;
+    }) : [],
     modelRows: rw && rw.model_kl_vs_real ? Object.keys(rw.model_kl_vs_real).length : 0,
   };
 }
-const RANDOMNESS_META = { tripwires: { entropyBelow: ENTROPY_LOW, klHistoryAbove: KL_HIGH, aeBelow: AE_ALERT_Z },
-  window: 'the newest scored draws (window); pick3 and Joker+ per digit position, averaged',
-  // what the z is of, and which way is the alarm (server.js "AE anomaly")
-  ae: `the most negative rolling z of its reconstruction NLL over the last ${AE_WINDOW} draws; strongly negative means the real draws became easy to reconstruct, a predictability spike`,
+const RANDOMNESS_META = {
+  // what each test asks; each rings when its p is under the game's falseAlarm (the report's own, 0.01)
+  tests: {
+    window: 'the newest window\'s number counts against a fair draw: a new, sharp bias',
+    history: 'every draw of today\'s rules against a fair draw: a bias that is always there',
+    change: 'the newest window against the draws before it: a change, whatever the long-run frequencies are',
+  },
+  rate: 'each test rings on that share of fair looks; a game has three a day and consecutive windows share all but one draw, so a ring by chance stays for days',
+  sees: 'the smallest bias of one number (pick3 and Joker+: one digit in one position) the test finds in half of its looks, in times its fair chance - what a silent test has not ruled out',
+  window: 'the newest scored draws (window); pick3 and Joker+ per digit position, the smallest p corrected for the positions',
+  figures: 'entropy and KL are figures without a tripwire (until 22 Dec 2026: entropy under 0.95, KL above 0.1 - out of reach on the set games); KL vs history is against the draws before the window',
+  // what the autoencoder's watch ranks, which way is which, and its rate
+  ae: 'the newest draw\'s reconstruction NLL ranked among the scored draws: it rings when it is the lowest (the draw easiest to reconstruct, a predictability spike) or the highest (a draw unlike the others) - 2 chances in the pool on draws without order; a ring belongs to its draw and is counted once, a re-cut history restarts the count; market days hang together, so a market rings more often than stated',
+  aeOld: `the rule until 22 Dec 2026: the most negative rolling z of its reconstruction NLL over the last ${AE_OLD_WINDOW} draws, alert under ${AE_OLD_Z} - one crossing held for ${AE_OLD_WINDOW} draws, no stated rate; shown as that rule read it and counted as no ring`,
   modelKl: 'KL(predicted || real) over the window; no reference value', q2: 'the weekly controlled test (Controls page)', fewWindows: controls.FEW_WINDOWS };
 const randomnessGames = (report) => GAMES.filter((g) => { const info = gameInfo(report, g); return info && (info.randomnessWatch || info.anomalyWatch); });
 function randomnessSummary(report, q2Records = {}, now = new Date()) {
@@ -1017,7 +1194,7 @@ function randomnessGame(report, game, scope = 'all', q2Record = null, today = nu
   const names = Object.keys(kl).sort((a, b) => kl[a] - kl[b]);
   const models = names.filter((n) => scope !== 'top' || top.includes(n)).map((n) => ({ row: n, kl: num(kl[n]), top: top.includes(n) }));
   // the top rows without a KL row over this window, named so a short Top 5 table says why
-  return { ...randomnessOf(game, info, q2Record), builtAt: isoUtc(now.toISOString()), generatedAt: isoUtc(report.generatedAt), meta: RANDOMNESS_META,
+  return { ...randomnessOf(game, info, q2Record, true), builtAt: isoUtc(now.toISOString()), generatedAt: isoUtc(report.generatedAt), meta: RANDOMNESS_META,
     scope, shown: models.length, of: names.length, top, topMissing: top.filter((n) => !names.includes(n)), models };
 }
 
@@ -1497,6 +1674,38 @@ function lotteryLine(h, lot, slices, history, days) {
     games, gamesOf: h.of, gamesMade: h.whole ? null : h.made, open: Boolean(h.open),
   });
 }
+// The two weekly plans' day (0 = Sunday; jobs.js PLANS weekday), and whether a plan's job runs on such a day - the reading
+// of jobs.js runsOnDay for the pages (test/admin.test.js holds the two against each other): a monthly job on the first of
+// its weekday in the month, a job with everyWeeks {weeks, since} (the tuners since 26 Dec 2026, every four weeks) on the days
+// whose ISO week number is a multiple of `weeks`, every other job every week.
+const PLAN_WEEKDAY = { weeklyTuning: 6, weeklyControls: 0 };
+function isoWeekOf(day) {
+  const thursday = brussels.addDays(day, 4 - (brussels.weekdayOfDay(day) || 7));
+  return 1 + Math.floor((Date.parse(`${thursday}T00:00:00Z`) - Date.parse(`${thursday.slice(0, 4)}-01-01T00:00:00Z`)) / (7 * 86400000));
+}
+function runsOn(job, day) {
+  if (job.monthly && !(job.monthly.since && day < job.monthly.since) && Number(day.slice(8, 10)) > 7) return false;
+  if (job.everyWeeks && !(job.everyWeeks.since && day < job.everyWeeks.since) && isoWeekOf(day) % job.everyWeeks.weeks !== 0) return false;
+  return true;
+}
+// The first day a plan's job runs on, from `day` on (`day` itself included); null for a job of no weekly plan
+function dueFrom(job, day) {
+  const weekday = PLAN_WEEKDAY[job && job.plan];
+  if (weekday === undefined) return null;
+  let d = brussels.addDays(day, (weekday - brussels.weekdayOfDay(day) + 7) % 7);
+  for (let i = 0; i < 12; i += 1, d = brussels.addDays(d, 7)) if (runsOn(job, d)) return d;
+  return null;
+}
+// The tuners' rhythm for the Tuning gates page and This week: every how many weeks, and the next Saturday they run - not
+// the one whose decisions are the newest ones shown (`weekend`). null when no job of the list has such a rhythm.
+function tuningCadence(jobs, weekend, now = new Date()) {
+  const job = list(jobs).find((j) => j.everyWeeks && j.plan === 'weeklyTuning');
+  if (!job) return null;
+  const today = brussels.dayOf(now.getTime());
+  const next = dueFrom(job, today);
+  return { weeks: job.everyWeeks.weeks, next: next && next === weekend ? dueFrom(job, brussels.addDays(next, 1)) : next };
+}
+
 // Whether a run belongs to the weekend of `saturday`: the daily job on Saturday or Sunday; a weekly plan's job started
 // from Saturday 00:00 until Tuesday 09:00, where the controls' catch-up net ends (Brussels time).
 function inWeekend(h, job, saturday) {
@@ -1544,17 +1753,18 @@ const rowsBy = (recs, decision) => {
   return out;
 };
 const TUNING_META = {
-  decide: 'replaced when the challenger beats the better scored reference (incumbent, default) by the margin - k standard errors of its own score: 1 for the statistical, keno sub-selection, boosting, RL ticket, RL position and ensemble tuners, 2.5 for quantum (since 27 Oct 2026; the statistical and RL tuners took any gain before, quantum 1); reverted when the challenger did not clear the default and the untuned default scores above the incumbent - by no margin for the statistical, keno sub-selection, RL and ensemble tuners (revertMargin 0: the default is not picked from trials), by the challenger\'s margin for boosting and quantum; kept otherwise; a challenger with no standard error to take its margin in is never written, but the default still reverts an incumbent it beats (since 30 Oct 2026; src/TuningGate.py)',
+  decide: 'replaced when the challenger beats each scored reference (incumbent, default) by its margin. Since 2026-12-22 the margin against a reference is (selectionSe + k) standard errors of the paired day-by-day difference challenger - reference: selectionSe is what the best of nTrials equally good trials gains by being chosen (the expected maximum of nTrials standard normals: 0 for 1 trial, 1.03 for 4, 1.42 for 8, 1.74 for 15), k the tuner\'s own margin on top of it - 1 for the statistical, keno sub-selection, boosting, RL ticket, RL position and ensemble tuners, 2.5 for quantum (unchanged since 27 Oct 2026; until 2026-12-22 the margin was k standard errors of the challenger\'s own score, which the best of 7 to 15 worthless trials cleared in 39 to 56% of runs); reverted when the challenger did not clear the default and the untuned default scores above the incumbent - by no margin for the statistical, keno sub-selection, RL and ensemble tuners (revertMargin 0: the default is not picked from trials), by k standard errors of the paired difference default - incumbent for boosting and quantum; kept otherwise; a challenger whose margin nothing can measure (no standard error, no shared day series) is never written, but the default still reverts an incumbent it beats (since 30 Oct 2026; src/TuningGate.py)',
   scores: 'each the gate\'s own score on the gate window: hits, positional, capped_profit, log_score and subset_bound are lower bounds (mean - 1 SE); holdout_hits and holdout_profit are means on the quantum tuner\'s holdout; a keno capped_profit score is the capped profit above a fair ticket (fairPerBet, its capped value per bet), not money won - profitPerBet is the raw, uncapped profit per bet in EUR',
-  margin: 'margin in score units; marginSe = margin / challenger SE (1 for the tuners that ask one SE, 2.5 for quantum since 27 Oct 2026, 0 for any gain); marginK = the k the tuner asked for (since 27 Oct 2026, null before) - with marginK > 0 and no challenger SE the record was kept for want of one (with no challenger score at all: for want of a scored trial); revertMargin = the margin of the revert\'s default-over-incumbent comparison (0: none; null before 27 Oct 2026, when it was the margin); marginSeCounts = records by k',
+  sample: 'the challenger\'s, the incumbent\'s and the default\'s scores are in-sample: scored on the window the decision is taken on. The incumbent was picked on a window that shares all but its newest draws with this one, so it keeps the luck it was picked for and stands above the untuned default without being better. servedScoreOos is the other kind: the served parameters\' score (mean - 1 SE) on the draws dated after the record that installed them, null until 20 of them were scored (oos.days of oos.needed) and after every replacement or revert; oos.kind "first seen" = the first record since 2026-12-22 found these parameters served (an older record does not say when they were installed, so the count is read forward from there), "installed" = the gate wrote them then; oos.basis dates | index = how the draws after the install were told apart',
+  margin: 'margin in score units: the largest of the margins against the counted references (margins: per reference its margin, the standard error it was taken in, the days both were scored and the basis - paired: of the day-by-day difference; unpaired: sqrt of the two scores\' squared standard errors, when a side has no day series; own: the challenger\'s own, when the reference has none; factor: the standard errors the margin is - marginTotalSe, widened on a short paired window to the Student-t value for its days: 2.03 is 2.06 at 84 days, 2.30 at 12, 4.70 at 3); marginTotalSe = selectionSe + marginK; marginK = the k the tuner asked for (since 27 Oct 2026, null before); marginSe = that k on a record since 2026-12-22 (null when nothing could measure the margin: kept for want of one), margin / challenger SE on an older record (1 for the tuners that asked one SE, 2.5 for quantum, 0 for any gain) - with marginK > 0 and no marginSe the record was kept for want of a standard error (with no challenger score at all: for want of a scored trial); revertMargin = the margin of the revert\'s default-over-incumbent comparison (0: none; null before 27 Oct 2026, when it was the margin); marginSeCounts = records by k; selectionAware = records whose margin carries the selection term',
   sitOut: 'RL Position Model only: sitOut true - the served sizing takes no position, because its score (mean - 1 SE) is not above one of its own standard errors, i.e. its mean is not more than 2 SE above the 0 of never betting (since 27 Oct 2026; any score above 0 before); sitOutReason says why, with its mean sizes',
-  gains: 'gainSe = (challenger - incumbent) / challenger SE; gainBestSe over the better reference; gainBarSe over the bar (better reference + margin), the one that decided',
-  trials: 'runTrials: this run\'s scored trials; studyTrials: the study\'s completed trials the sampler was guided by',
+  gains: 'gainSe = (challenger - incumbent) / challenger SE; gainBestSe over the better reference; gainBarSe over the bar - the highest of (reference + its margin) since 2026-12-22, the better reference + margin before - the one that decided',
+  trials: 'runTrials: this run\'s scored trials; nTrials: the trials the margin\'s selection term was taken for (since 2026-12-22: the tuner\'s own count, never under runTrials); studyTrials: the study\'s completed trials the sampler was guided by',
   lockbox: 'lockboxDays: the lockbox days no score of the decision counts (since 26 Oct 2026; null before) - out of windowDays when lockboxFrom is "window" (a row tuner scores the other days), out of the quantum tuner\'s score table before its holdout was cut when "table" (none in its window)',
   weekend: 'a decision belongs to the weekend of the Saturday on or before it (Brussels)',
   attribution: 'record: the record names its tuner (since 21 Oct 2026); family + commit / family + run: the row\'s tuner confirmed by the tuner commit that first carries the record, or the scheduler run holding its date; unattributed otherwise',
 };
-function tuningSummary(records, hist, runs = [], missing = [], now = new Date()) {
+function tuningSummary(records, hist, runs = [], missing = [], now = new Date(), jobs = []) {
   const weekend = hist.newest || latest(records.map((r) => r.weekend));
   const mine = records.filter((r) => r.weekend === weekend);
   const older = records.filter((r) => r.weekend !== weekend);
@@ -1579,6 +1789,10 @@ function tuningSummary(records, hist, runs = [], missing = [], now = new Date())
     return {
       tuner, job: spec ? spec.job : null, ...countOf(recs), marginZero: atMarginZero(recs),
       marginOneSe: recs.filter((r) => r.marginSe !== null && Math.abs(r.marginSe - 1) < 1e-6).length, marginSeCounts: marginSeCountsOf(recs),
+      // records whose margin carries the selection term for the trials their challenger was the best of (since 2026-12-22)
+      selectionAware: recs.filter((r) => r.selectionAware).length,
+      // records that carry an out-of-sample score of what they serve (servedScoreOos), against the in-sample window scores
+      outOfSample: recs.filter((r) => r.servedScoreOos !== null).length,
       replacedUnder1Se: under1Se(recs, 'gainSe'), replacedUnder1SeVsBetterReference: under1Se(recs, 'gainBestSe'),
       games: new Set(recs.map((r) => r.game)).size, kinds: [...new Set(recs.map((r) => r.kind).filter(Boolean))],
       // the records whose capped-profit score is measured above a fair ticket (keno): its fair value per bet
@@ -1597,6 +1811,8 @@ function tuningSummary(records, hist, runs = [], missing = [], now = new Date())
   });
   return {
     builtAt: isoUtc(now.toISOString()), weekend,
+    // the tuners run every four weeks since 26 Dec 2026: the weekend above is their newest one, not the week's
+    cadence: tuningCadence(jobs, weekend, now),
     tiles: {
       ...countOf(mine), marginZero: atMarginZero(mine), replacedUnder1Se: under1Se(mine, 'gainSe'), replacedUnder1SeVsBetterReference: under1Se(mine, 'gainBestSe'),
       under1SeTuners: [...new Set(mine.filter((r) => r.decision === 'replaced' && r.gainSe !== null && r.gainSe < 1).map((r) => r.tuner))],
@@ -1629,6 +1845,15 @@ function tuningGame(records, game, hist, now = new Date()) {
         kind: r.kind, windowDays: r.windowDays, lockboxDays: r.lockboxDays, lockboxFrom: r.lockboxFrom, runTrials: r.runTrials, studyTrials: r.studyTrials,
         default: sideOf(r.default), incumbent: sideOf(r.incumbent), challenger: sideOf(r.challenger),
         margin: r4(r.margin), marginSe: r2(r.marginSe), marginK: r.marginK, revertMargin: r4(r.revertMargin),
+        // since 2026-12-22 (null on an older record): the selection term and the margin against each reference
+        nTrials: r.nTrials, selectionSe: r2(r.selectionSe), marginTotalSe: r2(r.marginTotalSe), marginBasis: r.marginBasis,
+        margins: r.margins ? Object.fromEntries(['incumbent', 'default'].map((k) => [k, r.margins[k]
+          ? { margin: r4(r.margins[k].margin), se: r4(r.margins[k].se), basis: r.margins[k].basis, days: r.margins[k].days, factor: r2(r.margins[k].factor) } : null])) : null,
+        // the two kinds of score: the three window scores are in-sample; servedScoreOos is what is served, scored on the
+        // draws after its install (null until oos.needed of them were scored - oos says how far that is)
+        sample: r.sample, servedScoreOos: r4(r.servedScoreOos),
+        oos: r.oos ? { score: r4(r.oos.score), mean: r4(r.oos.mean), se: r4(r.oos.se), days: r.oos.days, needed: r.oos.needed, since: r.oos.since, kind: r.oos.kind, basis: r.oos.basis, reason: r.oos.reason } : null,
+        installed: r.installed,
         bar: r4(r.bar), gainSe: r2(r.gainSe), gainBestSe: r2(r.gainBestSe), gainBarSe: r2(r.gainBarSe),
         sitOut: r.sitOut, sitOutReason: r.sitOutReason,
         history: r.history,
@@ -1650,7 +1875,7 @@ function signInsOf(events, fromMs, weekMs) {
   return { failed: count(fromMs, 'login.failed'), locked: count(fromMs, 'login.locked'), ok: count(fromMs, 'login.ok'),
     last7Days: { failed: count(weekMs, 'login.failed'), locked: count(weekMs, 'login.locked') }, scanned: events.length, oldestScanned: oldest };
 }
-// jobs: [{key, name, log, plan, daily, since, monthly}] (jobs.js JOBS); sched: config/scheduler.json; slices: {job key: log slices};
+// jobs: [{key, name, log, plan, daily, since, monthly, everyWeeks}] (jobs.js JOBS); sched: config/scheduler.json; slices: {job key: log slices};
 // controlsView: controlsOverview with its history (withHistory); tuning: tuningSummary; live: what the running server
 // knows now - {lock, current, queue, council, events} - each missing when not known (null lock = free).
 function weekView({ jobs = [], sched = null, slices = {}, controlsView, tuning, live = {}, now = new Date() }) {
@@ -1687,21 +1912,14 @@ function weekView({ jobs = [], sched = null, slices = {}, controlsView, tuning, 
   // added midweek does not stand as "no run" in the weekend before it existed
   // A monthly job (jobs.js monthly, the Q0 band since 1 Nov 2026) is expected only of the weekend whose plan day - its
   // plan's weekday, Sunday unless said - is day 1 to 7 of its month (from its since on); the others list it as not due,
-  // with the day it runs next.
-  const planDay = (j) => (j.monthly && j.monthly.weekday === 6 ? saturday : sunday);
-  const dueThisWeekend = (j) => !j.monthly || (j.monthly.since && planDay(j) < j.monthly.since) || Number(planDay(j).slice(8, 10)) <= 7;
-  const nextDue = (j) => {
-    let day = planDay(j);
-    for (let i = 0; i < 6; i += 1) {
-      day = brussels.addDays(day, 7);
-      if (Number(day.slice(8, 10)) <= 7) return day;
-    }
-    return null;
-  };
+  // with the day it runs next. So with the tuners, which run every four weeks since 26 Dec 2026 (jobs.js everyWeeks): the
+  // Saturdays between are the retrain's alone, and a tuner that did not run on them is not due, never missing.
+  const planDay = (j) => (PLAN_WEEKDAY[j.plan] === 6 ? saturday : sunday);
+  const dueThisWeekend = (j) => runsOn(j, planDay(j));
   const planned = list(jobs).filter((j) => j.plan && !(j.since && saturday < j.since));
   const expected = [...(daily ? [{ key: daily.key, day: saturday }, { key: daily.key, day: sunday }] : []),
     ...planned.filter(dueThisWeekend).map((j) => ({ key: j.key }))];
-  const notDue = planned.filter((j) => !dueThisWeekend(j)).map((j) => ({ key: j.key, monthly: true, next: nextDue(j) }));
+  const notDue = planned.filter((j) => !dueThisWeekend(j)).map((j) => ({ key: j.key, monthly: Boolean(j.monthly), ...(j.everyWeeks ? { everyWeeks: j.everyWeeks.weeks } : {}), next: dueFrom(j, brussels.addDays(planDay(j), 1)) }));
   const missing = expected.filter((e) => !runs.some((h) => h.key === e.key && (!e.day || brussels.dayOf(h.at) === e.day)));
   const runningNow = currentRun && inWeekend(currentRun, byKey[currentRun.key], saturday) ? { key: currentRun.key, start: isoMs(currentRun.at) } : null;
   const isRunning = (e) => Boolean(runningNow) && runningNow.key === e.key && (!e.day || e.day === brussels.dayOf(currentRun.at));
@@ -1723,7 +1941,7 @@ function weekView({ jobs = [], sched = null, slices = {}, controlsView, tuning, 
       weekend: {
         runs: lines.length, ok: lines.filter((l) => l.result === 'ok').length, expected: expected.length,
         missing: missing.filter((e) => !isRunning(e)), running: runningNow,
-        // the monthly jobs this weekend does not run (not missing), with the day each runs next
+        // the monthly and the four-weekly jobs this weekend does not run (not missing), with the day each runs next
         notDue,
         notOk: lines.filter((l) => l.result !== 'ok').map((l) => ({ key: l.key, result: l.result, note: l.note })),
         from: isoMs(starts.length ? Math.min(...starts) : NaN), to: isoMs(ends.length ? Math.max(...ends) : NaN),
@@ -1737,7 +1955,7 @@ function weekView({ jobs = [], sched = null, slices = {}, controlsView, tuning, 
         running: current && daily && dailyKey(current.key) === daily.key
           ? { start: isoMs(current.startedAt), key: current.key, name: (lot && lot.byKey[current.key] ? lot.byKey[current.key].name : current.name) || null } : null,
       },
-      tuners: tuning ? { weekend: tuning.weekend, ...tuning.tiles,
+      tuners: tuning ? { weekend: tuning.weekend, cadence: tuning.cadence || null, ...tuning.tiles,
         // job: the scheduler job (a run's drawer finds its tuner's decisions); games and the margins for the Tuning card
         byTuner: tuning.byTuner.map((t) => ({ tuner: t.tuner, job: t.job, n: t.n, replaced: t.replaced, kept: t.kept, reverted: t.reverted, games: t.games,
           marginZero: t.marginZero, marginOneSe: t.marginOneSe, marginSeCounts: t.marginSeCounts, replacedUnder1Se: t.replacedUnder1Se })) } : null,
@@ -1859,7 +2077,8 @@ function install(app, options = {}) {
   // with the one lottery job of before 16 Nov 2026 (jobs.js LEGACY_JOBS): its kept runs and its log are still read
   const jobList = () => [...list(options.jobs && options.jobs.JOBS), ...list(options.jobs && options.jobs.LEGACY_JOBS)].map((j) => ({ key: j.key, name: j.name, log: j.log, plan: j.plan || null, daily: Boolean(j.daily), since: j.since || null,
     group: j.group || null, game: j.game || null, legacy: Boolean(j.legacy),
-    monthly: j.monthly ? { since: j.monthly.since || null, weekday: planWeekday(j.plan) } : null }));
+    monthly: j.monthly ? { since: j.monthly.since || null, weekday: planWeekday(j.plan) } : null,
+    everyWeeks: j.everyWeeks ? { weeks: j.everyWeeks.weeks, since: j.everyWeeks.since || null } : null }));
   const COUNCIL_WAIT_MS = 6000;   // services.js probes for up to 5 s
   // what the running server knows now: the lock, the running job and the queue (jobs.status), the Council API
   // (services.status, which probes its health), the audit events; each left out when its module was not passed
@@ -1930,7 +2149,7 @@ function install(app, options = {}) {
   }));
   app.get('/api/admin/tuning', (req, res) => answerLater(res, async () => {
     const t = await readTuning();
-    return tuningSummary(t.records, t.hist, t.runs, t.missing);
+    return tuningSummary(t.records, t.hist, t.runs, t.missing, new Date(), jobList());
   }));
   app.get('/api/admin/tuning/:game', (req, res) => answerLater(res, async () => {
     const game = gameOf(req);
@@ -1944,7 +2163,7 @@ function install(app, options = {}) {
     const [t, live] = await Promise.all([readTuning(), liveStatus()]);
     const jobs = jobList();
     return weekView({ jobs, sched: readScheduler(dirs), slices: Object.fromEntries(jobs.map((j) => [j.key, readSlices(dirs, j)])),
-      controlsView: controlsWithHistory(), tuning: tuningSummary(t.records, t.hist, t.runs, t.missing), live });
+      controlsView: controlsWithHistory(), tuning: tuningSummary(t.records, t.hist, t.runs, t.missing, new Date(), jobList()), live });
   }));
   // Who held the top (standing.js, roadmap item 16, 23 Nov 2026): per lottery game the runs of the best model and of
   // the best combination over the saved rankings. Administrators only: the runs name rows outside a day's five.
@@ -1965,10 +2184,10 @@ function install(app, options = {}) {
 
 module.exports = {
   GAMES, LOTTERY_GAMES, MARKET_GAMES, UNIT, isoUtc, resolveDirs, readControls, readRegimes, readAll, readReport,
-  q0Of, q2Of, fcOf, rowsOf, controlsOverview, controlsDrawer, modelsSummary, modelsGame, manualRowsOf, phaseShiftSummary, phaseShiftGame,
+  q0Of, q2Of, fcOf, rowsOf, controlsOverview, controlsDrawer, modelsSummary, modelsGame, followsOf, manualRowsOf, phaseShiftSummary, phaseShiftGame,
   randomnessSummary, randomnessGame, guard, install,
   READING_VERSION, PARTS, sundayOf, weekReading, loadReadings, stateOf, streakOf, historyOf, withHistory,
   slicesOf, readSlices, readScheduler, runLine, lotteryOf, lotteryDays, lotteryLine, weekView, tuningRecords, tuningSummary, tuningGame,
   // shared with system.js (the Jobs page): the same run lines, usual durations, path cutting and probe timeout
-  noPaths, usualOf, ran, within, isoMs, SLICE_MATCH_MS, nearestAt,
+  noPaths, usualOf, ran, within, isoMs, SLICE_MATCH_MS, nearestAt, PLAN_WEEKDAY, runsOn, dueFrom, tuningCadence,
 };

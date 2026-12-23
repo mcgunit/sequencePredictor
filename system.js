@@ -281,6 +281,10 @@ function jobsView({ status, jobs = [], slices = {}, services = null, actionsFor 
         plan: j.plan || null, daily: Boolean(job.daily), group: job.group || null, game: job.game || null, nextAt: isoMs(j.nextAt), trigger: j.nextAt ? null : j.next,
         // monthly (jobs.js, the Q0 band since 1 Nov 2026): runs only on the first of its plan's weekday in the month
         monthly: job.monthly ? { since: job.monthly.since || null } : null,
+        // everyWeeks (jobs.js, the tuners since 26 Dec 2026): on every fourth Saturday. dueDay: the first plan day from today
+        // on that a plan's job runs on (today included), dueAfter: the first one after today
+        everyWeeks: job.everyWeeks ? { weeks: job.everyWeeks.weeks, since: job.everyWeeks.since || null } : null,
+        dueDay: j.plan ? admin.dueFrom({ ...job, plan: j.plan }, today) : null, dueAfter: j.plan ? admin.dueFrom({ ...job, plan: j.plan }, brussels.addDays(today, 1)) : null,
         // the median of the job's earlier successful runs (admin.js usualOf: a weekly job's from its log, reaching
         // further back than the kept runs; the predictor's from the kept runs), in minutes
         usual: u ? { median: r1(u.median), min: r1(u.min), max: r1(u.max), n: u.n, from: u.from, to: u.to, basis: u.basis } : null,

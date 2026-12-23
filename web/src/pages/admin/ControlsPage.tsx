@@ -161,18 +161,22 @@ function Q0Card({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void })
       help={
         <>
           Each row is tested on its own live draws (the ticket saved before the sales close; a lottery ticket rewritten after the draw counts as it
-          stood at the close), on this card&apos;s hit scale. Lottery: the chance that fair draws give tickets of the same shapes (6 or 7 numbers, distinct
-          digits, Joker+ runs, numbers that cannot be drawn) at least as many hits over as many draws, computed exactly - the row&apos;s fair level is its
-          own, not one band for the game. Markets: the row&apos;s own tickets shuffled among its own live days within blocks of 7 consecutive live days (weeks
+          stood at the close), on this card&apos;s hit scale. Lottery: the chance that fair draws give tickets of the same shapes (6 or 7 numbers, pick3
+          digits in place since 22 Dec 2026, Joker+ runs, numbers that cannot be drawn) at least as many hits over as many draws, computed exactly - the
+          row&apos;s fair level is its own, not one band for the game. Markets: the row&apos;s own tickets shuffled among its own live days within blocks of 7 consecutive live days (weeks
           for the week games), the outcomes fixed, 20,000 times. A row that calls the same bins every day scores the same shuffled and cannot pass, and the
           bins a few days favour - the stretch&apos;s bin mix and the drift of its volatility regime - stay with those days, so they do not count. What it
           does not remove: a row that times the regime within a week can still pass; that is real, but it carries no direction, and the market rows&apos;
-          score against GARCH (the Market rows card) stays the reference for it. Under 5%: rows with p &lt; 0.05; with m rows, fair draws put about the
+          score against GARCH (the Market rows card) stays the reference for it. The shuffle is conservative for a row that follows recent outcomes: its
+          tickets meet days they were made from, so p leans to 1. A forward difference (the row&apos;s own day minus the same ticket on the next 6
+          days) is recorded beside it in a game&apos;s drawer since 22 Dec 2026 and decides nothing yet. Under 5%: rows with p &lt; 0.05; with m rows, fair draws put about the
           figure next to it there every week by chance alone. Holds: still under 5% after the Holm correction for the m rows compared - on fair draws a card
           shows one about one week in thirty, so it is a figure, not a colour or a streak. Followed: from the first Sunday a row&apos;s live record read p
-          &lt; 0.05, its new live draws are kept apart and judged once, after as many of them as flagged it (at least 10, at most 52): confirmed when p
-          &lt; 0.01, not confirmed otherwise; stopped after four weeks without a new live draw. Only a confirmed row counts - in the tile, the colours and
-          the weeks. A row is tested once it has 10 live draws, days or weeks (the week games: about mid December 2026). jokerplus, pick3 and keno rank on a
+          &lt; 0.05, its new live draws are kept apart and judged after as many of them as give 50% power at 20% more hits (at least 52, at most a
+          year of the game&apos;s draws): confirmed when p &lt; 0.01, not confirmed otherwise - with the power that verdict had, because not confirmed
+          is not random. Since 22 Dec 2026 a verdict is not for good: the row can be flagged again on the draws after it, twice, and is judged at 0.005,
+          then 0.0025. Stopped after four weeks without a new live draw. Only a confirmed row counts - in the tile, the colours and
+          the weeks. A row is tested once it has 30 live draws, days or weeks. jokerplus, pick3 and keno rank on a
           profit bound; they are tested on hits here, information only, out of the tile. Each p stands
           with the row&apos;s own hits per draw, live draws and null on its line. The old null band - the best of 8 untuned rows on 120 fair draws - is
           context in a game&apos;s drawer; nothing is read against it. Weeks, on every card: a control&apos;s run of weeks in the stored weekly readings, ending
@@ -313,7 +317,9 @@ function Q2Card({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void })
       flush
       help={
         <>
-          Dot: how well the classifiers tell the real draws from fair synthetic ones (best AUC of the suite, mean over seeds). Tick: the threshold, the highest
+          Dot: how well the classifiers tell the real draws from fair synthetic ones (each seed&apos;s AUC furthest from 0.5, written as 0.5 + the
+          distance, mean over seeds; the best AUC in records from before 22 Dec 2026). Within is no proof of randomness: a game&apos;s drawer says how large a
+          planted bias the test sees. Tick: the threshold, the highest
           AUC one more run of fair draws against fair draws should reach - the null mean + k sd, the 97.7% bound for one run, with k from the seed count (2.19
           at 20 seeds, wider on fewer); the short line through it is its own uncertainty (± its standard error), the shaded part the null band. Hollow dot: the
           real draws reordered, which keeps every frequency and destroys time order (for a market the returns are reordered and the bins re-cut from them, so
@@ -326,7 +332,7 @@ function Q2Card({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void })
         </>
       }
       meta={[
-        'best classifier AUC, mean over seeds',
+        'the classifier AUC furthest from 0.5, mean over seeds',
         windows.length === 1 && caps.length === 1 ? `windows of ${windows[0]} · at most the last ${caps[0]} draws, days or weeks` : '',
         span(d.tiles.q2.from, d.tiles.q2.at),
       ]}
@@ -616,7 +622,8 @@ function RowsCard({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void 
           Each row&apos;s mean log-score difference per day (per week for the week games) against {reference}, the reference, and against uniform, with a 95%
           interval. A row beats {reference} only when the whole interval is above zero. Beating uniform can be no more than knowing which bins the period
           favoured, so each row is also held against the frequencies - each instrument&apos;s bins as often as they came up before the day - and is credited
-          only when it beats those too. The last column shows {reference} itself against uniform and against the frequencies. Window: the
+          only when it beats those too. A row that gives some bin no chance at all is not a probability forecast: it has no log-score, is not among the
+          rows scored, and is read on its exact hit rate in the game&apos;s drawer. The last column shows {reference} itself against uniform and against the frequencies. Window: the
           days (trading days for stocks, weeks for the week games) scored; the lockbox days were withheld from those asked for. Profit and loss is left out: it
           is in price units, unlike every other figure here.
         </>
@@ -688,6 +695,8 @@ function RowsCard({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void 
                     <td>
                       <b>{r.betterThanUniform.length}</b> of {r.rowsScored}
                       {r.betterThanUniform.length ? <span className="sub">{r.betterThanUniform.map(short).join(', ')}</span> : null}
+                      {/* 2026-12-23: a row that gives a bin no chance at all has no log-score and is in none of these counts */}
+                      {r.notForecast.length ? <span className="sub">not a probability forecast: {r.notForecast.map((x) => short(x.row)).join(', ')}</span> : null}
                       <span className="sub show-sm">
                         beat {reference}: {r.betterThanReference.length} of {r.rowsScored} · {r.noDifferenceVsReference} no difference
                       </span>

@@ -223,12 +223,14 @@ export function normUserHistory(raw: unknown, game: string): UserHistory {
 }
 
 // --- GET /api/home ------------------------------------------------------------------------------------------------------
-// Home's summary of a game: the best row by total profit on its live tickets (by average hits for the jackpot games), and
-// the admin card's best combination (total profit, or the best line held per draw) with its luck control's p value
+// Home's summary of a game: the best row by total profit on its live tickets (by average hits where no row has money), and
+// the admin card's best combination (total profit, or the best line held per draw) with its luck control's p value.
+// The best row is compared over each row's newest `window` live draws (22 Dec 2026): value is that window's figure,
+// total and draws the row's whole live record; window null: an answer that compared whole records (value = total)
 export interface HomeSummary {
   unit: string; // 'EUR' or 'hits per draw'
   minDraws: number;
-  best: { name: string; value: number; draws: number | null; backtest: Backtest | null; standing: Standing | null } | null;
+  best: { name: string; value: number; draws: number | null; total: number | null; window: number | null; backtest: Backtest | null; standing: Standing | null } | null;
   combination: { members: string[]; value: number; draws: number | null; unit: string; pValue: number | null; backtest: Backtest | null; standing: Standing | null } | null;
 }
 export interface HomeGame {
@@ -249,19 +251,24 @@ export interface MarketHeadline {
   title: string;
   unit: string;
   empty: string | null;
-  // following the plan: the day and week positions together, live days only, against buying everything over the same days
-  plan: {
+  // the paper trader's status, the market page's own tiles (22 Dec 2026; the day and week plan's record before it):
+  // null while no trader record exists
+  trader: {
     since: string | null;
-    through: string | null;
     days: number;
-    positions: number;
-    total: number | null;
-    market: number | null;
-    ahead: number | null;
-    paperNote: string;
-    entryNote: string | null;
+    positions: number; // long positions
+    total: number | null; // null until the first position
+    hold: number | null;
+    ahead: number | null; // total minus holding
+    randomBeaten: number | null; // against chance: null while the record is too short to read
+    randomRuns: number;
+    randomNote: string | null;
+    open: number;
+    toBuy: number;
+    toSell: number;
+    day: string | null; // the day the trader's card is for
+    past: boolean;
   } | null;
-  today: { date: string | null; state: string | null; toBuy: number; held: number } | null;
 }
 export interface Home {
   builtAt: string | null;
@@ -279,7 +286,9 @@ function summaryOf(v: unknown): HomeSummary | null {
   const cv = opt(c.value);
   return {
     unit: str(s.unit, 'hits per draw'), minDraws: num(s.minDraws, 0),
-    best: has(s.best) && bv !== null ? { name: str(b.name), value: bv, draws: opt(b.draws), backtest: backtestOf(b.backtest), standing: standingOf(b.standing) } : null,
+    best: has(s.best) && bv !== null
+      ? { name: str(b.name), value: bv, draws: opt(b.draws), total: opt(b.total), window: opt(b.window), backtest: backtestOf(b.backtest), standing: standingOf(b.standing) }
+      : null,
     combination: has(s.combination) && cv !== null
       ? { members: arr(c.members).filter((m): m is string => typeof m === 'string'), value: cv, draws: opt(c.draws), unit: str(c.unit), pValue: opt(c.pValue), backtest: backtestOf(c.backtest), standing: standingOf(c.standing) }
       : null,
@@ -299,15 +308,14 @@ function homeGameOf(v: unknown): HomeGame {
 const TITLE: Record<string, string> = { crypto: 'Crypto', shares: 'Stocks' };
 function headlineOf(v: unknown, market: string): MarketHeadline {
   const m = o(v);
-  const p = o(m.plan);
-  const t = o(m.today);
+  const t = o(m.trader);
   return {
     market, title: str(m.title, TITLE[market] ?? market), unit: str(m.unit), empty: has(v) ? ostr(m.empty) : 'no record yet',
-    plan: has(m.plan)
-      ? { since: ostr(p.since), through: ostr(p.through), days: num(p.days, 0), positions: num(p.positions, 0), total: opt(p.total), market: opt(p.market),
-          ahead: opt(p.ahead), paperNote: str(p.paperNote), entryNote: ostr(p.entryNote) }
+    trader: has(m.trader)
+      ? { since: ostr(t.since), days: num(t.days, 0), positions: num(t.positions, 0), total: opt(t.total), hold: opt(t.hold), ahead: opt(t.ahead),
+          randomBeaten: opt(t.randomBeaten), randomRuns: num(t.randomRuns, 0), randomNote: ostr(t.randomNote),
+          open: num(t.open, 0), toBuy: num(t.toBuy, 0), toSell: num(t.toSell, 0), day: ostr(t.day), past: t.past === true }
       : null,
-    today: has(m.today) ? { date: ostr(t.date), state: ostr(t.state), toBuy: num(t.toBuy, 0), held: num(t.held, 0) } : null,
   };
 }
 export function normHome(raw: unknown): Home {

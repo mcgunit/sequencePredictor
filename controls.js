@@ -39,11 +39,17 @@ function readJson(file) {
 }
 
 // --- Q0 ---------------------------------------------------------------------
+// pick3's band counts digits in place since 22 Dec 2026 (NullControls.PICK3_METRIC), as the report's avg_hits and the
+// row test do from that day. A pick3 record written before carries 'hits per draw' - the distinct digits shared,
+// about 0.8 a draw against 0.3 - and is another scale: not read, so no band stands beside figures it was not measured
+// in (a series break; the next NullControls run brings the band back).
+const PICK3_METRIC = 'digits in place per draw';
 function loadNullControls(dir, game) {
   const reports = {};
   MODES.forEach((mode) => {
     const record = readJson(path.join(dir, 'results', `${game}-${mode}.json`));
     const report = record && record.report;
+    if (game === 'pick3' && report && report.metric !== PICK3_METRIC) return;
     if (report && typeof report.best_row_mean === 'number' && Number.isFinite(report.best_row_mean)) reports[mode] = report;
   });
   return reports;
@@ -88,11 +94,37 @@ const ALPHA = 0.05;
 const VERDICT_ALPHA = 0.01;
 const FRESH_STATES = ['running', 'stopped', 'confirmed', 'not confirmed'];
 const date = (x) => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : null);
+// The re-testable verdict (22 Dec 2026, src/RowChance.py): a fresh record also carries its attempt (of attempts), the
+// attempt's level (alpha), the verdict's power at +edge hits per draw, the earlier verdicts (past: 'not confirmed', or a
+// verdict on too few draws that was reopened), a follow-up started again at a series break (freshFrom, setAside: the
+// draws before it), and for a market row the forward p beside the flag's and the verdict's block p. Each only when the
+// report wrote it: a report from before reads as it did, an attempt-less record being a first attempt at 0.01.
+function pastOf(x) {
+  return { attempt: num(x.attempt), state: FRESH_STATES.includes(x.state) ? x.state : null, since: date(x.since), verdictAt: date(x.verdictAt),
+    verdictLength: num(x.verdictLength), p: num(x.p), mean: num(x.mean), null: num(x.null), reopened: x.reopened === true };
+}
 function freshOf(f) {
   if (!f || typeof f !== 'object' || !FRESH_STATES.includes(f.state)) return null;
-  return { state: f.state, since: date(f.since), flagDraws: num(f.flagDraws), flagP: num(f.flagP), flagMean: num(f.flagMean), flagNull: num(f.flagNull),
+  const out = { state: f.state, since: date(f.since), flagDraws: num(f.flagDraws), flagP: num(f.flagP), flagMean: num(f.flagMean), flagNull: num(f.flagNull),
     verdictLength: num(f.verdictLength), draws: num(f.draws) || 0, last: date(f.last), verdictAt: date(f.verdictAt), decidedOn: date(f.decidedOn),
     p: num(f.p), mean: num(f.mean), null: num(f.null) };
+  if (num(f.attempt) !== null) Object.assign(out, { attempt: num(f.attempt), attempts: num(f.attempts), alpha: num(f.alpha), power: num(f.power), edge: num(f.edge) });
+  if (f.reopened === true) out.reopened = true;
+  if (date(f.freshFrom)) Object.assign(out, { freshFrom: date(f.freshFrom), setAside: num(f.setAside) || 0 });
+  const past = Array.isArray(f.past) ? f.past.filter((x) => x && typeof x === 'object').map(pastOf) : [];
+  if (past.length) out.past = past;
+  ['flagForwardP', 'forwardP', 'forwardDiff'].forEach((key) => { if (num(f[key]) !== null) out[key] = num(f[key]); });
+  return out;
+}
+// A market row beside its block p (22 Dec 2026): the forward difference - its hits on its own day minus the same
+// ticket's on the next days, which it cannot have seen - with its sign-flip p, the ticket's hits on the days before
+// (seen) and after (unseen) and their gap, and the row against yesterday's outcome played today. Recorded, not used:
+// the flag and the verdict stay on the block p. null on a lottery row and on a report from before.
+function forwardOf(f) {
+  if (!f || typeof f !== 'object' || num(f.p) === null) return null;
+  const k = f.persistence && typeof f.persistence === 'object' ? f.persistence : {};
+  return { diff: num(f.diff), p: num(f.p), days: num(f.days), seen: num(f.seen), unseen: num(f.unseen), gap: num(f.gap),
+    persistence: { diff: num(k.diff), p: num(k.p), days: num(k.days) } };
 }
 function describeChance(info) {
   if (!info || !Array.isArray(info.models)) return null;
@@ -105,6 +137,13 @@ function describeChance(info) {
     stopped: num(c.stopped) || 0, confirmed: num(c.confirmed) || 0, notConfirmed: num(c.notConfirmed) || 0,
     checkedThrough: date(c.checkedThrough), stored: typeof c.stored === 'string' ? c.stored : null,
   } : null;
+  if (test && Array.isArray(c.verdictLevels)) {
+    // the re-testable verdict's rule (22 Dec 2026): each attempt's level, the edge and the power a verdict's length is
+    // set for, its shortest and longest; series: the day the game's hit scale changed (pick3: digits in place)
+    Object.assign(test, { verdictLevels: c.verdictLevels.map(num).filter((x) => x !== null), edge: num(c.edge), powerWanted: num(c.powerWanted),
+      minVerdict: num(c.minVerdict), maxVerdict: num(c.maxVerdict), series: date(c.series) });
+    if (num(c.forward) !== null) Object.assign(test, { forward: num(c.forward), forwardUnder: num(c.forwardUnder) || 0 });
+  }
   const rows = {};
   if (test) {
     info.models.forEach((m) => {
@@ -112,6 +151,10 @@ function describeChance(info) {
       if (!b || typeof b !== 'object') return;
       rows[m.name] = { draws: num(b.draws) || 0, notLive: num(b.notLive) || 0, mean: num(b.mean), null: num(b.null), nullSd: num(b.nullSd), p: num(b.p),
         pHolm: num(b.pHolm), inFamily: b.inFamily === true, last: date(b.last), fresh: freshOf(b.fresh) };
+      const forward = forwardOf(b.forward);
+      if (forward) rows[m.name].forward = forward;
+      // the first draw of the row's current method (RowChance.SERIES_BREAKS): its flags and follow-ups read from there
+      if (date(b.seriesBreak)) rows[m.name].seriesBreak = date(b.seriesBreak);
     });
   }
   return { test, error, rows };
@@ -237,5 +280,5 @@ function describeFeatureControl(record) {
   };
 }
 
-module.exports = { MODES, FEW_WINDOWS, Q2_STATUSES, FRESH_STATES, loadNullControls, nullBand, describeChance, loadDiscrimination, describeDiscrimination,
+module.exports = { MODES, FEW_WINDOWS, Q2_STATUSES, FRESH_STATES, PICK3_METRIC, loadNullControls, nullBand, describeChance, loadDiscrimination, describeDiscrimination,
   VARIANT_LABELS, loadFeatureControl, describeFeatureControl };

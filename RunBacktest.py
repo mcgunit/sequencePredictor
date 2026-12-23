@@ -528,6 +528,24 @@ def run(record, budget):
     return 0
 
 
+def weights_note(share):
+    """
+    What a deep-learning backtest's weights are, in words, for its record (tuning["weights"], 2026-12-22, the second
+    audit's dl-core-and-fixes-4). A backtest starts in an empty model folder: its first draw trains from a new
+    initialisation and each later draw continues from the draw before, as a tuner trial does. The served row
+    continues from its stored weights every day, so it has had more training than the backtest's few draws - with a
+    validation share of 0 nothing but the time budget ends a day's training, and the difference is the whole
+    schedule. The record says so; the served row's own count is on its day-file entry (src/WeightsStamp.py) and in
+    the Models drawer.
+    """
+    note = ("starts from fresh weights: the first draw trains from a new initialisation, each later draw continues "
+            "from the draw before it")
+    if share == 0:
+        return (note + "; the served row trains on every draw and continues from its stored weights day after day, "
+                       "so it has had more training than this backtest gives (its epochs since its last fresh start: Models drawer)")
+    return note + "; the served row continues from its stored weights, where the warm-start guard keeps the better of the two"
+
+
 def deep_learning_result(game, result, history, lockbox, share, helpers):
     """
     What a deep-learning backtest's record holds of the child's answer: (tuning, day lines, lockbox draws withheld,
@@ -590,6 +608,8 @@ def deep_learning_result(game, result, history, lockbox, share, helpers):
                          else dlt.LOCKBOX_NOTE.replace("20%", f"{round(share * 100)}%"))
     tuning["train_seconds"] = dlt.TRAIN_SECONDS
     tuning["validation_share"] = share
+    # where the weights come from, in words (2026-12-22): never the served row's stored ones
+    tuning["weights"] = weights_note(share)
     lines = [{"date": str(dates[i])[:10] if dates[i] is not None else None,
               **(backtestBook.line(book[i]) if book else {"hits": None}),
               "excess": day_excess[i], "verdict": verdicts[i], "sameTicket": day_variety["sameTickets"][i]} for i in keep]
@@ -742,6 +762,32 @@ def walk_deep_learning(record, budget, game, row, days, values, data_path, throu
                 **({"kenoSubsets": keno_subsets} if keno_subsets is not None else {}),
                 "worker": os.uname().nodename})
     return 0
+
+
+def _self_check_weights():
+    """
+    python3 -c "import RunBacktest; RunBacktest._self_check_weights()" (2026-12-23): a deep-learning backtest's record
+    says in words where its weights come from - fresh ones, never the served row's - and, for a row that trains on
+    every draw (validation share 0), that the served row has had more training than the backtest gives. On a made-up
+    child answer: nothing is trained or written.
+    """
+    from datetime import date
+    from src.Helpers import Helpers
+
+    row = lambda ticket: [{"name": "TCN Base Model", "predictions": [ticket]}]
+    history = [(date(2026, 12, 19), [1, 2, 3]), (date(2026, 12, 20), [4, 5, 6]), (date(2026, 12, 21), [7, 8, 9])]
+    variety = {"sameTickets": [0.2, 0.3, 0.4], "tickets": [row([1, 2, 3]), row([4, 0, 0]), row([0, 0, 0])],
+               "dates": ["2026-12-19", "2026-12-20", "2026-12-21"], "windows": [700, 701, 702], "hitsPairing": "same draw"}
+    result = (0.0, None, [0.01, 0.02, 0.03], [2.31, 2.32, 2.33], ["counts-only"] * 3, variety)
+    notes = {}
+    for share in (0, 0.2):
+        tuning, lines, withheld, rebuilt = deep_learning_result("pick3", result, history, None, share, Helpers())
+        assert len(lines) == rebuilt == 3 and withheld == 0 and tuning["validation_share"] == share, (share, tuning)
+        notes[share] = tuning["weights"]
+        assert notes[share] == weights_note(share) and notes[share].startswith("starts from fresh weights"), notes[share]
+    assert "trains on every draw" in notes[0] and "more training than this backtest" in notes[0], notes[0]
+    assert "trains on every draw" not in notes[0.2] and "warm-start guard" in notes[0.2], notes[0.2]
+    print("RunBacktest weights note OK: a deep-learning backtest's record says it starts from fresh weights")
 
 
 def walked_through(result, history):

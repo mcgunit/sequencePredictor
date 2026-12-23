@@ -259,6 +259,91 @@ const btcLag = api.marketView('crypto', record, btcLagWeek, now, G).open.find((q
 ok(btcLag && btcLag.status === 'out' && btcLag.guard.state === 'buy' && btcLag.guard.reason.includes('would buy it') && btcLag.statusText.includes('first one. The week record is a run behind')
    && btcLag.since === 'daily call up today: in by the rule',
    `a lagging record's out coin on today's up call: the rule would buy it, and the texts read as sentences: ${JSON.stringify(btcLag)}`);
+// --- lane M1 (second audit, 2026-12-22): the plan's rule, the matched yardstick, the guard's sale ----------------------
+{
+  // js-numbers-3: "ahead" was the plan's total minus buying everything - mostly the positions the plan did not take.
+  // The comparison is on the SAME exposure: per day (a week), the positions taken x that day's mean market position.
+  // This record is from before the change (no market positions, no exposure on its points): the position count and the
+  // active instruments (2) stand in, and the result says so. 13 Oct: 3 x 6.67 / 2 = 10.005; 14 Oct: 1 x -12.24 / 2 =
+  // -6.12; the week of 11 Oct: 2 x -31.98 / 2 = -31.98. The plan made 3.8, -1.99 and -24.82.
+  const m = v.status.matched;
+  const diffs = [3.8 - 10.005, -1.99 + 6.12, -24.82 + 31.98];
+  const mean = diffs.reduce((a, b) => a + b, 0) / 3;
+  const se = Math.sqrt(1.5 * diffs.reduce((a, d) => a + (d - mean) * (d - mean), 0));
+  ok(m && m.days === 3 && Math.abs(m.matched - (10.005 - 6.12 - 31.98)) < 0.006 && Math.abs(m.diff - (-23.01 - (10.005 - 6.12 - 31.98))) < 0.006 && Math.abs(m.se - se) < 0.006
+     && m.exposure === 6 && m.marketPositions === 6 && m.approximate === true && m.verdict === 'no difference',
+     `the plan against the same exposure: ${JSON.stringify(m)}`);
+  // the old reading of the same record: +14.54 "better" than buying everything. Matched, the difference is inside its
+  // standard error: no better and no worse
+  ok(v.status.ahead === 14.54 && m.diff < v.status.ahead / 2 && Math.abs(m.diff) < m.se, 'what read as 14.54 better is no difference on matched exposure');
+  // a record with the market's positions and the plan's exposure per point: exact, not approximate. Five coins a day;
+  // on 13 Oct the plan held 3 (market +6.67 over 5: 1.334 each), on 14 Oct 1 (market -12.24 over 5: -2.448)
+  const pts = [['2026-10-13', 'GARCH Model', 'book', 3, 3.8, 2.8, true, 6.67, { BTC: 1.41, ETH: 1.58, OLD: 0.81 }, {}, 5, 3],
+               ['2026-10-14', 'GARCH Model', 'book', 1, -1.99, 0.81, true, -12.24, { BTC: -1.99 }, {}, 5, 1]];
+  const exact = api.marketView('crypto', { ...record, trading: { ...record.trading, followed: { ...record.trading.followed, points: pts } } }, null, now).status.matched;
+  ok(exact.days === 2 && exact.matched === 1.55 && exact.diff === 0.26 && exact.exposure === 4 && exact.marketPositions === 10 && exact.approximate === undefined
+     && exact.verdict === 'no difference' && Math.abs(exact.se - Math.sqrt(2 * (Math.pow(3.8 - 4.002 - 0.13, 2) + Math.pow(-1.99 + 2.448 - 0.13, 2)))) < 0.006,
+     `with the record's own counts the yardstick is exact: ${JSON.stringify(exact)}`);
+  ok(api.marketView('crypto', { ...record, trading: { ...record.trading, followed: undefined } }, null, now).status.matched === null, 'no followed day: no comparison');
+
+  // js-numbers-1: from markets.PLAN_RULE_FROM on the plan follows a row only when its positions made more than the
+  // market's on the same instruments and days (the record's plan_bound above zero); otherwise it waits: no row, no
+  // order. The cards of 28 Dec 2026 (made on the 27th, a Sunday: the day card and the week card).
+  const monday = new Date('2026-12-28T10:00:00Z');
+  const after = (r, models) => ({ ...r, models, next: { ...r.next, made_on: '2026-12-27' } });
+  const fig = (m, bound, positions = 40) => ({ ...m, plan_days: 40, plan_positions: positions, plan_edge: bound + 0.2, plan_edge_se: 0.2, plan_bound: bound });
+  // every row has a bound at or under zero - or too few positions: the old rule would follow GARCH's total
+  const waiting = api.marketView('crypto', after(record, [fig(record.models[0], -0.4), fig(record.models[1], 0), fig(record.models[2], 2, 9)]),
+    after(weekRecord, [fig(weekRecord.models[0], -1)]), monday);
+  ok(waiting.day.state === 'wait' && waiting.day.model === null && waiting.day.byBook === false && waiting.day.edgeRule === true
+     && waiting.open.length === 0 && waiting.none.day.length === 0 && waiting.status.openToBuy === 0,
+     `no book ahead: the day card follows no row and has nothing to buy: ${JSON.stringify(waiting.day)}`);
+  ok(waiting.week && waiting.week.state === 'wait' && waiting.week.model === null && waiting.week.endDay === '2027-01-03' && waiting.none.week.length === 0
+     && waiting.status.plan.day === 'wait' && waiting.status.plan.week === 'wait' && waiting.status.plan.ruleFrom === '2026-12-28',
+     `the week card waits too: ${JSON.stringify(waiting.week)}`);
+  // the same tickets before the break: the old rule's picks, unchanged
+  const beforeBreak = api.marketView('crypto', { ...record, models: [fig(record.models[0], -0.4), fig(record.models[1], 0), fig(record.models[2], 2, 9)] }, weekRecord, now);
+  ok(beforeBreak.day.state === 'book' && beforeBreak.day.model === 'GARCH Model' && beforeBreak.day.edgeRule === false && beforeBreak.status.plan.day === 'book' && v.day.state === 'book',
+     'before the break the old rule stands, whatever the figures say');
+  // one row ahead of the market: followed, although the other has the higher total (23.17 against 21.98)
+  const picked = api.marketView('crypto', after(record, [fig(record.models[0], -0.4), fig(record.models[1], 0.3), fig(record.models[2], 2, 9)]),
+    after(weekRecord, [fig(weekRecord.models[0], 0.1)]), monday);
+  ok(picked.day.state === 'book' && picked.day.model === 'LightGBM Model' && picked.day.byBook === true && picked.week.model === 'PoissonMonteCarlo Model' && picked.week.state === 'book'
+     && picked.open.some((q) => q.game === 'day' && q.symbol === 'ETH') && picked.none.day.some((q) => q.symbol === 'BTC'),
+     `a row ahead of the market per position is followed: ${JSON.stringify(picked.day)}`);
+  ok(!/undefined|NaN/.test(JSON.stringify([waiting, picked])), 'no undefined in a waiting or a picked view');
+
+  // markets-5: from the week of MarketSettle.GUARD_ENTRY_SELL_FROM a guard sale is at the START of the day called
+  // flat or down - 09:00 Belgian time for a coin, where its buy is booked too - not at that day's close
+  const entryWeek = { ...guardedWeek, trading: { ...guardedWeek.trading, guarded: { ...guardedWeek.trading.guarded, sell_from: '2026-10-05',
+    points: guardedWeek.trading.guarded.points.map((p) => (p[0] === '2026-10-11' ? [...p, 'entry', -5.25] : [...p, 'close', p[3]])),
+    now: { ...guardedWeek.trading.guarded.now, sell_at: 'entry' } } } };
+  const morning = new Date('2026-10-15T06:00:00Z');     // 08:00 Belgian time: before the sale
+  const ev = api.marketView('crypto', record, entryWeek, morning, G);
+  const ethE = ev.open.find((q) => q.game === 'week' && q.symbol === 'ETH');
+  ok(ethE.status === 'held' && ethE.sellText === 'today 09:00' && ethE.sellAt === '2026-10-15T07:00:00.000Z'
+     && ethE.guard.reason === "today's daily call for ETH is down, so the position is sold at 09:00 (today 09:00)"
+     && ethE.openRateNote.startsWith('bought at 09:00 Belgian time on the entry day') && ethE.statusText.endsWith('the guard sells it at 09:00 (today 09:00)'),
+     `the entry-sell rule sells a coin at 09:00 of the day called down: ${JSON.stringify(ethE)}`);
+  const ethDone = api.marketView('crypto', record, entryWeek, now, G).open.find((q) => q.game === 'week' && q.symbol === 'ETH');
+  ok(ethDone.status === 'sold' && ethDone.sellText === '—' && ethDone.statusText.startsWith('sold at 09:00 by the guard (today 09:00)'),
+     `after 09:00 the position reads as sold, hours before the day's close: ${JSON.stringify(ethDone)}`);
+  // the old rule's row at the same moment is still held until the close (the test above: sold tonight 02:00)
+  ok(ethG.status === 'held' && ethG.sellText === 'tonight 02:00', 'a record without sell_at keeps the close');
+  const btcEntry = ev.closed.find((q) => q.game === 'week' && q.symbol === 'BTC');
+  ok(btcEntry.exit === 'guard: Wed 7 Oct, 09:00 · bought Mon 5 Oct' && btcClosed.exit === 'guard: Wed 7 Oct, close 02:00 next day · bought Mon 5 Oct'
+     && ev.notes.guardText.includes('From the week of Mon 5 Oct the guard sells at the start of the day whose daily call is flat or down - at 09:00 Belgian time')
+     && !gv.notes.guardText.includes('From the week of'),
+     `a week booked by the entry-sell rule names the sale's hour; an older record keeps its close: ${btcEntry.exit}`);
+  // the week's last day: a coin held to the week's end is sold the morning after it
+  const endEntry = { ...endWeek, trading: { ...endWeek.trading, guarded: { ...endWeek.trading.guarded, now: { ...endWeek.trading.guarded.now, sell_at: 'entry' } } } };
+  const ethEndE = api.marketView('crypto', sundayRecord, endEntry, new Date('2026-10-18T10:00:00Z'), G).open.find((q) => q.game === 'week' && q.symbol === 'ETH');
+  ok(ethEndE.guard.state === 'weekend' && ethEndE.sellAt === '2026-10-19T07:00:00.000Z' && ethEndE.sellText === 'Mon 19 Oct 09:00' && ethEndE.guard.reason.includes('sold the morning after (Mon 19 Oct 09:00)'),
+     `under the entry-sell rule a coin held to the week's end is sold the morning after: ${JSON.stringify(ethEndE)}`);
+  // a share: at the open of the day called down
+  ok(markets.entrySellMoment('shares', '2026-10-15').toISOString() === '2026-10-15T07:00:00.000Z', 'a share is sold at the Euronext open');
+}
+
 // a week record ahead of the daily one (the daily export failed): its state is the newer one and is applied
 const aheadWeek = { ...outWeek, trading: { ...outWeek.trading, guarded: { ...outWeek.trading.guarded, now: { ...outWeek.trading.guarded.now, running_day: '2026-10-16' } } } };
 const aheadView = api.marketView('crypto', record, aheadWeek, now, G);
@@ -406,7 +491,12 @@ ok(nvdaNight.status === 'held' && nvdaNight.openRateNote.startsWith('bought at t
      `from ordersFrom the closed table lists the shown variant's orders, before it the old book: ${JSON.stringify(dayRows(dv))}`);
   ok(sf.orders === orderRows.length && sf.filled === orderRows.filter((q) => q.exitKind === 'limit').length && sf.nextCard === orderRows.filter((q) => q.exitKind === 'next card').length
      && sf.days === new Set(orderRows.map((q) => q.closed)).size && sf.before.positions === dayRows(dv).filter((q) => q.rule !== 'orders').length
-     && sf.text.startsWith(`${sf.orders} orders on ${sf.days} days: ${sf.filled} filled at the limit, ${sf.nextCard} sold at market when the next card appeared; +0.74 USDT against −0.75 buying every coin`)
+     // 2026-12-22: buying every coin is a labelled fact with its own position count; the comparison holds as many
+     // positions as the orders (one at the 13 Oct card's average coin +0.75, two at the 14 Oct card's -1.125 each)
+     && sf.text.startsWith(`${sf.orders} orders on ${sf.days} days: ${sf.filled} filled at the limit, ${sf.nextCard} sold at market when the next card appeared; +0.74 USDT. `
+       + 'Buying every coin at every card: −0.75 USDT over 4 positions on 2 cards. As many positions as the orders, at each card\'s average coin: −1.50 USDT; the difference +2.24 ± 2.68 USDT - no difference.')
+     && !/against|better|worse/.test(sf.text.split('Paper money')[0])
+     && sf.marketPositions === 4 && sf.cards === 2 && sf.matched.matched === -1.5 && sf.matched.diff === 2.24 && sf.matched.se === 2.68 && sf.matched.verdict === 'no difference' && sf.matched.exposure === 3
      && sf.text.includes('every card time estimated at 15 min after the ticket'),
      `"following this card so far" counts exactly the closed table's rows: ${JSON.stringify(sf)}`);
   ok(!orderRows.find((q) => q.closed === '2026-10-15') && orderRows.find((q) => q.symbol === 'BTC' && q.closed === '2026-10-14').sold === '2026-10-15'
@@ -616,7 +706,10 @@ ok(nvdaNight.status === 'held' && nvdaNight.openRateNote.startsWith('bought at t
   const wv2 = api.marketView('crypto', dayRec, withWeek({ ETH: ethHeld, BTC: btcDown }, lateEth), now, { ordersFrom: '2026-10-05' });
   const wsf = wv2.orders.week.soFar;
   ok(wkRows(wv2).filter((q) => q.rule === 'orders').length === wsf.orders && wsf.orders === 1 && wsf.early === 1 && wsf.before.positions === wkRows(wv2).filter((q) => q.rule !== 'orders').length
-     && wsf.text.startsWith('1 order over 1 week: 0 filled at the limit, 1 sold on a flat or down daily call, 0 sold at the week\'s end; −1.36 USDT against −4.00 buying every coin at the week card\'s time.')
+     // 2026-12-22: one order against the week card's average coin (-4.00 over 2 positions); one card has no spread to read the difference against
+     && wsf.text.startsWith('1 order over 1 week: 0 filled at the limit, 1 sold on a flat or down daily call, 0 sold at the week\'s end; −1.36 USDT. Buying every coin at every week card: −4.00 USDT over 2 positions on 1 week card. '
+       + 'As many positions as the orders, at each card\'s average coin: −2.00 USDT; the difference +0.64 USDT - one card, too few to read.')
+     && wsf.matched.verdict === null && wsf.matched.se === null && wsf.matched.diff === 0.64
      && wsf.text.endsWith('Late entries are not in this line; see below.') && wv2.orders.week.lateRecord.shown === 1,
      `the week line counts the week rows of the closed table: ${JSON.stringify(wsf)} / ${JSON.stringify(wkRows(wv2))}`);
   ok(wv.orders.week.lateRecord.shown === 1 && wv.orders.week.lateRecord.open === 1 && wv.orders.week.lines.lateRecord.startsWith('Late entries so far (a separate record): 1 shown (1 still open)'),
@@ -625,16 +718,19 @@ ok(nvdaNight.status === 'held' && nvdaNight.openRateNote.startsWith('bought at t
   // the user payload carries only what the card shows: the shown variant's rows, never the Admin ledgers
   const userJson = JSON.stringify(wv);
   ok(!/"reference"|"coverage"|"refused"|"variantLog"|"publications"|"mid"|"fixed"/.test(userJson)
-     && !wv.closed.some((q) => q.pnl === 99) && userJson.length < JSON.stringify(api.marketView('crypto', record, weekRecord, now)).length + 12000,
+     // 13000 since 2026-12-22 (12000 before): the two order lines carry the matched comparison and both position counts
+     && !wv.closed.some((q) => q.pnl === 99) && userJson.length < JSON.stringify(api.marketView('crypto', record, weekRecord, now)).length + 13000
+     && !/"card":|"scale":|"raw":/.test(JSON.stringify(wv.closed)),
      `the user payload stays small and carries no Admin-only part (${userJson.length} bytes)`);
 }
 
 // --- the paper trader's card (roadmap item 11) ---------------------------------------
+let traderFixture = null;
 {
   const now0 = (action, extra = {}) => ({ action, reason: null, side: action === 'wait' ? 0 : 1, stop: null, day_call: 'up', week_call: 'up', month_call: 'up', up_days: 2, down_days: 0, ...extra });
   const sym = (nowState, open = null, positions = []) => ({ positions, open, now: nowState });
   const held = { side: 1, entry: '2026-11-10', entry_price: 100, best: 110, held: 6, move: 0.08, money: 7.8, stop_price: 99, live: true };
-  const totals = { hold: 12.5, days_possible: 40, all: {}, long: { total: 6.3, positions: 3, wins: 1, live_positions: 2, random_mean: 1.25, random_beaten: 0.61, random_runs: 2000 } };
+  const totals = { hold: 12.5, days_possible: 40, all: {}, long: { total: 6.3, positions: 3, wins: 1, live_positions: 2, random_mean: 1.25, random_beaten: 0.61, random_runs: 119, random_method: 'shift', random_readable: true } };
   const trader = (market, over = {}) => ({ market, schema: 1, from: '2026-11-04', last_day: '2026-11-17', running: '2026-11-18', exec_hour: market === 'crypto' ? 9 : 10, stake: market === 'crypto' ? 100 : 1000, totals,
     rules: market === 'crypto' ? { persist: 2, stop: 0.1, longest: 30, shorts: true, intraday: true, trail: true, take: null } : { persist: 2, stop: 0.08, longest: 60, shorts: false, intraday: false, trail: true, take: null },
     symbols: {
@@ -645,6 +741,7 @@ ok(nvdaNight.status === 'held' && nvdaNight.openRateNote.startsWith('bought at t
       EEE: sym(now0('short', { side: -1, day_call: 'down', week_call: 'down', month_call: 'down' }), null, [{ side: 1, entry: '2026-11-12', exit: '2026-11-17', reason: 'stop', reason_text: 'the stop' }]),
       FFF: sym(now0('hold', { side: -1 }), { ...held, side: -1 }),
     }, ...over });
+  traderFixture = trader;   // the payload block below serves the same record
   const early = new Date('2026-11-18T06:30:00Z'), after = new Date('2026-11-18T08:30:00Z');   // 09:30 in Brussels: after the crypto hour, before the shares'
   const c = api.traderView('crypto', trader('crypto'), early, 'USDT');
   const row = (v, s) => v.rows.find((r) => r.symbol === s);
@@ -663,7 +760,7 @@ ok(nvdaNight.status === 'held' && nvdaNight.openRateNote.startsWith('bought at t
      && row(c, 'FFF').state === 'out' && row(c, 'FFF').entry === null && row(c, 'FFF').held.chip === null, `shorts stay off the card: ${JSON.stringify([row(c, 'EEE'), row(c, 'FFF')])}`);
   ok(c.lines.record === '+6.30 USDT over 3 positions (1 of 1 closed won, 2 still open and counted at the last close), costs included. 2 of them were decided before 09:00 of their day; the others were filled in afterwards.'
      && c.lines.hold === 'Buying every one on the first day and holding: +12.50 USDT.'
-     && c.lines.random === 'The same positions on random days: +1.25 USDT on average; the trader did better than 61% of 2,000 such draws.', `the record lines: ${JSON.stringify(c.lines)}`);
+     && c.lines.random === 'The same predictions moved to other days and traded by the same rules: +1.25 USDT on average; the trader did better than 61% of the 119 shifts.', `the record lines: ${JSON.stringify(c.lines)}`);
   ok(c.rows.filter((r) => r.entry).length === 2, 'the open count of the record line is the rows with a buy price');
   const late = api.traderView('crypto', trader('crypto'), after, 'USDT');
   ok(late.booked && late.stateText === 'for today · the record traded at 09:00' && row(late, 'AAA').without.subs[0] === 'market order now; the record bought at 09:00', `after the hour: ${late.stateText}`);
@@ -697,11 +794,96 @@ ok(nvdaNight.status === 'held' && nvdaNight.openRateNote.startsWith('bought at t
      'a record without the series, or without positions, has empty charts and tiles');
   ok(!/undefined|NaN/.test(JSON.stringify(f)), 'no undefined in the figures');
   ok(api.loadTrader('/nonexistent', 'crypto') === null, 'no record file is no card');
+  // against chance (22 Dec 2026): the shifted predictions' share only where the record says it can be read; a short
+  // record says so in words, and a record from before that day (the positions laid on random days) shows no figure
+  const chanceOf = (long, over = {}) => api.traderView('crypto', trader('crypto', { days: 24, ...over, totals: { ...totals, long: { ...totals.long, ...long } } }), early, 'USDT');
+  const short = chanceOf({ random_beaten: null, random_beaten_raw: 0.03, random_readable: false, random_runs: 23 }, { random_reference: { method: 'shift', min_days: 60, min_positions: 20, shifts: 23, of: 23 } });
+  ok(short.lines.random === 'Too short to read against chance: 24 game days and 3 positions so far; it takes about 60 and 20.'
+     && short.status.randomBeaten === null && short.status.randomMean === null && short.status.randomNote === 'too short to read against chance' && short.status.randomRuns === 23
+     && !/0\.03|3%/.test(JSON.stringify([short.lines, short.status.randomBeaten])), `a short record is not read against chance: ${JSON.stringify([short.lines.random, short.status])}`);
+  const before = chanceOf({ random_method: undefined, random_readable: undefined, random_beaten: 0.026, random_mean: -140.5, random_runs: 2000 });
+  ok(before.lines.random === '' && before.status.randomBeaten === null && before.status.randomMean === null && before.status.randomRuns === 0 && before.status.randomNote === 'comes with the next run',
+     `a record from before the shifted reference shows no share: ${JSON.stringify([before.lines.random, before.status.randomNote])}`);
+  ok(f.status.randomNote === null && f.status.randomRuns === 119 && f.status.randomMin.days === 60 && f.status.randomMin.positions === 20 && fresh.status.randomNote === null && fresh.status.randomBeaten === null,
+     'a readable record carries the share and the count of shifts; without a position there is nothing to read');
   ok(!/undefined|NaN/.test(JSON.stringify([c, s, late, next, fresh])), 'no undefined in the card');
+  // a waiting plan (23 Dec 2026, three standard errors: the usual state of a day): the card says there is nothing to
+  // buy and why, and what becomes of a position still open - the missing calls never sell it
+  const waiting = (market, w, symbols) => api.traderView(market, trader(market, { waits: w, symbols }), early, 'EUR');
+  const noCalls = { day_call: null, week_call: null, month_call: null, up_days: 0 };
+  const allWait = { day: true, week: true, month: true };
+  const idle = waiting('crypto', allWait, { AAA: sym(now0('wait', noCalls)) });
+  ok(row(idle, 'AAA').without.chip === "Don't buy" && row(idle, 'AAA').without.subs.join('|') === 'no day, week or month model is ahead of the market' && row(idle, 'AAA').held.chip === null
+     && /^Nothing to buy: no day, week or month model is ahead of the market, .* There is no open position to look after\.$/.test(idle.lines.wait) && idle.status.toBuy === 0,
+     `a waiting day without a position: ${JSON.stringify([row(idle, 'AAA'), idle.lines.wait])}`);
+  const kept = waiting('shares', allWait, { AAA: sym(now0('wait', noCalls)), BBB: sym(now0('hold', { stop: 99, ...noCalls }), held) });
+  ok(row(kept, 'BBB').held.chip === 'Hold' && row(kept, 'BBB').held.subs.join('|') === 'sold the morning after a close under 99.00|also sold after 60 trading days (6 so far)'
+     && /hold \(sold the morning after a close under 99\.00; also sold after 60 trading days \(6 so far\)\)/.test(row(kept, 'BBB').text)
+     && kept.lines.wait.endsWith('A position still open stays: its stop or 60 trading days held ends it, and this card says when to sell.'), `a waiting day with an open position: ${JSON.stringify([row(kept, 'BBB'), kept.lines.wait])}`);
+  const dayOnly = waiting('crypto', { day: true, week: false, month: false }, { AAA: sym(now0('wait', { day_call: null, up_days: 0 })), BBB: sym(now0('hold', { stop: 99, day_call: null }), held) });
+  ok(row(dayOnly, 'AAA').without.subs[0] === 'no day model is ahead of the market' && row(dayOnly, 'BBB').held.subs.length === 1 && dayOnly.lines.wait.includes('or the week and month predictions both against it'),
+     `the day plan alone waits: ${JSON.stringify([dayOnly.lines.wait, row(dayOnly, 'BBB').held])}`);
+  ok(idle.help.some((t) => /more than three standard errors/.test(t)) && !c.help.some((t) => /standard error/.test(t)) && c.lines.wait === undefined && s.lines.wait === undefined
+     && !/undefined|NaN/.test(JSON.stringify([idle, kept, dayOnly])), 'the rule is in the help on a waiting day; a day with models, or a record without the field, has no such line');
+  // every text that names the margin names the one the plan uses
+  const source = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  ok(/^PLAN_MARGIN_SE = 3\.0$/m.test(source('src/MarketSettle.py')) && /mean minus three standard errors/.test(source('src/MarketSettle.py')) && /mean a position minus three standard errors/.test(source('web/src/pages/admin/workbench/PlanCards.tsx')),
+     'the plan texts say three standard errors, the margin the plan uses');
+  // dividends (23 Dec 2026): the record says from when they count and after which tax; a record from before has no such line
+  const paid = api.traderView('shares', trader('shares', { dividends: { from: '2026-12-28', withholding: 0.3 } }), early, 'EUR');
+  ok(paid.help.length === s.help.length + 1 && paid.help.some((l) => /ex-dividend day \(from Mon 28 Dec on\) counts the dividend after 30% tax/.test(l)) && !s.help.some((l) => /dividend/.test(l))
+     && !/undefined|NaN/.test(JSON.stringify(paid)), `the share card's help names the dividends: ${JSON.stringify(paid.help)}`);
+}
+
+// --- what GET /api/markets/:market sends (2026-12-23): the fields the user page reads, under 40 KB -------------
+const prodDir = '/root/sequencePredictor/data/markets';
+{
+  const answerOf = (dir, market) => {
+    const routes = {};
+    api.install({ get: (p, fn) => { routes[p] = fn; } }, { dataDir: dir });
+    const res = { code: 200, set() { return this; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
+    routes['/api/markets/:market']({ params: { market } }, res);
+    return res;
+  };
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'api-payload-'));
+  try {
+    const put = (rec) => { fs.writeFileSync(path.join(dir, 'crypto.json'), JSON.stringify(rec)); fs.writeFileSync(path.join(dir, 'cryptoweek.json'), JSON.stringify(weekRecord)); };
+    fs.writeFileSync(path.join(dir, 'crypto-trader.json'), JSON.stringify(traderFixture('crypto')));
+    put(record);
+    const sent = answerOf(dir, 'crypto');
+    const full = api.marketView('crypto', record, weekRecord, now, { trader: traderFixture('crypto') });
+    ok(sent.code === 200 && Object.keys(sent.body).sort().join() === [...api.PAGE_FIELDS, 'status'].sort().join() && Object.keys(sent.body.status).join() === 'paperNote'
+       && sent.body.status.paperNote === full.status.paperNote && sent.body.trader.rows.length === full.trader.rows.length && sent.body.title === full.title,
+       `the route sends the page's fields only: ${Object.keys(sent.body)}`);
+    // a record that grows on the parts no user page reads (a year of closed positions) leaves the answer's size alone
+    const size = JSON.stringify(sent.body).length;
+    const point = record.trading.followed.points.find((p) => p[6] === true && p[3] > 0);
+    const year = Array.from({ length: 365 }, (_, i) => [new Date(Date.UTC(2025, 9, 1 + i)).toISOString().slice(0, 10), ...point.slice(1)]);
+    const grown = { ...record, trading: { ...record.trading, followed: { ...record.trading.followed, live_days: 365, points: year } } };
+    put(grown);
+    const after = JSON.stringify(answerOf(dir, 'crypto').body).length;
+    const whole = JSON.stringify(api.marketView('crypto', grown, weekRecord, now)).length;
+    ok(after === size && whole > 40 * 1024, `the plan's record does not grow the answer: ${size} and ${after} bytes, the whole view ${whole}`);
+    ok(answerOf(dir, 'nope').code === 404 && answerOf(dir, 'shares').code === 404 && api.pagePayload(null) === null, 'an unknown market, a market without a record');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  // no user page reads a field that is left out: the page's own source, and nothing else asks for the market view
+  const web = path.join(__dirname, '..', 'web', 'src');
+  const page = fs.readFileSync(path.join(web, 'pages', 'MarketPage.tsx'), 'utf-8');
+  const reads = [...new Set([...page.matchAll(/\bdata\.(\w+)/g)].map((m) => m[1]))];
+  ok(reads.includes('trader') && reads.every((k) => k === 'status' || api.PAGE_FIELDS.includes(k)) && [...page.matchAll(/data\.status\.(\w+)/g)].every((m) => m[1] === 'paperNote')
+     && !/=\s*data\.status\b(?!\.)/.test(page) && !/\{\.\.\.data\}/.test(page), `MarketPage.tsx reads what is sent: ${reads}`);
+  const sources = fs.readdirSync(web, { recursive: true }).map(String).filter((f) => /\.tsx?$/.test(f));
+  ok(sources.filter((f) => /\bgetMarket\b|api\/markets\//.test(fs.readFileSync(path.join(web, f), 'utf-8'))).map((f) => path.basename(f)).sort().join() === 'MarketPage.tsx,api.ts',
+     'only MarketPage.tsx asks for the market view');
+  // production's own records: under 40 KB (7 KB on 23 Dec 2026; the trader's series adds about 95 bytes a day)
+  ['crypto', 'shares'].filter((m) => fs.existsSync(path.join(prodDir, `${m}.json`))).forEach((m) => {
+    const bytes = Buffer.byteLength(JSON.stringify(answerOf(prodDir, m).body));
+    ok(bytes < 40 * 1024, `production /api/markets/${m}: ${bytes} bytes, under 40 KB`);
+    console.log(`api.js: production /api/markets/${m} sends ${bytes} bytes`);
+  });
 }
 
 // --- production's own files, shape only (read-only) -------------------------------
-const prodDir = '/root/sequencePredictor/data/markets';
 if (fs.existsSync(path.join(prodDir, 'crypto.json'))) {
   ['crypto', 'shares'].forEach((market) => {
     const rec = JSON.parse(fs.readFileSync(path.join(prodDir, `${market}.json`)));

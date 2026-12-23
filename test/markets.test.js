@@ -95,9 +95,28 @@ const view = markets.describeMarket(record);
 ok(view.k === 10 && view.fee === 0.001 && view.scoredDays === 12 && view.newestGameDay === '2026-10-01' && view.madeOn === '2026-10-01',
   'the view carries the game parameters and the newest days');
 const markov = view.models[0];
-ok(markov.name === 'Markov Model' && markov.aboveExact && markov.aboveAdjacent && !markov.aboveDirection,
-  'rates are read against chance: 15% exact and 30% adjacent are above, 45% direction is not');
+// 2026-12-22 (audit js-numbers-6): a rate is marked only against the row's OWN line - the frequency baseline's hit
+// rate on the row's scored slots, which the record carries - beyond a one-sided binomial margin and with the minimum
+// days. This record is from before the change (no line): nothing is marked, although 15% and 30% are above the
+// design's 10% and 28% (which is all the old code asked).
+ok(markov.name === 'Markov Model' && !markov.aboveExact && !markov.aboveAdjacent && !markov.aboveDirection && markov.line.exact === null && view.chanceLine === null,
+  'a record without the rows\' own line marks no rate, whatever the design levels');
 ok(view.models[1].exact === null && !view.models[1].aboveExact && view.models[1].pnlPerTrade === null, 'missing rates read as null, never above chance');
+{
+  // 60 scored slots, the baseline hit 14.9% exact and 41.9% within one bin on them (crypto's best constant bin, production
+  // 22 Dec 2026): 15% and 30% are NOT above; the margin at 60 slots is 1.6449 x sqrt(0.149 x 0.851 / 60) = 7.6 points
+  const lined = (m) => markets.describeMarket({ ...record, chance_line: { kind: 'column_frequency', z: 1.6449, min_days: 10, text: 't' },
+    models: [{ ...record.models[0], chance_exact: 0.149, chance_adjacent: 0.419, chance_direction: 0.4, chance_positions: 60, ...m }] });
+  const base = lined({}).models[0];
+  ok(!base.aboveExact && !base.aboveAdjacent && !base.aboveDirection && base.line.exact === 0.149 && base.line.adjacent === 0.419 && base.line.positions === 60,
+    `at the middle-bin player's level nothing is marked: ${JSON.stringify(base.line)}`);
+  ok(!lined({ exact_rate: 0.22 }).models[0].aboveExact && lined({ exact_rate: 0.23 }).models[0].aboveExact, 'exact is marked only beyond the margin: 22% is inside it, 23% is not');
+  ok(lined({ direction_rate: 0.51 }).models[0].aboveDirection && !lined({ direction_rate: 0.50 }).models[0].aboveDirection, 'direction against the row\'s own line (40%), not 50%');
+  ok(!lined({ exact_rate: 0.5, days: 9 }).models[0].aboveExact && !lined({ exact_rate: 0.5, chance_positions: 0 }).models[0].aboveExact,
+    'under the minimum days, or without scored slots, nothing is marked');
+  ok(lined({}).chanceLine.kind === 'column_frequency' && lined({}).chanceLine.minDays === 10 && markets.aboveLine(0.3, 0.1, 100, 10) && !markets.aboveLine(0.3, null, 100, 10)
+     && Math.abs(markets.CHANCE_Z - 1.6449) < 1e-9, 'the record says what the line is');
+}
 ok(markov.pnlCash === 12.34 && markov.winRate === 0.56 && markov.wins === 14 && view.models[1].pnlCash === null && markov.holdTotal === 15.5 && markov.holdTrades === 9 && view.models[1].holdTotal === null,
   'the money fields of both rules pass through, missing ones read as null');
 ok(view.trading.hold.models['Markov Model'][1].total === 15.5 && view.trading.hold.benchmark[1].total === 2.1 && markets.describeTrading({ models: {} }).hold.benchmark.length === 0,
@@ -320,6 +339,153 @@ const sharesWeekOf = (oddTrades) => weekOf({ ...weekRecord, market: 'sharesweek'
 ok(sharesWeekOf(5).model.name === 'Odd Model' && sharesWeekOf(5).byBook === true && sharesWeekOf(5).key === 'openTotal' && sharesWeekOf(5).ruleName === 'Monday open to Friday close'
    && sharesWeekOf(4).model.name === 'Markov Model' && sharesWeekOf(4).byBook === false,
    'shares: the week card follows the Monday open to Friday close book from 5 positions on, the best exact rate before');
+// --- the plan's rule from PLAN_RULE_FROM on (2026-12-22, audit js-numbers-1) -----------------------------------------
+// Every test above is dated before the break, so it holds the OLD rule (the series before the break is unchanged).
+// From the break on the plan follows the row with the highest edge bound above zero, and otherwise waits.
+{
+  const after = (models, extra = {}) => ({ ...record, ...extra, models, next: { ...record.next, made_on: '2026-12-27' } });
+  const row = (name, m) => ({ ...record.models[0], name, ...m });
+  // the old rule's favourite: the fewest positions, the highest total, no edge; the busier row is ahead of the market per position
+  const idle = row('Idle Model', { trades: 12, pnl_cash_total: -8, plan_days: 40, plan_positions: 12, plan_edge: -0.4, plan_edge_se: 0.9, plan_bound: -1.3 });
+  const edge = row('Edge Model', { trades: 97, pnl_cash_total: -90, plan_days: 40, plan_positions: 97, plan_edge: 0.82, plan_edge_se: 0.05, plan_bound: 0.77 });
+  const young = row('Young Model', { trades: 30, pnl_cash_total: -3, plan_days: 9, plan_positions: 30, plan_edge: 2, plan_edge_se: 0.1, plan_bound: 1.9 });
+  const thin = row('Thin Model', { trades: 9, pnl_cash_total: -1, plan_days: 40, plan_positions: 9, plan_edge: 3, plan_edge_se: 0.1, plan_bound: 2.9 });
+  const before = planOf({ ...record, models: [idle, edge, young, thin] }, 'crypto');
+  ok(markets.PLAN_RULE_FROM === '2026-12-28' && before.edgeRule === false && before.state === 'book' && before.model.name === 'Young Model',
+    `before the break the old rule stands: the highest total with 10 positions (${before.model.name})`);
+  const pick = planOf(after([idle, edge, young, thin]), 'crypto');
+  ok(pick.edgeRule === true && pick.state === 'book' && pick.byBook === true && pick.model.name === 'Edge Model' && pick.ruleFrom === '2026-12-28' && pick.key === 'pnlCash',
+    `from the break the plan follows the row ahead of the market per position, not the one that trades least: ${pick.model && pick.model.name}`);
+  const waits = planOf(after([idle, young, thin, row('Zero Model', { plan_days: 40, plan_positions: 200, plan_edge: 0, plan_edge_se: 0, plan_bound: 0 })]), 'crypto');
+  ok(waits.state === 'wait' && waits.model === null && waits.byBook === false && waits.edgeRule === true,
+    'no bound above zero among the rows with the minimum days and positions: the plan waits, it does not fall back to a row');
+  ok(planOf(after(record.models), 'crypto').state === 'wait', 'a record without the figures (exported before the change) read after the break: wait, never a guess');
+  // the record's own rule_from wins over the constant: a record that says its picks follow the edge rule since an earlier day
+  const early = markets.pickPlan(markets.describeMarket({ ...record, models: [idle, edge], trading: { ...record.trading, followed: { rule: 'daily', rule_from: '2026-10-01', points: [] } } }), 'crypto');
+  ok(early.edgeRule === true && early.ruleFrom === '2026-10-01' && early.model.name === 'Edge Model', 'the record says since when its picks follow the edge rule');
+  // equal bounds keep the record's model order (MarketSettle.plan_pick's tie-break)
+  ok(markets.pickByEdge([{ name: 'A', planBound: 0.5, planDays: 12, planPositions: 20 }, { name: 'B', planBound: 0.5, planDays: 12, planPositions: 20 }], 10).name === 'A'
+     && markets.pickByEdge([], 10) === null, 'ties keep the model order');
+  // the week card: the same rule on the week game's figures, five positions; its card's day is the week's first
+  const weekAfter = { ...weekRecord, next: { ...weekRecord.next, made_on: '2026-12-27' },
+    models: [row('Idle Model', { plan_days: 12, plan_positions: 4, plan_bound: 3 }), row('Edge Model', { plan_days: 12, plan_positions: 5, plan_edge: 1, plan_edge_se: 0.5, plan_bound: 0.5 })] };
+  const wk = weekOf(weekAfter, 'crypto');
+  ok(wk.state === 'book' && wk.model.name === 'Edge Model' && wk.ruleName === 'weekly round trip' && weekOf({ ...weekAfter, models: [weekAfter.models[0]] }, 'crypto').state === 'wait',
+    'the week card follows the same rule from five positions on');
+}
+// ONE rule in two languages: MarketSettle.followed_plan's own pick against markets.pickPlan on the record it exported
+// (the self-check's falling market: an idle row with the highest total, a row whose positions beat the market's, the
+// market itself) - before the break, after it, and when no book is ahead.
+{
+  const { execFileSync } = require('child_process');
+  const code = [
+    'import json, tempfile',
+    'from src.MarketSettle import _plan_fixture',
+    'out = {}',
+    'for name, thin, rule_from in (("old", False, "2999-01-01"), ("edge", False, "2000-01-01"), ("wait", True, "2000-01-01")):',
+    '    with tempfile.TemporaryDirectory() as root:',
+    '        out[name] = _plan_fixture(root, thin=thin, rule_from=rule_from)',
+    '    with tempfile.TemporaryDirectory() as root:',
+    '        out["week_" + name] = _plan_fixture(root, thin=thin, rule_from=rule_from, game="cryptoweek")',
+    'print(json.dumps(out))',
+  ].join('\n');
+  const fixtures = JSON.parse(execFileSync('python3', ['-c', code], { cwd: path.join(__dirname, '..'), encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', CUDA_VISIBLE_DEVICES: '-1' } }));
+  const same = (name) => {
+    const rec = fixtures[name];
+    const v = markets.describeMarket(rec);
+    const js = markets.pickPlan(v, 'crypto');
+    const py = rec.trading.followed;
+    ok((js.model ? js.model.name : null) === py.next_pick && (js.state === 'wait' ? 'wait' : (js.byBook ? 'book' : 'exact')) === py.next_picked_by
+       && js.edgeRule === (py.next_rule === 'edge') && v.trading.followed.nextPick === py.next_pick,
+      `${name}: markets.pickPlan and MarketSettle.followed_plan name the same row: ${js.model ? js.model.name : null} (${js.state}) / ${py.next_pick} (${py.next_picked_by})`);
+    return { js, py, v };
+  };
+  const oldRule = same('old');
+  const edgeRule = same('edge');
+  const waitRule = same('wait');
+  // the week card: markets.pickWeek on the week game's record against the week followed_plan's own pick, from five positions on
+  const sameWeek = (name) => {
+    const rec = fixtures[`week_${name}`];
+    const js = markets.pickWeek(markets.describeMarket(rec), 'crypto');
+    const py = rec.trading.followed;
+    ok(rec.market === 'cryptoweek' && py.min_trades === markets.MIN_WEEK_TRADES && (js.model ? js.model.name : null) === py.next_pick
+       && (js.state === 'wait' ? 'wait' : (js.byBook ? 'book' : 'exact')) === py.next_picked_by && js.edgeRule === (py.next_rule === 'edge'),
+      `week, ${name}: markets.pickWeek and MarketSettle.followed_plan name the same row: ${js.model ? js.model.name : null} (${js.state}) / ${py.next_pick} (${py.next_picked_by})`);
+    return py.next_pick;
+  };
+  ok(sameWeek('old') === 'Idle Model' && sameWeek('edge') === 'Edge Model' && sameWeek('wait') === null, 'the week fixture tells the rules apart as the daily one does');
+  ok(oldRule.py.next_pick === 'Idle Model' && edgeRule.py.next_pick === 'Edge Model' && waitRule.py.next_pick === null,
+    'the fixture tells the rules apart: the old one follows the idle row, the edge rule the row ahead of the market, and it waits when none is');
+  // what the old rule rewarded: the followed row had the fewest positions of the three and no edge
+  const m = Object.fromEntries(oldRule.v.models.map((x) => [x.name, x]));
+  ok(m['Idle Model'].trades < m['Edge Model'].trades && m['Idle Model'].pnlCash > m['Edge Model'].pnlCash && m['Edge Model'].planBound > 0 && !(m['Idle Model'].planBound > 0)
+     && Math.abs(m['Always Model'].planEdge) < 1e-9, 'the idle row has the highest total and the fewest positions; only the busy row is ahead of the market per position');
+  // the wait state on the record itself: no row on the points, and the fields the readers of the record use
+  const wf = waitRule.v.trading.followed;
+  ok(wf.nextPick === null && wf.nextPickedBy === 'wait' && wf.points.every((p) => p.model === null && p.pickedBy === 'wait' && p.positions === 0 && p.marketPositions === 5 && p.exposure === 0)
+     && wf.ruleFrom === '2000-01-01' && wf.minDays === 10 && wf.window === 60 && wf.marginSe === 3,
+    'a waiting plan: no row, no position on any point; the market positions are there for the yardstick');
+  // the chance line travels with the record: every row of the fixture carries its own line, and the design's 10% stays apart
+  ok(edgeRule.v.models.every((x) => x.line.exact !== null && x.line.positions === 200) && edgeRule.v.chance.exact === 0.1 && edgeRule.v.chanceLine.kind === 'column_frequency'
+     && edgeRule.v.daily.every((d) => typeof d.chance_exact === 'number'), 'the exported record carries each row\'s line and the per-day line');
+  // the perfect row is far above its line; the idle row and the always-long row are not marked on a bare inequality
+  ok(m['Edge Model'].aboveExact && m['Edge Model'].aboveAdjacent && !m['Idle Model'].aboveExact, 'only a rate beyond the margin over the row\'s own line is marked');
+  // the same exposure as the plan (matchedExposure): the edge row's followed days against as many positions at the day's mean
+  const f = edgeRule.v.trading.followed;
+  const live = markets.followedItems(f.points, 5);
+  const mm = markets.matchedExposure(live.items);
+  ok(live.approximate === false && mm.days === 40 && mm.marketPositions === 200 && mm.exposure === f.points.reduce((s, p) => s + p.positions, 0) && mm.verdict === 'ahead' && mm.diff > 0
+     && mm.matched < 0 && mm.market < mm.matched, `the row ahead per position reads ahead on matched exposure: ${JSON.stringify(mm)}`);
+}
+// matchedExposure by hand (2026-12-22, audit js-numbers-3): three days, five instruments. The plan held 1, 0 and 2
+// positions; the market made -10, +5 and -20 over five positions a day. Buying everything: -25 over 15 positions. The
+// same exposure: 1 x -2 + 0 + 2 x -4 = -10. The plan made -9: the old line read "16 better", matched it is +1.
+{
+  const items = [{ pnl: -3, exposure: 1, market: -10, marketPositions: 5 }, { pnl: 0, exposure: 0, market: 5, marketPositions: 5 }, { pnl: -6, exposure: 2, market: -20, marketPositions: 5 }];
+  const m = markets.matchedExposure(items);
+  ok(m.days === 3 && m.plan === -9 && m.matched === -10 && m.diff === 1 && m.market === -25 && m.marketPositions === 15 && m.exposure === 3 && m.unmatched === 0,
+    `the yardstick holds as many positions as the plan: ${JSON.stringify(m)}`);
+  // the differences per day are -1, 0, +2: se = sqrt(3/2 x ((-1 - 1/3)^2 + (0 - 1/3)^2 + (2 - 1/3)^2)) = 2.65: inside it, so no 'ahead'
+  ok(Math.abs(m.se - Math.sqrt(1.5 * (16 / 9 + 1 / 9 + 25 / 9))) < 1e-12 && m.verdict === 'no difference', `inside one standard error there is no better or worse: ${m.se}`);
+  ok(markets.matchedExposure(items.map((x) => ({ ...x, pnl: x.pnl + 4 * x.exposure }))).verdict === 'ahead' && markets.matchedExposure(items.map((x) => ({ ...x, pnl: x.pnl - 4 * x.exposure }))).verdict === 'behind',
+    'outside it the verdict is ahead or behind');
+  const one = markets.matchedExposure([items[0]]);
+  ok(one.days === 1 && one.se === null && one.verdict === null && markets.matchedExposure([]).days === 0 && markets.matchedExposure(null).diff === 0, 'one day has no spread: no verdict');
+  // a day the plan held something but the market's figures are missing is left out, never held against nothing
+  const gap = markets.matchedExposure([...items, { pnl: 7, exposure: 1, market: null, marketPositions: 0 }]);
+  ok(gap.unmatched === 1 && gap.plan === -9 && gap.days === 3, 'an unmatched day stays out of both sides');
+  // a record from before the change: the position count and the active instruments stand in, and the result says so
+  const old = markets.followedItems([{ pnl: -3, positions: 1, market: -10, marketPositions: null, exposure: null }], 5);
+  ok(old.approximate === true && old.items[0].exposure === 1 && old.items[0].marketPositions === 5, 'an older record is matched on its position count, flagged approximate');
+}
+// The web's own margin (web/src/margin.ts, 2026-12-22): the tag "above chance" on the admin Models drawer's multi-pick
+// rates was a bare rate > level. It is the rule of aboveLine: beyond the one-sided margin, with the minimum draws.
+{
+  let margin = null;
+  try {
+    const esbuild = require(path.join(__dirname, '..', 'web', 'node_modules', 'esbuild'));
+    const src = fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'margin.ts'), 'utf-8');
+    const m = { exports: {} };
+    new Function('module', 'exports', esbuild.transformSync(src, { loader: 'ts', format: 'cjs' }).code)(m, m.exports);
+    margin = m.exports;
+  } catch (e) {
+    console.log(`markets.test.js: the margin.ts checks are skipped (${String(e.message).split('\n')[0]})`);
+  }
+  if (margin) {
+    // a lotto row at 3+ hits on 2.0% of 60 draws against a chance of 1.9%: the old tag (2.0 > 1.9), no tag now - the
+    // margin at 60 draws is 1.6449 x sqrt(0.019 x 0.981 / 60) = 2.9 points
+    ok(0.02 > 0.019 && !margin.aboveLevel(0.02, 0.019, 60) && !margin.aboveLevel(0.047, 0.019, 60) && margin.aboveLevel(0.05, 0.019, 60),
+      'a rate is tagged only beyond the margin over its level');
+    ok(!margin.aboveLevel(0.9, 0.019, 9) && margin.aboveLevel(0.9, 0.019, 10) && !margin.aboveLevel(null, 0.1, 50) && !margin.aboveLevel(0.5, null, 50) && !margin.aboveLevel(0.5, 0.1, null)
+      && !margin.aboveLevel(0.5, 1.2, 50), 'under ten draws, or without a rate, a level or a count, nothing is tagged');
+    let same = 0;
+    for (const rate of [0, 0.05, 0.1, 0.149, 0.2, 0.23, 0.3, 0.5, 1]) for (const level of [0, 0.019, 0.1, 0.149, 0.419, 0.5, 1]) for (const n of [1, 9, 10, 60, 600]) {
+      same += margin.aboveLevel(rate, level, n) === markets.aboveLine(rate, level, n, n) ? 1 : 0;      // n scored slots over n days
+    }
+    ok(same === 9 * 7 * 5 && margin.MARGIN_Z === markets.CHANCE_Z && margin.MARGIN_MIN === markets.MIN_RANK_DAYS, `margin.ts and markets.aboveLine give the same answer on ${same} of 315 cases`);
+  }
+}
 ok(markets.dayStatusWeek(new Date('2026-10-19T14:00:00Z'), new Date('2026-10-19T13:30:00Z'), new Date('2026-10-23T20:00:00Z')).startsWith('the week is running, 0.5 h in'), 'a week under a day old counts hours, not 0 days');
 ok(markets.dayStatusWeek(new Date('2026-10-20T13:40:00Z'), new Date('2026-10-19T13:30:00Z'), new Date('2026-10-23T20:00:00Z')).startsWith('the week is running, 1 day in'), 'one day in reads 1 day');
 {
@@ -327,6 +493,14 @@ ok(markets.dayStatusWeek(new Date('2026-10-20T13:40:00Z'), new Date('2026-10-19T
   ok(g && g.points.length === 2 && g.forwardFrom === '2026-10-19' && g.points[0].live === true && g.points[0].market === -31.98 && g.points[1].guarded === false
      && markets.describeGuarded(null) === null && markets.GUARD_SHOWN_FROM === '2026-10-26',
      `the guarded book is read for the Admin card, forward_from defaulting to 19 Oct: ${JSON.stringify(g)}`);
+  // the sell rule (2026-12-22, audit markets-5): an older record is the close rule and its own old line; a new one says its rule per week
+  ok(g.points[0].sell === 'close' && g.points[0].closePnl === -3.5 && g.sellFrom === null && g.ruleEntry === '', 'a record from before the sell rule\'s break reads as the close rule');
+  const g2 = markets.describeGuarded({ rule: 'guard', rule_entry: 'entry rule', sell_from: '2026-12-28', points: [['2027-01-03', 'M', 2, -1.5, -1.5, true, -9, {}, [], true, 'entry', -4.25], ['2026-12-27', 'M', 1, 2, 2, true, 1, {}, [], true, 'close', 2]] });
+  ok(g2.sellFrom === '2026-12-28' && g2.ruleEntry === 'entry rule' && g2.points[0].sell === 'entry' && g2.points[0].closePnl === -4.25 && g2.points[1].sell === 'close' && g2.points[1].closePnl === 2,
+    'each week says which rule sold it and keeps the old rule\'s money as its own line');
+  // when the entry-sell rule sells: a share at the open, a coin at 09:00 Belgian time (winter and summer)
+  ok(markets.entrySellMoment('shares', '2027-01-05').toISOString() === '2027-01-05T08:00:00.000Z' && markets.entrySellMoment('crypto', '2027-01-05').toISOString() === '2027-01-05T08:00:00.000Z'
+     && markets.entrySellMoment('crypto', '2027-07-05').toISOString() === '2027-07-05T07:00:00.000Z' && markets.entrySellMoment('crypto', 'x') === null, 'the sale\'s moment in Belgian time');
 }
 ok(markets.weekEnd('crypto', '2026-10-04') === '2026-10-11' && markets.weekEnd('shares', '2026-10-02') === '2026-10-09' && markets.weekEnd('shares', '2026-12-18') === '2026-12-24' && markets.weekEnd('shares', '2026-11-20') === '2026-11-27' && markets.weekEnd('crypto', 'bad') === null,
    'the week ends on the next Sunday for crypto and on the week\'s last session for shares, holidays skipped');

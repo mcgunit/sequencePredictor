@@ -16,6 +16,9 @@ runs the backtests and writes the files; backtestRecord.js reads them for the pa
                   month's total per player kept. A row's reference is the average number of months in profit over
                   those players; a combination's is the same over the sums of as many players as it has members.
                   One random ticket's own count would be luck (decided 22 Nov 2026).
+  the clean months  a month counts only when the row's settings were not chosen on its draws (decision 2026-12-22,
+                  "read forward only"; built 2026-12-23): choice_sources and month_marks below. The other months are
+                  still backtested and shown, marked, and stay out of every count.
 
     python3 -m src.BacktestMonths      # self-check (in npm test)
 """
@@ -140,6 +143,162 @@ def profit_months(months):
     return sum(1 for m in played if m["profit"] > 0), len(played)
 
 
+def next_month(month):
+    return month_of(date.fromordinal(date.fromisoformat(month_span(month)[1]).toordinal() + 1))
+
+
+# --- which months the settings were chosen on (decision 2026-12-22, built 2026-12-23) --------------------------------
+# The tuners score a trial on up to 360 past draws, which covers the ten months of the record: a count over them says
+# how well the settings fit those draws, not what the row would have earned. So every month is marked for the settings
+# the row was backtested with:
+#   clean    no value was chosen on its draws: the only months that count
+#   tuned    the window of the gate decision that installed the settings holds one of its days
+#   unknown  something was chosen up to a known day, on days nobody kept: counted as tuned on
+# The rule per value a row's backtest used:
+#   - a code default, and a value set by hand on Admin > Parameters, was not chosen on the draws: clean. Not so for a
+#     value set after a try of it in a backtest (the override's note says so), nor for the values the default search
+#     fixes: those were settled on SEARCH_REVIEWED from a review of the past trials, on windows that reached into these
+#     months - both unknown up to that day;
+#   - a value of the tuned file goes by the row's gate record. "replaced" and "reverted" chose it on that run's window.
+#     Where the study also held trials of earlier runs the sampler had learned from their windows, which the record
+#     does not name: the months before the window are unknown. "kept" chose nothing new: the choice is the install the
+#     record follows ("installed", src/TuningGate.py), and without one the settings are older than the record: unknown
+#     up to it. That a setting survived later tunings is not a choice on their days (the gate's servedScoreOos reads it
+#     the same way), but it is said beside the count;
+#   - a value of the file without a gate record, or not the one its record left served: unknown up to the day it was
+#     first seen here.
+# A row is judged by its worst value. The first clean month is the first one that starts after the newest choice.
+CLEAN, TUNED, UNKNOWN = "clean", "tuned", "unknown"
+SEARCH_REVIEWED = "2026-12-22"   # the day the default search's fixed values were settled from the past trials
+TRIED_NOTE = "tried in backtest"   # how a manual value taken over from a backtest's try is noted (config/paramOverrides.json)
+
+
+def _day(value):
+    """The ISO day of a date or timestamp text, else None."""
+    text = str(value or "")[:10]
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        return None
+
+
+def window_start(days, through, count):
+    """The first of the `count` newest draw days up to `through`: where a tuning run's window began; None when unknown."""
+    if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+        return None
+    before = sorted({d for d in days if d <= through})
+    return before[-min(count, len(before))] if before else None
+
+
+def choice_sources(values, from_default, tuned, gate, overrides, fixed, days, today, earlier=None):
+    """
+    What the settings a row was backtested with were chosen on: [{"kind": "tuned" | "unknown", "from": ISO day or None
+    (as far back as the record goes), "through": ISO day, "why": text}], empty when nothing was chosen on the draws.
+
+      values, from_default  the settings the backtest used, and the names it took from the code default
+      tuned, gate           the game's bestParams file and the row's record in its tuningGate
+      overrides             the game's manual values ({key: {"value", "at", "note"}})
+      fixed                 {name: value} the default search fixes for this game
+      days                  the game's draw days (ISO)
+      earlier               the row's marks of the run before (its "tunedOn"), when they are of the same settings
+    """
+    gate = gate if isinstance(gate, dict) else {}
+    defaults, sources, own = set(from_default or []), [], []
+    reviewed = False
+    for name, value in (values or {}).items():
+        manual = (overrides or {}).get(name)
+        if isinstance(manual, dict) and "value" in manual:
+            if TRIED_NOTE in str(manual.get("note") or ""):
+                sources.append({"kind": UNKNOWN, "from": None, "through": _day(manual.get("at")) or today,
+                                "why": "a value was set by hand after a backtest of it"})
+            continue
+        if name in (fixed or {}) and fixed[name] == value:
+            reviewed = True   # and, when the file holds it, its gate record still counts below
+        if name not in defaults:
+            own.append(name)
+    if reviewed:
+        sources.append({"kind": UNKNOWN, "from": None, "through": SEARCH_REVIEWED,
+                        "why": f"a value was fixed on {SEARCH_REVIEWED} from a review of past tuning trials"})
+    if not own:
+        return sources
+    decided, decision = _day(gate.get("date")), gate.get("decision")
+    chosen = decision in ("replaced", "reverted")
+    left = gate.get("served_params") if isinstance(gate.get("served_params"), dict) else {}
+    # a run's best trial applied by hand carries the record of a gate that kept the others: its served_params are not it
+    applied = gate.get("applied") if isinstance(gate.get("applied"), dict) else {}
+    moved = applied.get("what") != "challenger" and any(name in left and left[name] != (tuned or {}).get(name) for name in own)
+    if decided is None or moved:
+        seen = _day((earlier or {}).get("firstSeen"))
+        sources.append({"kind": UNKNOWN, "from": None, "through": seen or today, "firstSeen": seen or today,
+                        "why": "the settings are not the ones the last tuning left" if moved else "there is no record of how the settings were chosen"})
+        return sources
+    if chosen:
+        # the newest draw the run scored (this decision's own install carries it). The window is counted back from there:
+        # by the time the marks are written the draw of the decision's own evening is in the history too, and counted
+        # from the decision's day the window would begin a draw late - its oldest draw's month would pass for clean.
+        last = _day((gate.get("installed") or {}).get("through_date")) if isinstance(gate.get("installed"), dict) else None
+        ends = [decided] + [d for d in (_day(applied.get("at")), last) if d]
+        start = window_start(days, min(decided, last or decided), gate.get("window_days"))
+        if start is None:
+            sources.append({"kind": UNKNOWN, "from": None, "through": max(ends), "why": f"the settings were chosen on {decided}, on a window the record does not give"})
+            return sources
+        # "decided" names the run whose window this is: a later record of the same install no longer carries it
+        sources.append({"kind": TUNED, "from": start, "through": max(ends), "decided": decided,
+                        "why": f"the settings were chosen on {decided} on the draws since {start}"})
+        run, study = gate.get("run_trials"), gate.get("study_trials")
+        alone = isinstance(gate.get("design"), dict) or (isinstance(run, int) and isinstance(study, int) and study <= run)
+        if not alone:
+            sources.append({"kind": UNKNOWN, "from": None, "through": start, "decided": decided,
+                            "why": "the search had learned from earlier runs on older draws"})
+        return sources
+    installed = gate.get("installed") if isinstance(gate.get("installed"), dict) else {}
+    on = _day(installed.get("date"))
+    if on and installed.get("kind") == "installed":
+        window = [dict(s) for s in (earlier or {}).get("window") or [] if s.get("decided") == on]
+        return sources + (window or [{"kind": UNKNOWN, "from": None, "through": max(on, _day(installed.get("through_date")) or on),
+                                      "why": f"the settings were chosen on {on}, on a window no longer on record"}])
+    sources.append({"kind": UNKNOWN, "from": None, "through": max(on, _day(installed.get("through_date")) or on) if on else decided,
+                    "why": f"the settings are from before {on or decided}, chosen on days not on record"})
+    return sources
+
+
+def month_marks(months, sources, lockbox=None):
+    """({month: "clean" | "tuned" | "unknown"}, the first clean month - None when nothing was chosen on the draws)."""
+    marks = {}
+    for month in months:
+        first, last = month_span(month)
+        hit = {s["kind"] for s in sources if first <= s["through"] and (s.get("from") is None or last >= s["from"])}
+        marks[month] = TUNED if TUNED in hit else UNKNOWN if hit else CLEAN
+    if not sources:
+        return marks, None
+    shut_from, shut_to = (lockbox or {}).get("from"), (lockbox or {}).get("to")
+    month = next_month(month_of(max(s["through"] for s in sources)))
+    while shut_from and shut_to and month_span(month)[0] <= shut_to and month_span(month)[1] >= shut_from:
+        month = next_month(month)
+    return marks, month
+
+
+def tuned_on(months, values, from_default, tuned, gate, overrides, fixed, days, today, lockbox=None, earlier=None):
+    """A row's "tunedOn" in the record file: the mark of each month, the first clean month, and why."""
+    sources = choice_sources(values, from_default, tuned, gate, overrides, fixed, days, today, earlier)
+    marks, first = month_marks(months, sources, lockbox)
+    out = {"marks": marks, "firstClean": first, "through": max((s["through"] for s in sources), default=None),
+           "why": "; ".join(dict.fromkeys(s["why"] for s in sources)) or None}
+    seen = [s["firstSeen"] for s in sources if s.get("firstSeen")]
+    if seen:
+        out["firstSeen"] = seen[0]
+    window = [s for s in sources if s.get("decided")]
+    if window:
+        out["window"] = window
+    return out
+
+
+def clean_months(entry):
+    """The totals of a row's months that count: {month: totals} - none for an entry without marks (written before 2026-12-23)."""
+    marks = ((entry or {}).get("tunedOn") or {}).get("marks") or {}
+    return {m: t for m, t in ((entry or {}).get("months") or {}).items() if marks.get(m) == CLEAN}
+
+
 def special_range(draws, mains):
     """(lowest, highest) special value seen in the draws' columns after the first `mains` - the range a random special is drawn from."""
     values = [int(v) for draw in draws for v in draw[mains:]]
@@ -230,6 +389,85 @@ def random_count(random_months, members, months=None):
     return round(total / sims, 2) if sims else None
 
 
+def _choice_check():
+    """The months a row's settings were chosen on (2026-12-23): every origin of a setting, and what counts."""
+    months = ["2025-11"] + [f"2026-{n:02d}" for n in range(3, 12)]
+    box = {"from": "2025-12-01", "to": "2026-02-28"}
+    start = date(2024, 1, 1).toordinal()
+    days = [date.fromordinal(start + i).isoformat() for i in range(date(2026, 12, 19).toordinal() - start)]   # daily, to 18 Dec 2026
+    today, mine = "2026-12-23", {"alpha": 0.4, "order": 2}
+
+    def marks(gate, values=mine, default=(), tuned=mine, overrides=None, fixed=None, earlier=None, day=today):
+        return tuned_on(months, values, default, tuned, gate, overrides, fixed, days, day, box, earlier)
+    kinds = lambda got: "".join({CLEAN: "c", TUNED: "t", UNKNOWN: "u"}[got["marks"][m]] for m in months)
+    run = {"date": "2026-12-19T12:00:00+00:00", "window_days": 360, "run_trials": 8, "study_trials": 8, "served_params": mine}
+
+    # the search defaults' 360 draws reach back to 24 Dec 2025: every month of the record but November 2025 is tuned on
+    new = {**run, "decision": "replaced", "installed": {"date": run["date"], "kind": "installed", "through_date": "2026-12-18"}}
+    whole = marks(new)
+    assert kinds(whole) == "cttttttttt" and whole["firstClean"] == "2027-01" and whole["through"] == "2026-12-19", whole
+    assert window_start(days, "2026-12-19", 360) == "2025-12-24" and kinds(marks({**new, "window_days": 420})) == "t" * 10
+    # a window of 90 draws: the months before it are clean for a study of this run alone, unknown when the sampler had
+    # earlier runs to learn from (every record of before 22 Dec 2026)
+    short = {**new, "window_days": 90}
+    assert window_start(days, "2026-12-19", 90) == "2026-09-20" and kinds(marks(short)) == "ccccccc" + "ttt", kinds(marks(short))
+    # the draw of the decision's own evening, in the history when the marks are written, is not one of the 90: counted
+    # as one, the window would begin a draw late and the month of its oldest draw would pass for clean
+    evening = [d for d in days if d != "2026-12-18"] + ["2026-12-18", "2026-12-19"]
+    edge = {**short, "window_days": 80}
+    assert window_start(evening, "2026-12-18", 80) == "2026-09-30" and window_start(evening, "2026-12-19", 80) == "2026-10-01"
+    late = tuned_on(months, mine, (), mine, edge, None, None, evening, "2026-12-27", box)
+    assert late["marks"]["2026-09"] == TUNED and late["window"][0]["from"] == "2026-09-30", late
+    assert kinds(marks({**short, "study_trials": 240})) == "uuuuuuu" + "ttt"
+    assert kinds(marks({**short, "study_trials": 240, "design": {"points": 8}})) == "ccccccc" + "ttt", "a fixed design samples nothing"
+    assert kinds(marks({**short, "decision": "reverted"})) == "ccccccc" + "ttt", "the defaults, put back on this window's scores"
+    assert kinds(marks({**short, "window_days": None})) == "u" * 10, "no window in the record: not known"
+    # kept: the choice is the older one. Its days are not on record, so every month up to it stays out
+    kept = marks({"date": run["date"], "window_days": 90, "decision": "kept", "run_trials": 15, "study_trials": 240})
+    assert kinds(kept) == "u" * 10 and kept["firstClean"] == "2027-01" and "not on record" in kept["why"], kept
+    # ... with the install on record, months after it count however often the settings are kept
+    later = {**run, "date": "2026-12-19T12:00:00+00:00", "decision": "kept", "installed": {"date": "2026-08-29T12:00:00+00:00", "kind": "installed", "through_date": "2026-08-28"}}
+    read = marks(later)
+    assert kinds(read) == "uuuuuuu" + "ccc" and read["firstClean"] == "2026-09", read
+    # ... and the install's own window is remembered from the run that saw it decided: the 90 draws of 31 May to 28 Aug
+    seen = marks({**short, "date": "2026-08-29T12:00:00+00:00", "installed": later["installed"]})
+    assert kinds(seen) == "cccttttccc" and kinds(marks(later, earlier=seen)) == "cccttttccc", (seen, marks(later, earlier=seen))
+    assert kinds(marks(later, earlier=marks(later, earlier=seen))) == "cccttttccc", "and passed on"
+    assert kinds(marks({**later, "installed": {**later["installed"], "date": "2026-10-03"}}, earlier=seen)) == "u" * 9 + "c", "another install"
+    first = marks({**later, "installed": {"date": "2026-08-29", "kind": "first seen", "through_date": None}})
+    assert kinds(first) == "uuuuuuu" + "ccc" and "from before 2026-08-29" in first["why"], first
+
+    # never chosen on the draws: the code defaults, and values an administrator set
+    assert marks({}, default=["alpha", "order"], tuned={}) == {"marks": {m: CLEAN for m in months}, "firstClean": None, "through": None, "why": None}
+    by_hand = {"alpha": {"value": 0.4, "at": "2026-12-10T10:00:00Z"}, "order": {"value": 2, "at": "2026-12-10T10:00:00Z", "note": "an idea"}}
+    assert kinds(marks(new, overrides=by_hand)) == "c" * 10, "every value set by hand: the tuned ones are not served"
+    assert kinds(marks(new, overrides={"alpha": by_hand["alpha"]})) == "cttttttttt", "one of the two is still the tuner's"
+    assert kinds(marks({}, default=["order"], overrides={"alpha": by_hand["alpha"]})) == "c" * 10, "by hand and default"
+    tried = marks({}, default=["order"], overrides={"alpha": {**by_hand["alpha"], "note": "tried in backtest pick3-lstm-20261202151016"}})
+    assert kinds(tried) == "u" * 10 and tried["firstClean"] == "2027-01", "a value taken over from a backtest was chosen on its draws"
+    # the values the default search fixes were settled on the past trials: a default, but not one these months are clean for
+    assert kinds(marks({}, default=["alpha", "order"], tuned={}, fixed={"alpha": 0.4})) == "u" * 10
+    assert kinds(marks({}, default=["alpha", "order"], tuned={}, fixed={"alpha": 0.5})) == "c" * 10, "another value than the fixed one"
+
+    # not known: a tuned value without a gate record, or not the one its record left - from the day it was first seen
+    lost = marks({}, day="2026-09-10")
+    assert kinds(lost) == "uuuuuuuu" + "cc" and lost["firstSeen"] == "2026-09-10" and lost["firstClean"] == "2026-10", lost
+    assert marks({}, earlier=lost) == lost, "the day it was first seen stays"
+    edited = marks({**new, "served_params": {"alpha": 0.9, "order": 2}})
+    assert kinds(edited) == "u" * 10 and "not the ones the last tuning left" in edited["why"], edited
+    applied = {**new, "served_params": {"alpha": 0.9}, "applied": {"at": "2026-12-21T09:00:00Z", "what": "challenger"}}
+    assert kinds(marks(applied)) == "cttttttttt" and marks(applied)["through"] == "2026-12-21", "a run's best applied by hand"
+    assert "not the ones" in marks({**applied, "applied": {"at": "2026-12-21T09:00:00Z", "what": "gate"}})["why"], "the gate's own write applied: its served values are on the record"
+    assert kinds(marks("broken")) == "u" * 10
+
+    # the first clean month is never one with a lockbox day, and only clean months count
+    assert month_marks(["2025-10"], [{"kind": UNKNOWN, "from": None, "through": "2025-11-15", "why": ""}], box) == ({"2025-10": UNKNOWN}, "2026-03")
+    assert next_month("2026-12") == "2027-01" and next_month("2026-02") == "2026-03"
+    total = {"draws": 30, "profit": 1.0}
+    entry = {"months": {"2026-08": total, "2026-10": total}, "tunedOn": {"marks": {"2026-08": TUNED, "2026-10": CLEAN}}}
+    assert list(clean_months(entry)) == ["2026-10"] and clean_months({"months": entry["months"]}) == {} == clean_months(None), "no marks: none counts"
+
+
 def _self_check():
     from src.Helpers import Helpers
     helpers = Helpers()
@@ -295,6 +533,7 @@ def _self_check():
     assert random_count(sims, [["other"]]) is None and random_count(sims, [["ticket"]], ["2026-08"]) is None and random_count({}, [["ticket"]]) is None
     two = random_count(sims, [["ticket"], ["ticket"]])
     assert two is not None and 0 <= two <= 2
+    _choice_check()
     print("BacktestMonths self-check OK")
 
 

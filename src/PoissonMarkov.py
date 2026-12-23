@@ -1,6 +1,5 @@
-import os, sys, random
-import numpy as np
-from collections import Counter, defaultdict
+import os, sys
+from collections import defaultdict
 
 # Dynamically adjust the import path for Helpers (before the sub-model imports
 # since 21 Dec 2026, so python3 -m src.PoissonMarkov finds them)
@@ -18,22 +17,30 @@ from PoissonMonteCarlo import PoissonMonteCarlo
 from Markov import Markov
 
 class PoissonMarkov:
+    """
+    A blend of the PoissonMonteCarlo part and the Markov part: each part's per-number scores divided by their own
+    sum, then poisson_weight x the one plus markov_weight x the other (score_numbers).
+
+    The ticket is the top of that blend, most-probable-first, since 2026-12-22. Until then run() blended the two
+    parts' TICKETS: a number got one part's weight, the other's, or their sum, so the order was "in both tickets,
+    then the heavier part's ticket" whatever the weight - poissonMarkovWeight was a switch at 0.5 (0.2 and 0.45 gave
+    the same ticket on every day; the same score in 158 of 158 groups of tuning trials on one side of 0.5), and
+    score_numbers described another ranking than the ticket it was served with.
+    """
+
     def __init__(self):
         self.poisson_model = PoissonMonteCarlo()
         self.markov_model = Markov()
         self.poisson_weight = 0.5  # Weight assigned to Poisson predictions
         self.markov_weight = 0.5   # Weight assigned to Markov predictions
         self.sorted_prediction = True  # Set False for positional games like Pick3
-        self._last_number_scores = {}   # the blend's weight per number from the last run()
-        self._last_tie_break = {}       # the sub-models' own scores, the second sort key of a subset
+        self._last_number_scores = {}   # the blend's score per number from the last run()
 
     def setSortedPrediction(self, use):
         """
-        Disable for positional games (Pick3). Propagated to both sub-models so
-        their own per-position order (see PoissonMonteCarlo/Markov) survives as
-        far as possible before blend_predictions ranks by confidence - note that
-        blend_predictions itself pools numbers into a flat weighted bag with no
-        positional identity, so this alone does not make Pick3 output correct.
+        Disable for positional games (Pick3). Propagated to both sub-models. The blend itself pools numbers without
+        a position, so the row is not run on a positional game (Predictor.py, the tuner and ModelFactory leave it
+        out there).
         """
         self.sorted_prediction = bool(use)
         self.poisson_model.setSortedPrediction(use)
@@ -51,91 +58,59 @@ class PoissonMarkov:
         self.markov_weight = markov_weight / total
 
     def setNumberOfSimulations(self, n_simulations):
+        # accepted, not read since 2026-12-22: the Poisson part is its closed form (src/PoissonMonteCarlo.py)
         self.poisson_model.setNumOfSimulations(n_simulations)
 
-    def blend_predictions(self, poisson_numbers, markov_numbers, n_predictions=20):
-        """Blend predictions from both models using weighted probability selection."""
-        combined_counts = Counter()
+    def _rank_key(self, num):
+        """Equal blends: the Poisson part's order of equals (window count, then the window's seeded order), then the number."""
+        key = getattr(self.poisson_model, "_rank_key", None)
+        return tuple(key(int(num))) if callable(key) else (int(num),)
 
-        # Apply weights
-        for num in poisson_numbers:
-            combined_counts[int(num)] += self.poisson_weight
-        for num in markov_numbers:
-            combined_counts[int(num)] += self.markov_weight
-
-        # The blend's weights take at most three values (one model's weight,
-        # the other's, their sum), so a subset would be completed by number
-        # order; the sub-models' own scores (the Poisson counts, the chain's
-        # masses, each normalised) break the ties inside a weight class
-        # instead - as a second sort key, so they can never outrank a
-        # heavier class whatever the weights are (7 Oct 2026).
-        poisson_scores = dict(getattr(self.poisson_model, "_last_number_scores", {}) or {})
-        markov_scores = dict(getattr(self.markov_model, "_last_number_scores", {}) or {})
-        p_max = max(poisson_scores.values(), default=0) or 1.0
-        m_max = max(markov_scores.values(), default=0) or 1.0
-        self._last_number_scores = {int(num): float(weight) for num, weight in combined_counts.items()}
-        self._last_tie_break = {int(num): (poisson_scores.get(int(num), 0) / p_max + markov_scores.get(int(num), 0) / m_max) / 2
-                                for num in combined_counts}
-        # Random tie-breaking with consistent ordering
-        unique_numbers = list(combined_counts.keys())
-        random.shuffle(unique_numbers)
-
-        # Sort based on weight
-        sorted_numbers = sorted(unique_numbers, key=lambda x: combined_counts[x], reverse=True)
-
-        return sorted_numbers[:n_predictions]
+    def top_of_blend(self, scores, n):
+        """The n best-scored numbers of the blend, most-probable-first."""
+        ranked = sorted((int(num) for num in scores), key=lambda num: (-float(scores[num]),) + self._rank_key(num))
+        return ranked[:max(0, int(n))]
 
     def generate_best_subset(self, predicted_numbers, nSubset):
         """
-        The keno subset: the ticket's numbers ranked by the blend's weight on
-        them (both sub-models' votes), ties inside a weight class broken by
-        the sub-models' own scores, the top nSubset. Until 7 Oct 2026 the
-        weights were a linspace over set(ticket) - numeric order.
+        The keno subset: the ticket's numbers ranked by the blend's score, the top nSubset, most-probable-first -
+        the ticket's own first numbers (2026-12-22; it was returned sorted by value, ranked by the three weight
+        classes of the blended tickets). Until 7 Oct 2026 the weights were a linspace over set(ticket).
         """
         unique_numbers = list(dict.fromkeys(int(num) for num in predicted_numbers))
-        if len(unique_numbers) <= nSubset:
-            return sorted(unique_numbers)
         scores = self._last_number_scores
-        ties = self._last_tie_break
-        ranked = sorted(unique_numbers, key=lambda num: (-scores.get(num, 0.0), -ties.get(num, 0.0), num))
-        return sorted(ranked[:nSubset])
+        ranked = sorted(unique_numbers, key=lambda num: (-scores.get(num, 0.0),) + self._rank_key(num))
+        return ranked[:nSubset]
 
     def run(self, generateSubsets=[], skipRows=0, skipLastColumns=0, specialColumnCount=0):
-        """Runs both models, blends predictions, and generates subsets if needed."""
-        self.poisson_model.clear()
-        self.markov_model.clear()
-        poisson_numbers, _ = self.poisson_model.run(skipRows=skipRows, skipLastColumns=skipLastColumns, specialColumnCount=specialColumnCount)
-        #print("poisson numbers: ", poisson_numbers)
-        markov_numbers, _ = self.markov_model.run(skipRows=skipRows, skipLastColumns=skipLastColumns, specialColumnCount=specialColumnCount)
-        #print("markov numbers: ", markov_numbers)
-
-        # Flatten if returned as nested lists
-        if isinstance(poisson_numbers[0], list):
-            poisson_numbers = [int(num) for sublist in poisson_numbers for num in sublist]
-        else:
-            poisson_numbers = [int(num) for num in poisson_numbers]
-
-        if isinstance(markov_numbers[0], list):
-            markov_numbers = [int(num) for sublist in markov_numbers for num in sublist]
-        else:
-            markov_numbers = [int(num) for num in markov_numbers]
-
-        hybrid_predictions = self.blend_predictions(poisson_numbers, markov_numbers, len(poisson_numbers))
+        """The ticket: the top of the blend score_numbers computes, as many numbers as a draw has."""
+        scores = self.score_numbers(skipRows=skipRows, skipLastColumns=skipLastColumns, specialColumnCount=specialColumnCount)
+        self._last_number_scores = {int(num): float(score) for num, score in scores.items()}
+        if not scores:
+            return [], {}
+        hybrid_predictions = self.top_of_blend(scores, self._draw_size(skipRows, skipLastColumns, specialColumnCount))
 
         subsets = {}
         if generateSubsets:
-            # print("Creating subsets of: ", generateSubsets)
             for subset_size in generateSubsets:
                 subsets[subset_size] = self.generate_best_subset(hybrid_predictions, subset_size)
 
         return hybrid_predictions, subsets
 
+    def _draw_size(self, skipRows, skipLastColumns, specialColumnCount):
+        """How many numbers a draw has: what the Poisson part's fit saw, else the newest draw of the Markov part's history."""
+        width = getattr(self.poisson_model, "_draw_width", None)
+        if width:
+            return int(width)
+        numbers, _, _ = self.markov_model.load_numbers(skipRows=skipRows, skipLastColumns=skipLastColumns,
+                                                       specialColumnCount=specialColumnCount)
+        return len(numbers[-1]) if len(numbers) else 0
+
     def score_numbers(self, skipRows=0, skipLastColumns=0, specialColumnCount=0):
         """
-        Per-number score for stacking (Phase 1): weighted blend of each
-        sub-model's own per-number score (reusing PoissonMonteCarlo.score_numbers
-        and Markov.score_numbers), analogous to how run() weight-blends their
-        final tickets via blend_predictions.
+        Per-number score for stacking (Phase 1) and, since 2026-12-22, what the
+        ticket is the top of (run): the weighted blend of each sub-model's own
+        per-number score (PoissonMonteCarlo.score_numbers and Markov.score_numbers).
 
         Each sub-model's scores are divided by their own sum before the
         weights apply (21 Dec 2026), so poissonMarkovWeight is the share each
@@ -199,8 +174,33 @@ def _self_check():
     assert all(abs(alone[n] - (1 - w) * markov[n] / m_sum) < 1e-12 for n in markov) and 1 not in alone, alone
     pm.poisson_model = Stub({1: 0, 2: 0})
     assert pm.score_numbers() == alone
+    # the ticket is the top of the blend (2026-12-22): the Poisson part scores 1-6 (1 by far the most), the Markov part
+    # 7-12. With the tickets blended, every weight below 0.5 served the Markov part's ticket - 0.2 and 0.45 alike.
+    class Part(Stub):
+        def load_numbers(self, **kwargs):
+            return [[1, 2, 3, 4, 5, 6]], 12, list(range(1, 13))
+
+    p_scores = {1: 60.0, 2: 20.0, 3: 5.0, 4: 5.0, 5: 5.0, 6: 5.0, 7: 0.0, 8: 0.0, 9: 0.0, 10: 0.0, 11: 0.0, 12: 0.0}
+    m_scores = {1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0, 5: 0.0, 6: 0.0, 7: 30.0, 8: 25.0, 9: 20.0, 10: 14.0, 11: 7.0, 12: 3.0}
+
+    def served(weight):
+        row = PoissonMarkov()
+        row.setWeights(poisson_weight=weight, markov_weight=1 - weight)
+        row.poisson_model, row.markov_model = Stub(p_scores), Part(m_scores)
+        ticket, subsets = row.run(generateSubsets=[3])
+        blend = row.score_numbers()
+        assert ticket == sorted(blend, key=lambda n: (-blend[n], n))[:6], (weight, ticket)       # the top of score_numbers
+        assert [blend[n] for n in ticket] == sorted((blend[n] for n in ticket), reverse=True)    # most-probable-first
+        assert subsets[3] == ticket[:3], subsets
+        return ticket
+
+    low, middle, high = served(0.2), served(0.45), served(0.9)
+    assert low != middle, (low, middle)                       # the weight is a blend, not a switch at 0.5
+    assert low == [7, 8, 9, 1, 10, 11] and middle == [1, 7, 8, 9, 2, 10] and high == [1, 2, 3, 4, 5, 6], (low, middle, high)
+
     print(f"PoissonMarkov self-check OK: score_numbers blends normalised scores (Poisson share {poisson_share:.3f} = "
-          f"its weight), doubling the simulations leaves it unchanged, an empty sub-model adds nothing")
+          f"its weight), doubling the simulations leaves it unchanged, an empty sub-model adds nothing; the ticket is "
+          f"the top of that blend, most-probable-first, and weights 0.2 and 0.45 serve different tickets")
 
 
 if __name__ == "__main__":

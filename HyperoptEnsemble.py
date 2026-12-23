@@ -1,4 +1,4 @@
-import os, argparse, json, sys, time, re, copy
+import os, argparse, json, sys, time, re, copy, zlib
 # Pin the BLAS pools before numpy is imported - the vote is a handful of small
 # array ops per day; a 16-thread OpenBLAS pool would only add spin-wait
 # overhead (measured on the other tuners, see HyperoptBoost.py).
@@ -8,18 +8,21 @@ os.environ.setdefault("MKL_NUM_THREADS", "1")
 import optuna
 import numpy as np
 from art import text2art
-from datetime import datetime
+from datetime import datetime, timezone
 
-from src.Helpers import Helpers
+from src.Helpers import Helpers, MARKET_BINS
 from src.HyperoptRunner import open_study, fail_stale_running_trials, install_sigterm_handler
 from src.TuningGate import challenge, make_defaults, evaluate_reference
 from src import TuningResult as tres
+from src import TuningScore as tscore
 from src import StudyArchive as sarchive
 from src.Lockbox import (load_or_warn as load_lockbox, split_by_date as lockbox_split_days, describe as describe_lockbox,
                          describe_withheld as describe_lockbox_withheld)
 from src.RowVariants import is_variant
 from src.CouncilTicket import is_council
 from src.VoteRows import effective_members, weighted_is_flat, positional_vote, voter_count, SUBSET_WEIGHTS_KEY
+from src.VoteRows import (VOTE_EXCLUDED_ROWS, METHODS_KEY, METHODS_SINCE, METHODS_MIN_COVERAGE, vote_ranks, weight_scores,
+                          made_under_current_methods, present_members)
 
 helpers = Helpers()
 
@@ -53,27 +56,61 @@ ROW_NAME = "SubsetEnsemble Model"
 GAMES = ("euromillions", "lotto", "eurodreams", "keno", "vikinglotto", "pick3", "jokerplus", "crypto", "shares", "cryptoweek", "sharesweek")
 JOKERPLUS_ENSEMBLE_FLAG = "useJokerplusEnsemble"
 
-# Games with a real payout table - their objective is profit per bet (Keno:
-# the playable subsets; pick3: the cumulative four-bet ticket; Joker+: the
-# 1.50 EUR ticket); the others are scored by main-ticket hits.
+# Games with a real payout table (Keno: the playable subsets; pick3: the
+# cumulative four-bet ticket; Joker+: the 1.50 EUR ticket); the others are
+# scored by main-ticket hits. Since 2026-12-22 the payout games are scored
+# by the capped score every other tuner uses (src/TuningScore.py,
+# objective_kind): until then this tuner alone still ranked on the RAW
+# profit per bet, so one payout set the standard error (keno 6.1, pick3 9.1
+# on 19 Dec 2026), every keno combination sat within one of them of the best,
+# and the margin in standard errors could not be reached - 0 of 20 keno and
+# pick3 runs replaced anything.
 PAYOUT_GAMES = ("keno", "pick3", "jokerplus")
-# Positional games add a small per-slot accuracy tie-breaker to the value:
-# pick3/Joker+ payouts are sparse (most days every subset loses the stake),
-# so many subsets tie on profit and the tie-breaker orders them by how often
-# their slots were right.
+# The market games add a small per-slot accuracy tie-breaker to the value
+# (pick3 and Joker+ did too until 2026-12-22; their slot hits are the score
+# itself now).
 SLOT_ACCURACY_WEIGHT = 0.01
+
+
+def objective_kind(dataset_name):
+    """
+    What a combination's value is the lower bound of, per game (2026-12-22):
+      "capped_profit"  keno: the per-day profit per bet over the playable
+                       sub-selections, every bet capped at TuningScore.
+                       LUCKY_STRIKE_CAP and measured against a fair ticket of
+                       its size (TuningScore.fair_capped_ev);
+      "positional"     pick3, Joker+: the per-day digits in the right slot,
+                       plus TuningScore.POSITIONAL_PROFIT_WEIGHT x the capped
+                       profit bound as a tie-breaker;
+      "market"         crypto, shares and their week games: the fixed-rule
+                       units per day (Helpers.market_ticket_profit) plus
+                       SLOT_ACCURACY_WEIGHT x the share of right slots - as
+                       before;
+      "hits"           the other lotteries: main-ticket hits - as before.
+    """
+    if helpers.is_market_game(dataset_name):
+        return "market"
+    if "pick3" in dataset_name or helpers.is_jokerplus(dataset_name):
+        return "positional"
+    if dataset_name in PAYOUT_GAMES:
+        return "capped_profit"
+    return "hits"
 
 # Rows that can never be members: the two vote rows themselves (a vote over a
 # vote), and the RL row, which Predictor.py appends AFTER the ensembles so it
 # is never present when the vote is taken.
-EXCLUDED_ROWS = ("WeightedEnsemble Model", ROW_NAME, "RL Ticket Model", "RL Position Model")   # the position row too: appended after the vote, and its ticket IS the vote (8 Oct 2026)
+# ...and the yardstick (src/VoteRows.VOTE_EXCLUDED_ROWS, 2026-12-22): the OrderStatistics Baseline never votes - it
+# was a candidate on the market games until then.
+EXCLUDED_ROWS = ("WeightedEnsemble Model", ROW_NAME, "RL Ticket Model", "RL Position Model") + tuple(sorted(VOTE_EXCLUDED_ROWS))   # the position row too: appended after the vote, and its ticket IS the vote (8 Oct 2026)
 
 # A game needs at least this many scoreable days before tuning on it means
 # anything, and a subset is scored only on days where all of its members
 # exist - a subset that ends up with fewer days than this is infeasible.
 MIN_EVALUATION_DAYS = 10
 # Every scored subset must sit on (nearly) the same draws, or values are not
-# comparable: a subset is scored only on the days all of its members exist,
+# comparable: a subset is scored only on the days it would have been served
+# (src/VoteRows.present_members: since 2026-12-23 a selection of five rows or
+# more votes with the members that ran, a smaller one needs them all),
 # and with 2^N subsets in the space, a subset that happened to break even on
 # the ten days its members coexisted WILL be found and outrank every subset
 # that lost the house edge over the whole window (seen in testing with an
@@ -99,22 +136,42 @@ RECENT_MIN_DAYS = 3
 # the window within the coverage band above. 0 = plain mean.
 DEFAULT_CONFIDENCE_PENALTY = 1.0
 
-# Search. One subset evaluation is 2-20 ms in-process (the vote over ~100
-# stored days), so the space is simply enumerated whenever 2^k x 2 (include
-# flags x weighted/flat) fits the evaluation budget - k <= 12 at the default.
-# Beyond that a deterministic local search runs: hill-climbing over single
-# flag toggles from the all-in vote (weighted and flat) and from the best
-# pair, every subset evaluated once. Optuna's TPE was tried first and is the
-# wrong tool here: sampling boolean flags independently, it collapses onto
-# its mode and re-proposes the same subset trial after trial (a production
-# run spent 162 trials on 37 distinct subsets, one of them 62 times), and
-# the process-per-trial runner spends ~2 s launching a 5 ms evaluation.
+# Search. The default space since 2026-12-22 (the search-defaults review of
+# 61,788 trials): the plain vote minus at most one row, weighted or flat -
+# 2(k+1) combinations for k candidate rows, the same ones every run, so the
+# design is fixed and nothing is sampled. With the results dealt to other
+# days the best of every subset (220-467 combinations) cleared the plain
+# vote by one standard error in 70-90% of the copies; the best of this space
+# in 20-42%, and by two in none. It cannot reach a small subset, which is the point: nothing in the
+# record showed one to be more than the luckiest of hundreds. The choice
+# against the nested "best m rows" family: that one needs a ranking of the
+# rows on the window first, a second selection the null below would have to
+# repeat.
+# --search all is the search until that day, for a run by hand: every
+# (subset, weighted) combination when 2^k x 2 fits the evaluation budget
+# (k <= 12 at the default), beyond that a deterministic local search -
+# hill-climbing over single flag toggles from the all-in vote (weighted and
+# flat) and from the best pair, every subset evaluated once. Optuna's TPE was
+# tried first and is the wrong tool here: sampling boolean flags
+# independently, it collapses onto its mode and re-proposes the same subset
+# trial after trial (a production run spent 162 trials on 37 distinct
+# subsets, one of them 62 times), and the process-per-trial runner spends
+# ~2 s launching a 5 ms evaluation. The gate's null reruns whichever search
+# the run used.
+SEARCH_SPACES = ("drop-one", "all")
+DEFAULT_SEARCH_SPACE = "drop-one"
 DEFAULT_MAX_EVALUATIONS = 16384
 # Evaluated subsets are recorded into the game's Optuna study (db.sqlite3,
 # the dashboard) as completed trials, best first - all of them when the
 # search evaluated at most this many, otherwise the top ones - so the study
-# is the ranking of this run, without duplicates.
-DEFAULT_RECORD_TRIALS = 256
+# is the ranking of this run, without duplicates. 20 since 2026-12-22 (256
+# until then): nothing reads the record but the gate, which takes the best
+# usable one, and writing 256 took 14-27 s a game against 0.2-6 s of search -
+# 28,785 of the 29,789 trials in the database were this log.
+DEFAULT_RECORD_TRIALS = 20
+# No parameter of this tuner was fixed by the search-defaults review (2026-12-22): its flags are which rows vote.
+# src/ResetServedParams.py reads this table from every tuner; an empty one means nothing to reset here.
+FIXED_PARAMS = {}
 
 # The champion/challenger gate (src/TuningGate.py, since 15 Oct 2026 - the last tuner of the Saturday chain that
 # wrote its result without one): this run's best combination is written only if it beats the served selection
@@ -125,10 +182,25 @@ DEFAULT_RECORD_TRIALS = 256
 GATE_ENABLED = True
 GATE_MARGIN = 0.0
 GATE_SE_MARGIN = 1.0
+# The selection-aware margin (2026-12-22, second audit): the margin above took no account of the choice among the
+# combinations. On production's own stored tickets with fair results, the best of 512 lotto combinations cleared the
+# plain vote by one standard error in 28 of 30 runs (eurodreams 27 of 30), and the real best sat below the fair
+# average for a best-of-512 - "replaced" and subsetEnsembleMean read as evidence and were what a fair draw gives.
+# So the run's own search is repeated on NULL_COPIES copies of its window that keep every stored ticket and replace
+# the results by fair ones (fair_results: the game's own drawing rule, src/ControlHistories.synthetic_row - never a
+# shuffle of the days, which keeps a frequency edge in every copy and so cannot see one), and the best combination's
+# gain over the plain vote is taken in each: the challenger is written only when its own gain exceeds the
+# NULL_PERCENTILE-th percentile of those. The percentile is passed to the gate as its margin (the larger of it and
+# the margin in standard errors applies, against the served selection too) and recorded with the null's mean as the
+# record's "selectionNull". Nothing clears it: the plain vote is served when it scores above the served selection.
+NULL_COPIES = 200
+NULL_PERCENTILE = 95.0
+NULL_MIN_COPIES = 20
 # The revert takes no margin (TuningGate.challenge revert_margin, 27 Oct 2026): the plain vote is a fixed reference,
 # not picked from the evaluated combinations. With the challenger's margin on the revert too, pick3's served
 # [LaplaceMonteCarlo, Markov] could never be reverted: it trailed the plain vote by 0.49 (17 Oct) and 0.17 (24 Oct),
-# while pick3's margin - one SE of a capped profit per bet - was 1.30 and 1.12, wider than any gap between subsets.
+# while pick3's margin - one SE of its RAW profit per bet, not a capped one as this comment said until 2026-12-22
+# (objective_kind: capped since that day) - was 1.30 and 1.12, wider than any gap between subsets.
 # The plain vote is also every enumerated subset's starting point, so the challenger is never below it; a challenger
 # that IS the plain vote and does not clear the served selection by the margin now serves it back.
 GATE_REVERT_MARGIN = 0.0
@@ -150,8 +222,16 @@ VARIETY_LINE = tres.DEFAULT_VARIETY_LINE
 # is written per evaluated combination at most every RESULT_THROTTLE_SECONDS (an evaluation takes milliseconds, so it
 # carries the evaluation count, not a draw), and per gate reference ("incumbent" / "default").
 RESULT_THROTTLE_SECONDS = 5.0
-# History (2026-12-22, src/StudyArchive.py): the run's --fresh / --history-from, None = continue the studies
+# History (2026-12-22, src/StudyArchive.py): the run's --fresh / --history-from, None = continue the studies.
+# A run of this script starts every study fresh (run_history, the search-defaults review of 2026-12-22): no sampler
+# reads the earlier rankings, so they only grow the database. tune_game called with HISTORY None (a self-check, a
+# scratch root) still continues.
 HISTORY = None
+# The methods rule (src/VoteRows.METHODS_SINCE, 2026-12-22): a day file is scored only when its vote rows carry the
+# stamp of the current methods, and the search runs only when those days are METHODS_MIN_COVERAGE of the window's
+# scoreable days outside the lockbox; until then - until the day files are rebuilt, or the window has filled with
+# new days - no selection is made and the plain vote of the candidate rows is served (serve_plain_vote).
+METHODS_RULE = True
 
 
 def is_running():
@@ -367,27 +447,27 @@ def score_day(predictions, realResult, dataset_name, mainCount):
     return float(len(ticketMains & realMains)), 1
 
 
-def evaluate_subset(members, weighted, dataset_name, evaluation_days, model_scores, specialColumnCount,
-                    fallbackMainCount, kenoSubsetSizes, subsetMode, subsetTemperature,
-                    confidencePenalty=DEFAULT_CONFIDENCE_PENALTY, variety_line=None):
+def subset_votes(members, weighted, dataset_name, evaluation_days, model_scores, specialColumnCount,
+                 fallbackMainCount, kenoSubsetSizes, subsetMode, subsetTemperature, ranks_by_day=None):
     """
-    Scores one subset: the selected rows are voted exactly as Predictor.py
-    will serve them (Helpers.build_vote_ensemble_predictions) on every
-    evaluation day where all of them exist, and scored per day like the
-    report scores the served rows - profit per bet for Keno, main-ticket hits
-    otherwise. Returns {"value", "mean", "days", "se"} with value the lower
-    confidence bound mean - confidencePenalty * std / sqrt(days) of that
-    per-day series (positional games add SLOT_ACCURACY_WEIGHT x the mean
-    share of slots the ticket got right) and se that standard error
-    std / sqrt(days), the unit of the gate's margin, or None when the subset is
-    infeasible: fewer than two
-    members (or voters: XGBoost and LightGBM alone on a market), a weighted
-    vote one member outweighs, or members that coexist on less than
-    MIN_TRIAL_COVERAGE of the window (and at least MIN_EVALUATION_DAYS).
+    The vote of one subset on every evaluation day it would be served on, by
+    the members that ran that day (src/VoteRows.present_members, 2026-12-23),
+    exactly as Predictor.py will serve it: [(day index, predictions,
+    main count)] - predictions the main ticket and, for keno, its playable
+    sub-selections (Helpers.build_vote_ensemble_predictions), on a positional
+    game the per-slot vote's ticket. None when the subset is infeasible
+    before any day is looked at: fewer than two members (or voters: XGBoost
+    and LightGBM alone on a market), or a weighted vote one member outweighs.
 
-    With `variety_line` (12 Nov 2026) the result also carries the draws variety fields of the vote's tickets on the
-    scored days (src/TuningResult.variety_of_tickets: same_ticket_mean, input_blind, ...) - the main ticket, or the
-    per-slot vote's ticket on a positional game. tune_game passes it for the lottery games only.
+    The vote does not depend on the results, only on the stored rows - which
+    is what lets the gate's null (selection_null) score the same votes
+    against fair results.
+
+    ranks_by_day (2026-12-22): per evaluation day, what each row votes with
+    on a set game (src/VoteRows.vote_ranks of the day's rows: its own
+    ranking of the whole range, read from the "Sampled" twin's stored
+    scores); None computes it here. A day whose rows left no scores (before
+    8 Nov 2026) votes by ticket membership, as it was served.
     """
     if len(members) < 2 or voter_count(members, dataset_name) < 2:
         return None  # a one-row "ensemble" is just that row - and on a market XGBoost + LightGBM are one (25 Oct 2026)
@@ -407,12 +487,16 @@ def evaluate_subset(members, weighted, dataset_name, evaluation_days, model_scor
     memberSet = set(members)
     positional = helpers.is_positional_game(dataset_name)
 
-    daily, slotAccuracy, tickets = [], [], []
-    for _, rows, realResult in evaluation_days:
+    votes = []
+    for index, (_, rows, _) in enumerate(evaluation_days):
         memberRows = [row for row in rows
                       if row.get("name") in memberSet and row.get("predictions") and row["predictions"][0]]
-        if len({row["name"] for row in memberRows}) < len(members):
-            continue  # a member did not run that day - production skips the row too
+        present = {row["name"] for row in memberRows}
+        if len(present) < len(members):
+            # members did not run that day: a broad selection votes with the rest, any other is skipped - the served rule
+            voting = present_members(members, present, dataset_name)
+            if voting is None or len(effective_members(voting, weights, dataset_name)) < 2:
+                continue
         if positional:
             # Per-slot vote over the full stored ticket (pick3: 3 digits;
             # Joker+: 6 digits + the zodiac code as slot 7), with the served
@@ -422,27 +506,138 @@ def evaluate_subset(members, weighted, dataset_name, evaluation_days, model_scor
             vote = positional_vote(memberRows, slotCount, model_scores=weights, game=dataset_name)
             if not vote:
                 continue
-            predictions = [vote["ticket"]]
-            mainCount = slotCount
-            slotAccuracy.append(sum(int(t) == int(r) for t, r in zip(vote["ticket"], realResult[:slotCount])) / slotCount)
+            votes.append((index, [vote["ticket"]], slotCount))
         else:
             mainCount = main_count_of(memberRows, specialColumnCount, fallbackMainCount)
+            ranks = ranks_by_day[index] if ranks_by_day is not None else vote_ranks(rows, dataset_name)
             predictions = helpers.build_vote_ensemble_predictions(
                 memberRows, mainCount, specialColumnCount, model_scores=weights,
-                keno_subset_sizes=kenoSubsetSizes, subset_mode=subsetMode, subset_temperature=subsetTemperature)
+                keno_subset_sizes=kenoSubsetSizes, subset_mode=subsetMode, subset_temperature=subsetTemperature,
+                row_ranks=ranks)
             if not predictions:
                 continue
-        dayScore, dayBets = score_day(predictions, realResult, dataset_name, mainCount)
-        if dayBets > 0:
-            daily.append(dayScore / dayBets)
-            if variety_line is not None:
-                # the scored days only - the ones the value is the mean of
-                tickets.append([int(n) for n in predictions[0]])
+            votes.append((index, predictions, mainCount))
+    return votes
 
-    result = bound_of(daily, slotAccuracy, len(evaluation_days), confidencePenalty)
-    if result is not None and variety_line is not None:
+
+def score_votes(votes, results, dataset_name, windowDays, confidencePenalty=DEFAULT_CONFIDENCE_PENALTY,
+                variety_line=None, day_names=None):
+    """
+    The value of a subset's votes (subset_votes) against `results` - one
+    result per evaluation day, the real ones or a fair copy's: {"value",
+    "mean", "days", "se", "objective"} with value the lower confidence bound
+    of the game's objective (objective_kind), se the standard error of the
+    series it bounds (the unit of the gate's margin) and mean its plain mean,
+    or None when there are no votes or they cover less than
+    MIN_TRIAL_COVERAGE of the window (and at least MIN_EVALUATION_DAYS).
+    The payout games also carry "profit_per_bet" (raw, uncapped - the
+    objective until 2026-12-22) and "lucky_strikes" as diagnostics.
+
+    With `variety_line` (12 Nov 2026) the result also carries the draws variety fields of the vote's tickets on the
+    scored days (src/TuningResult.variety_of_tickets: same_ticket_mean, input_blind, ...) - the main ticket, or the
+    per-slot vote's ticket on a positional game. tune_game passes it for the lottery games only.
+
+    With `day_names` (2026-12-23: one ISO day per evaluation day) the result also carries the per-day series of the
+    quantity the value bounds (src/TuningScore.SERIES_KEYS, keyed and dated by the day), which the gate pairs day by
+    day against its references and reads the served selection's out-of-sample score from (src/TuningGate.py).
+    tune_game passes them for the real results only - a fair copy of the gate's null needs none.
+    """
+    if votes is None:
+        return None
+    kind = objective_kind(dataset_name)
+    needed = max(MIN_EVALUATION_DAYS, int(np.ceil(MIN_TRIAL_COVERAGE * windowDays)))
+    tickets = []
+    dayKeys = [] if day_names is not None else None
+    if kind in ("capped_profit", "positional"):
+        betsByDay, hitsByDay = [], []
+        for index, predictions, mainCount in votes:
+            realResult = results[index]
+            if kind == "positional":
+                ticket = predictions[0]
+                profit = (helpers.jokerplus_ticket_profit(ticket, realResult) if helpers.is_jokerplus(dataset_name)
+                          else helpers.pick3_ticket_profit(ticket, realResult))
+                if profit is None:
+                    continue
+                betsByDay.append([(float(profit), None)])
+                hitsByDay.append(float(sum(int(t) == int(r) for t, r in zip(ticket, realResult[:mainCount]))))
+            else:
+                bets = []
+                for subset in predictions[1:]:
+                    profit = helpers.keno_ticket_profit(subset, realResult)
+                    if profit is not None:
+                        bets.append((float(profit), len(subset)))
+                if not bets:
+                    continue
+                betsByDay.append(bets)
+            if dayKeys is not None:
+                dayKeys.append(day_names[index])
+            if variety_line is not None:
+                tickets.append([int(n) for n in predictions[0]])
+        if len(betsByDay) < needed:
+            return None
+        scored = tscore.score_bets_by_day(betsByDay, hitsByDay if kind == "positional" else None, payout=True,
+                                          positional=(kind == "positional"), penalty=confidencePenalty, keys=dayKeys)
+        se = float(scored["score_se"] or 0.0)
+        if kind == "positional":
+            mean = float(scored["hits_mean"])
+        else:
+            # the bound is mean - penalty x se of the per-day capped profit per bet above a fair ticket
+            mean = float(scored["score"]) + float(confidencePenalty) * se
+        result = {"value": float(scored["score"]), "mean": mean, "days": int(scored["days"]), "se": se,
+                  "profit_per_bet": scored["profit_per_bet"], "lucky_strikes": scored["lucky_strikes"]}
+        result.update({key: scored[key] for key in tscore.SERIES_KEYS if key in scored})
+    else:
+        daily, slotAccuracy = [], []
+        for index, predictions, mainCount in votes:
+            realResult = results[index]
+            dayScore, dayBets = score_day(predictions, realResult, dataset_name, mainCount)
+            if dayBets > 0:
+                daily.append(dayScore / dayBets)
+                if dayKeys is not None:
+                    dayKeys.append(day_names[index])
+                if kind == "market":
+                    slotAccuracy.append(sum(int(t) == int(r) for t, r in zip(predictions[0], realResult[:mainCount])) / mainCount)
+                if variety_line is not None:
+                    # the scored days only - the ones the value is the mean of
+                    tickets.append([int(n) for n in predictions[0]])
+        result = bound_of(daily, slotAccuracy, windowDays, confidencePenalty)
+        if result is None:
+            return None
+        if dayKeys is not None:
+            # the series "se" is the standard error of (a market's slot-accuracy tie-breaker is one number, no series)
+            result.update(tscore.day_series(dayKeys, daily))
+    result["objective"] = kind
+    if variety_line is not None:
         result["variety"] = tres.variety_of_tickets(tickets, variety_line)
     return result
+
+
+def evaluate_subset(members, weighted, dataset_name, evaluation_days, model_scores, specialColumnCount,
+                    fallbackMainCount, kenoSubsetSizes, subsetMode, subsetTemperature,
+                    confidencePenalty=DEFAULT_CONFIDENCE_PENALTY, variety_line=None, ranks_by_day=None):
+    """
+    Scores one subset: the selected rows are voted exactly as Predictor.py
+    will serve them (subset_votes) on every evaluation day the subset would be
+    served on, and valued against the days' real results (score_votes): the lower
+    confidence bound mean - confidencePenalty * std / sqrt(days) of the
+    game's objective (objective_kind - main-ticket hits, keno's capped profit
+    per bet above a fair ticket, pick3's slot hits, a market's fixed-rule
+    units). Returns score_votes' dict, or None when the subset is infeasible:
+    fewer than two members (or voters: XGBoost and LightGBM alone on a
+    market), a weighted vote one member outweighs, or a subset served on
+    less than MIN_TRIAL_COVERAGE of the window (and at least
+    MIN_EVALUATION_DAYS).
+    """
+    votes = subset_votes(members, weighted, dataset_name, evaluation_days, model_scores, specialColumnCount,
+                         fallbackMainCount, kenoSubsetSizes, subsetMode, subsetTemperature, ranks_by_day=ranks_by_day)
+    return score_votes(votes, [realResult for _, _, realResult in evaluation_days], dataset_name,
+                       len(evaluation_days), confidencePenalty, variety_line=variety_line,
+                       day_names=day_names_of(evaluation_days))
+
+
+def day_names_of(evaluation_days):
+    """One ISO day per evaluation day: the keys and dates of a score's per-day series (score_votes)."""
+    return [date.strftime("%Y-%m-%d") for date, _, _ in evaluation_days]
 
 
 def bound_of(daily, slotAccuracy, windowDays, confidencePenalty=DEFAULT_CONFIDENCE_PENALTY):
@@ -515,10 +710,21 @@ def subset_weights(scores):
     return {name: round(float(weight_for(name)), 4) for name in scores}
 
 
-def search_subsets(candidates, evaluate, max_evaluations):
+def space_size(candidate_count, max_evaluations, space=DEFAULT_SEARCH_SPACE):
+    """How many combinations a search of `space` evaluates at most: 2(k+1) for "drop-one", else 2^k x 2 within the budget."""
+    full = 2 * (candidate_count + 1) if space == "drop-one" else 2 ** candidate_count * 2
+    return min(full, int(max_evaluations))
+
+
+def search_subsets(candidates, evaluate, max_evaluations, space="all"):
     """
-    Exhaustive enumeration of every (subset, weighted) combination when
-    2^k x 2 fits max_evaluations, otherwise a deterministic local search:
+    space "drop-one" (the default of a run since 2026-12-22, see SEARCH_SPACES):
+    the plain vote and the plain vote minus one row, each weighted and flat -
+    2(k+1) combinations in a fixed order, within max_evaluations.
+
+    space "all" (the search until then): exhaustive enumeration of every
+    (subset, weighted) combination when 2^k x 2 fits max_evaluations,
+    otherwise a deterministic local search:
     hill-climbing over single include-flag toggles and the weighted flip,
     started from the all-in vote (weighted and flat) and from the best pair,
     until no neighbour improves or the budget is spent. Every combination is
@@ -542,7 +748,14 @@ def search_subsets(candidates, evaluate, max_evaluations):
         result = score(mask, weighted)
         return result["value"] if result else float("-inf")
 
-    if 2 ** k * 2 <= max_evaluations:
+    if space == "drop-one":
+        how = "plain vote minus at most one row"
+        allIn = tuple([True] * k)
+        for mask in [allIn] + [allIn[:i] + (False,) + allIn[i + 1:] for i in range(k)]:
+            for weighted in (True, False):
+                if len(cache) < max_evaluations:
+                    score(mask, weighted)
+    elif 2 ** k * 2 <= max_evaluations:
         how = "exhaustive"
         for bits in range(2 ** k):
             mask = tuple(bool(bits >> i & 1) for i in range(k))
@@ -592,12 +805,130 @@ def search_subsets(candidates, evaluate, max_evaluations):
     return ranking, len(cache), infeasible, how
 
 
-def record_results(study, candidates, ranking, limit, runTag):
+def fair_results(dataset_name, evaluation_days, rng):
+    """
+    One fair copy of the window's results, a list aligned with
+    evaluation_days, for the gate's null (selection_null, 2026-12-22).
+
+    A lottery game: every day's result is drawn anew under the game's own
+    rules and nothing else - src/ControlHistories.synthetic_row, the rule of
+    the null controls (the main numbers without replacement from the game's
+    range, pick3's and Joker+'s digits with replacement, the special columns
+    from today's ranges) - cut to the length of the day's stored result.
+    Never the real results dealt to other days: every such copy keeps the
+    window's number frequencies, so a frequency edge is in the null as well
+    and can never be seen against it.
+
+    A market game has no drawing rule. Its fair process is a direction
+    nobody can call: each day's stored bins are kept or mirrored as a whole
+    (bin b -> K-1-b for every instrument) with probability one half. That
+    keeps what a day's instruments share - most of them rise or fall
+    together, which is what makes a day's units swing - and removes any edge
+    in the direction. The synthetic walk of src/ControlHistories draws every
+    instrument on its own; its day totals are narrower than a real market's,
+    so the best combination's gain under it would be too small a hurdle.
+    """
+    if helpers.is_market_game(dataset_name):
+        top = MARKET_BINS - 1
+        return [[top - int(b) for b in realResult] if rng.random() < 0.5 else [int(b) for b in realResult]
+                for _, _, realResult in evaluation_days]
+    from src.ControlHistories import GAME_CONFIG, synthetic_row, trailing_ranges   # lazy: it imports the statistical tuner
+    cfg = GAME_CONFIG[dataset_name]
+    positional = helpers.is_positional_game(dataset_name)
+    skip_last, special_count = cfg["skip_last_columns"], cfg["special_column_count"]
+    trailing = trailing_ranges(dataset_name, [], cfg)   # the special columns' ranges; Lotto's bonus needs none
+    return [synthetic_row(rng, cfg, positional, trailing, special_count, skip_last)[:len(realResult)]
+            for _, _, realResult in evaluation_days]
+
+
+def null_seed(dataset_name, evaluation_days):
+    """The null's seed: the game and its window's last day, so a rerun on the same window draws the same copies."""
+    last = evaluation_days[-1][0].strftime("%Y-%m-%d") if evaluation_days else ""
+    return zlib.crc32(f"{dataset_name}|{last}|{len(evaluation_days)}".encode("utf-8"))
+
+
+def selection_null(candidates, dataset_name, evaluation_days, evaluator, search, blind=(), copies=NULL_COPIES,
+                   percentile=NULL_PERCENTILE, seed=None, progress=None):
+    """
+    The max-statistic null of the gate (2026-12-22, see NULL_COPIES): on
+    `copies` fair copies of the window (fair_results - the stored tickets
+    stay, the results are fair) the run's own search is repeated and the best
+    usable combination's gain over the plain vote is taken.
+
+      evaluator(results, days)  -> evaluate(members, weighted) for a copy
+                                   (days: the evaluation days with the copy's
+                                   results in place of the real ones)
+      search(evaluate)          -> search_subsets' return value
+      blind                     {(members tuple, weighted)} that cannot be the
+                                challenger (input-blind votes: the tickets do
+                                not change with the results, so the same
+                                combinations are blind in every copy)
+
+    Returns {"copies", "percentile", "gain": that percentile of the gains,
+    "gainMean", "gainMax"}, or None when the plain vote cannot be scored or
+    no combination is usable (then there is nothing to gate).
+    """
+    rng = np.random.default_rng(null_seed(dataset_name, evaluation_days) if seed is None else seed)
+    blind = set(blind or ())
+    gains = []
+    for copy_index in range(int(copies)):
+        results = fair_results(dataset_name, evaluation_days, rng)
+        days = [(date, rows, result) for (date, rows, _), result in zip(evaluation_days, results)]
+        evaluate = evaluator(results, days)
+        plain = evaluate(list(candidates), True)
+        if not plain:
+            return None
+        ranking = search(evaluate)[0]
+        best = next((item[0] for item in ranking if (tuple(item[1]), bool(item[2])) not in blind), None)
+        if best is None:
+            return None
+        gains.append(float(best) - float(plain["value"]))
+        if progress:
+            progress(copy_index + 1, int(copies))
+    if not gains:
+        return None
+    return {"copies": len(gains), "percentile": float(percentile), "gain": float(np.percentile(gains, percentile)),
+            "gainMean": float(np.mean(gains)), "gainMax": float(np.max(gains))}
+
+
+def distinct_votes(combinations, vote_scores, dataset_name):
+    """
+    How many different votes the (members, weighted) combinations are (2026-12-23): a weighted vote that weighs
+    every member as the flat one does (src/VoteRows.weighted_is_flat - on a set game every combination, until a gate
+    record carries an out-of-sample score) is its flat twin's vote, scored twice. The count is what the gate's
+    selection term is taken for (TuningGate.challenge n_trials): the challenger is the best of that many votes.
+    """
+    seen = set()
+    for members, weighted in combinations:
+        members = list(members)
+        flat = (not weighted) or weighted_is_flat(members, vote_scores, dataset_name)
+        seen.add((tuple(sorted(members)), not flat))
+    return len(seen)
+
+
+def without_twins(ranking, vote_scores, dataset_name):
+    """
+    The ranking without the flat twin of a weighted vote that weighs every member 1.0 (2026-12-23): the same vote,
+    the same value, once is enough - in the study, and in the count the gate's selection term is taken for. The
+    weighted one stays: the plain vote the gate reverts to is the weighted all-in vote.
+    """
+    weightedFlat = {tuple(item[1]) for item in ranking
+                    if item[2] and weighted_is_flat(list(item[1]), vote_scores, dataset_name)}
+    return [item for item in ranking if item[2] or tuple(item[1]) not in weightedFlat]
+
+
+def record_results(study, candidates, ranking, limit, runTag, results=None):
     """
     Writes the ranking (best first, at most `limit` entries) into the Optuna
     study as completed trials - the include flags and the weighted flag as
     categorical parameters, members/mean/days/run as user attributes - so
     db.sqlite3 and the dashboard carry this run's ranking without duplicates.
+
+    `results` (2026-12-23): {(members tuple, weighted): score_votes' result}
+    of the evaluated combinations - a recorded trial's "tuning" then carries
+    what the bound is of and its per-day series, which the gate pairs day by
+    day against its references (the ranking's own entries hold the summary
+    figures only).
     """
     distributions = {include_param(name): optuna.distributions.CategoricalDistribution([True, False])
                      for name in candidates}
@@ -606,21 +937,28 @@ def record_results(study, candidates, ranking, limit, runTag):
     for value, members, weighted, mean, days, se, variety in ranking[:limit]:
         params = {include_param(name): (name in members) for name in candidates}
         params["subsetEnsembleWeighted"] = bool(weighted)
+        extra = (results or {}).get((tuple(members), bool(weighted)))
         study.add_trial(optuna.trial.create_trial(
             params=params, distributions=distributions, value=float(value),
             user_attrs={"members": list(members), "mean": float(mean), "scored_days": int(days), "run": runTag,
-                        "tuning": subset_tuning(value, mean, days, se, variety)}))
+                        "tuning": subset_tuning(value, mean, days, se, variety, extra=extra)}))
         recorded += 1
     return recorded
 
 
-def subset_tuning(value, mean, days, se, variety=None):
+def subset_tuning(value, mean, days, se, variety=None, extra=None):
     """
     The gate's diagnostics for a scored combination (TuningGate.challenge reads a trial's "tuning" attr), with the
-    draws variety fields (input_blind, same_ticket_mean, ...) when the variety rule scored them (12 Nov 2026).
+    draws variety fields (input_blind, same_ticket_mean, ...) when the variety rule scored them (12 Nov 2026) and,
+    from a score_votes result as `extra` (2026-12-22), what the bound is of ("objective", objective_kind), a payout
+    game's raw profit per bet and lucky strikes, and the per-day series (src/TuningScore.SERIES_KEYS, 2026-12-23) the
+    gate takes its paired margins and the out-of-sample score from - the gate leaves the series out of its record.
     """
     out = {"score": float(value), "kind": "subset_bound", "days": int(days), "mean": float(mean),
            "score_se": (float(se) if se is not None else None)}
+    for key in ("objective", "profit_per_bet", "lucky_strikes") + tuple(tscore.SERIES_KEYS):
+        if extra and extra.get(key) is not None:
+            out[key] = extra[key]
     if variety:
         out.update(variety)
     return out
@@ -636,8 +974,9 @@ def reference_flags(existingData, candidates):
     "subsetEnsembleWeighted" (weighted by default, as Predictor.
     addSubsetEnsemblePrediction reads it). When nothing was ever written, or
     a served member is no longer a candidate (a row the pipeline stopped
-    emitting: live, Predictor skips the row on every day that member is
-    absent, so the selection serves nothing), the served flags are all False:
+    emitting: live, Predictor skips a small selection on every day that
+    member is absent, and a broad one votes without it, which is no
+    combination of what was selected), the served flags are all False:
     the incumbent then scores -inf (evaluate_subset needs two members), so
     the run writes the challenger when it clears the plain vote by the
     margin and the plain vote otherwise, and the row is served again. The
@@ -660,7 +999,7 @@ def reference_flags(existingData, candidates):
     missing = [name for name in members if name not in candidates]
     if missing:
         return nothing, defaults, (f"served member(s) not among this run's candidates: {', '.join(missing)} - "
-                                   f"the served selection cannot be served and is scored as nothing")
+                                   f"the served selection cannot vote as it was selected and is scored as nothing")
     served = {include_param(name): (name in set(members)) for name in candidates}
     served["subsetEnsembleWeighted"] = bool(existingData.get("subsetEnsembleWeighted", True))
     return served, defaults, None
@@ -674,7 +1013,7 @@ def gate_objective(trial, candidates, evaluate):
     if not result:
         return float("-inf")
     trial.set_user_attr("tuning", subset_tuning(result["value"], result["mean"], result["days"], result.get("se"),
-                                                result.get("variety")))
+                                                result.get("variety"), extra=result))
     return float(result["value"])
 
 
@@ -704,15 +1043,32 @@ def study_name(dataset_name):
     return f"{dataset_name}-subset_ensemble"
 
 
+def run_history(args, now=None, log=print):
+    """
+    The run's history (2026-12-22, the search-defaults review): what --fresh / --history-from ask for, and without
+    either a fresh start stamped now - every run of this tuner starts its studies fresh. The studies hold the
+    rankings of earlier runs and no sampler reads them: the search is an enumeration.
+    """
+    asked = sarchive.asked(args, now=now, log=log)
+    if asked:
+        return asked
+    stamp = sarchive.stamp_now(now)
+    if log:
+        log(f"History: every study of this run starts fresh ({stamp}) - the tuner's default since 2026-12-22")
+    return {"": stamp}
+
+
 def tune_game(dataset_name, path, evaluationDayCount, maxEvaluations, recordLimit, confidencePenalty, optunaDatabase, runTag,
-              lockbox=None, variety_line=None, result_file=None):
+              lockbox=None, variety_line=None, result_file=None, space=DEFAULT_SEARCH_SPACE, null_copies=NULL_COPIES):
     """
     _tune_game, with the result file's "failed" when it raises (12 Nov 2026). variety_line: the variety rule's line
-    (None: off - main() always passes one); result_file: the Hyperopts page's JSON file (None: nothing written).
+    (None: off - main() always passes one); result_file: the Hyperopts page's JSON file (None: nothing written);
+    space: the search space (SEARCH_SPACES); null_copies: the fair copies of the gate's null (NULL_COPIES).
     """
     try:
         return _tune_game(dataset_name, path, evaluationDayCount, maxEvaluations, recordLimit, confidencePenalty,
-                          optunaDatabase, runTag, lockbox=lockbox, variety_line=variety_line, result_file=result_file)
+                          optunaDatabase, runTag, lockbox=lockbox, variety_line=variety_line, result_file=result_file,
+                          space=space, null_copies=null_copies)
     except Exception as e:
         tres.safe_write_result(result_file, study_name(dataset_name), status="failed", current=None, error=str(e)[:500])
         raise
@@ -725,8 +1081,14 @@ def _skipped(result_file, dataset_name, reason):
                            reason=reason, finishedAt=tres.now_iso())
 
 
+def _number_or_none(value):
+    """A finite float, else None: bestParams_<game>.json is read by Node as well, which rejects NaN and Infinity."""
+    return float(value) if isinstance(value, (int, float)) and np.isfinite(value) else None
+
+
 def _tune_game(dataset_name, path, evaluationDayCount, maxEvaluations, recordLimit, confidencePenalty, optunaDatabase,
-               runTag, lockbox=None, variety_line=None, result_file=None):
+               runTag, lockbox=None, variety_line=None, result_file=None, space=DEFAULT_SEARCH_SPACE,
+               null_copies=NULL_COPIES):
     """
     One game: the candidate rows, the search, this run's ranking into the
     study, the gate, the write. Extracted from __main__ on 15 Oct 2026 so a
@@ -740,6 +1102,17 @@ def _tune_game(dataset_name, path, evaluationDayCount, maxEvaluations, recordLim
     lengthened to make up for them (until 26 Oct 2026 this tuner had no
     lockbox code at all: 25-26 of the ~100 days of euromillions, lotto and
     eurodreams were lockbox draws, 12 of vikinglotto's 48).
+
+    The methods rule (METHODS_RULE, 2026-12-22): the days whose vote rows do
+    not carry the stamp of the current methods leave the window the same
+    way, and while the stamped days are less than METHODS_MIN_COVERAGE of it
+    nothing is searched - the plain vote of the candidate rows is written and
+    the record says why.
+
+    The gate is selection-aware since 2026-12-22 (selection_null): the
+    search is repeated on fair copies of the window and the challenger must
+    gain more over the plain vote than the 95th percentile of what the best
+    combination gains there.
 
     The result file (12 Nov 2026): "running" at the start (wanted = the evaluation budget, then the number this game's
     search will really evaluate), "current" per evaluated combination (throttled, no draw: one takes milliseconds) and
@@ -767,7 +1140,20 @@ def _tune_game(dataset_name, path, evaluationDayCount, maxEvaluations, recordLim
                  f"a currentPrediction and a realResult{' outside the lockbox' if lockedDays else ''} "
                  f"(need at least {MIN_EVALUATION_DAYS})")
         return
-    print(f"Evaluating on {len(evaluation_days)} days "
+
+    # The methods rule (2026-12-22): only the days made under the current methods are scored, and only when they
+    # are most of the window - otherwise the plain vote is served, below, once the candidates are known
+    scoreableDays = len(evaluation_days)
+    stampedDays = [day for day in evaluation_days if made_under_current_methods(day[1])]
+    covered = (not METHODS_RULE) or (len(stampedDays) >= MIN_EVALUATION_DAYS
+                                     and len(stampedDays) >= METHODS_MIN_COVERAGE * scoreableDays)
+    methods = {"since": METHODS_SINCE, "days": len(stampedDays), "of": scoreableDays, "needed": METHODS_MIN_COVERAGE}
+    if METHODS_RULE:
+        print(f"Made under the methods of {METHODS_SINCE}: {len(stampedDays)} of {scoreableDays} scoreable days"
+              + ("" if covered else f" - less than {METHODS_MIN_COVERAGE:.0%}: no selection, the plain vote is served"))
+        if covered:
+            evaluation_days = stampedDays
+    print(f"{'Evaluating on' if covered else 'Candidates from'} {len(evaluation_days)} days "
           f"({evaluation_days[0][0].date()} .. {evaluation_days[-1][0].date()})")
 
     candidates, stale = candidate_rows(evaluation_days)
@@ -803,14 +1189,68 @@ def _tune_game(dataset_name, path, evaluationDayCount, maxEvaluations, recordLim
                                              f"bestParams_{dataset_name}.json, nothing to score profit on")
         return
 
+    modelScores = existingData.get("modelScores", {})
+
+    if not covered:
+        # Nothing is scored on tickets of the methods before: no search, no study, no weights. The plain vote - every
+        # candidate row, weighted - is what the gate itself reverts to; it is written here unless it is served already.
+        if voter_count(candidates, dataset_name) < 2:
+            _skipped(result_file, dataset_name, "the candidate rows are one voter on a market game")
+            return
+        served, defaults, note = reference_flags(existingData, candidates)
+        already = note is None and served == defaults
+        decision = "kept" if already else "reverted"
+        reason = (f"{len(stampedDays)} of the window's {scoreableDays} scoreable days were made under the methods of "
+                  f"{METHODS_SINCE} (a selection needs {METHODS_MIN_COVERAGE:.0%}): nothing is selected on tickets of "
+                  f"the methods before. The plain vote of the {len(candidates)} candidate rows is served until the day "
+                  f"files are rebuilt or the window has filled with new days"
+                  + (" - it is served already" if already else ""))
+        record = {"date": datetime.now(timezone.utc).isoformat(timespec="seconds"), "tuner": "HyperoptEnsemble",
+                  # as a gate record names itself (src/TuningGate.challenge); nothing was scored, so there is no
+                  # out-of-sample score and no install to count one from - the first scored run starts that count
+                  "label": studyName, "sample": "in-sample", "servedScoreOos": None,
+                  "window_days": windowDays, "lockbox_days_withheld": len(lockedDays), "decision": decision,
+                  "reason": reason, "trial": None, "challenger": None, "incumbent": None, "default": None,
+                  "challenger_tuning": None, "incumbent_tuning": None, "default_tuning": None,
+                  "methods": methods, "candidates": list(candidates)}
+        existingData.setdefault("tuningGate", {})[ROW_NAME] = record
+        if not already:
+            existingData.update({
+                "subsetEnsembleModels": list(candidates),
+                "subsetEnsembleWeighted": True,
+                "subsetEnsembleObjective": None,
+                "subsetEnsembleMean": None,
+                "subsetEnsembleTunedOn": {"days": 0, "from": None, "to": None, "lockboxDaysWithheld": len(lockedDays),
+                                          "candidates": len(candidates), "evaluated": 0, "search": "none",
+                                          "confidencePenalty": confidencePenalty, "decision": decision,
+                                          "methods": METHODS_SINCE},
+            })
+        if helpers.is_market_game(dataset_name) and existingData.pop(SUBSET_WEIGHTS_KEY, None) is not None:
+            # the market weights were each row's own score on tickets of the methods before: gone with the selection,
+            # the weighted vote falls back to modelScores until a run scores the rows again
+            record["weights_note"] = f"{SUBSET_WEIGHTS_KEY} removed - scored on tickets of the methods before"
+        record.update(vote_shape(list(existingData.get("subsetEnsembleModels") or []),
+                                 bool(existingData.get("subsetEnsembleWeighted", True)),
+                                 weight_scores(dataset_name, existingData, modelScores), dataset_name))
+        print(f"  {studyName}: {decision.upper()} - {reason}")
+        with open(jsonBestParamsFilePath, "w+") as outfile:
+            json.dump(existingData, outfile, indent=4)
+        if result_file:
+            writes = tres.writes_between(servedBefore, existingData, rows=[ROW_NAME])
+            tres.safe_write_result(result_file, studyName, status="done", current=None, decision=decision, reason=reason,
+                                   summary=f"  {studyName}: {reason}", record=record, challengerParams=None,
+                                   wanted=0, finishedAt=tres.now_iso(), **writes)
+        return
+
     specialColumnCount = next(
         (count for game, count in Helpers.SPECIAL_COLUMN_COUNTS.items() if game in dataset_name), 0)
     fallbackMainCount = main_count_of(evaluation_days[-1][1], specialColumnCount, 0)
-    modelScores = existingData.get("modelScores", {})
-    # What the weighted vote is weighted with: modelScores, and on a market each candidate's own score under this
-    # objective on this window (25 Oct 2026) - written with the selection below, so the served row and every
-    # combination scored here, the gate's references included, weigh the members alike
-    voteScores, memberResults = modelScores, None
+    # What the weighted vote is weighted with (src/VoteRows.weight_scores): on a set game the rows' out-of-sample
+    # scores and nothing else since 2026-12-22 (every row 1.0 until a gate record carries one), on pick3 and Joker+
+    # modelScores, and on a market each candidate's own score under this objective on this window (25 Oct 2026) -
+    # written with the selection below, so the served row and every combination scored here, the gate's references
+    # included, weigh the members alike
+    voteScores, memberResults = weight_scores(dataset_name, existingData, modelScores), None
     if helpers.is_market_game(dataset_name):
         memberResults = member_scores(candidates, dataset_name, evaluation_days, confidencePenalty)
         voteScores = subset_weights(memberResults) or modelScores   # none scored: what the served row falls back to
@@ -824,15 +1264,64 @@ def _tune_game(dataset_name, path, evaluationDayCount, maxEvaluations, recordLim
     # keno below, so it is served with what it is gated with (keno_slicing).
     subsetMode, subsetTemperature, slicingFrom = keno_slicing(existingData)
 
-    evaluate = lambda members, weighted, dataset_name=dataset_name, evaluation_days=evaluation_days, \
-                      voteScores=voteScores, specialColumnCount=specialColumnCount, \
-                      fallbackMainCount=fallbackMainCount, kenoSubsetSizes=kenoSubsetSizes, \
-                      subsetMode=subsetMode, subsetTemperature=subsetTemperature: \
-        evaluate_subset(members, weighted, dataset_name, evaluation_days, voteScores,
-                        specialColumnCount, fallbackMainCount, kenoSubsetSizes, subsetMode,
-                        subsetTemperature, confidencePenalty, variety_line=varietyLine)
+    # What each row votes with on a set game: its own ranking of the whole range, from the scores the day file kept
+    # (src/VoteRows.vote_ranks, 2026-12-22) - once per day, whatever the combination
+    ranksByDay = [vote_ranks(rows, dataset_name) for _, rows, _ in evaluation_days]
+    realResults = [realResult for _, _, realResult in evaluation_days]
+    dayNames = day_names_of(evaluation_days)
+    votesCache = {}
+    # every combination's result on the real draws, with its per-day series: what a recorded trial's "tuning" carries
+    # to the gate (record_results, 2026-12-23)
+    realScored = {}
 
-    planned = min(2 ** len(candidates) * 2, int(maxEvaluations))
+    def votes_for(members, weighted, scores, cacheable):
+        # a combination's votes do not depend on the results: voted once, scored against the real results and
+        # against every fair copy of the gate's null
+        key = (tuple(members), bool(weighted))
+        if cacheable and key in votesCache:
+            return votesCache[key]
+        votes = subset_votes(members, weighted, dataset_name, evaluation_days, scores, specialColumnCount,
+                             fallbackMainCount, kenoSubsetSizes, subsetMode, subsetTemperature, ranks_by_day=ranksByDay)
+        if cacheable:
+            votesCache[key] = votes
+        return votes
+
+    def evaluator(results, scores=None, variety=None, real=False):
+        """
+        evaluate(members, weighted) against `results`; `scores`: other vote weights than this run's (a null copy's);
+        `real`: the window's own results - scored with the per-day series and kept (realScored).
+        """
+        own = scores is None
+        scores = voteScores if own else scores
+
+        def evaluate(members, weighted):
+            # a flat vote reads no weights, so its votes are the same under any
+            votes = votes_for(members, weighted, scores, own or not weighted)
+            result = score_votes(votes, results, dataset_name, len(evaluation_days), confidencePenalty,
+                                 variety_line=variety, day_names=dayNames if real else None)
+            if real and result:
+                realScored[(tuple(members), bool(weighted))] = result
+            return result
+        return evaluate
+
+    evaluate = evaluator(realResults, variety=varietyLine, real=True)
+
+    def null_evaluator(results, days):
+        # A market's vote weights are each candidate's own score on the window: part of what the run chose from the
+        # results, so a fair copy derives its own from its own results
+        if memberResults is None:
+            return evaluator(results)
+        return evaluator(results, scores=subset_weights(member_scores(candidates, dataset_name, days, confidencePenalty))
+                         or modelScores)
+
+    if not evaluate(list(candidates), True):
+        _skipped(result_file, dataset_name, f"the plain vote of the {len(candidates)} candidate rows cannot be scored "
+                 f"(it votes on less than {MIN_TRIAL_COVERAGE:.0%} of the window, or one row outweighs the rest): "
+                 f"nothing to measure a selection against - keeping existing params")
+        return
+
+    planned = space_size(len(candidates), maxEvaluations, space)
+    search = lambda evaluateCopy: search_subsets(candidates, evaluateCopy, maxEvaluations, space)
     search_evaluate = evaluate
     if result_file:
         tres.safe_write_result(result_file, studyName, wanted=planned)
@@ -860,26 +1349,33 @@ def _tune_game(dataset_name, path, evaluationDayCount, maxEvaluations, recordLim
             return result
 
     searchStart = time.time()
-    ranking, evaluated, infeasible, how = search_subsets(candidates, search_evaluate, maxEvaluations)
+    ranking, evaluated, infeasible, how = search(search_evaluate)
     print(f"{how}: {evaluated} combinations evaluated ({infeasible} infeasible) "
           f"in {time.time() - searchStart:.1f}s")
     if not ranking:
-        _skipped(result_file, dataset_name, f"no feasible subset (members never coexist on "
+        _skipped(result_file, dataset_name, f"no feasible subset (none votes on "
                                              f"{MIN_TRIAL_COVERAGE:.0%} of the window) - keeping existing params")
         return
+    # every scored combination, the twins with them: the null's copies score them all, so all of them are named blind
+    scoredRanking = ranking
+    ranking = without_twins(ranking, voteScores, dataset_name)
+    if len(ranking) < len(scoredRanking):
+        print(f"  {len(scoredRanking) - len(ranking)} flat votes are their weighted twin's (every member weighs 1.0): "
+              f"{len(ranking)} different votes")
 
     # The study is the record of this run's ranking (best first,
     # no duplicates); older runs' trials stay as history and
     # RUNNING leftovers of a killed run are marked failed.
     # History (2026-12-22, src/StudyArchive.py): a run asked to start fresh - or a game marked so on the Hyperopts
-    # page since this study's trials - has the earlier runs' rankings archived and removed before this one is added
+    # page since this study's trials - has the earlier runs' rankings archived and removed before this one is added.
+    # A run of this script always asks (run_history).
     sarchive.ensure(studyName, optunaDatabase, HISTORY, tuner="ensemble", game=dataset_name, row="",
                     result_file=result_file)
     study = open_study(studyName, optunaDatabase, quiet=True)
     fail_stale_running_trials(study)
     known_trials = {t.number for t in study.get_trials(deepcopy=False)}   # before this run's ranking is added
     recordStart = time.time()
-    recorded = record_results(study, candidates, ranking, recordLimit, runTag)
+    recorded = record_results(study, candidates, ranking, recordLimit, runTag, results=realScored)
     print(f"Recorded the best {recorded} combinations into study {studyName} "
           f"in {time.time() - recordStart:.1f}s")
     tres.safe_write_result(result_file, studyName,
@@ -891,7 +1387,8 @@ def _tune_game(dataset_name, path, evaluationDayCount, maxEvaluations, recordLim
 
     value, members, weighted, mean, days, _se, _variety = ranking[0]
     baseline = next((item for item in ranking if len(item[1]) == len(candidates) and item[2]), None)
-    metric = "profit per bet" if dataset_name in PAYOUT_GAMES else ("fixed-rule units per day" if helpers.is_market_game(dataset_name) else "avg main hits")
+    metric = {"capped_profit": "capped profit per bet above a fair ticket", "positional": "slot hits",
+              "market": "fixed-rule units per day", "hits": "avg main hits"}[objective_kind(dataset_name)]
     if helpers.is_positional_game(dataset_name):
         metric += " (per-slot vote)"
     print(f"Best subset for {dataset_name} ({metric} {mean:.4f}, lower bound {value:.4f} on "
@@ -918,23 +1415,105 @@ def _tune_game(dataset_name, path, evaluationDayCount, maxEvaluations, recordLim
         print(f"  {studyName}: {note}")
     study = open_study(studyName, optunaDatabase, quiet=True)
     objective = lambda trial, candidates=candidates, evaluate=evaluate: gate_objective(trial, candidates, evaluate)
-    gateEvaluate = None
     if result_file:
         tres.safe_write_result(result_file, studyName, status="gate", current=None)
 
-        def gateEvaluate(params, role):
-            # the gate's own default (TuningGate.evaluate_reference in a forked child), with the reference named first
+    def gateEvaluate(params, role):
+        # the gate's own default (TuningGate.evaluate_reference in a forked child), with the reference named first
+        if result_file:
             tres.safe_write_result(result_file, studyName, current=tres.current(role, None, None))
-            return evaluate_reference(objective, params, GATE_TIMEOUT_SECONDS, f"{studyName} {role}")
+        score, tuning = evaluate_reference(objective, params, GATE_TIMEOUT_SECONDS, f"{studyName} {role}")
+        if score is None:
+            # A reference the child could not score (a timeout, an error) "cannot block" in the gate - but the null's
+            # margin is measured against the plain vote, so here it is scored again in this process rather than
+            # dropped (2026-12-22): the evaluation is a few array operations, nothing a fork has to isolate
+            try:
+                trial = optuna.trial.FixedTrial(dict(params))
+                score, tuning = float(objective(trial)), trial.user_attrs.get("tuning")
+            except Exception as e:
+                print(f"  {studyName} {role}: not scored in this process either ({e})")
+                score, tuning = None, None
+        return score, tuning
+
+    # The selection-aware margin (2026-12-22, NULL_COPIES): the same search on fair copies of the window. Input-blind
+    # combinations cannot be the challenger, here or there - their tickets do not change with the results.
+    null, gateMargin = None, GATE_MARGIN
+    if GATE_ENABLED:
+        blindCombinations = {(tuple(item[1]), bool(item[2])) for item in scoredRanking
+                             if (item[6] or {}).get("input_blind") is True}
+        nullState = {"written": 0.0}
+
+        def null_progress(done, of):
+            now = time.time()
+            if result_file and (now - nullState["written"] >= RESULT_THROTTLE_SECONDS or done >= of):
+                nullState["written"] = now
+                tres.safe_write_result(result_file, studyName, current=tres.current("fair copies of the window", done, of))
+
+        nullStart = time.time()
+        null = selection_null(candidates, dataset_name, evaluation_days, null_evaluator, search, blind=blindCombinations,
+                              copies=max(NULL_MIN_COPIES, int(null_copies)), progress=null_progress)
+        if null:
+            gateMargin = max(GATE_MARGIN, null["gain"])
+            print(f"  selection null: on {null['copies']} fair copies of the window the best of {evaluated} combinations "
+                  f"gains {null['gainMean']:+.4f} over the plain vote on average, {null['gain']:+.4f} at the "
+                  f"{null['percentile']:g}th percentile - the challenger's margin ({time.time() - nullStart:.1f}s)")
+        else:
+            # no null, no measure of what selection alone gives: the challenger is not written (fail closed)
+            gateMargin = float("inf")
+            print(f"  selection null: could not be built (no usable combination, or the plain vote unscored on a "
+                  f"copy) - the challenger is not written")
+    # n_trials (2026-12-23, the gate's own selection term - src/TuningGate.margin_in_se): the challenger is the best
+    # of every usable vote the search scored (distinct_votes), not of the DEFAULT_RECORD_TRIALS recorded ones. The
+    # gate's margin against each reference is then the larger of the null's percentile above and (the expected lead
+    # of the best of that many + GATE_SE_MARGIN) standard errors of the paired day-by-day difference: two readings of
+    # the same selection - the null knows how alike the combinations are, the paired difference how alike the
+    # challenger and the reference - and the challenger has to clear both.
+    usable = distinct_votes([(item[1], item[2]) for item in ranking
+                             if not (GATE_ENABLED and (tuple(item[1]), bool(item[2])) in blindCombinations)],
+                            voteScores, dataset_name)
     outcome = challenge(study, known_trials, objective, served, make_defaults(defaults, existingData),
-                        timeout_seconds=GATE_TIMEOUT_SECONDS, label=studyName, margin=GATE_MARGIN,
+                        timeout_seconds=GATE_TIMEOUT_SECONDS, label=studyName, margin=gateMargin,
                         enabled=GATE_ENABLED, window_days=windowDays, se_margin=GATE_SE_MARGIN,
                         lockbox_withheld=len(lockedDays), revert_margin=GATE_REVERT_MARGIN, evaluate=gateEvaluate,
                         variety=varietyLine is not None,
-                        variety_rule=tres.variety_rule(varietyLine, "draws") if varietyLine is not None else None)
-    print(outcome["summary"])
+                        variety_rule=tres.variety_rule(varietyLine, "draws") if varietyLine is not None else None,
+                        n_trials=max(1, usable), row=ROW_NAME)
     record = outcome["record"]
     record["candidates"] = list(candidates)
+    record["methods"] = methods
+    if GATE_ENABLED:
+        # what the margin was made of, beside subsetEnsembleMean: the mean is in-sample, the best of `combinations`
+        challengerScore, defaultScore = _number_or_none(outcome["challenger"]), _number_or_none(outcome["default"])
+        realGain = challengerScore - defaultScore if challengerScore is not None and defaultScore is not None else None
+        record["selectionNull"] = {
+            "rule": (f"the challenger is written only when its gain over the plain vote exceeds the "
+                     f"{NULL_PERCENTILE:g}th percentile of the best combination's gain on fair copies of the window "
+                     f"(the same stored tickets, the same search, "
+                     + ("each day's bins kept or mirrored" if helpers.is_market_game(dataset_name)
+                        else "results drawn under the game's own rules") + ")"),
+            "search": how, "combinations": int(evaluated),
+            # the different votes among them that could be the challenger (distinct_votes): the gate's n_trials
+            "votes": int(usable),
+            "copies": null["copies"] if null else 0,
+            "percentile": NULL_PERCENTILE,
+            "gain": round(null["gain"], 6) if null else None,
+            "gainMean": round(null["gainMean"], 6) if null else None,
+            "gainMax": round(null["gainMax"], 6) if null else None,
+            "realGain": round(realGain, 6) if realGain is not None else None,
+            # "above selection noise" only for a challenger that was written: one above the null's percentile that
+            # the gate still kept out (its margin on the paired difference, the served selection) says so
+            "verdict": ("not built - the challenger is not written" if not null
+                        else "above selection noise" if outcome["decision"] == "replaced"
+                        else "above the null's percentile, not written by the gate" if realGain is not None and realGain > null["gain"]
+                        else "no combination above selection noise"),
+        }
+        if null and outcome["decision"] != "replaced" and record["selectionNull"]["verdict"].startswith("no combination"):
+            record["reason"] = f"{record['reason']} - no combination above selection noise" \
+                               f" (gain {realGain if realGain is None else format(realGain, '+.4f')} against " \
+                               f"{null['gain']:+.4f}, the {NULL_PERCENTILE:g}th percentile on {null['copies']} fair copies)"
+            outcome["reason"] = record["reason"]
+            outcome["summary"] = f"{outcome['summary']}\n  {studyName}: no combination above selection noise"
+    print(outcome["summary"])
     if note:
         record["incumbent_note"] = note
     existingData.setdefault("tuningGate", {})[ROW_NAME] = record
@@ -944,17 +1523,19 @@ def _tune_game(dataset_name, path, evaluationDayCount, maxEvaluations, recordLim
         members, weighted = members_of(params, candidates)
         chosen = next((item for item in ranking if set(item[1]) == set(members) and item[2] == weighted), None)
         if chosen is None:   # the plain vote was not among the evaluated combinations (a local search can miss it)
-            result = evaluate(members, weighted) or {"value": float("nan"), "mean": float("nan"), "days": 0}
+            result = evaluate(members, weighted) or {"value": None, "mean": None, "days": 0}
             chosen = (result["value"], members, weighted, result["mean"], result["days"], result.get("se"), None)
         value, _members, _weighted, mean, days = chosen[:5]
+        value, mean = _number_or_none(value), _number_or_none(mean)
         # Only the derived selection is written - never the row's own
         # score into modelScores (it would feed back into its own
         # weights), and not the include flags.
         return {
             "subsetEnsembleModels": list(members),
             "subsetEnsembleWeighted": bool(weighted),
-            "subsetEnsembleObjective": round(float(value), 4),
-            "subsetEnsembleMean": round(float(mean), 4),
+            # in-sample, and the best of "evaluated" combinations: the record's selectionNull says what that alone gives
+            "subsetEnsembleObjective": round(value, 4) if value is not None else None,
+            "subsetEnsembleMean": round(mean, 4) if mean is not None else None,
             "subsetEnsembleTunedOn": {
                 "days": int(days),
                 "from": evaluation_days[0][0].strftime("%Y-%m-%d"),
@@ -964,8 +1545,10 @@ def _tune_game(dataset_name, path, evaluationDayCount, maxEvaluations, recordLim
                 "candidates": len(candidates),
                 "evaluated": int(evaluated),
                 "search": how,
+                "objective": objective_kind(dataset_name),
                 "confidencePenalty": confidencePenalty,
                 "decision": decision,
+                "methods": METHODS_SINCE,
             },
         }
 
@@ -1016,6 +1599,15 @@ def _tune_game(dataset_name, path, evaluationDayCount, maxEvaluations, recordLim
                                challengerParams=challengerParams,
                                progress=tres.trial_progress(study.get_trials(deepcopy=False), known_trials),
                                finishedAt=tres.now_iso(), **writes)
+
+
+def _stamped(rows, ticket=None):
+    """
+    A scratch day's rows as a day made under the current methods (2026-12-22): with the stamped vote row
+    Predictor.py writes (src/VoteRows.stamp_methods) - never a candidate, EXCLUDED_ROWS - so tune_game scores the day.
+    """
+    return list(rows) + [{"name": "WeightedEnsemble Model", "predictions": [list(ticket or rows[0]["predictions"][0])],
+                          METHODS_KEY: METHODS_SINCE}]
 
 
 def _self_check():
@@ -1129,12 +1721,23 @@ def _self_check():
     _self_check_keno_slicing()
     _self_check_variety_and_result()
     _self_check_history()
+    _self_check_objective_and_space()
+    _self_check_score_vote()
+    _self_check_methods_rule()
+    null = _self_check_selection_null()
+    print(f"selection null on fair results: replaced on {null['replaced']} of {null['runs']} runs from nothing served, "
+          f"{null['replaced_served']} of {null['served_runs']} from a served selection; the rule until 2026-12-22 "
+          f"(every subset, one standard error): {null['old_replaced']} of {null['served_runs']}")
     print("HyperoptEnsemble self-check OK: the gate's references, objective and decisions on hand-made data; a dominated "
           "weighted pair is infeasible; market ties go to the middle; weighted = flat is recorded; on a market XGBoost "
           "and LightGBM are one voter and the weights are the members' own scores; the lockbox draws leave the window "
           "before anything is chosen; keno is served with the slicing it was gated with; a stuck vote is input-blind "
           "and never written; the result file goes running -> done with what the decision wrote; a fresh start "
-          "archives and removes the study's trials once per stamp and leaves what is served")
+          "archives and removes the study's trials once per stamp and leaves what is served, and a run of the script "
+          "starts fresh by itself; keno and pick3 are scored on the capped score; the default space is the plain vote "
+          "minus at most one row; a stored day is voted on the rows' stored scores and the yardstick is no candidate; "
+          "days of the methods before are never scored and the plain vote is served until they are most of the "
+          "window; on fair results the gate replaces in about 5% of the runs or fewer and a planted effect still passes")
 
 
 def _self_check_variety_and_result():
@@ -1195,7 +1798,7 @@ def _self_check_variety_and_result():
         os.makedirs(historyDir)
         for day in range(1, 31):
             with open(os.path.join(historyDir, f"2026-1-{day}.json"), "w") as handle:
-                json.dump({"currentPrediction": rows_of_day(day), "realResult": ticket() + [40]}, handle)
+                json.dump({"currentPrediction": _stamped(rows_of_day(day)), "realResult": ticket() + [40]}, handle)
 
     import contextlib
     import io
@@ -1215,13 +1818,14 @@ def _self_check_variety_and_result():
                 with contextlib.redirect_stdout(io.StringIO()):
                     tune_game("lotto", root, 0, DEFAULT_MAX_EVALUATIONS, 8, DEFAULT_CONFIDENCE_PENALTY,
                               f"sqlite:///{os.path.join(root, 'db.sqlite3')}", "self-check", variety_line=0.95,
-                              result_file=resultPath)
+                              result_file=resultPath, null_copies=NULL_MIN_COPIES)
                 with open(resultPath) as handle:
                     entry = json.load(handle)["studies"][study_name("lotto")]
                 with open(os.path.join(root, "bestParams_lotto.json")) as handle:
                     written = json.load(handle)
                 assert entry["tuner"] == "ensemble" and entry["row"] == ROW_NAME and entry["status"] == "done", entry
-                assert entry["wanted"] == 16 and entry["varietyLine"] == 0.95 and entry["current"] is None, entry
+                # the default space (2026-12-22): the plain vote minus at most one of the three rows, weighted and flat
+                assert entry["wanted"] == 8 and entry["varietyLine"] == 0.95 and entry["current"] is None, entry
                 assert entry["record"] == written["tuningGate"][ROW_NAME] and ROW_NAME in entry["rows"], entry
                 assert entry["progress"]["done"] >= 1 and entry["finishedAt"], entry["progress"]
                 if kind == "moving":
@@ -1232,6 +1836,8 @@ def _self_check_variety_and_result():
                         assert entry["challengerParams"]["subsetEnsembleTunedOn"]["decision"] == "applied by hand"
                 else:
                     assert entry["decision"] == "kept" and "input-blind" in entry["reason"], entry["reason"]
+                    # no usable combination: no null either, and nothing could have been written
+                    assert entry["record"]["selectionNull"]["copies"] == 0, entry["record"]["selectionNull"]
                     assert "subsetEnsembleModels" not in written and "subsetEnsembleModels" not in entry["params"], entry["params"]
                     assert entry["challengerParams"] is None
         # a game it cannot tune: "skipped" with the reason
@@ -1269,7 +1875,7 @@ def _self_check_lockbox():
                     for name, ticket in (("A Model", early), ("B Model", early), ("C Model", late), ("D Model", late))]
             drawn = (early if day <= 18 else late) + [40]
             with open(os.path.join(historyDir, f"2026-1-{day}.json"), "w") as handle:
-                json.dump({"currentPrediction": rows, "realResult": drawn}, handle)
+                json.dump({"currentPrediction": _stamped(rows), "realResult": drawn}, handle)
         # every scored day here is the same 6 hits, a series without spread (score_se 0): under the gate's margin in
         # standard errors such a challenger cannot have its margin measured and is never written (TuningGate fails
         # closed, 27 Oct 2026) - the first run below shows it; the lockbox wiring is checked with se_margin 0 after it
@@ -1278,7 +1884,8 @@ def _self_check_lockbox():
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 tune_game("lotto", root, 0, DEFAULT_MAX_EVALUATIONS, 4, DEFAULT_CONFIDENCE_PENALTY,
-                          f"sqlite:///{os.path.join(root, 'db.sqlite3')}", "self-check", lockbox=box)
+                          f"sqlite:///{os.path.join(root, 'db.sqlite3')}", "self-check", lockbox=box,
+                          null_copies=NULL_MIN_COPIES)
             with open(os.path.join(root, "bestParams_lotto.json")) as handle:
                 closed = json.load(handle)
             os.remove(os.path.join(root, "bestParams_lotto.json"))
@@ -1286,7 +1893,8 @@ def _self_check_lockbox():
             module["GATE_SE_MARGIN"] = 0.0
             with contextlib.redirect_stdout(io.StringIO()):
                 tune_game("lotto", root, 0, DEFAULT_MAX_EVALUATIONS, 4, DEFAULT_CONFIDENCE_PENALTY,
-                          f"sqlite:///{os.path.join(root, 'db.sqlite3')}", "self-check", lockbox=box)
+                          f"sqlite:///{os.path.join(root, 'db.sqlite3')}", "self-check", lockbox=box,
+                          null_copies=NULL_MIN_COPIES)
         finally:
             module["GATE_SE_MARGIN"] = saved
         with open(os.path.join(root, "bestParams_lotto.json")) as handle:
@@ -1337,7 +1945,7 @@ def _self_check_keno_slicing():
         for day in range(1, 31):
             rows = [{"name": name, "predictions": [draw()]} for name in ("A Model", "B Model", "C Model")]
             with open(os.path.join(historyDir, f"2026-1-{day}.json"), "w") as handle:
-                json.dump({"currentPrediction": rows, "realResult": draw()}, handle)
+                json.dump({"currentPrediction": _stamped(rows), "realResult": draw()}, handle)
         paramsPath = os.path.join(root, "bestParams_keno.json")
 
         def run(**params):
@@ -1350,7 +1958,7 @@ def _self_check_keno_slicing():
                 json.dump(served, handle)
             with contextlib.redirect_stdout(io.StringIO()):
                 tune_game("keno", root, 0, DEFAULT_MAX_EVALUATIONS, 4, DEFAULT_CONFIDENCE_PENALTY,
-                          f"sqlite:///{os.path.join(root, 'db.sqlite3')}", "self-check")
+                          f"sqlite:///{os.path.join(root, 'db.sqlite3')}", "self-check", null_copies=NULL_MIN_COPIES)
             with open(paramsPath) as handle:
                 written = json.load(handle)
             return [written.get(key) for key in KENO_SLICING_KEYS], written["tuningGate"][ROW_NAME]["kenoSlicing"]
@@ -1384,7 +1992,7 @@ def _self_check_history():
         for day in range(1, 31):
             rows = [{"name": name, "predictions": [draw()]} for name in ("A Model", "B Model", "C Model")]
             with open(os.path.join(historyDir, f"2026-1-{day}.json"), "w") as handle:
-                json.dump({"currentPrediction": rows, "realResult": draw() + [7]}, handle)
+                json.dump({"currentPrediction": _stamped(rows), "realResult": draw() + [7]}, handle)
         storage = f"sqlite:///{os.path.join(root, 'db.sqlite3')}"
         resultPath = os.path.join(root, "result.json")
         archiveDir = os.path.join(root, sarchive.ARCHIVE_DIR)
@@ -1394,7 +2002,7 @@ def _self_check_history():
         def run():
             with contextlib.redirect_stdout(io.StringIO()):
                 tune_game("lotto", root, 0, DEFAULT_MAX_EVALUATIONS, 4, DEFAULT_CONFIDENCE_PENALTY, storage, "self-check",
-                          result_file=resultPath)
+                          result_file=resultPath, null_copies=NULL_MIN_COPIES)
             with open(resultPath) as handle:
                 return json.load(handle)["studies"][study_name("lotto")]
 
@@ -1432,6 +2040,303 @@ def _self_check_history():
             assert trials() == 2 * first and len(archives()) == 2, "the mark is honoured once"
         finally:
             HISTORY = was
+    # a run of the script starts fresh without being asked (2026-12-22): its own stamp, unless --fresh or
+    # --history-from named one
+    stamped = run_history(argparse.Namespace(fresh=False, history_from=""), log=None)
+    assert set(stamped) == {""} and sarchive.STAMP.match(stamped[""]), stamped
+    assert run_history(argparse.Namespace(fresh=False, history_from="20261222T101500Z"), log=None) == {"": "20261222T101500Z"}
+    assert DEFAULT_RECORD_TRIALS == 20 and FIXED_PARAMS == {}
+
+
+def _self_check_objective_and_space():
+    """
+    The capped score on keno and pick3, and the default search space (2026-12-22):
+    - score_votes on keno: one 6/6 (raw +199) among losing days. The value is TuningScore's capped score of the same
+      bets - the jackpot counts as one good bet (LUCKY_STRIKE_CAP), the raw profit per bet travels as a diagnostic;
+      until that day the value was the bound of the raw profit per bet, which that one day decided.
+    - pick3: the value is the slot-hit bound plus the capped profit as a tie-breaker, the standard error the slot hits'.
+    - search_subsets(space="drop-one"): the plain vote and the plain vote minus one row, weighted and flat, nothing
+      else; space "all" still enumerates every subset.
+    """
+    assert objective_kind("keno") == "capped_profit" and objective_kind("pick3") == "positional" \
+        and objective_kind("jokerplus") == "positional" and objective_kind("lotto") == "hits" \
+        and objective_kind("cryptoweek") == "market"
+    drawn = list(range(1, 21))
+    lucky, losing = [1, 2, 3, 4, 5, 6], [21, 22, 23, 24, 25, 26]
+    votes = [(day, [list(range(1, 21)), lucky if day == 0 else losing], 20) for day in range(12)]
+    result = score_votes(votes, [drawn] * 12, "keno", 12)
+    bets = [[(float(helpers.keno_ticket_profit(v[1][1], drawn)), 6)] for v in votes]
+    expected = tscore.score_bets_by_day(bets, payout=True, penalty=DEFAULT_CONFIDENCE_PENALTY)
+    assert result["objective"] == "capped_profit" and abs(result["value"] - expected["score"]) < 1e-12, (result, expected)
+    assert result["lucky_strikes"] == 1 and abs(result["profit_per_bet"] - (199.0 - 11.0) / 12) < 1e-9, result   # the raw mean: one payout's
+    fair = tscore.fair_capped_ev(6)
+    assert abs(result["mean"] - ((tscore.LUCKY_STRIKE_CAP - fair) + 11 * (-1.0 - fair)) / 12) < 1e-9, result
+    assert result["mean"] < 2.0 < result["profit_per_bet"], "the jackpot is one good bet, not the window"
+    # pick3: three days of 3, 1 and 0 right slots, repeated
+    tickets = [[1, 2, 3], [1, 9, 9], [9, 9, 9]] * 4
+    result = score_votes([(i, [t], 3) for i, t in enumerate(tickets)], [[1, 2, 3]] * 12, "pick3", 12)
+    hits = [3.0, 1.0, 0.0] * 4
+    assert result["objective"] == "positional" and abs(result["mean"] - np.mean(hits)) < 1e-12, result
+    assert abs(result["se"] - np.std(hits, ddof=1) / np.sqrt(12)) < 1e-12, result
+    assert abs(result["value"] - (np.mean(hits) - result["se"])) < 0.05, "the profit is a tie-breaker only"
+    assert score_votes(None, [], "pick3", 12) is None and score_votes([], [], "lotto", 12) is None
+    # the default space
+    candidates = ["A Model", "B Model", "C Model", "D Model", "E Model"]
+    seen = []
+
+    def evaluate(members, weighted):
+        seen.append((tuple(members), weighted))
+        return {"value": 0.1 * len(members) + (0.01 if weighted else 0.0), "mean": 0.0, "days": 20, "se": 0.1} if len(members) >= 2 else None
+    ranking, evaluated, infeasible, how = search_subsets(candidates, evaluate, DEFAULT_MAX_EVALUATIONS, "drop-one")
+    assert evaluated == 12 == space_size(5, DEFAULT_MAX_EVALUATIONS, "drop-one") and infeasible == 0 and "at most one row" in how
+    assert all(len(members) >= 4 for members, _ in seen) and seen[0] == (tuple(candidates), True), seen
+    assert ranking[0][1] == candidates and ranking[0][2] is True
+    del seen[:]
+    _, evaluated, infeasible, how = search_subsets(candidates, evaluate, DEFAULT_MAX_EVALUATIONS, "all")
+    assert evaluated == 64 == space_size(5, DEFAULT_MAX_EVALUATIONS, "all") and infeasible == 12 and how == "exhaustive"
+    assert DEFAULT_SEARCH_SPACE == "drop-one" and space_size(20, DEFAULT_MAX_EVALUATIONS) == 42
+
+
+def _self_check_score_vote():
+    """
+    The tuner votes a stored day as it was served (2026-12-22): on the rows' own scores, read from the day file's
+    "Sampled" twins. Three keno rows whose tickets are all 1..20 while their stored scores rank 51..70 first: the vote
+    by ticket membership - the recipe until that day - plays 1..20, the vote on scores 51..70, and its 5-number
+    sub-selection is taken from the same vote. A day without stored scores is voted by membership, as it was
+    served. The OrderStatistics Baseline is no candidate.
+    """
+    names = ("A Model", "B Model", "C Model")
+    scores = {str(n): float(n) for n in range(1, 71)}
+    rows = [{"name": name, "predictions": [list(range(1, 21))]} for name in names]
+    twins = [{"name": f"{name} \u00b7 Sampled", "variant": "Sampled", "parent": name, "predictions": [list(range(1, 21))],
+              "scores": scores} for name in names]
+    drawn = list(range(51, 71))
+    old = [(datetime(2026, 9, 1 + i), rows, drawn) for i in range(12)]
+    new = [(datetime(2026, 9, 1 + i), rows + twins, drawn) for i in range(12)]
+    args = ("keno", None, {}, 0, 20, [5], "top", 0.5)
+    votes = subset_votes(list(names), False, args[0], new, *args[2:])
+    assert votes[0][1][0] == list(range(51, 71)) and votes[0][1][1] == [66, 67, 68, 69, 70], votes[0][1]
+    assert subset_votes(list(names), False, args[0], old, *args[2:])[0][1][0] == list(range(1, 21)), "no scores: membership"
+    best = evaluate_subset(list(names), False, "keno", new, {}, 0, 20, [5], "top", 0.5)
+    none = evaluate_subset(list(names), False, "keno", old, {}, 0, 20, [5], "top", 0.5)
+    assert best["value"] > none["value"] and best["lucky_strikes"] == 12 and none["lucky_strikes"] == 0, (best, none)
+    baseline = [{"name": "OrderStatistics Baseline", "predictions": [list(range(1, 21))]}]
+    candidates, _ = candidate_rows([(day, dayRows + baseline, result) for day, dayRows, result in new])
+    assert candidates == list(names) and "OrderStatistics Baseline" in EXCLUDED_ROWS, candidates
+
+    # members that did not run (2026-12-23, src/VoteRows.present_members): of eight rows one fails on every third day,
+    # another one each time - the plain vote votes on all 24 days, on those with the seven that ran, and so does the
+    # vote minus one row; until then it had 16 days, and a group of four picked rows still has only its whole days
+    eight = [f"{letter} Model" for letter in "ABCDEFGH"]
+    rng = np.random.RandomState(11)
+    lotto = lambda: [int(n) for n in rng.choice(np.arange(1, 46), 6, replace=False)]
+    whole = [(datetime(2026, 9, 1 + i), [{"name": n, "predictions": [lotto()]} for n in eight], lotto() + [7]) for i in range(24)]
+    failed = {i: eight[(i // 3) % 8] for i in range(0, 24, 3)}
+    short = [(day, [row for row in dayRows if row["name"] != failed.get(i)], result) for i, (day, dayRows, result) in enumerate(whole)]
+    vote = lambda members, days: {i: predictions for i, predictions, _ in
+                                  subset_votes(members, False, "lotto", days, {}, 0, 6, [], "softmax", 0.5)}
+    plain = vote(eight, short)
+    assert sorted(plain) == list(range(24)) and sorted(vote(eight[1:], short)) == list(range(24)), sorted(plain)
+    for i in range(24):
+        ran = [name for name in eight if name != failed.get(i)]
+        assert plain[i] == vote(ran, whole)[i], f"day {i}: the vote of the rows that ran"
+    assert sorted(vote(eight[:4], short)) == [i for i in range(24) if failed.get(i) not in eight[:4]]
+    assert evaluate_subset(eight, True, "lotto", short, {}, 0, 6, [], "softmax", 0.5)["days"] == 24
+
+
+def _self_check_methods_rule():
+    """
+    The methods rule (2026-12-22), through tune_game on scratch lotto roots of 30 days with a served pair:
+    - no day carries the stamp of the current methods: nothing is searched (no study), the plain vote of the three
+      candidates is written ("reverted"), and the record says how many days were made under the methods; a second
+      run finds it served ("kept");
+    - 20 of the 30 days stamped (under 80%): the same;
+    - 26 of 30 stamped: the search runs, on the 26 stamped days only, and the record carries the null.
+    """
+    import contextlib
+    import io
+    import tempfile
+
+    rng = np.random.RandomState(5)
+    draw = lambda: sorted(int(n) for n in rng.choice(np.arange(1, 46), 6, replace=False))
+
+    def run(stamped_from):
+        with tempfile.TemporaryDirectory() as root:
+            historyDir = os.path.join(root, "data", "database", "lotto")
+            os.makedirs(historyDir)
+            for day in range(1, 31):
+                rows = [{"name": name, "predictions": [draw()]} for name in ("A Model", "B Model", "C Model")]
+                with open(os.path.join(historyDir, f"2026-1-{day}.json"), "w") as handle:
+                    json.dump({"currentPrediction": _stamped(rows) if day >= stamped_from else rows,
+                               "realResult": draw() + [7]}, handle)
+            with open(os.path.join(root, "bestParams_lotto.json"), "w") as handle:
+                json.dump({"subsetEnsembleModels": ["A Model", "B Model"], "subsetEnsembleWeighted": False}, handle)
+            written = []
+            for _ in range(2):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    tune_game("lotto", root, 0, DEFAULT_MAX_EVALUATIONS, 4, DEFAULT_CONFIDENCE_PENALTY,
+                              f"sqlite:///{os.path.join(root, 'db.sqlite3')}", "self-check", null_copies=NULL_MIN_COPIES)
+                with open(os.path.join(root, "bestParams_lotto.json")) as handle:
+                    written.append(json.load(handle))
+            return written, os.path.exists(os.path.join(root, "db.sqlite3"))
+
+    for stamped_from, days in ((31, 0), (11, 20)):
+        (first, second), study = run(stamped_from)
+        record = first["tuningGate"][ROW_NAME]
+        assert not study, "nothing searched, no study"
+        assert record["decision"] == "reverted" and record["methods"] == {"since": METHODS_SINCE, "days": days, "of": 30,
+                                                                          "needed": METHODS_MIN_COVERAGE}, record
+        assert "selectionNull" not in record and "plain vote" in record["reason"], record["reason"]
+        assert first["subsetEnsembleModels"] == ["A Model", "B Model", "C Model"] and first["subsetEnsembleWeighted"] is True
+        assert first["subsetEnsembleObjective"] is None and first["subsetEnsembleTunedOn"]["search"] == "none"
+        assert second["tuningGate"][ROW_NAME]["decision"] == "kept" and second["subsetEnsembleModels"] == first["subsetEnsembleModels"]
+    (first, _), study = run(5)
+    record = first["tuningGate"][ROW_NAME]
+    assert study and record["methods"]["days"] == 26 and record["selectionNull"]["copies"] == NULL_MIN_COPIES, record
+    assert record["challenger_tuning"]["days"] <= 26 and record["decision"] in ("replaced", "reverted", "kept")
+    assert record["selectionNull"]["search"] == "plain vote minus at most one row" and record["selectionNull"]["combinations"] == 8
+
+
+def _self_check_selection_null():
+    """
+    The gate is selection-aware (2026-12-22, second audit). On stored tickets that hold nothing - seven rows of
+    random lotto tickets over 70 days - with fair results:
+    - the rule until that day (the best of every subset written when it clears the plain vote by one of its own
+      standard errors) replaces in most of the runs;
+    - the gate as tune_game runs it now (the default space, the null's 95th percentile as the margin, through
+      TuningGate.challenge) replaces in about 5% of the runs or fewer - from nothing served and from a served
+      selection alike.
+    And it still passes a real effect: with a row that spoils the vote on every day, the plain vote without it is
+    written.
+    """
+    rng = np.random.RandomState(2026)
+    ticket = lambda: sorted(int(n) for n in rng.choice(np.arange(1, 46), 6, replace=False))
+    candidates = [f"{letter} Model" for letter in "ABCDEFG"]
+    days = [(datetime(2026, 1, 1) + (datetime(2026, 1, 2) - datetime(2026, 1, 1)) * i,
+             [{"name": name, "predictions": [ticket()]} for name in candidates], ticket() + [7]) for i in range(70)]
+
+    class FakeTrial:
+        def __init__(self, number, item, scored):
+            self.number, self.value = number, item[0]
+            self.params = {**{include_param(n): (n in item[1]) for n in candidates}, "subsetEnsembleWeighted": bool(item[2])}
+            self.user_attrs = {"tuning": subset_tuning(item[0], item[3], item[4], item[5],
+                                                       extra=scored.get((tuple(item[1]), bool(item[2]))))}
+            self.state = optuna.trial.TrialState.COMPLETE
+
+    class FakeStudy:
+        def __init__(self, trials):
+            self._trials, self.best_value = trials, max(t.value for t in trials)
+
+        def get_trials(self, deepcopy=False):
+            return self._trials
+
+    def decide(windowDays, served_members, copies=40):
+        """The decision of one run on `windowDays`, as _tune_game takes it: (decision, null, written members, ranking, record)."""
+        cache, scored = {}, {}
+        names = day_names_of(windowDays)
+
+        def evaluator(results, copyDays=None, real=False):
+            def evaluate(members, weighted):
+                key = (tuple(members), bool(weighted))
+                if key not in cache:
+                    cache[key] = subset_votes(members, weighted, "lotto", windowDays, {}, 0, 6, [], "softmax", 0.5,
+                                              ranks_by_day=[{}] * len(windowDays))
+                result = score_votes(cache[key], results, "lotto", len(windowDays), day_names=names if real else None)
+                if real and result:
+                    scored[key] = result
+                return result
+            return evaluate
+        evaluate = evaluator([result for _, _, result in windowDays], real=True)
+        search = lambda ev: search_subsets(candidates, ev, DEFAULT_MAX_EVALUATIONS, DEFAULT_SEARCH_SPACE)
+        ranking = search(evaluate)[0]
+        null = selection_null(candidates, "lotto", windowDays, evaluator, search, copies=copies)
+        ranking = without_twins(ranking, {}, "lotto")
+        existing = {"subsetEnsembleModels": served_members, "subsetEnsembleWeighted": True} if served_members else {}
+        served, defaults, _ = reference_flags(existing, candidates)
+        study = FakeStudy([FakeTrial(i + 1, item, scored) for i, item in enumerate(ranking[:DEFAULT_RECORD_TRIALS])])
+        objective = lambda trial: gate_objective(trial, candidates, evaluate)
+
+        def reference(params, role):
+            trial = optuna.trial.FixedTrial(dict(params))
+            return objective(trial), trial.user_attrs.get("tuning")
+        outcome = challenge(study, set(), objective, served, make_defaults(defaults, existing), timeout_seconds=60,
+                            label="self-check", margin=max(GATE_MARGIN, null["gain"]), enabled=True,
+                            window_days=len(windowDays), se_margin=GATE_SE_MARGIN, revert_margin=GATE_REVERT_MARGIN,
+                            evaluate=reference, row=ROW_NAME,
+                            n_trials=distinct_votes([(item[1], item[2]) for item in ranking], {}, "lotto"))
+        written = members_of(outcome["params"], candidates)[0] if outcome["params"] else None
+        return outcome["decision"], null, written, ranking, outcome["record"]
+
+    # the old rule on the same fair copies: every subset, one standard error of the best one's own score
+    def old_rule(windowDays):
+        cache = {}
+
+        def evaluate(members, weighted):
+            votes = subset_votes(members, weighted, "lotto", windowDays, {}, 0, 6, [], "softmax", 0.5,
+                                 ranks_by_day=[{}] * len(windowDays))
+            return score_votes(votes, [result for _, _, result in windowDays], "lotto", len(windowDays))
+        ranking = search_subsets(candidates, evaluate, DEFAULT_MAX_EVALUATIONS, "all")[0]
+        plain = next(item for item in ranking if len(item[1]) == len(candidates) and item[2])
+        return ranking[0][0] > plain[0] + GATE_SE_MARGIN * ranking[0][5]
+
+    copies = np.random.default_rng(7)
+    runs, served_runs, replaced, replaced_served, old_replaced = 60, 24, 0, 0, 0
+    for run in range(runs):
+        fair = fair_results("lotto", days, copies)
+        window = [(date, rows, result) for (date, rows, _), result in zip(days, fair)]
+        decision, null, _, ranking, record = decide(window, None)
+        replaced += decision == "replaced"
+        if run == 0:
+            # the gate pairs the challenger with the plain vote day by day (the series travel on the trial and on the
+            # reference), counts every scored combination, and leaves the series out of its record
+            # 16 combinations, 8 votes: without an out-of-sample score every weighted vote is its flat twin's, and
+            # the flat twins leave the ranking; with a score on A and B only the pair without both keeps a twin
+            assert len(ranking) == 8 and all(item[2] for item in ranking), ranking
+            assert distinct_votes([(item[1], item[2]) for item in ranking], {}, "lotto") == 8
+            both = [(tuple(m), w) for m in ([candidates] + [candidates[:i] + candidates[i + 1:] for i in range(7)]) for w in (True, False)]
+            assert distinct_votes(both, {}, "lotto") == 8 and distinct_votes(both, {"A Model": 1.0, "B Model": 0.0}, "lotto") == 15
+            assert record["n_trials"] == 8 and record["margins"]["default"]["basis"] == "paired", record
+            assert record["margins"]["default"]["days"] == 70 and record["margin"] >= null["gain"], record["margins"]
+            assert "day_values" not in (record["challenger_tuning"] or {}) and record["label"] == "self-check"
+        assert null["copies"] == 40 and null["gain"] >= null["gainMean"] >= 0.0, null
+        if run < served_runs:
+            # a served selection of the space: the plain vote without one row
+            replaced_served += decide(window, candidates[1:])[0] == "replaced"
+            old_replaced += bool(old_rule(window))
+    # about 5%: 60 runs at a true 5% give 8 or fewer in 99.6% of the cases, 24 runs 4 or fewer in 99.4% (the 95th
+    # percentile of 40 copies is itself an estimate, hence "about"). The counts here are lower than that - 1 of 100 and
+    # 0 of 40 when measured on 2026-12-23 - because the challenger also has to clear the gate's own selection term on
+    # the paired difference (src/TuningGate.py). On production's real windows with fair results, through tune_game
+    # (200 copies): see docs/changelog.md, 2026-12-23.
+    assert replaced <= 8, f"replaced on {replaced} of {runs} fair copies"
+    assert replaced_served <= 4, f"replaced a served selection on {replaced_served} of {served_runs} fair copies"
+    assert old_replaced >= served_runs // 2, f"the rule until 2026-12-22 replaced on only {old_replaced} of {served_runs} fair copies"
+
+    # a real effect passes: G's ticket is listed first and, with every row's ticket apart from the others', decides
+    # the plain vote's ties; A..F hold three of the drawn numbers each day, G none
+    planted = []
+    for date, _, _ in days:
+        drawn = ticket()
+        others = [n for n in range(1, 46) if n not in drawn]
+        rows = [{"name": "G Model", "predictions": [sorted(int(n) for n in rng.choice(others, 6, replace=False))]}]
+        for name in candidates[:-1]:
+            rows.append({"name": name, "predictions": [sorted([int(n) for n in rng.choice(drawn, 3, replace=False)]
+                                                             + [int(n) for n in rng.choice(others, 3, replace=False)])]})
+        planted.append((date, rows, drawn + [7]))
+    decision, null, written, ranking, _ = decide(planted, None)
+    plain = next(item for item in ranking if len(item[1]) == len(candidates) and item[2])
+    assert decision == "replaced" and written is not None and "G Model" not in written, (decision, written, null)
+    assert ranking[0][0] - plain[0] > null["gain"] > 0, (ranking[0][0], plain[0], null)
+    # fair_results: a lottery copy is drawn under the game's rules (not the window's own results dealt again), a
+    # market copy keeps or mirrors each day whole
+    fair = fair_results("lotto", days, np.random.default_rng(1))
+    assert all(len(f) == 7 and len(set(f[:6])) == 6 and all(1 <= n <= 45 for n in f) for f in fair)
+    assert sorted(map(tuple, fair)) != sorted(tuple(r) for _, _, r in days)
+    market = [(d, [], [8, 6, 2, 7, 2]) for d, _, _ in days]
+    mirrored = fair_results("crypto", market, np.random.default_rng(1))
+    assert set(map(tuple, mirrored)) == {(8, 6, 2, 7, 2), (1, 3, 7, 2, 7)}, set(map(tuple, mirrored))
+    assert all(len(f) == 3 and all(0 <= n <= 9 for n in f) for f in fair_results("pick3", [(d, [], [1, 2, 3]) for d, _, _ in days], np.random.default_rng(1)))
+    return {"runs": runs, "replaced": replaced, "served_runs": served_runs, "replaced_served": replaced_served, "old_replaced": old_replaced}
 
 
 if __name__ == "__main__":
@@ -1463,10 +2368,19 @@ if __name__ == "__main__":
                                  '(boosting, meta-learner, quantum) take part; a longer one gives more draws.')
         parser.add_argument('-t', '--trials', '--max-evaluations', dest='max_evaluations', type=int,
                             default=DEFAULT_MAX_EVALUATIONS,
-                            help='Evaluation budget per game (subset x weighted/flat combinations). Every '
+                            help='Evaluation budget per game (subset x weighted/flat combinations). The default '
+                                 'space (--search drop-one) has 2 x (rows + 1) of them. With --search all every '
                                  'combination is enumerated when 2^rows x 2 fits the budget (12 rows at the '
                                  'default), otherwise a deterministic local search runs within it. One '
                                  'evaluation takes 2-20 ms.')
+        parser.add_argument('--search', choices=SEARCH_SPACES, default=DEFAULT_SEARCH_SPACE,
+                            help='The search space: drop-one (default since 2026-12-22) = the plain vote minus at '
+                                 'most one row, weighted or flat; all = every subset (the search until then). The '
+                                 "gate's null repeats whichever is used.")
+        parser.add_argument('--null-copies', type=int, default=NULL_COPIES,
+                            help="Fair copies of the window the gate's null repeats the search on (at least "
+                                 f"{NULL_MIN_COPIES}); the challenger must gain more over the plain vote than the "
+                                 f"{NULL_PERCENTILE:g}th percentile of the best combination's gain on them.")
         parser.add_argument('--record', type=int, default=DEFAULT_RECORD_TRIALS,
                             help='How many of the best evaluated combinations are written into the Optuna '
                                  'study as trials (the dashboard ranking).')
@@ -1508,7 +2422,7 @@ if __name__ == "__main__":
         args = parser.parse_args()
 
         print_intro()
-        HISTORY = sarchive.asked(args)
+        HISTORY = run_history(args)   # fresh every run (2026-12-22)
 
         evaluationDayCount = int(args.days)
         maxEvaluations = max(4, int(args.max_evaluations))
@@ -1527,6 +2441,7 @@ if __name__ == "__main__":
 
         print("Push to git: ", pushToGit)
         print("Evaluation budget per game: ", maxEvaluations)
+        print(f"Search space: {args.search}; the gate's null: {max(NULL_MIN_COPIES, int(args.null_copies))} fair copies")
 
         games = [g.strip() for g in args.games.split(',') if g.strip()]
         unknown_games = [g for g in games if g not in GAMES]
@@ -1549,7 +2464,8 @@ if __name__ == "__main__":
                 continue
             try:
                 tune_game(dataset_name, path, evaluationDayCount, maxEvaluations, recordLimit, confidencePenalty,
-                          optunaDatabase, runTag, lockbox=lockbox, variety_line=VARIETY_LINE, result_file=resultFile)
+                          optunaDatabase, runTag, lockbox=lockbox, variety_line=VARIETY_LINE, result_file=resultFile,
+                          space=args.search, null_copies=args.null_copies)
             except Exception as e:
                 print(f"Failed to Hyperopt {dataset_name.capitalize()}: {e}")
 

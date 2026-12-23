@@ -109,6 +109,18 @@ const PLANS = {
   },
 };
 
+// The tuners of the Saturday chain run every four weeks (decision 2026-12-22, from the review of 61,788 past
+// trials): on the Saturdays whose ISO week number is a multiple of four - 26 Dec 2026 (week 52), 30 Jan 2027 (week
+// 4), 27 Feb, ... - and on no other. A week adds one or two draws to a 300-draw Lotto window and seven to keno's
+// 360: the windows of two successive weekends overlap 92-99%, a weekly run re-scored the same draws, and every run
+// is one more best-of-N the gate has to hold off. Counted on the ISO week, so the Saturdays can be read off any
+// calendar and a server restart or a missed weekend cannot shift them; a year of 53 ISO weeks (2026) makes one gap
+// five weeks. Before `since` every week, so an earlier weekend is read as it ran. JOBS everyWeeks; runsOnDay.
+// The retrain (TrainMetaLearner.py) stays weekly: Sunday's feature control reads the table it caches and accepts
+// it at most seven draws behind the data file, and the meta-learners keep the newest draws. The keno
+// sub-selection step runs with the tuners, behind that Saturday's retrain as before.
+const TUNING_EVERY = { weeks: 4, since: '2026-12-26' };
+
 // The games of the three daily runs (Predictor.py -g), the schedule of 8 Nov 2026: crypto right after its UTC
 // day closes, the lottery games in the early morning (06:00 Brussels since 9 Nov 2026: at 00:30 UTC the Nationale
 // Loterij API answered every game with an empty reply), the shares in the evening once Euronext's day is complete.
@@ -260,40 +272,46 @@ const JOBS = [
   {
     key: 'hyperoptStatistics',
     name: 'Weekly tuning: statistical models',
-    description: 'Tunes the statistical rows into bestParams_<game>.json (HyperoptStatistics.py).',
-    script: 'HyperoptStatistics.py', args: [], log: 'hyperoptStatistics.log', plan: CHAIN_PLAN,
+    description: 'Tunes the statistical rows into bestParams_<game>.json (HyperoptStatistics.py). Every four weeks since '
+               + '26 Dec 2026, on the Saturdays of the ISO weeks 4, 8, ... 52: the same fixed points per row on every run.',
+    script: 'HyperoptStatistics.py', args: [], log: 'hyperoptStatistics.log', plan: CHAIN_PLAN, everyWeeks: TUNING_EVERY,
   },
   {
     key: 'hyperoptBoost',
     name: 'Weekly tuning: boosting models',
-    description: 'Tunes XGBoost Model into the same files (HyperoptBoost.py).',
-    script: 'HyperoptBoost.py', args: [], log: 'hyperoptBoost.log', plan: CHAIN_PLAN,
+    description: 'Tunes the six boosting rows into the same files (HyperoptBoost.py). Every four weeks since 26 Dec 2026, with the statistical tuner.',
+    script: 'HyperoptBoost.py', args: [], log: 'hyperoptBoost.log', plan: CHAIN_PLAN, everyWeeks: TUNING_EVERY,
   },
   {
     key: 'hyperoptRLTicket',
     name: 'Weekly tuning: RL ticket model',
     description: 'Tunes, through the champion/challenger gate, the RL Ticket Model of the lottery games and the RL Position Model of the four market games '
-               + '(how much to put on the vote\'s call, scored as paper money) - pure numpy, minutes not hours (HyperoptRLTicket.py).',
-    script: 'HyperoptRLTicket.py', args: [], log: 'hyperoptRLTicket.log', plan: CHAIN_PLAN,
+               + '(how much to put on the vote\'s call, scored as paper money) - pure numpy, minutes not hours (HyperoptRLTicket.py). '
+               + 'Every four weeks since 26 Dec 2026, with the statistical tuner.',
+    script: 'HyperoptRLTicket.py', args: [], log: 'hyperoptRLTicket.log', plan: CHAIN_PLAN, everyWeeks: TUNING_EVERY,
   },
   {
     key: 'hyperoptEnsemble',
     name: 'Weekly tuning: ensemble subsets',
-    description: 'Selects the rows SubsetEnsemble Model votes over, from the stored day JSONs, through the champion/challenger gate since 15 Oct 2026 (HyperoptEnsemble.py).',
-    script: 'HyperoptEnsemble.py', args: [], log: 'hyperoptEnsemble.log', plan: CHAIN_PLAN,
+    description: 'Selects the rows SubsetEnsemble Model votes over, from the stored day JSONs, through the champion/challenger gate since 15 Oct 2026 (HyperoptEnsemble.py). '
+               + 'Every four weeks since 26 Dec 2026, with the statistical tuner.',
+    script: 'HyperoptEnsemble.py', args: [], log: 'hyperoptEnsemble.log', plan: CHAIN_PLAN, everyWeeks: TUNING_EVERY,
   },
   {
     key: 'hyperoptQuantum',
     name: 'Weekly tuning: quantum meta-learners',
     description: 'Tunes the quantum-kernel SVC, the VQC and their classical RBF-SVM control, three Optuna '
                + 'studies per game, each through the champion/challenger gate since 14 Oct 2026. Must run before the retrain below, '
-               + 'which is the whole point: fresh parameters, not week-old ones (HyperoptQuantum.py).',
-    script: 'HyperoptQuantum.py', args: [], log: 'hyperoptQuantum.log', plan: CHAIN_PLAN,
+               + 'which is the whole point: fresh parameters, not week-old ones (HyperoptQuantum.py). '
+               + 'Every four weeks since 26 Dec 2026, with the statistical tuner.',
+    script: 'HyperoptQuantum.py', args: [], log: 'hyperoptQuantum.log', plan: CHAIN_PLAN, everyWeeks: TUNING_EVERY,
   },
   {
     key: 'trainMetaLearner',
     name: 'Weekly retrain: meta-learner',
-    description: 'Retrains the stacking meta-learner on the freshly tuned parameters (TrainMetaLearner.py). Only the keno '
+    description: 'Retrains the stacking meta-learner on the served parameters (TrainMetaLearner.py), every Saturday - also on '
+               + 'the three Saturdays of four the tuners do not run since 26 Dec 2026, when it is the chain\'s only job: '
+               + 'Sunday\'s feature control reads the table it caches. Only the keno '
                + 'sub-selection tuning comes after it, because it scores the artifacts written here.',
     script: 'TrainMetaLearner.py', args: [], log: 'TrainMetaLearner.log', plan: CHAIN_PLAN,
   },
@@ -303,8 +321,10 @@ const JOBS = [
     description: 'Tunes how the weighted vote and the five meta-learner rows cut their keno ticket into the 5-10-number '
                + 'sub-selections, through the champion/challenger gate. Last since 26 Oct 2026: it scores the artifacts the '
                + 'retrain has just written and the rows this chain tuned - inside the statistical job it tuned on last '
-               + 'weekend\'s, which the retrain then replaced (HyperoptStatistics.py -g keno -s KenoSubsetTuning, about a quarter of an hour).',
+               + 'weekend\'s, which the retrain then replaced (HyperoptStatistics.py -g keno -s KenoSubsetTuning, about a quarter of an hour). '
+               + 'Every four weeks since 26 Dec 2026, with the tuners.',
     script: 'HyperoptStatistics.py', args: ['-g', 'keno', '-s', 'KenoSubsetTuning'], log: 'kenoSubsetTuning.log', plan: CHAIN_PLAN,
+    everyWeeks: TUNING_EVERY,
     // since: the day the step joined its plan (Brussels). This week (admin.js weekView) expects it only of the
     // weekends whose Saturday is that day or later - a weekend it falls inside is not expected to have run it - and
     // gates.js TUNERS carries the same day. Without it the weekend of 24 Oct 2026 would list the step as not run
@@ -383,12 +403,25 @@ const planKeys = (plan) => JOBS.filter((j) => j.plan === plan).map((j) => j.key)
 const CHAIN_KEYS = planKeys(CHAIN_PLAN);
 const CONTROL_KEYS = planKeys(CONTROLS_PLAN);
 
+// The ISO week number (1 to 53) of a day 'YYYY-MM-DD'.
+function isoWeekOf(day) {
+  return Number(weekId(new Date(`${day}T12:00:00`)).slice(-2));
+}
 // A monthly job (JOBS monthly: {since}) runs on its plan's day only when that day is the first of its weekday in the
-// month (day 1 to 7), from `since` on - every week before it. day: 'YYYY-MM-DD', the plan's weekday.
+// month (day 1 to 7), from `since` on - every week before it. A job with everyWeeks: {weeks, since} (the tuners since
+// 26 Dec 2026, TUNING_EVERY) only when the day's ISO week number is a multiple of `weeks`. day: 'YYYY-MM-DD', the
+// plan's weekday.
 function runsOnDay(job, day) {
-  if (!job || !job.monthly) return true;
-  if (job.monthly.since && day < job.monthly.since) return true;
-  return Number(String(day).slice(8, 10)) <= 7;
+  if (!job) return true;
+  if (job.monthly && !(job.monthly.since && day < job.monthly.since) && Number(String(day).slice(8, 10)) > 7) return false;
+  if (job.everyWeeks && !(job.everyWeeks.since && day < job.everyWeeks.since) && isoWeekOf(day) % job.everyWeeks.weeks !== 0) return false;
+  return true;
+}
+// How a job that does not run every week says so ('monthly', 'every 4 weeks'), '' for one that does.
+function cadenceText(job) {
+  if (job && job.monthly) return 'monthly';
+  if (job && job.everyWeeks) return `every ${job.everyWeeks.weeks} weeks`;
+  return '';
 }
 // The plan's day of an occurrence handled at `now` (its trigger on the day itself, or the catch-up net up to two
 // days later): the most recent plan weekday at its anchor hour, as dueAt names the occurrence.
@@ -396,7 +429,7 @@ function planDayOf(plan, now) {
   const spec = PLANS[plan];
   return dayId(lastWeekdaySlot(now, spec.weekday, spec.anchorHour, 0));
 }
-// The plan's jobs an occurrence on `day` queues, and the monthly ones it leaves out (with the day each runs next).
+// The plan's jobs an occurrence on `day` queues, and the monthly and four-weekly ones it leaves out (with the day each runs next).
 function planKeysOn(plan, day) {
   const jobs = JOBS.filter((j) => j.plan === plan);
   return {
@@ -404,7 +437,7 @@ function planKeysOn(plan, day) {
     skipped: jobs.filter((j) => !runsOnDay(j, day)).map((j) => ({ key: j.key, next: nextMonthlyDay(j, day) })),
   };
 }
-// The next day after `day` (same weekday, a week on at a time) a monthly job runs on.
+// The next day after `day` (same weekday, a week on at a time) a monthly or four-weekly job runs on.
 function nextMonthlyDay(job, day) {
   const d = new Date(`${day}T12:00:00`);
   for (let i = 0; i < 6; i += 1) {
@@ -766,11 +799,13 @@ function backtestBudget(now = new Date()) {
 // A plan is one occurrence that may expand into several queued jobs: the
 // weekly tuning chain is seven of them and the control plan four (three on a
 // Sunday that is not the month's first), kept in order by the FIFO queue.
-// A monthly job (the null band since 1 Nov 2026) is left out of every occurrence but its month's first, and said so.
+// A monthly job (the null band since 1 Nov 2026) is left out of every occurrence but its month's first, and said so;
+// so are the tuners on the three Saturdays of four they do not run (TUNING_EVERY, since 26 Dec 2026): that chain is
+// the retrain alone.
 function enqueuePlan(plan, occurrenceId, reason, now = new Date()) {
   const on = PLANS[plan] ? planKeysOn(plan, planDayOf(plan, now)) : { keys: [plan], skipped: [] };
   const keys = on.keys;
-  const left = on.skipped.map((x) => `${jobByKey(x.key).name}: monthly, not this one${x.next ? ` - next on ${x.next}` : ''}`).join('; ');
+  const left = on.skipped.map((x) => `${jobByKey(x.key).name}: ${cadenceText(jobByKey(x.key))}, not this one${x.next ? ` - next on ${x.next}` : ''}`).join('; ');
   const dry = mode() === 'dry';
   remember(occurrenceId, reason);
   if (left) log(`${occurrenceId} leaves out ${left}`);
@@ -1920,6 +1955,12 @@ function nextDueText(job, now) {
     const next = now.getDay() === spec.weekday && runsOnDay(job, dayId(now)) ? dayId(now) : nextMonthlyDay(job, today);
     return `when the first ${day}'s predictor of the month finishes (next: ${next})`;
   }
+  if (job.everyWeeks && spec) {
+    // the same reading for a four-weekly job: today when it is one of its Saturdays, else the next one
+    const today = planDayOf(job.plan, now);
+    const next = now.getDay() === spec.weekday && runsOnDay(job, dayId(now)) ? dayId(now) : nextMonthlyDay(job, today);
+    return `when ${day}'s predictor finishes, every ${job.everyWeeks.weeks} weeks (next: ${next})`;
+  }
   return `when ${day}'s predictor finishes`;
 }
 
@@ -2118,7 +2159,7 @@ module.exports = {
     CONTROL_KEYS, CONTROLS_PLAN, PLANS, planKeys, planTriggerAt, nextDueText, planBaseline,
     enqueue, startNext, tick, lockHolder, jobOfCmdline, maybeTriggerChain, state: () => state,
     chainTriggerAt, exitCodeFrom, allowedQueue, READING_JOB, readingSundayOf, writeWeekReading, scheduleReading,
-    runsOnDay, planDayOf, planKeysOn, nextMonthlyDay, enqueuePlan, enqueueBacktest, backtestBudget, secondsToNextSlot, pickNext,
+    runsOnDay, isoWeekOf, cadenceText, TUNING_EVERY, planDayOf, planKeysOn, nextMonthlyDay, enqueuePlan, enqueueBacktest, backtestBudget, secondsToNextSlot, pickNext,
     // the Sunday controls on the DL360
     REMOTE_NOT_STARTED, toWorker, startNextRemote, pollRemote, finishRemote, adoptRemote, remoteStatus,
     // a run without data, far longer than usual, the notifications (16 Nov 2026)

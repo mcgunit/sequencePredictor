@@ -355,8 +355,9 @@ full = lambda extra: (-11.0, float("inf"), [None] * 4, [None] * 4, ["unchecked"]
 f = r.deep_learning_result("pick3", full({}), hist[1:], None, 0.0, h)
 g = r.deep_learning_result("pick3", full({"hitsPairing": "same draw", "dates": ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"]}), hist, None, 0.0, h)
 k = r.deep_learning_result("pick3", full({"hitsPairing": "same draw", "dates": ["2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"]}), hist, None, 0.0, h)
-print(json.dumps(r.json_safe([a, b, c, d, e, f, g, k])))`;
-    const [a, b, c, d, e, f, g, k] = JSON.parse(execFileSync('python3', ['-c', code], { cwd: path.join(__dirname, '..'), encoding: 'utf-8', env: { ...process.env, CUDA_VISIBLE_DEVICES: '-1', PYTHONDONTWRITEBYTECODE: '1' } }).trim().split('\n').pop());
+w = r.deep_learning_result("pick3", res(), hist, None, 0.2, h)
+print(json.dumps(r.json_safe([a, b, c, d, e, f, g, k, w])))`;
+    const [a, b, c, d, e, f, g, k, w] = JSON.parse(execFileSync('python3', ['-c', code], { cwd: path.join(__dirname, '..'), encoding: 'utf-8', env: { ...process.env, CUDA_VISIBLE_DEVICES: '-1', PYTHONDONTWRITEBYTECODE: '1' } }).trim().split('\n').pop());
     ok(a[2] === 0 && a[3] === 4 && a[1].length === 4 && a[1][0].profit === 676 && a[1][0].hits === 3 && a[1][0].numbers === 3 && JSON.stringify(a[1][0].ticket) === '[1,2,3]'
       && JSON.stringify(a[1][0].result) === '[1,2,3]' && a[1][1].profit === -4 && a[1][1].hits === 0 && a[1][2].hits === null && a[1][2].ticket === undefined && a[1][3].profit === 676,
     'the day lines: the ticket of a draw\'s retrain against that draw, no figure without a ticket');
@@ -364,6 +365,11 @@ print(json.dumps(r.json_safe([a, b, c, d, e, f, g, k])))`;
       && a[0].matched_chance > 2 && a[0].matched_chance < 3 && a[0].matched_p > 0 && a[0].matched_p < 0.05, `the totals, and what fair draws give these tickets (${a[0].matched_chance}, p ${a[0].matched_p})`);
     ok(b[2] === 1 && b[1].length === 3 && b[1][0].date === '2026-12-11' && b[0].hits === 672 && b[0].hits_draws === 2, 'a lockbox draw: left out of the lines and of the totals');
     ok(/every draw is trained on/.test(a[0].lockbox) && !/20%/.test(a[0].lockbox), 'the lockbox note of a run without validation draws speaks of no validation loss');
+    // 2026-12-22 (dl-core-and-fixes-4): the record says the backtest starts from fresh weights, and at validation share 0
+    // that the served row has had more training
+    ok(/^starts from fresh weights/.test(a[0].weights) && /more training than this backtest/.test(a[0].weights)
+      && /^starts from fresh weights/.test(w[0].weights) && !/more training/.test(w[0].weights) && /warm-start guard/.test(w[0].weights),
+    `the weights note: fresh weights, and at share 0 the served row's longer training (${a[0].weights})`);
     ok(c[1].every((l) => l.hits === null && l.ticket === undefined) && c[0].hits === -11 && c[0].hits_draws === 3 && c[0].hits_pairing === 'same draw' && c[1][0].date === null,
       'draws that cannot be lined up with the retrains: the tuner\'s total (each ticket on its own draw), no figure per draw');
     ok(d[0].hits === -11 && d[0].hits_pairing === undefined, 'the pairing of the tuner\'s total is the one its own code reported: none from an older child, so the record reads as a draw late');

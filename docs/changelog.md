@@ -2,6 +2,386 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 23 December 2026
+
+### A second code audit: 39 findings, all addressed in one build
+
+*Pages: [models](models.md), [tuning](tuning.md), [research](research.md), [markets](markets.md), [scoring](scoring.md)*
+
+**Found.** The audit of 22 December reported 40 findings. A second, sceptical pass reproduced each one: 39 were confirmed in whole or in part, 3 of them high. The one refuted (feature-control names appear at the chance rate) is already stated on the page. Most of the 39 are one of two kinds:
+
+- a figure that looks like skill and comes from choosing, unequal exposure or a wrong chance level;
+- an instrument or row that could not have shown a signal, so its "random" said nothing.
+
+**Built.** The sections below give each finding and what the code does now. One is addressed in part: the market row test keeps its shuffle, with a second figure recorded beside it. The same build adds new default searches for the tuners. It was reviewed on this date. The full test chain passes: 107 steps, 0 failed.
+
+**Not live on this date.** Production runs the code of the 21 December entries. This build and the three first entries of 22 December (the Markov set-game tickets, the EuroDreams range, *History*) go live together: see [Deploy of this build](#deploy-of-this-build). No changed page has been seen in a browser.
+
+### The tuning gate counts the choosing
+
+*Pages: [tuning](tuning.md)*
+
+**Found.**
+
+- *The margin.* One standard error of the challenger's own score took no account of the challenger being the best of 7 to 15 trials. On the same fair draws the best of 7 / 10 / 15 worthless trials replaced the served values in 39% / 47% / 56% of runs. Production's lottery boosting rows were replaced in 39.2% of 324 decisions, which is the noise rate, and the replaced values lost 1.28 standard errors at the next record.
+- *The incumbent.* It is scored again on a window that is 92-98% the one it was picked on, so it keeps its luck. Statistical incumbents stood 1.46 standard errors above their defaults on average, and above them in 98% of 325 records, on rows whose live record is at chance. The vote rows were weighted with the same in-sample score.
+- *TuningControls.* It gave a verdict from a single control history, and used mean + 2 sd at three, where a further fair gain exceeds the band with probability 0.113.
+
+**Built.**
+
+- The margin against each reference is (the expected maximum of N standard normals + the tuner's own number) × the standard error of the paired day-by-day difference. N is the number of scored trials. The first term is 1.03 for 4 trials, 1.42 for 8, 1.74 for 15. The tuners' own numbers are unchanged (1; quantum 2.5).
+- On a short window the margin is widened to the Student-t value. Without a shared day series it falls back to the unpaired error, then to the challenger's own; the record names the basis.
+- Every gate record says its scores are in-sample. `servedScoreOos` is the served set's score on draws dated after its install. It is null until 20 such draws are scored, and after every replacement, revert or hand change. It describes a set that survived, so it is not free of survivorship.
+- `TuningControls.py`: no band and no verdict under 2 histories, the band factor of Q2 (`band_factor`), 10 histories by default, and each row's own fixed design, trials and draws. It stays a script run by hand.
+
+**Measured.** Worthless trials now replace in 1.1% / 0.7% / 0.2% of runs for 4 / 8 / 15 trials on 83 draws, against 29% / 43% / 55% with the old rule. The price is power: a real improvement of 2 paired standard errors passes in 24% / 14% / 7% of runs, one of 4 in 83% / 75% / 60%.
+
+### Fixed search designs, every four weeks
+
+*Pages: [tuning](tuning.md), [operations](operations.md)*
+
+**Found.** A review of 61,788 past trials: within a run, the spread of the scores was smaller than one trial's standard error for nearly every row, so the search could not tell two settings apart. The statistical gate replaced 20 of 584 row-weeks, at a rate that followed the trial count as the maximum of noise does.
+
+**Decided.** Fewer searched settings, fewer trials, more scored draws where a backtest is cheap, and the same points in every run, so that a weak difference can add up over runs.
+
+| Tuner | Trials per study | Window in draws (lockbox days in it are not scored) | Still searched |
+|---|---|---|---|
+| Statistical | Markov, MarkovMonteCarlo 8; the Bayesian pair 6; PoissonMarkov 2; GARCH 4; Regime HMM 10; keno sub-selections 8; the other rows 1 (scored, not searched) | 360 on the daily games, 300 Lotto and EuroMillions, 150 EuroDreams and Vikinglotto, 200 sharesweek, 100 cryptoweek, 90 for the keno step | temperatures, alpha, smoothing, recency mode, chain order where the history carries it; windows and regimes on the markets |
+| Boosting | 8 | 90 | trees, learning rate, depth, look-back; on Keno also the sub-selection mode and temperature |
+| RL Ticket | 4, each the mean of 3 seeds | 40; 80 on Keno and Pick3 | learning rate |
+| RL Position | 3, one seed | 40 | learning rate |
+| Quantum rows | 4, each the mean of 3 seeds | table of 300 | encoding scale; gamma for ClassicalSVM |
+| Ensemble | 2 × (rows + 1) votes, 20 recorded | 120 | which one row to leave out |
+| Deep learning (by hand) | 12 | 3 rebuilt draws for skill, 5 for variety | learning rate, L2, dropout, window, batch, patiences, one size |
+
+**Built.**
+
+- Design points are queued, never sampled. A setting no longer searched is a one-value range, listed in each tuner's `FIXED_PARAMS`; a served value outside the new ranges is still scored as it is.
+- Every study starts fresh in each run, its earlier trials archived. GARCH, Regime HMM and the deep-learning studies continue, after one fresh start because the old trials do not fit the new search. `--continue-history` keeps the trials on the statistical, boosting, RL and quantum tuners.
+- The six tuning steps of the Saturday chain run in ISO weeks divisible by four. The Sunday controls stay weekly, and so does the retrain, because the feature control needs a table at most 7 draws old. *Run now* starts a tuner in any week. This week, Tuning gates and Jobs name the next tuning Saturday.
+- The Hyperopts form shows each tuner's own trials, draws and *History*, and lists fixed settings as *fixed at X*. A number left alone is not passed on. RL no longer offers Joker+, which that tuner does not know.
+- **One table of served defaults** (`src/ModelFactory.STATISTICAL_DEFAULTS`). Predictor, the trainer and the backtests each had their own fallback for a setting missing from `bestParams_<game>.json`. Next to the new fixed values, such a setting would have been served at another value than the gate scores (minimum occurrences 9 / 9 / 14 / 19 / 19 against 1 / 1 / 0 / 0 / 1). All now read one table, and a self-check holds it to the values the gate scores.
+- **`src/ResetServedParams.py`** sets the served values of settings no longer searched to the fixed value, once: a dry run by default, refused while a job runs. The deep-learning rows are left out unless named with `--tuner HyperoptDeepLearning`: their sizes were chosen together with a learning rate and window that stay served.
+- `META_TABLE_FORMAT` 5: the foundation and Poisson columns changed after format 4, so every cached score table is collected again.
+
+### PoissonMonteCarlo, PoissonMarkov and the boosting rows
+
+*Pages: [models](models.md), [tuning](tuning.md)*
+
+- **PoissonMonteCarlo served simulation noise.** Two runs on the same data with other seeds shared 1.21 of 6 Lotto numbers (two random tickets: 0.8), its two tuned settings only dialled that noise, and ties went to the highest number. The ticket is now the closed form: per position the highest rate, ties by the window's pooled count, then by an order seeded by the window. Sampling is left to the `· Sampled` row. All callers read one window setting, fixed at 100 draws; until then Predictor always used 100 and the backtester the stored value (300, on Pick3 10) or 500.
+- **PoissonMarkov served one part, not a blend.** Its ticket was that of whichever part weighed more (proposed under 22 December). It is now the top of the normalised blend its scores already used, with weights 0.25 and 0.75 searched.
+- **XGBoostMultiLabel could not split on short histories.** The served `min_child_weight` left 25 of 48 classifiers constant on Vikinglotto and 5 of 40 on EuroDreams. It is now capped at half the Hessian sum a split on one indicator can reach, per number. On a planted "last draw + 1" history the row finds 3.81 hits a draw with the cap against 0.84 without, at `MinChildWeight` 10.
+- **The boosting search held settings a row does not read** (4 of 12 for Lotto's XGBoostMultiLabel, 5 for Pick3's CatBoost) and wrote them back as tuned. The space is now built per row and game (`BoostingBase.unread_suffixes`), and a run that writes the file drops the unread keys.
+
+### The vote rows vote on scores, without the baseline
+
+*Pages: [models](models.md), [tuning](tuning.md)*
+
+**Found.**
+
+- *The vote was the order statistics.* On the set games every row that picks per position carries the same modes, and the `OrderStatistics Baseline`, the yardstick itself, voted too. On 60 Keno days the WeightedEnsemble ticket held 1 and 70 every day (fair: 17), its 5-number selection held one of them every day (fair: 8.3), and it shared 13.3 of 20 numbers with the baseline (unrelated tickets: 5.7).
+- *The ensemble tuner passed noise.* It kept the best of 256 to 512 combinations against one standard error. On the real days with results dealt to other days, the best cleared that margin in 35 and 40 of 40 runs on Lotto, 35 and 32 of 40 on EuroDreams, 26 of 40 on Vikinglotto.
+
+**Built.**
+
+- On the set games each row votes with its own scores over the whole range, turned into ranks; a row without scores votes with its ticket. Keno sub-selections come from the same vote. The baseline no longer votes. Weights are equal until a gate record carries an out-of-sample score of the game's own objective. Pick3, Joker+ and the markets keep their vote per position and `modelScores`.
+- The tuner searches the plain vote and the plain vote minus one row. A selection is written only when its gain exceeds the 95th percentile of the same search on 200 fair copies of the window, and it also clears the gate's margin. Keno is scored on capped profit, Pick3 and Joker+ on digits in place.
+- Vote rows carry a `methods` stamp. Until 80% of a window's days carry it nothing is searched, and the plain vote of all candidate rows is served.
+- One rule for a missing row, the same when serving and when tuning: a selection of five rows or more votes with the rows that ran, if at least half did; a smaller one needs them all.
+
+**Measured.** On fair results the new gate replaced the plain vote in 21 of 400 runs on EuroDreams, 2 of 100 on Lotto, 2 of 60 on EuroMillions, 1 of 60 on Vikinglotto, 0 of 40 on Pick3, 0 of 24 on Keno and 0 of 24 on crypto (the last with 40 copies). On 400 fair Keno histories the old vote's 5-number selection held 1 or 70 in 370; the new one stays within the 99% range around the fair 13.9%. On production's stored scores the 20-number ticket still holds 1 on 36 of 43 days, because those scores come from the old rows.
+
+### Deep-learning tickets by inclusion, and weights that know their last draw
+
+*Pages: [models](models.md)*
+
+**Found.**
+
+- *The ticket.* On the set games it was the most likely value per sorted position. A number whose probability is spread over positions was never played, and the edges always were. A perfect row on Lotto with balls 20-25 at weight 1.5 kept 23% of its edge (0.868 hits against 1.098; fair 0.800). Stored Lotto tickets held 44 or 45 in 95% of cases (random 25%).
+- *Two equal stars.* A EuroMillions ticket could hold one star twice (1 of 487 stored rows).
+- *A rebuilt day started from the live weights.* At validation share 0 those had been fitted on the very draw the rebuilt day predicts.
+- *Validation share 0.* No rule ends a day's training but the time budget, and training accumulates from day to day. Neither was shown.
+- *LSTM settings without effect.* `optimizer_type`, `l2Regularization` and `bidirectional_lstm_units` were searched and never read.
+
+**Built.**
+
+- On the set games the ticket is the top n numbers by inclusion probability, summed over the positions, most probable first; the two stars follow the same rule. This does the last step of roadmap item 10 early. Pick3, Joker+ and the markets keep the most likely value per position.
+- `src/WeightsStamp.py` stores with the weights the newest draw they were fitted on. A run at or before that draw trains fresh weights in a temporary folder and leaves the live ones untouched, byte for byte.
+- Each row's record carries its epochs since the last fresh start, shown in the Models drawer. A deep-learning backtest states that it starts from fresh weights. The training schedule itself is unchanged.
+- The unread LSTM settings (six with the layer counts) are listed as *Stored but not read*, leave the search and leave the weights fingerprint. The stored fingerprint is rewritten, so the LSTM rows do not retrain.
+
+**Known.** The ticket adds no tilt on fair histories (400 Lotto and 400 Keno), but it passes on a miscalibrated softmax: distributions 5% too flat cut the Keno edge numbers from 0.58 to 0.03 per ticket, 5% too sharp raised them to 1.56. Stored scores show a mild form, mostly within 10%.
+
+### A planted control for the deep-learning rows, and new defaults
+
+*Pages: [models](models.md), [research](research.md)*
+
+**Found.** Pick3's UnifiedLstmTcn at its served settings (window 60) and at the tuner's earlier ones read a strong planted dependency (each digit the previous one plus 1 with probability 0.5) exactly as it reads the real draws: *counts-only*, one ticket on every window. So did TCN Base, UnifiedLstmTcn and UnifiedLstmGruTcn at the code defaults. More training did not help. Earlier *counts-only* readings of these rows, the 6-0-4 of Pick3 included, are readings of a blind instrument and say nothing about the draws.
+
+**Built.**
+
+- `src/PlantedControl.py` trains a row through its own run on seeded histories with a known dependency (strength 0.5, 0.2, 0.1) and on a fair one: 3 seeds, 2 days, 60 epochs. A strength passes when 2 of 3 seeds read *learns*. A row that fails the strongest reads *blind at these settings* instead of *no better than the frequencies*.
+- It runs after every deep-learning tuning run (`--planted-control`, default `ladder`) and by hand for the served settings (`--record`, `config/plantedControls.json`). A shortened schedule is refused. A blind verdict blocks nothing. The label shows only while the control matches the served settings.
+- New code defaults, chosen because they pass:
+
+| Row | Window | Learning rate | L2 | Dropout | Other |
+|---|---|---|---|---|---|
+| UnifiedLstmTcn, UnifiedLstmGruTcn | 12 | 0.0003 | 0.0001 | 0.3 | units 32, batch 32, 2 heads |
+| GNN | 12 | 0.0003 | 0.0001 | 0.3 | one graph layer (blind with two) |
+| TCN Base | 4 | 0.001 | 0.00001 | 0.1 | blind at window 12 |
+| Autoencoder | 4 | 0.001 | 0.00001 | 0.1 | |
+| Transformer, LSTM rows | unchanged | | | | |
+
+**Measured.**
+
+- At these defaults all six prefixed rows pass 3 of 3 seeds on the Pick3 and the Joker+ shape. UnifiedLstmGruTcn on Joker+ is thin, at 2% of the achievable gain. On the Pick3 shape the weakest dependency seen is 0.2 for the GNN and 0.5 for the others; on Joker+ only 0.5 was tried.
+- Pick3's UnifiedLstmTcn at its served settings with window 10 passes on 5 of 5 seeds at 0.5 and on 0 of 3 at 0.2. Production's served Pick3 GNN and Autoencoder are blind; its LSTM Base and Transformer pass.
+- False passes: 0 of 30 fair histories (Autoencoder).
+- On a Lotto-shaped history no row passes at any setting tried. The learning check's margin there (0.09-0.16 nats) is wider than any gain (0.07). The set games are therefore checked on the Pick3 shape, and a pass there says nothing about the row's power on that game.
+
+**Not checked.** The control on the GPU or under a real 240 s limit; Pick3's served UnifiedLstmGruTcn and LSTM Smoothed; other games' served settings.
+
+### Foundation rows are read per label
+
+*Pages: [models](models.md)*
+
+**Found.**
+
+- *The read-out decided the pick.* A digit or return bin was forecast as a continuous value and read off its quantiles, which puts the most mass next to the ends of the range. On fair digits Chronos chose 0, 1, 8 or 9 in 146 of 150 forecasts, and in 159 of 159 production picks on Pick3. A digit 7 planted at 30% was found in 3 of 24 forecasts. The file header's reading ("peaks on the digit over-represented lately") was wrong and is withdrawn.
+- *Keno.* The scores per number leaned on 1 and 70: 0.35 and 0.33 with Chronos, 0.39 and 0.41 with TimesFM, against 0.286.
+- *The cache.* Forecasts were kept without the game's name, so a second game with the same columns could be answered with the first one's scores. This had not happened in production.
+
+**Built.** Each label is its own 0/1 series, and the row plays the label with the largest forecast mean. This covers Pick3, Joker+, the market games and a lone special number. Set-game tickets keep the old read, which suits ordered positions; their scores per number use the new one. The cache is keyed on game and context.
+
+**Measured.** With the pinned models, a digit planted at 30% is found in 21 of 21 slots for every digit. When the digits are relabelled, the pick follows in 60 of 60 slots (before: 6). A day costs about 2 to 6 times the old read: Chronos 0.2 to 2.3 s, TimesFM 1.8 to 5.7 s, warm on this server's CPU.
+
+### The market plan follows an edge, not the row that trades least
+
+*Pages: [markets](markets.md)*
+
+**Found.**
+
+- *The pick.* The plan followed the row with the highest total. Every position pays costs, so that was the row with the fewest positions: rank correlation between positions and total −0.98 on shares, −0.94 on sharesweek, −0.75 on crypto. The paper trader takes its calls from these rows.
+- *The comparison.* "The plan is X better than buying everything" set a few positions against all of them. Shares read 2,069 euro better; at equal exposure the plan was 90 euro worse, with a standard error of 48.
+- *Above chance.* Rates were marked against 10% / 28% / 50%, while the real bins are not uniform. On crypto 28 of 30 rows were marked, though none beat the best constant bin.
+
+**Built.**
+
+- From the card of 28 December 2026 a row is ranked per position: its money minus the market's on the same instruments and days, over the last 60 settled days (at least 10 days and 10 positions; 5 for the week and month games). A row is followed only when the mean is more than three standard errors above zero. Otherwise the plan waits: no row, nothing bought.
+- The plan is compared at equal exposure, with its standard error; *ahead* or *behind* only outside one. Buying everything stays as a labelled fact with its number of positions.
+- A rate is marked only when it beats the most frequent bin of the days before by a one-sided binomial margin, over at least 10 days. Crypto then marks 1 / 0 / 2 rows (exact, within one, direction) instead of 28 / 29 / 18.
+
+**Decided.** Three standard errors, not one. Among 29 rows without skill over 60 days, the best clears one standard error in 297 of 300 placebo windows, two in 156, three in 14.
+
+**Consequence.** The plan mostly waits. On production's record of this date five of the six games would wait; only shares day follows a row (CatBoost, bound +0.09). The trader needs a day, week and month call, so its own record will hardly grow, and it can show no skill while it opens nothing. The rows' own books, rates and log-scores stay readable.
+
+### The paper trader, the guarded week and dividends
+
+*Pages: [markets](markets.md)*
+
+- **Against chance was not calibrated.** The trader was compared with its own positions at random places, although their lengths depend on the outcome (a stop ends a losing one). Traders without skill, all on the same calls, read at or under 0.025 in 16-27% of cases (expected: 2.5%). The reference is now the trader's own calls shifted over its game days and traded again by the same rules, every shift run: 1.7-5.3% on the same test. The share is shown from 60 game days and 20 positions; until then the card says it is too short to read.
+- **A day without its own call opened a position** when earlier up calls had persisted. It opens nothing now. A missing call closes nothing.
+- **The guarded week held the day its call named flat or down** and sold at that day's close, so a correct call could not help. From the week of 28 December 2026 a share is sold at that day's open and a coin at 09:00 Brussels time; a coin's purchase is booked at that hour too. In the self-check, an always-right call no longer holds a losing day. Each week also keeps its money under the old rule.
+- **Dividends were missing.** Share bars are price-only, so an ex-dividend drop counted as a loss and could trip the stop: on KBC's ex-date of 18 May 2026 the old stop sold 34 of 51 held entries. Dividends are now stored with each shares update, from Yahoo. For ex-dates from 28 December 2026 a long is credited 70% (30% tax, a simplification), a paper short pays the gross amount, and the stop is read without the drop. Bins and percentage moves stay price-only.
+- **The user card says when the plan waits.** A *Waiting* line names it, and an open position says what still ends it.
+- `/api/markets/<market>` sends only what the page reads: 6.7 KB instead of 37.6 KB for crypto, 7.2 KB instead of 21.9 KB for shares.
+
+### Regime count, and rows that are no probability forecast
+
+*Pages: [markets](markets.md)*
+
+- **The Regime HMM chose its number of regimes on every forecast.** The setting for the cadence had no effect, because the cache key changed every day. On crypto the count read 5,5,5,5,5,5,4,5,5,4,4,5 over 12 days. It is now chosen every 20 rows of the history, counted from its first row, and is the same in a live run and a backtest: 5 on all 12 days, 39.2 s instead of 64.3 s in one process. A parallel backtest gains little time.
+- **Rows with zeros were read as worse than uniform.** Markov names four bins per slot, and every miss was scored at the 1e-4 floor (−5.99 to −7.18 against −2.303 for uniform), whatever it knew. A row that puts zero on any bin is marked *not a probability forecast*. It has no log-score verdict and is read on its exact hit rate against the frequency ticket's, with a 95% interval. In a 30-day check this marked Markov on crypto and shares, and MarkovMonteCarlo on crypto only.
+
+### Home and the lottery figures
+
+*Pages: [scoring](scoring.md)*
+
+- **Home's market cards showed the record the market pages dropped on 18 November.** Home gave shares as 2,069 euro ahead while the Stocks page's trader stood at −237 euro. Home now reads the trader's record, the same figures as the page.
+- **Best model favoured the shortest record.** It was the highest total over records of 15 to 101 draws in games that lose money (rank correlation between draws and total −0.62 to −0.88). Rows are now compared on their newest 10 live draws, the ranking minimum; the whole record stays beside it. The name changes in six of seven games. Ten draws are few, so the name moves often.
+- **Top 5 counted other rows than the pages showed**, on 59 of 119 Pick3 draws. It now counts the five shown. A draw without tickets is left out and counted in the note.
+- **A repeated number counted twice in the hits** of 82 stored tickets, while the profit counted it once. It counts once.
+- **"No edge over a fair draw" was said from p > 0.05**, with about 15% power on 34 Lotto draws at a 10% edge. The text is now *not distinguishable from a fair draw on N draws*, without greying. The drawer gives the smallest edge the control finds four times in five.
+
+### The row test can be asked again
+
+*Pages: [research](research.md), [scoring](scoring.md)*
+
+**Found.**
+
+- *Pick3 hits.* The report and the row test counted digits shared, not digits in place: 0.86 against 0.36 for UnifiedLstmTcn. A gain of 0.03 per position was found in 23% of cases instead of 45%.
+- *A verdict was final.* One reading on 10 to 52 draws closed a row for good. On 52 Lotto draws a real +0.16 hits is confirmed 18.5% of the time. Production held 15 rows *not confirmed*, three of them on 10 draws.
+- *Market rows.* The shuffle pairs a ticket with days it was fitted on, so the test is conservative, not "slightly anti-conservative" as documented. The mean p was 0.70 on crypto and 0.64 on shares.
+
+**Built.**
+
+- Pick3 is scored on digits in place in the report, the row test and the Q0 band; the shared count stays as its own column.
+- After *not confirmed* a row can be flagged again on later draws only, and is judged at 0.01, then 0.005, then 0.0025. A verdict aims at 50% power at +20% hits, within 52 to 156 draws and at most a year of the game's draws. Most games stay under 50% at that limit (Lotto 37% on 104 draws), so the power stands beside the verdict. Verdicts on fewer than 30 draws are reopened.
+- A follow-up no longer runs across a change of the row's method. The date is read from the day files, or from the served values for a boosting row, and can be set by hand.
+- Market rows carry a second, forward figure (the ticket's hits on its own day minus its hits on the next six) beside the shuffled p, which stays the test for now.
+
+**Limit.** The total level of 0.0175 holds for a row whose method stands. In a simulated worst case, values replaced after every poor month, 1.8% of worthless Keno rows were confirmed on their first attempt instead of 1.0%.
+
+### The randomness instruments
+
+*Pages: [research](research.md), [models](models.md), [scoring](scoring.md)*
+
+- **The watch could not ring on the set games** (two findings). Entropy under 0.95 and KL above 0.1 were the same for every game; a fair Lotto window lies 13 standard deviations from the line, a Keno window 63. A lottery game now has three tests with their own chance level, each ringing on 1% of fair looks: the newest 60 draws against a fair draw, the whole history against it, and the newest 60 against the draws before. The page states the smallest bias each sees (Lotto: one number 3.14 times as likely over 60 draws, 1.36 times over 1,589). Entropy and KL stay as figures. *Normal* is gone.
+- **The autoencoder alert was held for 30 draws** and rang on up to 6.8% of fair days. The newest draw alone is now ranked among the scored ones and rings at either end (1% on 200 draws). In a replay the market games ring about 2.5 times as often as stated, because their days are not independent.
+- **The phase-shift z said "near 1 is flat"; flat is about 2** on 30 lags. The page gives the share of flat profiles below the value.
+- **Q2 had little power.** Its features could not see order inside a window, the split shared draws between training and test, and a history where 35% of the draws kept two numbers of the draw before read *within*. The features now include repeats from the last three draws, the split is purged, and the score is 0.5 + |AUC − 0.5|. That history now reads *above* (0.893 over bounds of 0.678 and 0.807). The drawer says what *within* rules out (table).
+- **The shuffled EuroMillions control mixed the star eras:** star 12 had about half its share after 2016. Rows are now shuffled inside each era; the same holds for Vikinglotto.
+
+| Smallest planted bias seen in 80% of histories | Lotto | EuroMillions | Keno | Pick3 | Joker+ |
+|---|---|---|---|---|---|
+| five numbers (one value per slot) more likely by | 1.75× | 1.75× | 1.5× | 1.75× | 1.5× |
+| share of draws keeping two numbers (one slot) | 0.25 | 0.25 | 0.75 | 0.2 | 0.35 |
+
+From 10 histories per strength with the Sunday run's classifiers, so a figure is only as fine as the ladder of strengths. EuroDreams, Vikinglotto and the markets are not measured. A weaker bias also reads *within*.
+
+### The backtest record counts clean months only
+
+*Pages: [tuning](tuning.md)*
+
+**Decided.** A month counts only when the row's settings were not chosen on its draws. The longer tuning windows cover nearly the whole record, so without this rule the count would show the tuning.
+
+**Built.** Each month is marked clean, tuned on or unknown; unknown does not count. Months left out stay visible, greyed, with the reason. An entry also carries the version of its method: this build raises it, so all 84 rows are backtested again once.
+
+**Consequence.** No covered row has a clean month. Home and Lottery read *no month outside the tuning window yet: the first clean month is January 2027*, and January is counted from 1 February 2027. A row replaced at every four-weekly tuning never gets one.
+
+### What the review of the build found
+
+*Pages: [models](models.md), [tuning](tuning.md), [markets](markets.md)*
+
+The build was reviewed against its own claims, including a rehearsal of the deploy on a copy of production. Fixed on this date:
+
+| Subject | Defect | Now |
+|---|---|---|
+| Vote rows | the plain vote was dropped on every day one of its 8 to 26 rows was missing (without the LSTM row, 106 of 115 Lotto days were left) | votes with the rows that ran, if at least half did |
+| Vote weights | out-of-sample scores in hits, profit and nats were put on one scale | only scores of the game's own objective |
+| Gate | a challenger that beat the default but not the incumbent blocked the return to the default, so the lowest of the three stayed served | the default is served back |
+| Keno sub-selection step | tuned on a vote that is no longer served, and compared without its days | the served vote, compared day by day |
+| Boosting tuner | a design point stopped for memory was replaced by a sampled trial | queued again, at most twice |
+| Search ranges | a minimum of 0 was dropped from `hyperoptSpaces.json` | kept; the file is regenerated |
+| Reset tool | also reset 72 deep-learning values | only when that tuner is named |
+| Planted control | a run that could not start counted as blind; a short time limit made a row blind | reads *error*; always at least 240 s |
+| Market rows | `--market-only` ran the HMM rows on other defaults than the full report | the served defaults |
+| Paper trader | hourly prices were not adjusted for special payments (ING, 7 January 2026: 0.7%) | on the same basis as the daily bars |
+| Best model | a row that stopped playing could keep the title for good | left out when its window ends before the others' begins |
+| Backtest record | months of an older method would have been added to new ones (12 of 84 rows); the tuning window began one draw late | the method is part of the entry; counted from the newest scored draw |
+| Stopped worker runs | the page said the same settings resume the run, for every tuner | said for the deep-learning tuner only |
+
+One reported defect was refuted: the statistical tuner needs no such queueing, because it runs one trial at a time and the runner stops a trial for memory only when more than one runs.
+
+**Rehearsed.** The one-time steps; a daily run for Pick3, EuroMillions and Keno; crypto and shares; 215 page views over old and new files. Every ticket was legal and no row failed. The rehearsal reset the deep-learning sizes too (395 values), which the recommended form leaves out.
+
+**Not rehearsed.** A run with network or on the GPU, the merge, the DL360 and GPU workers, the tuners themselves, a complete retrain, and a real run of 28 December.
+
+### Deploy of this build
+
+*Pages: [operations](operations.md), [tuning](tuning.md)*
+
+**The steps, in order.** About 1.5 hours without a running job; the retrain (step 10) comes after and takes much longer.
+
+1. Test chain green, commit with the eight new files, push `development`. Not `master` yet: every predictor run pulls it, and would run the new code before the steps below.
+2. Create `config/scheduler.disabled`. Check that no job runs, that `process.lock` is absent and that the GPU worker's queue is empty.
+3. Copy `bestParams_*.json`, `db.sqlite3`, `data/markets.sqlite3`, `data/database/rowChance.json` and `data/backtestRecord/` to a dated backup folder (about 180 MB).
+4. In the production folder: `git pull`, then `git merge origin/development`.
+5. `cd web && npm run build`.
+6. `python3 -m src.ResetServedParams` (dry run: 323 values expected), then with `--write`. Then `python3 -m src.ResetServedParams --tuner HyperoptStatistics --add-missing --write` (14 values in 5 files). Leaving the deep-learning rows out is the recommended form; with them it is 395 values.
+7. `python3 src/StudyArchive.py --all`, then with `--write`: 172 studies, about a quarter of an hour. This is for size and time: the tuners archive their own studies on the first run otherwise.
+8. Commit `bestParams_*.json` and push `master`.
+9. Remove `config/scheduler.disabled` and restart the web server. Check the login, Home, a lottery page, Models and Jobs.
+10. Optional: *Run now* on the meta-learner retrain. Without it, the chain of 26 December does the same. Until one of them ends, MetaLearner, MetaLearnerV2 and the three quantum rows serve models fitted on the old columns. Allow six to seven hours (an estimate). The 23 to 30 minutes of the last five runs do not apply: those runs reused the score tables of nine games, and this one has to collect them all again. In the last seven weekly quantum runs, collecting those nine tables took 5 to 6 hours, about 4 of them for Keno. The new Chronos read adds about 12 minutes per 100 rebuilt days over the seven lottery games, and a run rebuilds up to 300. The run holds `process.lock`, and a daily run that falls due waits for it: start it right after a daily run.
+
+**Live before which moment** (Brussels time).
+
+| Before | Why |
+|---|---|
+| Thu 24 Dec, 18:05 (aim for this) | the shares run makes the card of Mon 28 Dec, the first under the new plan rule. Later, that card is first shown under the old rule and then changes |
+| Fri 25 Dec, 06:00 | the first lottery run meant for this code; nothing breaks when it is missed |
+| Sat 26 Dec, about 10:30 | the tuning chain starts. Without this build the old search runs, and the next tuning Saturday is 30 January 2027 (five weeks on, because 2026 has 53 ISO weeks), then 27 February |
+| Mon 28 Dec, 01:05 | crypto's first run under the new rules |
+
+If the deploy slips past 28 December, move `PLAN_RULE_FROM` (in `src/MarketSettle.py` and `markets.js`) to the first card after it, and `GUARD_ENTRY_SELL_FROM` with its text to the next Monday. Otherwise cards already shown are picked again under the new rule. On a copy, the trader's KBC position of 1 to 16 December disappeared that way.
+
+**What to expect in the first days.**
+
+- Deep-learning rows without tuned values train from fresh weights once: TCN Base on all 13 games, GNN and Autoencoder on 11 (not Lotto and Pick3), the two unified rows on Joker+ and the six market games. Their `· Memorise` rows change with them. All EuroDreams deep-learning rows train fresh as well (22 December).
+- EuroMillions' run takes about 3 minutes longer (CatBoost, until the tuner replaces its values).
+- The first shares run reads the dividend history since 2016. Check its log line, and again on the evening of the first ex-date after 28 December: whether Yahoo lists an ex-date on its own evening is not known.
+- The trader's open position (AB InBev, bought 19 November) is not sold because the plan waits. Its stop, the longest hold of 60 trading days, or a week and month call both turned down ends it.
+- The daily backtest-record job uses its full two hours for some mornings; the DL360's Sunday run should do the rest.
+- On 26 December the ensemble tuner searches nothing and writes the plain vote on every game it tunes. That replaces the served selections, the small ones of 2 to 4 rows on Lotto, EuroDreams, Vikinglotto and the markets included. The 80% rule takes about three months to pass on a daily game and about a year on one with two draws a week, unless the days are rebuilt.
+- The first Sunday (27 December) reads Q2 under verdict rule 4. The Pick3 Q0 band is absent until the null controls of 3 January 2027.
+- `data/hyperoptArchive/` grows by an estimated 3 MB per tuning Saturday; nothing prunes it.
+
+**Series breaks.** From the first run on this code unless a date is given. The breaks of the 22 December entries come on top.
+
+| What | From | Not comparable with before |
+|---|---|---|
+| PoissonMonteCarlo, PoissonMarkov, Hybrid | first run | tickets, scores, `· Sampled` rows |
+| Markov family | first run after the reset | served settings (minimums, recency weight, blend, order) |
+| Boosting rows | first run after the reset | rows whose fixed values changed; XGBoostMultiLabel on Lotto, EuroDreams and Vikinglotto also by the cap |
+| Deep-learning rows on the set games | first run | main ticket and stars (Keno's sub-selections unchanged since 21 December) |
+| Untuned deep-learning rows | first run | new settings, fresh weights |
+| Chronos, TimesFM | first run | Pick3, Joker+, the markets, dream and viking number; on set games the scores and Keno sub-selections |
+| Regime HMM rows | first run | the regime count, so probabilities and tickets |
+| WeightedEnsemble, SubsetEnsemble | first run | set games: the vote; all games: every member that changed |
+| Meta-learner, quantum and RL rows | first run, again after the retrain | their inputs |
+| Gate decisions, tuning scores | first tuning run | margin, windows, seeds; "replaced" counts |
+| Market plan, followed record | 28 Dec 2026 (month: January) | the rule of the pick |
+| Guarded week | week of 28 Dec 2026 | the moment of the sale |
+| Share books, benchmarks, trader's stop | ex-dates from 28 Dec 2026 | dividends |
+| Trader against chance | first run per market | shifted calls instead of random places |
+| Best model, top 5 and their runs of draws | at the restart, past draws recounted | the window; the five shown |
+| Pick3 hits, its row test and Q0 band | first report | digits in place; follow-ups replayed once |
+| Row-test verdicts | first report | length, levels, reopened short verdicts |
+| Randomness status, KL against the history | first report | tests with their own chance level |
+| Autoencoder watch | first run per game | rule 2; old alerts ring nothing |
+| Q2 | 27 Dec 2026 | pipeline 2, verdict 4, all games |
+| Shuffled controls of EuroMillions and Vikinglotto | next control run | the order of the rows |
+| Market rows report | next Sunday run | marked rows leave the "worse" counts |
+| Backtest record | first daily job | clean months only; method 2 |
+
+**Rollback.** Disable the schedule, revert the merge commit, restore `bestParams_*.json`, `rowChance.json` and `db.sqlite3` from the backup, rebuild the web app and restart. The extra `dividends` table does not disturb the old code. Not rehearsed. When the retrain has already run on the new columns, the old code needs a retrain of its own.
+
+### Open after 23 December
+
+*Pages: [roadmap](roadmap.md)*
+
+**Tuning.**
+
+- Whether to reset the deep-learning rows' fixed sizes too (72 values in 7 files). It mixes new sizes with old learning rates, which nobody has tested, so a planted control per row would have to follow.
+- Pick3's served settings that read blind: UnifiedLstmTcn's window 60 (10 passes), the GNN and the Autoencoder. They are served as before until changed by hand. A change needs a break date in the row test (`RowChance.set_series_break`).
+- The five-week gap to 30 January 2027, or a count of four weeks from 26 December.
+- Whether to rebuild 120 days so that the ensemble tuner can search at once. It overwrites those days' live tickets.
+- Whether MarkovMonteCarlo is still a row of its own on the set games: on 12 Lotto days it shared 5.25 of 6 numbers with Markov.
+- The revert to the default still has no margin on the statistical, RL, ensemble and deep-learning tuners, and compares two in-sample scores.
+- The boosting tuner writes its file after a game's last row, so an error loses the earlier decisions of that game.
+- The quantum run's time limit counts one row when all three are chosen.
+
+**Instruments.**
+
+- A planted control for the set games: a Keno-shaped history, or a check with more power. The control also ignores the served validation share and years of history.
+- The exact direct tests beside Q2. The record has a place for them; nothing is built.
+- Which market row test counts, the shuffled or the forward one. The market combination control still uses the free shuffle.
+- Whether a boosting row's follow-up should restart at every replacement: a row replaced often may never reach a verdict. Value changes of the other rows do not restart it by themselves.
+- Whether a confirmed row, or one with three attempts used, should start again when its method changes. No row is in either state.
+- Whether the deep-learning ticket should correct for the row's calibration at the edges.
+
+**Markets.**
+
+- Three standard errors make the trader nearly inactive. Its threshold for reading against chance (60 days, 20 positions) is far off: 3 positions in 24 sessions on shares, none on crypto.
+- One zero bin in 250 days takes a row's log-score away, so MarkovMonteCarlo can switch between two readings from week to week.
+- The 30% dividend tax is one rate for all shares.
+
+**Backtest record and pages.**
+
+- Whether to count clean days instead of whole months, so that rows replaced often get a record.
+- Whether users or only administrators see the greyed months.
+- A browser check of every changed page.
+
 ## 22 December 2026
 
 ### Markov and MarkovMonteCarlo serve set-game tickets without a lean

@@ -149,7 +149,7 @@ function Tiles({ d }: { d: WeekView }) {
           we.missing.length
             ? { text: `${closed ? 'no run' : 'not run yet'}: ${we.missing.map((m) => `${jobLabel(m.key)}${m.day ? ` ${weekday(m.day)}` : ''}`).join(', ')}`, warn: closed }
             : '',
-          we.notDue.length ? `not due this weekend: ${we.notDue.map((m) => `${jobLabel(m.key)}${m.next ? `, next ${weekday(m.next)}` : ''}`).join('; ')}` : '',
+          we.notDue.length ? `not due this weekend: ${notDueText(we.notDue)}` : '',
           we.slowest
             ? { text: `${jobLabel(we.slowest.key)} ${durationText(we.slowest.minutes, we.slowest.usual)} vs ${usualText(we.slowest.usual, we.slowest.minutes)} · ${usualBasis(we.slowest.usual)}`, warn: true }
             : '',
@@ -254,8 +254,8 @@ function RunsCard({ d, onOpen }: { d: WeekView; onOpen: (id: string) => void }) 
           signature none of the job&apos;s earlier runs the logs still hold had. A signature is a Python warning or error class (with the file that raised it),
           LOCKBOX or Traceback; the other lines a plain grep for &quot;warn&quot; or &quot;error&quot; would catch (TF start-up chatter, the gate&apos;s lines on
           &quot;standard error&quot;) are filtered and counted in the run&apos;s drawer. A run not started yet counts as missing only once the window has closed. The Q0
-          band (context) runs on the first Sunday of the month only (since 1 Nov 2026, NullControls first, then the three weekly controls); on the other
-          weekends it is listed as not due, never missing.
+          band (context) runs on the first Sunday of the month only (since 1 Nov 2026, NullControls first, then the three weekly controls), the tuners
+          every fourth Saturday (since 26 Dec 2026; the retrain runs every Saturday); on the other weekends they are listed as not due, never missing.
         </>
       }
       meta={[`${we.runs} runs · ${we.expected} expected`, we.from ? span(we.from, we.to) : '', 'Brussels time']}
@@ -322,10 +322,10 @@ function RunsCard({ d, onOpen }: { d: WeekView; onOpen: (id: string) => void }) 
           <div className="run" key={`notdue-${m.key}`}>
             <span className="job mut">
               {jobLabel(m.key)}
-              <small>first Sunday of the month</small>
+              <small>{m.everyWeeks ? `every ${m.everyWeeks} weeks` : 'first Sunday of the month'}</small>
             </span>
             <DurationBar minutes={null} usual={null} label={`${jobLabel(m.key)}: not due this weekend`} />
-            <span className="dur mut">{m.next ? `next ${weekday(m.next)}` : 'monthly'}</span>
+            <span className="dur mut">{m.next ? `next ${weekday(m.next)}` : m.everyWeeks ? `every ${m.everyWeeks} weeks` : 'monthly'}</span>
             <span className="chips">
               <Chip kind="dim">not due</Chip>
             </span>
@@ -382,6 +382,16 @@ function RunRow({ r, onOpen }: { r: RunLine; onOpen: (id: string) => void }) {
   );
 }
 
+// The jobs a weekend does not run, in one line: the tuners (every fourth Saturday since 26 Dec 2026) together, each other one by name
+function notDueText(jobs: { key: string; next: string | null; everyWeeks: number | null }[]): string {
+  const tuners = jobs.filter((m) => m.everyWeeks);
+  const next = (day: string | null) => (day ? `, next ${weekday(day)}` : '');
+  return [
+    ...(tuners.length ? [`the ${tuners.length === 1 ? 'tuner' : `${tuners.length} tuners`}${next(tuners[0].next)}`] : []),
+    ...jobs.filter((m) => !m.everyWeeks).map((m) => `${jobLabel(m.key)}${next(m.next)}`),
+  ].join('; ');
+}
+
 // --- the tuners -------------------------------------------------------------------------------------------------
 function TuningCard({ d }: { d: WeekView }) {
   const tn = d.tiles.tuners;
@@ -392,13 +402,13 @@ function TuningCard({ d }: { d: WeekView }) {
       title="Tuning"
       help={
         <>
-          The champion/challenger gate&apos;s decisions of the newest weekend, per tuner. The bars share one scale, in gate decisions. Replaced: the challenger
+          The champion/challenger gate&apos;s decisions of the newest weekend the tuners ran, per tuner{tn?.cadence ? ` (they run every ${tn.cadence.weeks} weeks)` : ''}. The bars share one scale, in gate decisions. Replaced: the challenger
           beat the better of the incumbent and the default by the margin. Kept: it did not, and the served set stays. Reverted: the untuned default is served
           again. Margin 0 means any gain replaces; 1 SE is one standard error of the challenger&apos;s score. Under 1 SE counts replacements whose gain over the
           incumbent was less than one standard error.
         </>
       }
-      meta={tn ? [`weekend of ${weekday(tn.weekend)}${other ? ', not this one' : ''}`, `decided ${span(tn.from, tn.to)}`, 'Brussels time'] : []}
+      meta={tn ? [`weekend of ${weekday(tn.weekend)}${other && !tn.cadence ? ', not this one' : ''}`, tn.cadence?.next ? `next tuning ${weekday(tn.cadence.next)}` : '', `decided ${span(tn.from, tn.to)}`, 'Brussels time'] : []}
       foot={
         <>
           <Legend
@@ -665,7 +675,7 @@ function MatrixCard({ d, onOpen }: { d: WeekView; onOpen: (g: string) => void })
       help={
         <>
           One chip per control and game; a control opens that game&apos;s Controls drawer, the gates cell its Tuning gates drawer. Outlined: Q0 with a row
-          confirmed on new draws, Q2&apos;s real AUC above the threshold and the shuffled control&apos;s bound. Dashed: too few draws to judge (Q0: no row with 10
+          confirmed on new draws, Q2&apos;s real AUC above the threshold and the shuffled control&apos;s bound. Dashed: too few draws to judge (Q0: no row with 30
           live draws, days or weeks yet; Q2: under {d.matrix.fewWindows ?? DASH} test windows, fixed by the history before the run). Colour marks a
           change only: a control that reads differently from the week before, in the stored weekly readings, is coloured and says what it read then; a state
           that holds is grey, with its weeks in a row. Q0 (since 27 Oct 2026, the daily report&apos;s row test): each ranked row on its live draws against the

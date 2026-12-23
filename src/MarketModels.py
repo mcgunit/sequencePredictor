@@ -25,7 +25,10 @@ controls and Predictor.py treat them like any statistical model.
                            day on an expanding window, the number of regimes
                            reselected on a cadence by a complexity-penalised
                            one-step-ahead predictive log-likelihood on a
-                           validation slice. The next day's return per
+                           validation slice (the cadence counts returns rows
+                           from the start of the history, so the count is the
+                           same on every day between two selections and in
+                           every process: RegimeHmmModel). The next day's return per
                            instrument is the regime mixture of the return
                            coordinate's Gaussian, conditioned on the next
                            day's known features (yesterday's volatility and
@@ -66,6 +69,7 @@ ten EM iterations - would have changed the model silently).
 from __future__ import annotations
 
 import bisect
+import hashlib
 import json
 import math
 import os
@@ -908,9 +912,23 @@ class RegimeHmmModel:
     The Regime HMM Model row and its two ablations (variant "full" |
     "zero_mean" | "single"). Refit from scratch on every call - each backtest
     day is independent, as for every other row - with the number of regimes
-    reselected every `reselect_every` game days (the selection at a day uses
-    the history up to the most recent multiple of that cadence, so it is
-    causal and stable between two reselections).
+    reselected every `reselect_every` rows of the returns history.
+
+    The count is a function of the history alone (2026-12-22, _selection):
+    the anchor is the largest multiple of `reselect_every` not above the
+    number of returns rows the day sees - an ABSOLUTE row count, not a
+    position in the rolling window - and the count is selected on the
+    feature rows up to that anchor (the newest `window` of them when a
+    window is set), z-scored with that slice's own centre and scale. So
+    every day between two anchors gets the same count, the live run (one
+    process a day) and a backtest of that day agree without any stored
+    state, and one process selects once per anchor. Until then the anchor
+    was counted inside the window (it never moved once the window was
+    full) and the cache key held values z-scored with the day's own
+    statistics (it never repeated): the count was reselected on every day
+    and flipped from one day to the next. Before the first anchor that
+    leaves enough rows for a validation slice the row runs on the smallest
+    count.
     """
 
     def __init__(self, variant="full", regimes=(2, 5), penalty=1.0, validation=250, reselect_every=20, window=0,
@@ -1023,25 +1041,69 @@ class RegimeHmmModel:
         best = max(sorted(scores), key=lambda K: scores[K]["score"])   # ties go to fewer regimes
         return best, scores
 
-    def forecast(self, history):
-        """Fit on the history and return the next day's return law per instrument as a regime mixture."""
+    def _selection(self, total, X, first, return_dims, feature_dims, days=None):
+        """
+        The regime count for a day that sees `total` returns rows, and what it
+        was selected on (2026-12-22). `X` are the feature rows of the whole
+        history, BEFORE any window (row j is returns row first + j; every
+        feature row is built from returns up to its own day, so the rows up
+        to the anchor are the ones the anchor's own day had).
+
+        anchor = (total // reselect_every) * reselect_every returns rows; the
+        selection slice is X up to the anchor, cut to the newest `window`
+        rows when a window is set, z-scored with its own statistics. The
+        count depends on nothing after the anchor, so it is the same on
+        every day until the next anchor, in any process. The cache is keyed
+        on what identifies that slice before standardising - the anchor (row
+        count and, when the days are known, its date), a digest of the
+        slice's rows (two histories of the same length and dates, a shuffled
+        control say, must not share a count) - and every knob the selection
+        reads.
+        """
+        lo = self.regimes[0]
+        anchor = (int(total) // self.reselect_every) * self.reselect_every
+        rows = anchor - first
+        date = None
+        if days is not None and len(days) == total and anchor > 0:
+            date = str(days[anchor - 1])
+        info = {"anchor": anchor, "date": date, "rows": 0}
+        if rows <= 0:
+            return lo, {}, info
+        chosen = X[:rows]
+        if self.window > 0 and len(chosen) > self.window:
+            chosen = chosen[-self.window:]
+        chosen = np.ascontiguousarray(chosen, dtype=float)
+        info["rows"] = int(len(chosen))
+        key = (anchor, date, chosen.shape, hashlib.blake2b(chosen.tobytes(), digest_size=16).hexdigest(),
+               self.variant, self.regimes, self.penalty, self.validation, self.window, self.features, self.vol_lookback,
+               self.mom_lookback, self.shrinkage, self.min_covar, self.max_iter, self.tol, self.seed)
+        if key in self._selection_cache:
+            K, selection = self._selection_cache[key]
+        else:
+            Z_anchor, _, _ = self._standardise(chosen, return_dims)
+            K, selection = self.select_regimes(Z_anchor, return_dims, feature_dims)
+            self._selection_cache[key] = (K, selection)
+            if len(self._selection_cache) > 64:
+                self._selection_cache.pop(next(iter(self._selection_cache)))
+        return K, selection, info
+
+    def forecast(self, history, days=None):
+        """
+        Fit on the history and return the next day's return law per instrument
+        as a regime mixture. `days` (optional, one date per history row) only
+        names the day the regime count was selected on (_selection); the
+        numbers are the same without it.
+        """
         history = np.asarray(history, dtype=float)
         X, next_features, first, return_dims, feature_dims = build_features(history, self.features, self.vol_lookback, self.mom_lookback)
+        if self.variant == "single":
+            K, selection, selected = 1, {}, {"anchor": None, "date": None, "rows": 0}
+        else:
+            # on the absolute anchor, before the window is cut (2026-12-22): the count no longer changes inside a cadence
+            K, selection, selected = self._selection(len(history), X, first, return_dims, feature_dims, days)
         if self.window > 0 and len(X) > self.window:
             X = X[-self.window:]
         Z, centre, scale = self._standardise(X, return_dims)
-        if self.variant == "single":
-            K, selection = 1, {}
-        else:
-            anchor = (len(Z) // self.reselect_every) * self.reselect_every
-            key = (anchor, float(Z[0, 0]) if len(Z) else 0.0, float(Z[max(anchor - 1, 0), 0]) if len(Z) else 0.0, self.regimes, self.penalty, self.validation)
-            if key in self._selection_cache:
-                K, selection = self._selection_cache[key]
-            else:
-                K, selection = self.select_regimes(Z[:anchor] if anchor > 0 else Z, return_dims, feature_dims)
-                self._selection_cache[key] = (K, selection)
-                if len(self._selection_cache) > 64:
-                    self._selection_cache.pop(next(iter(self._selection_cache)))
         hmm = self._fit(Z, K, return_dims, feature_dims, restarts=self.restarts)
         last, loglik = hmm.filter(Z)
         weights = last @ hmm.transmat
@@ -1087,13 +1149,15 @@ class RegimeHmmModel:
         market_sd = history.std(axis=0)
         out = {"K": K, "weights": w, "locs": np.asarray(locs), "sds": np.asarray(sds), "selection": selection,
                "loglik": loglik, "iterations": hmm.iterations, "converged": hmm.converged,
-               "regimes": regimes_in_return_units, "market_sd": market_sd, "rows": len(Z), "features": list(self.features)}
+               "regimes": regimes_in_return_units, "market_sd": market_sd, "rows": len(Z), "features": list(self.features),
+               # what the count was selected on (2026-12-22): returns rows up to the anchor, its date when known, slice rows
+               "selection_anchor": selected["anchor"], "selection_date": selected["date"], "selection_rows": selected["rows"]}
         self.last_forecast = out
         return out
 
-    def bin_probabilities(self, history, edges=None):
+    def bin_probabilities(self, history, edges=None, days=None):
         edges = edges or edges_for_next_day(history, self.k)
-        fc = self.forecast(history)
+        fc = self.forecast(history, days=days)
         probs = [mixture_bin_probabilities(edges[pos], fc["weights"], fc["locs"][:, pos], fc["sds"][:, pos]) for pos in range(len(edges))]
         return np.asarray(probs)
 
@@ -1111,6 +1175,9 @@ class RegimeHmmModel:
                   "expected_return": [float(v) for v in (forecast["weights"] @ forecast["locs"])],
                   "volatility": [float(v) for v in np.sqrt(forecast["weights"] @ (forecast["sds"] ** 2 + forecast["locs"] ** 2) - (forecast["weights"] @ forecast["locs"]) ** 2)],
                   "template": None}
+        # the day the regime count was last selected on (2026-12-22; absent in older entries and when the days are unknown)
+        if forecast.get("selection_date"):
+            record["selected_through"] = forecast["selection_date"]
         if self.state_dir:
             os.makedirs(self.state_dir, exist_ok=True)
             store = os.path.join(self.state_dir, f"{self.variant}_{TEMPLATE_FILE}")
@@ -1162,7 +1229,7 @@ class RegimeHmmModel:
         if self._last is not None and self._last[0] == key:
             return self._last[1]
         days, history = self.history.visible(skipRows)
-        probs = self.bin_probabilities(history)
+        probs = self.bin_probabilities(history, days=days)
         if self.state_dir or self.regime_log:
             try:
                 self.log_reading(self.reading(self.last_forecast, days[-1]))
@@ -1204,7 +1271,7 @@ MARKET_DEFAULTS = {
     "regimeHmmMax": 5,
     "regimeHmmPenalty": 1.0,            # nats per parameter in the count selection
     "regimeHmmValidation": 250,         # days of the one-step-ahead validation slice
-    "regimeHmmReselectEvery": 20,       # game days between two count selections
+    "regimeHmmReselectEvery": 20,       # returns rows between two count selections (absolute anchor, 2026-12-22)
     "regimeHmmWindow": 0,               # 0 = expanding window, else the newest N days
     "regimeHmmFeatures": "returns,vol,mom",
     "regimeHmmVolLookback": 60,
@@ -1252,6 +1319,27 @@ def build_market_models(dataPath, bestParams=None, state_dir=None, regime_log=No
 # ---------------------------------------------------------------------------
 # Self-check
 # ---------------------------------------------------------------------------
+
+def _selection_probe(days_seen, window=300):
+    """
+    The self-check's regime-count probe (2026-12-22): one row walks the given
+    day counts of a fixed synthetic two-volatility history, in order, and
+    returns what the LAST one selected - the count, the anchor and the
+    selection scores. Run in separate processes (python3 -c) to show that
+    the count is a function of the history and not of what a process saw
+    before.
+    """
+    g = np.random.default_rng(22)
+    calm = np.where(np.sin(np.arange(700) / 35.0) > 0, 0.01, 0.03)
+    H = g.standard_normal((700, 3)) * calm[:, None]
+    row = RegimeHmmModel(variant="full", regimes=(2, 4), validation=100, reselect_every=20, window=window,
+                         features=("returns",), restarts=1, max_iter=30)
+    fc = None
+    for n in days_seen:
+        fc = row.forecast(H[:int(n)])
+    return {"K": int(fc["K"]), "anchor": int(fc["selection_anchor"]), "rows": int(fc["selection_rows"]),
+            "scores": {str(k): round(float(v["score"]), 6) for k, v in sorted(fc["selection"].items())}}
+
 
 def _self_check():
     import tempfile
@@ -1483,6 +1571,66 @@ def _self_check():
           f"validation score are exact ({pick_scores[2]['predictive']:.0f} nats, the old handoff {handoff:.0f}); an unreachable "
           f"regime keeps weight 0 in the mixture; on ordinary rows the log-space passes agree with the scaled ones to {max(gaps):.0e}")
 
+    # 4d. The regime count on an absolute anchor (2026-12-22). Twenty
+    # consecutive days inside one cadence (returns rows 600..619, anchor 600)
+    # select ONCE and keep the count, with and without a rolling window;
+    # row 620 is the next anchor. Until this date the anchor was counted
+    # inside the window and the cache key held values z-scored with the
+    # day's own statistics: twenty days ran twenty selections (the served
+    # crypto count read 5, 3, 5, 4, 4, 5 on six consecutive days).
+    import subprocess
+    import sys
+    g = np.random.default_rng(22)
+    calm = np.where(np.sin(np.arange(700) / 35.0) > 0, 0.01, 0.03)
+    H = g.standard_normal((700, 3)) * calm[:, None]
+    H_days = [f"d{i:04d}" for i in range(700)]
+    counts = {}
+    for window in (0, 300):
+        knobs = dict(variant="full", regimes=(2, 4), validation=100, reselect_every=20, window=window, features=("returns",), restarts=1, max_iter=30)
+        walker = RegimeHmmModel(**knobs)
+        calls, original = [], walker.select_regimes
+
+        def counted(Z, rd, fd, original=original, calls=calls):
+            calls.append(len(Z))
+            return original(Z, rd, fd)
+        walker.select_regimes = counted
+        span = [walker.forecast(H[:n], days=H_days[:n]) for n in range(600, 620)]
+        assert len(calls) == 1, f"window {window}: {len(calls)} selections inside one cadence"
+        assert calls[0] == (window or 600), calls
+        assert len({fc["K"] for fc in span}) == 1 and all(fc["selection"] == span[0]["selection"] for fc in span)
+        assert all(fc["selection_anchor"] == 600 and fc["selection_date"] == H_days[599] and fc["selection_rows"] == (window or 600) for fc in span)
+        assert span[0]["selection"], "the selection must have scored the counts (a trivial count proves nothing)"
+        walker.forecast(H[:620])
+        assert len(calls) == 2 and walker.last_forecast["selection_anchor"] == 620, "the next anchor selects again"
+        # the live run: a row that has seen nothing before, on a day inside the cadence
+        live = RegimeHmmModel(**knobs).forecast(H[:613])
+        assert live["K"] == span[0]["K"] and live["selection"] == span[0]["selection"] and live["selection_date"] is None
+        assert np.allclose(live["weights"], span[13]["weights"]) and np.allclose(live["locs"], span[13]["locs"]), "the day's fit is the walked row's"
+        # nothing after the anchor reaches the count: rows 600.. blown up
+        loud = H.copy()
+        loud[600:] *= 25.0
+        assert RegimeHmmModel(**knobs).forecast(loud[:613])["selection"] == span[0]["selection"], "rows after the anchor moved the selection"
+        # another history of the same length and dates is another selection, not a cache hit
+        other = np.random.default_rng(23).standard_normal((700, 3)) * 0.02
+        walker.forecast(other[:613], days=H_days[:613])
+        assert len(calls) == 3, "a different history must not reuse the count"
+        counts[window] = span[0]["K"]
+    # separate processes: one sees day 605 only, the other walks 598..613 (an older anchor first)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    probes = []
+    for seen in ([605], list(range(598, 614))):
+        code = f"import json; from src import MarketModels as M; print(json.dumps(M._selection_probe({seen!r}), sort_keys=True))"
+        done = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300)
+        assert done.returncode == 0, done.stderr[-2000:]
+        probes.append(json.loads(done.stdout.strip().splitlines()[-1]))
+    assert probes[0] == probes[1] and probes[0]["anchor"] == 600 and probes[0]["K"] == counts[300], probes
+    assert probes[0] == json.loads(json.dumps(_selection_probe([613]))), "this process agrees with the two others"
+    # shorter than one cadence, or too short for a validation slice: the smallest count, no selection
+    short = RegimeHmmModel(variant="full", regimes=(2, 4), validation=100, reselect_every=500, features=("returns",), restarts=1, max_iter=30).forecast(H[:400])
+    assert short["K"] == 2 and short["selection"] == {} and short["selection_anchor"] == 0 and short["selection_rows"] == 0
+    print(f"HMM regime count: one selection per cadence of 20 rows (K={counts[0]} expanding, K={counts[300]} on a 300-row window), "
+          f"the same from a fresh row, in two other processes and whatever follows the anchor")
+
     # 5. Conditional Gaussian against a brute-force sample.
     Sigma = np.array([[1.0, 0.6, 0.2], [0.6, 1.0, 0.1], [0.2, 0.1, 1.0]])
     sample = rng.multivariate_normal([0, 0, 0], Sigma, size=200000)
@@ -1534,6 +1682,18 @@ def _self_check():
                     assert below < 0.5 <= below + s[b], (name, b, s)
             pooled = model.score_numbers(skipRows=0)
             assert hasattr(model, "score_numbers") and abs(sum(pooled.values()) - 1) < 1e-9 and len(pooled) == 10, "score_numbers is what makes the Backtester collect the per-slot scores"
+        # the regime count through the row interface (2026-12-22): a backtest of two days in one cadence (695 and
+        # 697 returns rows, anchor 680) and the day's own run agree, and the anchor's date is named
+        plain = build_market_models(folder, params)[HMM_NAME]
+        plain.score_positions(skipRows=5)
+        day_695 = plain.last_forecast
+        plain.score_positions(skipRows=3)
+        day_697 = plain.last_forecast
+        assert day_695["selection_anchor"] == day_697["selection_anchor"] == 680 and day_695["selection_date"] == days[679]
+        assert day_695["K"] == day_697["K"] and day_695["selection"] == day_697["selection"] and len(plain._selection_cache) == 1
+        alone = build_market_models(folder, params)[HMM_NAME]
+        alone.score_positions(skipRows=3)
+        assert alone.last_forecast["K"] == day_697["K"] and alone.last_forecast["selection"] == day_697["selection"]
         # causal: hiding the newest five days gives the same answer whatever those five days hold
         garch = rows[GARCH_NAME]
         before = garch.score_positions(skipRows=5)
@@ -1552,6 +1712,7 @@ def _self_check():
         entry = log[HMM_NAME][-1]
         assert entry["date"] == days[-1] and entry["template"] is not None and entry["label"] in ("calm", "normal", "turbulent")
         assert abs(sum(entry["weights"]) - 1) < 1e-9 and len(entry["expected_return"]) == n_pos
+        assert entry["selected_through"] == days[-1], "700 rows: the count was selected on the day itself (anchor 700)"
         assert os.path.exists(os.path.join(folder, "state", f"full_{TEMPLATE_FILE}"))
         zero_fc = rows[HMM_ZERO_MEAN_NAME].last_forecast
         assert np.allclose(zero_fc["locs"], 0.0), "the zero-mean row must predict a zero return"

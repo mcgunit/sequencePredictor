@@ -35,9 +35,11 @@ Hits are counted **per pool**, never as one flat intersection over the whole res
 - **EuroMillions, EuroDreams, Vikinglotto**: the main numbers score only against the drawn mains, the special column(s) (stars, dream number, viking number) only against the drawn specials. Shown as `N (M)`: N main hits, M special hits.
 - **Lotto**: a play is 6 numbers scored against the 6 drawn mains. The 7th drawn value (the bonus) only supplements a partial match and is matched against the played numbers themselves; a play has no bonus slot. `5 (1)` is 5 mains plus the bonus; `6 (0)` is the jackpot, and a full match rules a bonus match out.
 - **Keno**: one pool, set hits.
-- **Pick3**: by position (a digit in the right slot). The pages also show the membership count (a right digit in any slot).
+- **Pick3**: digits in place (a digit in the right slot), on the pages, in the report and in the tuners. A best draw of 3 is therefore a straight. The distinct digits shared with the draw, whatever their place, are kept beside it (`avg_digits_shared`). The report counted those shared digits as its hits until 22 December 2026, so `avg_hits` and `best_hits` of Pick3 break there.
 - **Joker+**: prizes go to groups of *consecutive* positional matches counted from the left end or the right end of the 6-digit number, plus the sign. Hits are tracked as `L/R (Z)`: leading run / trailing run / sign, for example `3/1 (1)`. A full match is `6/0`; otherwise L + R is at most 5. "Hits" in the report and the lag analysis is L + R (`Helpers.jokerplus_runs`).
 - **Market games**: by slot, a bin in the right instrument's slot.
+
+A number that a stored ticket of a set game repeats counts once, and only its first cell is marked. The hits, the profit and the report count it the same way, for the specials and Lotto's bonus too.
 
 In the ticket tables a hit cell is green, Lotto's bonus and Joker+'s sign amber, Joker+'s trailing run blue.
 
@@ -45,7 +47,7 @@ The same split runs through every reader of a ticket:
 
 - `matchingNumbers` in the day files: `matching_numbers` holds the mains, `special_matching_numbers` the specials or the bonus.
 - The draw and history views of the web app (`draws.js`).
-- `modelPerformance.json`: `avg_hits`, `best_hits` count main hits only; `avg_special_hits` is the special pool (Lotto: the bonus supplement; Joker+: the sign, 0 or 1).
+- `modelPerformance.json`: `avg_hits`, `best_hits` count main hits only (Pick3: digits in place); `avg_special_hits` is the special pool (Lotto: the bonus supplement; Joker+: the sign, 0 or 1).
 - The lag analysis and the randomness watch, which use the main columns only.
 - `src/Backtester.py`'s per-day hit metrics; its baselines bet main-sized tickets on the games with special columns.
 
@@ -139,12 +141,12 @@ The ranking is each row's own `{number: score}`:
 | Statistical and boosting rows | the model's `score_numbers` |
 | Deep-learning rows | the softmax probability summed over the main positions (the inclusion probability; a star's softmax shares labels with the mains and is left out) |
 | Meta-learner rows | their probabilities (on the kernel SVM rows a sigmoid of the decision function, in the same order) |
-| Vote rows | their weighted votes |
+| Vote rows | the weighted vote on the ranked scores of the other rows (see [models](models.md)) |
 | RL Ticket Model | the scores of its decode |
 
-On these games the Markov row's ticket is the top of its `score_numbers`, and MarkovMonteCarlo's ranking is the votes its ticket was served on, so for both the stored order is the order the ticket was made in.
+For most rows the ticket is the top of this ranking: Markov, MarkovBayesian, MarkovBayesianEnhanced, PoissonMarkov and the deep-learning rows. MarkovMonteCarlo's ranking is the votes its ticket was served on.
 
-For the other sampling rows (PoissonMonteCarlo, LaplaceMonteCarlo, PoissonMarkov) the ranking is the model's distribution estimated by `score_numbers`, which is not what the ticket was cut from: a larger sample than the single ticket played, or for PoissonMarkov a blend of scores where the ticket is a blend of two tickets. A played number can therefore rank below an unplayed one: the played numbers stay the ticket.
+Some rows make their ticket per position and take only its order from the ranking. PoissonMonteCarlo and the per-position boosting rows pick the best number of each position, and their ranking pools the positions. The foundation rows do the same, and their ranking is a forecast per number. LaplaceMonteCarlo samples its ticket, and its ranking is a separate sample. For these a played number can rank below an unplayed one: the played numbers stay the ticket.
 
 When the game has a meta-learner artifact (`data/models/<game>/meta_learner*.joblib`), the base rows' rankings come from the scoring that artifact needs anyway. Without one, `Predictor.py` computes them itself and says so in the log.
 
@@ -172,7 +174,7 @@ So the questions the tracking answers are not "do nine numbers hit more than six
 - does a model's 7th, 8th or 9th number hit more often than 13.3%, and
 - do nine model numbers reach the smallest prize more often than 8.39%.
 
-The report scores both per row (`multi_pick`, over the draws with extras): the average hits of the six and of the nine, the share of draws with 3 or more main hits with six and with nine, and the hit rate of each extra number. Per game it carries the chance table (`games[game].multi_pick`). The administrator's ranking page shows them in Lotto's *Multi-pick* section, tagged when above the level. One row above a level over a few draws is noise; a row that stays above it over many draws is the finding.
+The report scores both per row (`multi_pick`, over the draws with extras): the average hits of the six and of the nine, the share of draws with 3 or more main hits with six and with nine, and the hit rate of each extra number. Per game it carries the chance table (`games[game].multi_pick`). The administrator's ranking page shows them in Lotto's *Multi-pick* section. A rate is tagged *above chance* only when it lies beyond a one-sided 5% binomial margin over the level, on at least 10 draws (`web/src/margin.ts`). With this many rows a tag or two is still expected by chance; a row that stays above the level over many draws is the finding.
 
 The euro value of a 7- to 9-number system play is not built: the pages show hits and chance for the extras, not money. The planned reading of the extras is on the [roadmap](roadmap.md).
 
@@ -197,8 +199,8 @@ After each prediction run, `Predictor.py` writes `data/database/modelPerformance
 - `draws`, `avg_hits` and `best_hits` of the main ticket, `avg_special_hits` where the game has a special pool.
 - For the money games: `bets`, `profit_total`, `profit_per_bet` and `profit_bound`.
 - `live_draws` and a `live` block: the same figures over the live record (below).
-- Keno: `profit_by_size`. Lotto: `multi_pick`.
-- `learning_check` for the deep-learning rows (see [models](models.md)) and `chance`, the per-row chance test (see [research](research.md)). Neither is read by the ranking.
+- Keno: `profit_by_size`. Lotto: `multi_pick`. Pick3: `avg_digits_shared`.
+- `learning_check` and `training_record` for the deep-learning rows (see [models](models.md)) and `chance`, the per-row chance test (see [research](research.md)). The ranking reads none of them.
 
 Per game the report also holds the ranking's `metric`, `minDrawsForRanking`, `bestModel`, `rankedOn`, the `live`, `since`, `liveness`, `chance` and `combinations` blocks, the `lagAnalysis` (below) and the `anomalyWatch` / `randomnessWatch` blocks of the *Randomness watch* page (see [research](research.md)).
 
@@ -295,7 +297,26 @@ A `since.json` at the repository root declares a design freeze (`src/Since.py`):
 - **Administrators**: *Best model & rankings* (`/app/admin/models`, `/api/admin/models` and `/api/admin/models/:game`): a "Best model per game" card and per game the full ranking, Lotto's multi-pick table and the best combination.
 - **Users**: the first five ranked rows that are present in today's table and are not variant rows (`ranking.js`, `TOP_MODELS_SHOWN`). A ranked row missing from today's table is passed over and the sixth comes in.
 - **History, point in time**: a past draw is read with the five rows ranked best *before* that draw, never today's five (`rankhistory.js`, from the committed versions of the report). The cut-off is 15:00 Brussels time on the draw's date, or the draw's sales close when that is earlier (Sunday keno, pick3 and Joker+ at 13:00). A draw before the first saved ranking is left out, and the page says how many.
-- **Home summary** (`lottery.js` `summaryOf`): per game the best row by total profit on its live tickets, among the rows with at least the ranking's minimum of live draws (by average hits for a game without a money record), and the best combination with its fair-draw control's p-value (none for a report whose control predates the fair draws).
+- **Home summary** (`lottery.js` `summaryOf`): per game the best model by the window rule below, with its figure over the window and over its whole live record, and the best combination with its fair-draw control's p-value (none for a report whose control predates the fair draws).
+
+### The best model on Home
+
+The best model of a game is the row with the highest total profit over its **newest 10 live draws** (`ranking.js` `bestOf`; the number is the ranking's minimum of live draws). Every row is compared over a window of the same length, so a row does not lead because it has been counted longer.
+
+- Eligible are the rows with at least 10 live draws. Variant rows never are.
+- A game where no row has a money record compares average hits over the same window.
+- A row that stopped playing is left out: its window ends before the window of the rows still playing begins.
+- Equal totals go to the row that stands higher in the ranking, then by name.
+- The report keeps totals only, so the window is counted from the day files and `lotteryLiveness.json`. A game without a live record names its first ranked row with enough draws.
+
+Ten draws are few. One prize can make a row the best model and its passing out of the window can end it, so the name changes often and says nothing about the next draw. The History ranking and the top five do not use this rule: they follow the profit bound over the whole live record.
+
+| Minimum | Where |
+|---|---|
+| 10 live draws | the lottery ranking and the best model on Home |
+| 10 draws or settled days | a rate tagged *above chance*, a market row at the head of a book |
+| 30 live draws | the per-row chance test ([research](research.md)) |
+| 20 validation windows | the learning check of a deep-learning row ([models](models.md)) |
 
 ### Best combination per game
 
@@ -306,26 +327,49 @@ Next to the single-row ranking each game carries a `combinations` section (`Help
 - **Keno, Pick3, Joker+** rank sets by **net profit per draw** of playing every member's tickets. Profit is additive, so a set beats its best row only when at least two rows are positive on those draws; the card states whether it does. A greedy build-up beyond the best triple keeps adding rows while profit per draw improves. Profit per *bet* is a stake-weighted mean of the members' and can never beat the best member: it is shown, not ranked on.
 - **Every other game** (the four prize-table games and the markets) ranks by the **best line held per draw**: the mean over draws of the best member's hits, which rewards rows whose good days do not coincide. It grows with every extra line, so pairs and triples are ranked separately and no greedy build-up is run.
 - **Control**: because hundreds of combinations are scored, a best one always exists by luck. The card shows how many were evaluated, and a control re-runs the identical search 100 times (`Helpers._combination_fair_scores`).
-  - **Lottery games: fair draws.** Each run scores every stored ticket against a fresh fair draw per day, drawn under the game's rules: main numbers without replacement from the game's range (`src/RowChance.GAMES`), as many as that day's real result had; Pick3 and Joker+ digits uniform, the Joker+ sign uniform over its twelve codes. Payouts use the same payout tables. A p-value that is not small means no edge over a fair draw, in the timing or in the numbers played.
-  - **Market games: shuffled days.** A market has no fair draw, so each run moves the days' real outcomes to other days instead. A p-value that is not small means no better than the days' own outcomes shuffled.
+  - **Lottery games: fair draws.** Each run scores every stored ticket against a fresh fair draw per day, drawn under the game's rules: main numbers without replacement from the game's range (`src/RowChance.GAMES`), as many as that day's real result had; Pick3 and Joker+ digits uniform, the Joker+ sign uniform over its twelve codes. Payouts use the same payout tables. It tests the timing and the numbers played together.
+  - **Market games: shuffled days.** A market has no fair draw, so each run moves the days' real outcomes to other days instead. It tests the timing of the calls only.
   - The p-value is the share of runs whose best combination did at least as well, with +1 smoothing. The record's `control.null` names the control (`fair` or `shuffled`), and the card says which. Before the control runs, the fair-draw scorer must reproduce the observed values on the real draws; otherwise the control is an error.
+  - A p-value above 0.05 means the best set cannot be told from a fair draw on that many draws. It is not a finding that there is no edge: on 20 to 100 draws the control misses most real ones. The pages say *not distinguishable from a fair draw on N draws* (markets: *from the outcomes shuffled*). The drawer adds *Smallest edge found 4 times in 5*, an approximation from the spread of the control runs.
   - A report written before 21 December 2026 carries a lottery control that shuffled the real draws across days. That keeps every draw in the record, so it sees timing only and not a frequency edge; the card reads it as *timing only* and gives no verdict.
 
 Ticket-versus-result scores are computed once (one-hot matrix products for hits and for keno, whose payout depends only on played and matched counts; the positional payout functions for pick3 and Joker+), so the control stays cheap in the daily run. A failure of the section costs only the section.
 
 ### How long a place is held
 
-Home and the Lottery page say, beside the best model, the best combination and each of the top 5, how long it has held that place (`standing.js`). Nothing is computed about a model: the saved rankings are counted.
+Home and the Lottery page say, beside the best model, the best combination and each of the top 5, how long it has held that place (`standing.js`). The saved rankings are counted, with one rule over every past draw.
 
-- **A draw's standing** is read from the ranking saved before that draw (the cut-off of `rankhistory.js`, so no hindsight): its best model as Home names it (the highest total profit, or average hits, among the rows with enough live draws; `ranking.bestOf`), the first five of its ranking, and its best combination. A draw without a ranking saved before it is not counted; the first ranking was saved on 25 August 2026.
+- **A draw's standing** is read from the ranking saved before that draw (the cut-off of `rankhistory.js`, so no hindsight): its best model by the window rule above, over the live draws the ranking counted at that moment; the five rows the pages showed for that draw (the first five ranked rows that had a ticket on it); and its best combination. A draw without a ranking saved before it is not counted; the first ranking was saved on 25 August 2026. A draw without any ticket is not counted either, and the note says how many were left out.
+- **Series break**: the counts were remade on these rules on 22 December 2026, over all draws. Until then the best model was the highest total over the whole record, and the top five were the ranking's first five, with or without a ticket.
 - **The coming draw** is the last draw of every count: today's report and the five rows the pages show.
 - **In a row**: the draws up to and including the coming one over which the place was held without a break.
 - **The share**: the share of all checked draws on which the place was held, in percent. A row that was in the top 5 before 40 of 61 draws reads 66%.
-- **On the page** it is plain words. Under the best model and the best combination on Home, three labelled lines: *Played 25 draws* with the result, *Best model for* "9 draws in a row", and *Backtest* "profit in 2 of 9 months" (or "not done yet", "too slow to run"). Each of Home's five rows carries one fact beside its name, "in the top 5 for 7 draws" or "new in the top 5", with the backtest in the tooltip. The Lottery page's ticket table has both as lines under the row's name. The share of all checked draws is in the tooltips only.
+- **On the page** it is plain words. Under the best model on Home, four labelled lines: *Newest 10 draws* with the figure that made it the best, *Played 25 draws* with the total of its whole live record, *Best model for* "9 draws in a row", and *Backtest* (below). The best combination has the same lines without the first. Each of Home's five rows carries one fact beside its name, "in the top 5 for 7 draws" or "new in the top 5", with the backtest in the tooltip. The Lottery page's ticket table has both as lines under the row's name. The share of all checked draws is in the tooltips only.
 - **A combination** is the same one when its members are the same, in any order.
 - **Who held the top**: administrators have, on *Best model & rankings*, a card with per lottery game the runs of the best model and of the best combination, the newest first (at most eight; `/api/admin/standing`). Users do not get it: it names rows outside the day's five.
-- A ranking saved before the live record (27 October 2026) has no live figures: its best model is its first ranked row with enough draws.
+- A ranking saved before the live record (27 October 2026) has no live figures: its best model is its first ranked row with enough draws. A game without a live record on disk keeps the names saved with each ranking.
 - How long a place was held says nothing about the next draw; the line says so in its tooltip.
+
+### The backtest line
+
+The *Backtest* line says in how many calendar months a row's settings would have made a profit on past draws. How the months are run is on [tuning](tuning.md#the-backtest-record-backtestrecordpy).
+
+A month counts only when the row's settings were not chosen on it. A tuner keeps the settings that did best on its window, so a profit on those same draws is partly the choice itself. Each month carries one of three marks (`src/BacktestMonths.py`, `tunedOn` in the record):
+
+| Mark | Meaning | Counted |
+|---|---|---|
+| clean | no draw of the month was in the window the settings were chosen on | yes |
+| tuned on | the settings were chosen on draws of the month | no |
+| not known | nothing records which draws the settings were chosen on; read as tuned on | no |
+
+- A code default and a value set by hand are clean. A value taken over from a try is *not known* up to the day it was taken over, and a value the default search fixes is *not known* up to 22 December 2026, the day it was fixed from a review of past trials.
+- When a gate replaces or reverts a row's settings, that run's window is the one the months are held against. When it keeps them, the earlier choice still counts.
+- A combination's month is clean only when it is clean for every member.
+- The random tickets a row is compared with are counted over the same months.
+
+**On the pages** the line reads "profit in 2 of 4 months" over the clean months, "no month outside the tuning window yet (first: Jan 2027)" when none is clean, "not done yet" or "too slow to run". The Lottery page's ticket table also shows every backtested month: bold for a profit, greyed when it does not count, with the reason in its tooltip.
+
+A tuning window runs up to the newest draw, so a freshly tuned row often has no clean month yet: its first is the first whole month after that run. Lockbox months are never among the months.
 
 ## Phase-shift (lag) analysis
 
@@ -335,7 +379,7 @@ Also part of the report (administrators: *Phase-shift*, `/api/admin/phase-shift`
 - Main columns only. Positional games are scored positionally: pick3 and the market games by slot (pick3's chance level is 0.3 per draw), Joker+ by L + R. It reads every stored ticket.
 - Only lags with at least 10 scored draws can be a peak.
 
-Each run keeps only its single best peak per model, with a z-score against the model's own lag profile (a flat profile gives z around 1 whatever lag wins). The peak is appended to `data/database/lagPeakHistory.json`:
+Each run keeps only its single best peak per model, with a z-score against the model's own lag profile. This is the z of a maximum: a flat profile gives about 2 on 30 lags and about 1.8 on 15, not 1. The page therefore shows beside it the share of simulated flat profiles with a lower z (`z_quantile`; their median is `z_flat`, `src/WatchNulls.flat_peak`), and how many rows lie in the top share against the number chance puts there. The lags of one row share its tickets, so a high share is a reason to look, not a finding. The peak is appended to `data/database/lagPeakHistory.json`:
 
 - one entry per run date; a second run on the same date replaces the first;
 - a run is recorded only when the peak's sample size differs from the last entry, so a run that added no draw is not a new vote;

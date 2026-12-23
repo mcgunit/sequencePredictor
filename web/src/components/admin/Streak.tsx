@@ -67,6 +67,8 @@ export function readingNote(h: PartHistory | null | undefined, rankingAt: string
 export function ruleNote(h: PartHistory | null | undefined): string {
   const r = h?.ruleChanged;
   if (!r) return '';
+  // 2026-12-23: from rule 2 on every rule reads 20 seeds, so the seeds no longer tell two rules apart
+  if (r.rule >= 2) return `read under verdict rule ${r.rule} the week before`;
   return `read under the ${r.seeds !== null ? `${r.seeds}-seed` : 'old'} rule the week before`;
 }
 

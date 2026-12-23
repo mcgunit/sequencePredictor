@@ -88,6 +88,34 @@ try {
   eq(draws.prizeTicketProfit('vikinglotto', [1, 9, 35, 34, 36, 48], vkSplit, vk), null, 'an RL ticket without its viking: hits only');
   eq(draws.shapeOf('vikinglotto', { prizes: true }).prizes, true, 'vikinglotto in euro');
 
+  // A number a stored ticket repeats (22 Dec 2026; the deep-learning rows from before the 21 Dec decode fix): a set
+  // game pays on distinct numbers, so the page's hits count it once and mark its first cell only - they are the
+  // report's count (recordScore) and the tier the profit is paid on. EuroDreams 2 Feb 2026 read "4" beside the
+  // three-number prize.
+  const twice = draws.scoreTicket('eurodreams', [1, 1, 2, 2, 30, 31, 5], [1, 2, 3, 4, 5, 6, 3], edSplit, edSplit.mains, ed);
+  eq([twice.hits.mains, twice.mark, twice.profit], [2, 'm-m---', 0], 'a repeated number is one hit, marked once: the two-number tier it is paid on');
+  eq(draws.recordScore('eurodreams', [[1, 1, 2, 2, 30, 31, 5]], [1, 2, 3, 4, 5, 6, 3], edSplit, ed), { hits: 2, profit: 0, bets: 1 }, 'the page\'s hits are the report\'s count');
+  const twiceLotto = draws.scoreTicket('lotto', [7, 7, 1, 1, 41, 42], real, split, split.mains, prize);
+  eq([twiceLotto.hits, twiceLotto.mark, twiceLotto.profit], [{ mains: 1, specials: 1 }, 'b-m---', 0], 'lotto: the bonus and a main, each once (1+1)');
+  const twiceStars = draws.scoreTicket('euromillions', [1, 2, 30, 31, 32, 6, 6], [1, 2, 3, 4, 5, 6, 7], emSplit, emSplit.mains, em);
+  eq([twiceStars.hits, twiceStars.markSpecials, twiceStars.profit], [{ mains: 2, specials: 1 }, 's-', 5.6], 'a repeated star is one star (2+1)');
+  const twiceKeno = draws.scoreTicket('keno', [1, 1, 2, 30, 31], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+  eq([twiceKeno.hits.mains, twiceKeno.mark, twiceKeno.profit], [2, 'm-m--', draws.kenoTicketProfit([1, 1, 2, 30, 31], [1, 2, 3])], 'keno: two numbers hit, as its profit counts them');
+  const repeatDay = { realResult: real, currentPrediction: [{ name: 'R', predictions: [[1, 1, 2, 2, 41, 42]] }, { name: 'S', predictions: [[1, 2, 3, 40, 41, 42]] }] };
+  eq([draws.dayFigures('lotto', repeatDay, (n) => n === 'R', prize).best.mains, draws.dayFigures('lotto', repeatDay, () => true, prize).best.by], [2, 'S'],
+    'the day\'s best ticket counts distinct numbers: three beat a doubled two');
+  // the games read by slot keep their cells: a pick3 digit repeats by right
+  const p3 = draws.scoreTicket('pick3', [3, 3, 1], [3, 3, 2]);
+  eq([p3.hits, p3.mark, p3.markMember], [{ positional: 2, membership: 2 }, 'mm-', 'mm-'], 'pick3: by slot, unchanged');
+  // the report's booking of one row on one draw (recordScore): keno every played size, the others the first ticket once
+  eq(draws.recordScore('keno', [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], [1, 2, 3, 30, 31], [40, 41, 42, 43, 44, 45]], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]),
+    { hits: 20, profit: 0, bets: 2 }, 'keno: the ranking row is no bet; 3 of 5 wins 2 (+1), 0 of 6 loses 1');
+  eq(draws.recordScore('pick3', [[4, 5, 3], [1, 2, 3]], [1, 2, 3]), { hits: 1, profit: -3, bets: 1 }, 'pick3: the first ticket, every bet type');
+  // 2026-12-23: the report counts pick3's digits in place since 22 Dec 2026 - the drawn digits in another order are one hit here, not three
+  eq(draws.recordScore('pick3', [[2, 1, 3]], [1, 2, 3]).hits, 1, 'pick3: digits in place, as the report');
+  eq(draws.recordScore('jokerplus', [[1, 2, 0, 0, 0, 0, 4]], [1, 2, 3, 4, 5, 6, 4]), { hits: 2, profit: 5, bets: 1 }, 'Joker+: L + R, two leading digits and the sign');
+  eq(draws.recordScore('lotto', [[1, 2, 3, 40, 41, 42]], real, split, null), { hits: 3, profit: null, bets: 0 }, 'a draw without a prize table: hits, no bet');
+
   // a table that changes is read again
   const before = draws.prizeStamp(databaseDir, 'lotto');
   write('lotto', { '2026-11-04': { price: 1.5, jackpot: 1, tiers: [tier('  6', 6, null, 0), tier('  3', 3, null, 9.5)] } });

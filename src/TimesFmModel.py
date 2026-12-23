@@ -9,11 +9,16 @@
 #
 # HOW TO READ THIS ROW. Exactly like the Chronos row (see src/ChronosModel.py):
 # against the OrderStatistics Baseline for the sorted set games, and as a
-# negative control on pick3/Joker+ where an honest process must look
-# near-uniform. One difference is worth knowing when comparing the two: the
+# negative control on pick3/Joker+ and the market games, where a slot is read
+# through one 0/1 series per digit or bin since 2026-12-22 (until then the
+# ordinal read put this row's picks on 3, 4 or 9: 124 of 159 production pick3
+# picks). One difference is worth knowing when comparing the two: the
 # checkpoint publishes a coarser quantile grid than Chronos-2 (deciles rather
-# than 21 levels), so its label distribution is read off fewer knots. That
-# makes its fine structure less trustworthy than Chronos's, never more.
+# than 21 levels). A sorted position's label distribution is read off fewer
+# knots, and a digit's probability - an event of one draw in ten - sits at
+# the edge of what nine deciles can show (src/foundation/quantile_labels.py,
+# quantile_mean). That makes its fine structure less trustworthy than
+# Chronos's, never more.
 
 import os
 import sys

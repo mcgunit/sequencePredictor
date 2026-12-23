@@ -20,9 +20,10 @@ const GAMES = [...LOTTERY_GAMES, ...MARKET_GAMES];
 // Pick3 and Joker+ are positional (digits in drawn order), the markets are settled into paper books
 const SAMPLED_GAMES = ['lotto', 'euromillions', 'eurodreams', 'vikinglotto', 'keno'];
 
-// The bare keys of the two LSTM rows (Predictor.configureLstmModel). labelSmoothing is read by LSTM Smoothed only.
-const LSTM_KEYS = ['batchSize', 'epochs', 'num_lstm_layers', 'lstm_units', 'num_bidirectional_layers', 'bidirectional_lstm_units',
-  'optimizer_type', 'learningRate', 'dropout', 'l2Regularization', 'useFinalLSTMLayer', 'earlyStopPatience',
+// The bare keys of the two LSTM rows (Predictor.configureLstmModel) that the network reads (src/LSTM.py: one
+// bidirectional LSTM layer of lstm_units, Adam, no regulariser). labelSmoothing is read by LSTM Smoothed only. The six
+// bare keys the rows store without reading them are in UNREAD since 2026-12-23 (audit finding dl-core-and-fixes-5).
+const LSTM_KEYS = ['batchSize', 'epochs', 'lstm_units', 'learningRate', 'dropout', 'earlyStopPatience',
   'reduceLearningRatePatience', 'reduceLearningRateFactor', 'windowSize', 'labelSmoothing'];
 
 // The validation share of a deep-learning row (src/ValidationSplit.py, 15 Dec 2026): the share of its newest draws
@@ -57,6 +58,16 @@ const UNREAD = {
   useLstmMarkovPrediction: 'not read anywhere',
   useTopPrediction: 'no longer read (the top-3 tuning ticket was removed on 21 Dec 2026); kept so stored values still load',
   outputActivation: 'read by HyperoptDeepLearning.py only, not by the predictor',
+  // 2026-12-23 (audit finding dl-core-and-fixes-5): set on the LSTM rows and read by nothing in src/LSTM.py - the
+  // network is one bidirectional LSTM layer of lstm_units trained with Adam and no regulariser whatever these say.
+  // The tuner no longer searches the first three; none is in the weights fingerprint any more, so a changed value
+  // does not even retrain the rows. A manual value set on one of them before stays listed, to be removed.
+  optimizer_type: 'not read: the LSTM rows always train with Adam',
+  l2Regularization: 'not read: the LSTM rows have no L2 penalty (every other row reads its own <prefix>_l2Regularization)',
+  bidirectional_lstm_units: 'not read: the LSTM rows\' one bidirectional layer takes lstm_units',
+  num_lstm_layers: 'not read: the LSTM network is fixed at one layer',
+  num_bidirectional_layers: 'not read: the LSTM network is fixed at one bidirectional layer',
+  useFinalLSTMLayer: 'not read: the LSTM network has no final LSTM layer to switch',
 };
 
 // One family per card. prefixes claim every key that starts with them (the longest matching prefix wins, so
@@ -331,12 +342,17 @@ function releaseOverride(root, game, key, user, now = new Date()) {
   // a deep-learning row trains from new weights again: its value goes back to the tuned one
   const { params } = readParams(root, game);
   const t = targetOf(game, params, key);
-  const dl = t.error ? (rec.rows || []).filter((r) => DL_ROWS.includes(r)) : t.dl;
+  // a key the rows never read (UNREAD): its manual value changed nothing, so its removal retrains nothing (2026-12-23)
+  const dl = UNREAD[key] ? [] : t.error ? (rec.rows || []).filter((r) => DL_ROWS.includes(r)) : t.dl;
   if (dl.length) {
     entry.fresh = entry.fresh || {};
     dl.forEach((row) => { entry.fresh[row] = now.toISOString(); });
   }
   writeOverrides(root, data);
+  if (UNREAD[key]) {
+    return { ok: true, detail: `${game} ${key} released by ${String(user || 'admin').slice(0, 64)}`,
+      message: `The manual value of ${key} is removed for ${game}. The setting is stored but ${UNREAD[key]}, so the manual value had no effect and nothing retrains.` };
+  }
   return { ok: true, detail: `${game} ${key} released by ${String(user || 'admin').slice(0, 64)}`,
     message: `The manual value of ${key} is removed for ${game}: the tuned value${t.tuned === null || t.tuned === undefined ? ' (or the code default)' : ` ${shown(t.tuned)}`} is used again from ${nextRun(game)}.${retrainText(game, dl)}` };
 }
@@ -407,8 +423,10 @@ function parametersView(game, params, stat = null, now = new Date(), manual = {}
   // every override of the game in one list, including one whose setting is no longer shown (so it can be released)
   const active = Object.keys(overrides).filter((k) => ov(k)).sort().map((key) => {
     const t = targetOf(game, p, key);
+    // unread (2026-12-23): the override is on a key its rows store without reading - it has no effect, and removing it retrains nothing
     return { key, ...ov(key), tuned: t.error ? (overrides[key].tuned ?? null) : t.tuned, rows: overrides[key].rows || [], orphan: !!t.error,
-      retrains: t.error ? (overrides[key].rows || []).filter((r) => DL_ROWS.includes(r)) : t.dl };
+      unread: UNREAD[key] || null,
+      retrains: UNREAD[key] ? [] : t.error ? (overrides[key].rows || []).filter((r) => DL_ROWS.includes(r)) : t.dl };
   });
   return {
     game, group: isMarket(game) ? 'Markets' : 'Lottery', builtAt: now.toISOString(),

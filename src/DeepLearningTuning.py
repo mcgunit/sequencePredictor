@@ -55,15 +55,18 @@ from datetime import datetime, timezone
 
 try:
     from src import TuningResult as _tr
+    from src import TuningScore as _ts
 except ImportError:  # run as a script from src/
     import TuningResult as _tr
+    import TuningScore as _ts
 
 # Predictor.py's --dl-model-seconds default (DL_MODEL_SECONDS): the budget every DL training run gets in production
 TRAIN_SECONDS = 240
 # Prune after this many rebuilt days (the second day's report, step 1); the first PRUNE_STARTUP_TRIALS trials of a
 # study are never pruned, so the median has something to stand on
 PRUNE_AFTER_DAYS = 2
-PRUNE_STARTUP_TRIALS = 3
+# 5 since 2026-12-22 (3 until then): on 6-7 Nov the pruner stopped 6, 6 and 9 of 15 trials on a median of three
+PRUNE_STARTUP_TRIALS = 5
 GATE_SE_MARGIN = 1.0
 GATE_REVERT_MARGIN = 0.0
 # rebuilt days per trial (-d): the warm-started days barely differ (the 6 Nov lotto run: 3.2917 .. 3.2907 over 8)
@@ -91,16 +94,46 @@ LOCKBOX_NOTE = ("not withheld: the score is the validation loss on the last 20% 
                 "which contains the lockbox period")
 
 # What Predictor.py trains a row with when bestParams_<game>.json lacks the key: the prefixed rows read
-# bestParams.get(f"{prefix}_{name}", default) (runUnifiedDeepLearningModels, its per-model modelDefaults in
-# UNIFIED_DL_MODELS); the LSTM rows keep LSTMModel's constructor values for a missing bare key.
+# bestParams.get(f"{prefix}_{name}", default) (Predictor.configureUnifiedModel: UNIFIED_DL_DEFAULTS with the row's own
+# modelDefaults of UNIFIED_DL_MODELS over it - HyperoptDeepLearning._self_check_search holds the two tables
+# together); the LSTM rows keep LSTMModel's constructor values for a missing bare key.
+#
+# The code defaults of 2026-12-23 (audit findings dl-core-and-fixes-1 and -2). Until then every prefixed row shared
+# window 20, learning rate 0.001, L2 0.0005, batch 16, 64 units, 4 heads, keyDim 32 (the Transformer window 30) - and
+# the planted control (src/PlantedControl.py: pick3 shape, a lag-1 dependency of rho 0.5, 3 seeds, a fresh and a
+# warm-started day of 60 epochs) read the TCN, UnifiedLstmTcn, the GNN and the Autoencoder at those settings as blind:
+# 0 of 3 seeds learned the plant (GNN 1 of 3 with one graph layer and the rest as it was). UnifiedLstmGruTcn was read
+# as blind there by the audit's own runs (22 Dec 2026, one seed each on two histories). The defaults below are, per
+# row, settings at which the control passed on 3 of 3 seeds:
+#   shared (UnifiedLstmTcn, UnifiedLstmGruTcn; the GNN with its one graph layer): window 12, learning rate 0.0003,
+#       L2 0.0001, dropout 0.3, batch 32, 32 units, 2 heads, keyDim 16
+#   TCN: window 4, learning rate 0.001, dropout 0.1, L2 0.00001 (half of the achievable gain; a quarter at learning
+#       rate 0.003) - it pools its window by a mean, so a dependency on the newest draw is diluted by the window's
+#       length: blind at windows 12 and 20 at every setting tried, and at window 4 with learning rate 0.0003, dropout
+#       0.3 and L2 0.0001
+#   GNN: one graph layer - with two, the near-uniform co-occurrence graph of a dense game averages every number's
+#       embedding into the same vector and the row cannot tell the numbers apart (blind at every setting tried)
+#   Autoencoder: window 4, learning rate 0.001, dropout 0.1, L2 0.00001 (63% of the achievable gain, the cross plant
+#       passed, a fair history clean, and it passes on the Joker+ shape; at window 12 it got 19%, was blind on the
+#       Joker+ shape, and was blind on pick3 at learning rate 0.003)
+#   Transformer: unchanged - its settings of before passed (window 30, learning rate 0.001, L2 0.0005, batch 16,
+#       4 heads, keyDim 32), so they are now its own
+# Checked on the pick3 shape and - the strong plant only - on Joker+'s six digits, where all of them pass too. Not shown
+# to pass on a set game: on ten years of a lotto-shaped history no row tried read 'learns' (src/PlantedControl.py).
+# A row without tuned keys trains from fresh weights once after this change (its window and sizes are in the weights
+# fingerprint).
 _PREFIXED_DEFAULTS = {
-    "batchSize": 16, "epochs": 1000, "lstmUnits": 64, "tcnUnits": 64, "numTcnLayers": 2, "gruUnits": 64,
-    "dModel": 64, "numLayers": 2, "ffnFactor": 4, "gcnUnits": 32, "numGcnLayers": 2, "embeddingDim": 16,
+    "batchSize": 32, "epochs": 1000, "lstmUnits": 32, "tcnUnits": 32, "numTcnLayers": 2, "gruUnits": 32,
+    "dModel": 64, "numLayers": 2, "ffnFactor": 4, "gcnUnits": 32, "numGcnLayers": 1, "embeddingDim": 16,
     "decay": 0.999, "latentDim": 16, "encoderUnits": 64, "numEncoderLayers": 2, "dropout": 0.3,
-    "l2Regularization": 0.0005, "learningRate": 0.001, "earlyStopPatience": 20, "reduceLearningRatePatience": 5,
-    "reduceLearningRateFactor": 0.5, "windowSize": 20, "labelSmoothing": 0.05, "numHeads": 4, "keyDim": 32,
+    "l2Regularization": 0.0001, "learningRate": 0.0003, "earlyStopPatience": 20, "reduceLearningRatePatience": 5,
+    "reduceLearningRateFactor": 0.5, "windowSize": 12, "labelSmoothing": 0.05, "numHeads": 2, "keyDim": 16,
 }
-_MODEL_DEFAULTS = {"transformer": {"windowSize": 30}, "autoencoder": {"labelSmoothing": 0.0, "dropout": 0.2}}
+_MODEL_DEFAULTS = {
+    "tcn": {"windowSize": 4, "learningRate": 0.001, "dropout": 0.1, "l2Regularization": 0.00001},
+    "transformer": {"windowSize": 30, "learningRate": 0.001, "l2Regularization": 0.0005, "batchSize": 16, "numHeads": 4, "keyDim": 32},
+    "autoencoder": {"labelSmoothing": 0.0, "windowSize": 4, "dropout": 0.1, "learningRate": 0.001, "l2Regularization": 0.00001},
+}
 _LSTM_DEFAULTS = {
     "epochs": 1000, "batchSize": 4, "num_lstm_layers": 1, "num_bidirectional_layers": 1, "lstm_units": 16,
     "bidirectional_lstm_units": 16, "dropout": 0.2, "l2Regularization": 0.0001, "earlyStopPatience": 20,
@@ -108,6 +141,79 @@ _LSTM_DEFAULTS = {
     "outputActivation": "softmax", "optimizer_type": "adam", "learningRate": 0.005, "windowSize": 10,
     "useTopPrediction": False, "labelSmoothing": 0.1,
 }
+
+
+# --- The default search of 2026-12-22 (the evidence review of the past trials and the planted control) -----------
+# Decided 2026-12-22. What a run searches when nothing else is asked for (-t, -d, --ranges and --choices stay
+# overrides):
+#   trials  TRIALS a study, a row or (row, game) with a count of its own in TRIALS_BY_ROW
+#   days    3 rebuilt days under the skill aim, 5 under the variety aim (DAYS_BY_AIM; 15 days of variety scores had a
+#           standard error of 0.0002 on 0.84 - the warm-started days are near-replicates), a (aim, game) with a count
+#           of its own in DAYS_BY_GAME
+#   scales  the learning rate (1e-4 to 3e-3) and the L2 penalty (1e-5 to 1e-2) on log scales: the code defaults sat on
+#           or outside the old linear bounds (1e-5 to 1e-3 and 1e-4 to 1e-2), and keno served a learning rate of 1e-5,
+#           which cannot move a row within its budget
+#   steps   earlyStopPatience 10-40 by 10 (at the 51-77 epochs pick3, Joker+ and keno reach in 240 s a patience of 50
+#           or more cannot fire), reduceLearningRatePatience 5-20 by 5, dropout 0.1 / 0.3 / 0.5, the window WINDOW
+#           (window_for: the Transformer's and the TCN's are their own)
+#   batch   16 / 32 / 64 on the games that reach few epochs in 240 s (FEW_EPOCH_GAMES), 4 / 8 / 16 elsewhere
+#   fixed   reduceLearningRateFactor, every size knob but one per row, and - under the skill aim - the label
+#           smoothing at the row's own default (the score is unsmoothed since 7 Nov 2026; the variety aim still
+#           searches it). A fixed setting is a one-value range, so its key is still written and still scored.
+#   design  the same points every run (src/HyperoptRunner.design_points), queued instead of sampled: a configuration
+#           is then scored on new draws run after run, the one way a weak difference between two of them can add up
+# A study from before SPACE_STAMP holds the two scales as linear ones, which Optuna refuses beside a log scale, and a
+# size list with other choices: such a study is archived and started fresh (src/StudyArchive.ensure) by the tuner
+# itself, whatever the run asked for.
+SPACE_STAMP = "20261223T000000Z"
+TRIALS = 12
+TRIALS_BY_ROW = {}
+DAYS_BY_AIM = {"skill": 3, "variety": 5}
+DAYS_BY_GAME = {}
+FEW_EPOCH_GAMES = ("pick3", "keno", "jokerplus")
+# (low, high, step) of the window each row searches: 4, 12, 20 draws; the Transformer 10, 20, 30, 40; the TCN 2, 4,
+# 6, 8 (2026-12-23) - it pools its window by a mean, and the planted control read it as blind at window 12 while it
+# passed on 3 of 3 seeds at 2, 4, 6 and 8 (59, 50, 43 and 17% of the achievable gain), so 12 and 20 would spend two
+# thirds of its design where it cannot see a dependency on the newest draw
+WINDOW = (4, 20, 8)
+WINDOW_TRANSFORMER = (10, 40, 10)
+WINDOW_TCN = (2, 8, 2)
+WINDOW_BY_PREFIX = {"transformer": WINDOW_TRANSFORMER, "tcn": WINDOW_TCN}
+
+
+def window_for(prefix):
+    """(low, high, step) of the window a row searches, by its bestParams prefix (None: the LSTM rows)."""
+    return WINDOW_BY_PREFIX.get(prefix, WINDOW)
+LEARNING_RATE = (1e-4, 3e-3)
+L2 = (1e-5, 1e-2)
+REDUCE_FACTOR = 0.5
+
+
+def trials_for(model_type, game, asked=None):
+    """Trials of one study in a run: -t when given, else the row's count in TRIALS_BY_ROW, else TRIALS."""
+    if asked is not None:
+        return max(1, int(asked))
+    return int(TRIALS_BY_ROW.get((model_type, game), TRIALS_BY_ROW.get(model_type, TRIALS)))
+
+
+def days_for(aim, game, asked=None):
+    """Rebuilt days of one trial: -d when given, else DAYS_BY_GAME's (aim, game), else the aim's (DAYS_BY_AIM)."""
+    if asked is not None:
+        return max(1, int(asked))
+    aim = "variety" if aim == "variety" else "skill"
+    return int(DAYS_BY_GAME.get((aim, game), DAYS_BY_AIM[aim]))
+
+
+def batch_sizes(game, lstm=False):
+    """
+    The batch sizes a row searches on a game. 16 / 32 / 64 on the games that reach 51-77 epochs in 240 s (pick3, Joker+,
+    keno: 3,600 draws), 4 / 8 / 16 on the others (190-490 epochs). The LSTM rows searched 4 alone everywhere until
+    2026-12-22 and still do on the games with many epochs. No game (a caller that names none: a backtest, which
+    answers with the served value whatever the list): the small sizes.
+    """
+    if game in FEW_EPOCH_GAMES:
+        return [16, 32, 64]
+    return [4] if lstm else [4, 8, 16]
 
 
 def predictor_defaults(prefix, served):
@@ -246,7 +352,7 @@ def day_verdict(check):
 
 
 def day_score(excess_losses, hits=None, val_losses=None, verdicts=None, same_tickets=None, tickets=None,
-              line=None, aim="skill", tolerance=None, windows=None):
+              line=None, aim="skill", tolerance=None, windows=None, dates=None):
     """
     The trial's score and its diagnostics (the gate's "tuning" record): minus the mean finite excess loss over the
     rebuilt days (None or non-finite for a day without a learning check); score_se the standard error of that over
@@ -271,6 +377,11 @@ def day_score(excess_losses, hits=None, val_losses=None, verdicts=None, same_tic
 
     windows (21 Dec 2026): each day's validation window count (day_windows). When no day is scored and every counted
     day had fewer than MIN_WINDOWS, the record carries "reason" (few_windows_reason) instead of a bare -inf.
+
+    dates (2026-12-22): the rebuilt draws' dates, one per day. With them the record carries the per-day series of the
+    scored quantity (src/TuningScore.day_series: day_keys, day_values, day_dates), which the gate pairs a challenger
+    with its references on, day by day (src/TuningGate.comparison_se); without them, or when a date is missing or
+    repeated, no series and the gate falls back to the scores' own standard errors.
     """
     same_tickets = _evidence_only(excess_losses, same_tickets)
     if aim == "variety":
@@ -280,7 +391,26 @@ def day_score(excess_losses, hits=None, val_losses=None, verdicts=None, same_tic
     reason = few_windows_reason(windows) if not out["days"] else None
     if reason:
         out["reason"] = reason
+    out.update(_day_series(excess_losses, same_tickets, dates, aim, tolerance))
     return out
+
+
+def _day_series(excess_losses, same_tickets, dates, aim, tolerance):
+    """The scored days' values keyed by their draw dates (see day_score); {} when they cannot be keyed."""
+    if not dates:
+        return {}
+    same = list(same_tickets or [])
+    keys, values = [], []
+    for i, excess in enumerate(excess_losses or []):
+        value = day_value(excess, same[i] if i < len(same) else None, aim, tolerance)
+        if value is None:
+            continue
+        key = _ts.iso_day(dates[i]) if i < len(dates) else None
+        if key is None or key in keys:
+            return {}
+        keys.append(key)
+        values.append(value)
+    return _ts.day_series(keys, values, keys)
 
 
 def _skill_score(excess_losses, hits, val_losses, verdicts, same_tickets, tickets, line):
@@ -424,7 +554,9 @@ def run_settings(games, models, trials, days, train_seconds, gate, aim="skill", 
                  study_tag=None):
     """What makes two runs the same run: a resume only continues a run with these settings (its own search ranges
     and study tag among them, when it has any - 1 Dec 2026)."""
-    out = {"games": list(games), "models": list(models), "trials": int(trials), "days": int(days),
+    # trials / days None (2026-12-22): the run names none and each study takes the code's own (trials_for, days_for)
+    out = {"games": list(games), "models": list(models), "trials": None if trials is None else int(trials),
+           "days": None if days is None else int(days),
            "trainSeconds": int(train_seconds or 0), "gate": bool(gate), "score": AIMS.get(aim, SCORE_KIND)}
     if aim == "variety":
         out["lossTolerance"] = clamp_tolerance(tolerance)
@@ -519,10 +651,62 @@ def _self_check():
     import tempfile
     lstm = predictor_defaults(None, {"yearsOfHistory": 10})
     assert lstm["batchSize"] == 4 and lstm["learningRate"] == 0.005 and lstm["yearsOfHistory"] == 10
+    # the code defaults of 2026-12-23: per row, settings the planted control passed with on the pick3 shape
     tr = predictor_defaults("transformer", {})
     assert tr["transformer_windowSize"] == 30 and tr["transformer_batchSize"] == 16 and tr["transformer_yearsOfHistory"] == 20
+    assert (tr["transformer_learningRate"], tr["transformer_l2Regularization"], tr["transformer_numHeads"], tr["transformer_keyDim"]) == (0.001, 0.0005, 4, 32), \
+        "the Transformer's settings passed and are unchanged"
     ae = predictor_defaults("autoencoder", {"yearsOfHistory": 10})
-    assert ae["autoencoder_labelSmoothing"] == 0.0 and ae["autoencoder_dropout"] == 0.2 and ae["autoencoder_yearsOfHistory"] == 10
+    assert ae["autoencoder_labelSmoothing"] == 0.0 and ae["autoencoder_dropout"] == 0.1 and ae["autoencoder_yearsOfHistory"] == 10
+    assert (ae["autoencoder_learningRate"], ae["autoencoder_l2Regularization"], ae["autoencoder_windowSize"], ae["autoencoder_batchSize"]) == (0.001, 0.00001, 4, 32)
+    for prefix in ("unifiedLstmTcn", "unifiedLstmGruTcn"):
+        row = predictor_defaults(prefix, {})
+        assert (row[f"{prefix}_windowSize"], row[f"{prefix}_learningRate"], row[f"{prefix}_l2Regularization"], row[f"{prefix}_dropout"],
+                row[f"{prefix}_batchSize"], row[f"{prefix}_lstmUnits"], row[f"{prefix}_tcnUnits"], row[f"{prefix}_numHeads"],
+                row[f"{prefix}_keyDim"]) == (12, 0.0003, 0.0001, 0.3, 32, 32, 32, 2, 16), row
+    tcn = predictor_defaults("tcn", {})
+    assert (tcn["tcn_windowSize"], tcn["tcn_learningRate"], tcn["tcn_dropout"], tcn["tcn_l2Regularization"], tcn["tcn_tcnUnits"]) == (4, 0.001, 0.1, 0.00001, 32)
+    gnn = predictor_defaults("gnn", {})
+    assert gnn["gnn_numGcnLayers"] == 1 and (gnn["gnn_windowSize"], gnn["gnn_learningRate"], gnn["gnn_batchSize"]) == (12, 0.0003, 32)
+    # ... and every default lies inside what the tuner searches (the old ones sat on or outside the bounds)
+    for prefix in ("tcn", "unifiedLstmTcn", "unifiedLstmGruTcn", "transformer", "gnn", "autoencoder"):
+        row = predictor_defaults(prefix, {})
+        assert LEARNING_RATE[0] <= row[f"{prefix}_learningRate"] <= LEARNING_RATE[1], prefix
+        assert L2[0] <= row[f"{prefix}_l2Regularization"] <= L2[1], prefix
+        low, high, step = window_for(prefix)
+        assert row[f"{prefix}_windowSize"] in range(low, high + 1, step), (prefix, row[f"{prefix}_windowSize"])
+        assert row[f"{prefix}_batchSize"] in batch_sizes("pick3") and row[f"{prefix}_reduceLearningRateFactor"] == REDUCE_FACTOR
+        assert row[f"{prefix}_dropout"] in (0.1, 0.3, 0.5) and row[f"{prefix}_earlyStopPatience"] in (10, 20, 30, 40)
+
+    # the default search of 2026-12-22: trials and days per study (-t and -d stay overrides), batch sizes by game
+    assert TRIALS == 12 and trials_for("gnn_model", "pick3") == 12 and trials_for("gnn_model", "pick3", 4) == 4 and trials_for("gnn_model", "pick3", 0) == 1
+    TRIALS_BY_ROW[("gnn_model", "keno")] = 6
+    TRIALS_BY_ROW["tcn_model"] = 8
+    try:
+        assert trials_for("gnn_model", "keno") == 6 and trials_for("gnn_model", "lotto") == 12 and trials_for("tcn_model", "lotto") == 8
+        assert trials_for("gnn_model", "keno", 3) == 3, "-t wins over the table"
+    finally:
+        TRIALS_BY_ROW.clear()
+    assert days_for("skill", "pick3") == 3 and days_for("variety", "pick3") == 5 and days_for(None, "pick3") == 3
+    assert days_for("variety", "pick3", 2) == 2 and days_for("skill", None) == 3
+    DAYS_BY_GAME[("variety", "keno")] = 4
+    try:
+        assert days_for("variety", "keno") == 4 and days_for("skill", "keno") == 3 and days_for("variety", "keno", 9) == 9
+    finally:
+        DAYS_BY_GAME.clear()
+    assert batch_sizes("pick3") == batch_sizes("keno", lstm=True) == batch_sizes("jokerplus") == [16, 32, 64]
+    assert batch_sizes("lotto") == [4, 8, 16] and batch_sizes("lotto", lstm=True) == [4] and batch_sizes(None) == [4, 8, 16]
+    assert window_for("tcn") == (2, 8, 2) and window_for("transformer") == (10, 40, 10) and window_for("gnn") == window_for(None) == (4, 20, 8)
+    assert PRUNE_STARTUP_TRIALS == 5 and SPACE_STAMP == "20261223T000000Z"
+    assert run_settings(["pick3"], ["gnn_model"], None, None, 240, True)["trials"] is None, "a run that names no -t / -d"
+    # the per-day series the gate pairs a challenger with its references on: the scored days keyed by their draw dates
+    series = day_score([0.01, None, -0.02], dates=["2026-12-19", "2026-12-20", "2026-12-21 00:00:00"])
+    assert series["day_keys"] == ["2026-12-19", "2026-12-21"] and series["day_values"] == [-0.01, 0.02], series
+    assert "day_keys" not in day_score([0.01, -0.02]), "no dates: no series"
+    assert "day_keys" not in day_score([0.01, -0.02], dates=["2026-12-19", "2026-12-19"]), "a repeated date cannot key a day"
+    assert "day_keys" not in day_score([0.01, -0.02], dates=["2026-12-19"]), "a missing date"
+    varied = day_score([0.01, 0.03], same_tickets=[0.4, 0.5], dates=["2026-12-19", "2026-12-20"], aim="variety", tolerance=0.025)
+    assert varied["day_values"] == [round(day_value(0.01, 0.4, "variety", 0.025), 6), round(day_value(0.03, 0.5, "variety", 0.025), 6)], varied
 
     # the check on the training draws (20 Dec 2026) is never a day's value, and its verdict says on which draws
     trained = {"verdict": "counts-only", "basis": "training", "windows": 0, "excessLoss": -0.5, "sameTicket": 0.1,

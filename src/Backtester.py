@@ -928,24 +928,31 @@ if __name__ == "__main__":
     # -------------------------
     # Markov
     # -------------------------
+    # What a key the file does not hold falls back to: the one table Predictor.py and src/ModelFactory.py serve and the
+    # tuner scores (decision 2026-12-23; until then this demo's own literals - a Poisson window of 500, order 2).
+    if repoRoot not in sys.path:
+        sys.path.append(repoRoot)
+    from src.ModelFactory import with_defaults
+    from PoissonMonteCarlo import window_from
+    params = with_defaults(bestParams)
     markov = Markov()
     markov.setDataPath(dataPath)
     markov.setGameRange(1, 70)
     markov.setDrawSize(20)
-    markov.setSoftMAxTemperature(bestParams.get("markovSoftMaxTemperature", 0.45))
-    markov.setAlpha(bestParams.get("markovAlpha", 0.6))
-    markov.setMinOccurrences(bestParams.get("markovMinOccurences", 2))
-    markov.setRecencyWeight(bestParams.get("markovRecencyWeight", 1.7))
-    markov.setRecencyMode(bestParams.get("markovRecencyMode", "constant"))
-    markov.setPairDecayFactor(bestParams.get("markovPairDecayFactor", 1))
-    markov.setSmoothingFactor(bestParams.get("markovSmoothingFactor", 0.01))
-    markov.setSubsetSelectionMode(bestParams.get("markovSubsetSelectionMode", "softmax"))
-    markov.setBlendMode(bestParams.get("markovBlendMode", "linear"))
-    markov.setMarkovOrder(bestParams.get("markovOrder", 2))
-    markov.setTransitionMode(bestParams.get("markovTransitionMode", "column"))
+    markov.setSoftMAxTemperature(params["markovSoftMaxTemperature"])
+    markov.setAlpha(params["markovAlpha"])
+    markov.setMinOccurrences(params["markovMinOccurences"])
+    markov.setRecencyWeight(params["markovRecencyWeight"])
+    markov.setRecencyMode(params["markovRecencyMode"])
+    markov.setPairDecayFactor(params["markovPairDecayFactor"])
+    markov.setSmoothingFactor(params["markovSmoothingFactor"])
+    markov.setSubsetSelectionMode(params["markovSubsetSelectionMode"])
+    markov.setBlendMode(params["markovBlendMode"])
+    markov.setMarkovOrder(params["markovOrder"])
+    markov.setTransitionMode(params["markovTransitionMode"])
     markov.setSortedPrediction(bestParams.get("markovSortedPrediction", True))
     markov.setUsePairScoring(bestParams.get("markovUsePairScoring", False))
-    markov.setPairScoringWeight(bestParams.get("markovPairScoringWeight", 0.0))
+    markov.setPairScoringWeight(params["markovPairScoringWeight"])
 
     # -------------------------
     # Markov Monte Carlo / voted-ticket Markov
@@ -954,27 +961,27 @@ if __name__ == "__main__":
     markov_mc_base.setDataPath(dataPath)
     markov_mc_base.setGameRange(1, 70)
     markov_mc_base.setDrawSize(20)
-    markov_mc_base.setSoftMAxTemperature(bestParams.get("markovMcSoftMaxTemperature", 0.45))
-    markov_mc_base.setAlpha(bestParams.get("markovMcAlpha", 0.6))
-    markov_mc_base.setMinOccurrences(bestParams.get("markovMcMinOccurences", 2))
-    markov_mc_base.setRecencyWeight(bestParams.get("markovMcRecencyWeight", 1.7))
-    markov_mc_base.setRecencyMode(bestParams.get("markovMcRecencyMode", "constant"))
-    markov_mc_base.setPairDecayFactor(bestParams.get("markovMcPairDecayFactor", 1))
-    markov_mc_base.setSmoothingFactor(bestParams.get("markovMcSmoothingFactor", 0.01))
+    markov_mc_base.setSoftMAxTemperature(params["markovMcSoftMaxTemperature"])
+    markov_mc_base.setAlpha(params["markovMcAlpha"])
+    markov_mc_base.setMinOccurrences(params["markovMcMinOccurences"])
+    markov_mc_base.setRecencyWeight(params["markovMcRecencyWeight"])
+    markov_mc_base.setRecencyMode(params["markovMcRecencyMode"])
+    markov_mc_base.setPairDecayFactor(params["markovMcPairDecayFactor"])
+    markov_mc_base.setSmoothingFactor(params["markovMcSmoothingFactor"])
     markov_mc_base.setSortedPrediction(bestParams.get("markovSortedPrediction", True))
-    markov_mc_base.setMarkovOrder(bestParams.get("markovMcOrder", 2))
+    markov_mc_base.setMarkovOrder(params["markovMcOrder"])
 
     markov_mc = MarkovMonteCarlo(markov_mc_base)
-    markov_mc.setNumOfSimulations(bestParams.get("markovMcNumSimulations", 250))
+    markov_mc.setNumOfSimulations(params["markovMcNumSimulations"])
 
     # -------------------------
     # Poisson Monte Carlo
     # -------------------------
     poisson = PoissonMonteCarlo()
     poisson.setDataPath(dataPath)
-    poisson.setNumOfSimulations(bestParams.get("poissonMonteCarloNumberOfSimulations", 1000))
-    poisson.setRecentDraws(bestParams.get("poissonMonteCarloNumberOfRecentDraws", 500))
-    poisson.setWeightFactor(bestParams.get("poissonMonteCarloWeightFactor", 1.0))
+    poisson.setNumOfSimulations(params["poissonMonteCarloNumberOfSimulations"])
+    poisson.setRecentDraws(window_from(params))
+    poisson.setWeightFactor(params["poissonMonteCarloWeightFactor"])
     poisson.setSortedPrediction(bestParams.get("markovSortedPrediction", True))
 
     # -------------------------
@@ -982,7 +989,7 @@ if __name__ == "__main__":
     # -------------------------
     laplace = LaplaceMonteCarlo()
     laplace.setDataPath(dataPath)
-    laplace.setNumOfSimulations(bestParams.get("laplaceMonteCarloNumberOfSimulations", 1000))
+    laplace.setNumOfSimulations(params["laplaceMonteCarloNumberOfSimulations"])
     laplace.setRecentDraws(500)
     laplace.setSortedPrediction(bestParams.get("markovSortedPrediction", True))
 
@@ -991,9 +998,9 @@ if __name__ == "__main__":
     # -------------------------
     markov_bayesian = MarkovBayesian()
     markov_bayesian.setDataPath(dataPath)
-    markov_bayesian.setSoftMAxTemperature(bestParams.get("markovBayesianSoftMaxTemperature", 0.1))
-    markov_bayesian.setAlpha(bestParams.get("markovBayesianAlpha", 0.5))
-    markov_bayesian.setMinOccurrences(bestParams.get("markovBayesianMinOccurences", 5))
+    markov_bayesian.setSoftMAxTemperature(params["markovBayesianSoftMaxTemperature"])
+    markov_bayesian.setAlpha(params["markovBayesianAlpha"])
+    markov_bayesian.setMinOccurrences(params["markovBayesianMinOccurences"])
     markov_bayesian.setSortedPrediction(bestParams.get("markovSortedPrediction", True))
 
     # -------------------------
@@ -1001,9 +1008,9 @@ if __name__ == "__main__":
     # -------------------------
     markov_bayesian_enhanced = MarkovBayesianEnhanced()
     markov_bayesian_enhanced.setDataPath(dataPath)
-    markov_bayesian_enhanced.setSoftMAxTemperature(bestParams.get("markovBayesianEnhancedSoftMaxTemperature", 0.1))
-    markov_bayesian_enhanced.setAlpha(bestParams.get("markovBayesianEnhancedAlpha", 0.5))
-    markov_bayesian_enhanced.setMinOccurrences(bestParams.get("markovBayesianEnhancedMinOccurences", 5))
+    markov_bayesian_enhanced.setSoftMAxTemperature(params["markovBayesianEnhancedSoftMaxTemperature"])
+    markov_bayesian_enhanced.setAlpha(params["markovBayesianEnhancedAlpha"])
+    markov_bayesian_enhanced.setMinOccurrences(params["markovBayesianEnhancedMinOccurences"])
     markov_bayesian_enhanced.setSortedPrediction(bestParams.get("markovSortedPrediction", True))
 
     # -------------------------
@@ -1011,9 +1018,9 @@ if __name__ == "__main__":
     # -------------------------
     poisson_markov = PoissonMarkov()
     poisson_markov.setDataPath(dataPath)
-    poissonMarkovWeight = bestParams.get("poissonMarkovWeight", 0.5)
+    poissonMarkovWeight = params["poissonMarkovWeight"]
     poisson_markov.setWeights(poisson_weight=poissonMarkovWeight, markov_weight=1 - poissonMarkovWeight)
-    poisson_markov.setNumberOfSimulations(bestParams.get("poissonMarkovNumberOfSimulations", 1000))
+    poisson_markov.setNumberOfSimulations(params["poissonMarkovNumberOfSimulations"])
     poisson_markov.setSortedPrediction(bestParams.get("markovSortedPrediction", True))
 
     # -------------------------
@@ -1021,10 +1028,10 @@ if __name__ == "__main__":
     # -------------------------
     hybrid = HybridStatisticalModel()
     hybrid.setDataPath(dataPath)
-    hybrid.setSoftMaxTemperature(bestParams.get("hybridStatisticalModelSoftMaxTemperature", 0.1))
-    hybrid.setAlpha(bestParams.get("hybridStatisticalModelAlpha", 0.5))
-    hybrid.setMinOccurrences(bestParams.get("hybridStatisticalModelMinOcurrences", 5))
-    hybrid.setNumberOfSimulations(bestParams.get("hybridStatisticalModelNumberOfSimulations", 5000))
+    hybrid.setSoftMaxTemperature(params["hybridStatisticalModelSoftMaxTemperature"])
+    hybrid.setAlpha(params["hybridStatisticalModelAlpha"])
+    hybrid.setMinOccurrences(params["hybridStatisticalModelMinOcurrences"])
+    hybrid.setNumberOfSimulations(params["hybridStatisticalModelNumberOfSimulations"])
     hybrid.setSortedPrediction(bestParams.get("markovSortedPrediction", True))
 
     # -------------------------

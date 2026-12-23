@@ -72,11 +72,31 @@ export interface OrderSoFar {
   fallback: number;
   early: number;
   total: number | null;
-  market: number | null;
+  market: number | null; // buying every coin at every card: a fact beside the total, over marketPositions positions on `cards` cards
+  marketPositions?: number;
+  cards?: number;
+  matched?: MatchedExposure | null; // the comparison (22 Dec 2026): as many positions as the orders, at each card's average coin
   estimated: number;
   before: { positions: number; total: number | null } | null;
   text: string;
 }
+// A plan against the SAME exposure (api.js matchedOut, markets.js matchedExposure; 22 Dec 2026): `matched` is as many
+// positions as the plan took at each day's mean market position, `diff` the plan minus that with its standard error
+// `se` over the days; the verdict is 'ahead' or 'behind' only outside one standard error, null with fewer than two
+// days. Buying everything (liveMarket) is a fact beside the plan's total, never the comparison.
+export interface MatchedExposure {
+  days?: number;
+  matched: number | null;
+  diff: number | null;
+  se: number | null;
+  verdict: 'ahead' | 'behind' | 'no difference' | null;
+  exposure: number;
+  marketPositions?: number;
+  unmatched?: number;
+  approximate?: boolean; // a record from before the change, matched on its position count
+}
+// The state of a card's pick (markets.js pickPlan / pickWeek): 'wait' = no book is ahead of the market, no row followed
+export type PlanState = 'book' | 'exact' | 'wait' | 'none';
 export interface LateEntry {
   symbol: string;
   price: number;
@@ -133,9 +153,13 @@ export interface TraderStatus {
   toSell: number;
   bestCoin: PerInstrument | null;
   worstCoin: PerInstrument | null;
-  randomBeaten: number | null; // the share of random placements the trader did better than
+  // against chance (22 Dec 2026): the trader's predictions moved to other days and traded by the same rules; the share
+  // of those shifts the trader did better than, null while the record is too short to read (randomNote says so)
+  randomBeaten: number | null;
   randomMean: number | null;
-  randomRuns: number;
+  randomRuns: number; // the shifts run (every one)
+  randomNote?: string | null;
+  randomMin?: { days: number; positions: number };
   stake: number | null;
 }
 export interface TraderClosed {
@@ -160,7 +184,7 @@ export interface TraderView {
   past: boolean;
   stateText: string;
   rows: TraderRow[];
-  lines: { record: string; hold: string; random: string };
+  lines: { record: string; hold: string; random: string; wait?: string }; // wait (23 Dec 2026): why there is nothing to buy, on a day no model is ahead of the market
   // the figures under the card: the long positions' record (tiles, charts, tables)
   status: TraderStatus;
   daily: DailyPoint[]; // the day-to-day change of the series; market is holding
@@ -223,7 +247,9 @@ export interface Status {
   days: number;
   liveTotal: number | null;
   liveMarket: number | null;
-  ahead: number | null;
+  ahead: number | null; // liveTotal - liveMarket: the positions not taken, not a reading of the calls (see matched)
+  matched?: MatchedExposure | null;
+  plan?: { day: PlanState | null; week: PlanState | null; ruleFrom: string | null };
   positions: number;
   won: number;
   lost: number;
@@ -251,6 +277,8 @@ export interface DayGame {
   modelCount: number;
   ruleName: string;
   byBook?: boolean; // the model is followed for its paper book; false: no book has minTrades positions yet, the best exact rate
+  state?: PlanState; // 'wait' (22 Dec 2026): no book ahead of the market, model null, nothing to buy
+  edgeRule?: boolean;
   minTrades?: number;
   stake?: number | null; // the paper stake a position: a sized row's position is size x stake
   entryNote: string;
@@ -268,6 +296,8 @@ export interface WeekGame {
   modelCount: number;
   ruleName: string;
   byBook?: boolean; // as DayGame: false while no weekly book has minTrades positions
+  state?: PlanState;
+  edgeRule?: boolean;
   minTrades?: number;
 }
 
@@ -522,6 +552,8 @@ function normalize(raw: Partial<MarketView> | null | undefined, market: Market):
       liveTotal: opt(s.liveTotal),
       liveMarket: opt(s.liveMarket),
       ahead: opt(s.ahead),
+      matched: s.matched && typeof s.matched === 'object' ? s.matched : null,
+      plan: s.plan && typeof s.plan === 'object' ? s.plan : undefined,
       positions: num(s.positions, 0),
       won: num(s.won, 0),
       lost: num(s.lost, 0),
@@ -604,8 +636,9 @@ export interface Q0Band {
   modes: { mode: string; at: string | null }[]; // each control record's own time (a band half rewritten on a Sunday mixes weeks)
   missing: MissingControl[]; // not empty: the band comes from one control only
 }
-// A followed row's fresh record: from the Sunday it first read p < 0.05 (since), judged once on verdictLength new live
-// draws - running (the figures so far, no p), stopped (four weeks without a new live draw), confirmed (p < 0.01) or not
+// A followed row's fresh record: from the Sunday it first read p < 0.05 (since), judged on verdictLength new live
+// draws - running (the figures so far, no p), stopped (four weeks without a new live draw), confirmed (p < the attempt's
+// level) or not - and flagged again after "not confirmed", three attempts at most (22 Dec 2026)
 export type FreshState = 'running' | 'stopped' | 'confirmed' | 'not confirmed';
 export interface Q0Fresh {
   state: FreshState;
@@ -622,6 +655,42 @@ export interface Q0Fresh {
   p: number | null; // the verdict's (null while running)
   mean: number | null; // the judged new draws' hits per draw (so far, while running)
   null: number | null;
+  // The re-testable verdict (22 Dec 2026): after 'not confirmed' a row can be flagged again on the draws after that
+  // verdict and is judged at a stricter level. null on a report from before (a first attempt at 0.01).
+  attempt: number | null; // 1, 2 or 3
+  attempts: number | null; // how many a row gets
+  alpha: number | null; // this attempt's level
+  power: number | null; // the verdict's chance to confirm a row with +edge hits per draw (while running: of the verdict to come)
+  edge: number | null; // hits per draw, the stated edge
+  reopened: boolean; // its first verdict was taken on too few draws and does not count
+  freshFrom: string | null; // the follow-up was started again here: the row's method changed
+  setAside: number; // the new draws before that day, which no longer count
+  past: Q0Past[]; // the earlier verdicts
+  flagForwardP: number | null; // markets: the forward p beside the flag's block p (recorded, not used)
+  forwardP: number | null; // markets: the same beside the verdict's
+  forwardDiff: number | null;
+}
+export interface Q0Past {
+  attempt: number | null;
+  state: FreshState | null;
+  since: string | null;
+  verdictAt: string | null;
+  verdictLength: number | null;
+  p: number | null;
+  mean: number | null;
+  null: number | null;
+  reopened: boolean; // taken on too few draws: the row ran again from the same Sunday
+}
+// A market row beside its block p (22 Dec 2026): its hits on its own day minus the same ticket's on the next days,
+// which it cannot have seen, and how far it leans on the days it has seen. Recorded; the block p stays the test.
+export interface Q0Forward {
+  diff: number | null; // own day minus the next days, hits per day
+  p: number | null; // sign-flip, one-sided
+  days: number | null;
+  seen: number | null; // the ticket's hits on the days before its own
+  unseen: number | null; // and on the days after
+  gap: number | null; // seen - unseen: large when the row follows recent outcomes (the block p then leans to 1)
+  persistence: { diff: number | null; p: number | null }; // against yesterday's outcome played today
 }
 // One row's test on one line: its own hits per draw on its live draws, the null (fair or shuffled), its p and the
 // corrected p (Holm over the card's family; null outside it)
@@ -636,6 +705,8 @@ export interface Q0Line {
   inFamily: boolean; // at least minDraws live draws
   recovered: number | null; // lottery: live draws whose ticket was rewritten after the draw, scored as it stood at the close
   fresh: Q0Fresh | null;
+  forward: Q0Forward | null; // markets, the drawer only (22 Dec 2026)
+  seriesBreak: string | null; // the first draw of the row's current method: flags and follow-ups read from there
 }
 export interface Q0Test {
   method: 'exact' | 'permutation';
@@ -656,6 +727,15 @@ export interface Q0Test {
   notConfirmed: number;
   checkedThrough: string | null;
   stored: string | null;
+  // 22 Dec 2026 (null / empty on a report from before)
+  verdictLevels: number[]; // each attempt's level
+  edge: number | null; // the share more hits a verdict's power is stated at
+  powerWanted: number | null;
+  minVerdict: number | null;
+  maxVerdict: number | null;
+  series: string | null; // the day the game's hit scale changed (pick3: digits in place)
+  forward: number | null; // markets: the later days the forward difference reads
+  forwardUnder: number | null; // family rows the forward p puts under alpha (recorded, not used)
 }
 export interface Q0 {
   ranking: 'hits' | 'profit';
@@ -745,9 +825,17 @@ export interface MarketRows {
   frequencyBelowUniform: boolean | null;
   bootstrapBlock: number | null;
   comparisons: Record<string, MarketRowsComparison> | null;
+  // 2026-12-23: the rows that put zero on a bin (MarketRows.py) are no probability forecast: no log-score, read on their
+  // exact hit rate minus the frequencies' ticket's (a share of the slots); [] on a report from before the mark
+  notForecast: MarketRowNotForecast[];
   errors: number;
   hmmFeatures: string | null;
   at: string | null;
+}
+export interface MarketRowNotForecast {
+  row: string;
+  exact: number | null;
+  vsFrequencyExact: Interval | null;
 }
 export interface MarketRowsComparison {
   rows: number;
@@ -880,6 +968,13 @@ export interface Q0Mode {
   at: string | null;
   perRow: Record<string, number | null>;
 }
+// the smallest planted bias of each kind Q2 saw in `share` of the planted histories (RandomnessDiscrimination.py, 2026-12-23)
+export interface Q2Sees {
+  share: number | null;
+  measured: string | null;
+  frequency: { smallest: number | null; unit: string } | null;
+  serial: { smallest: number | null; unit: string } | null;
+}
 export interface Q2Full extends Q2 {
   label: string;
   windowsTrain: number | null;
@@ -894,6 +989,8 @@ export interface Q2Full extends Q2 {
   shuffledK: number | null; // k of the shuffled control's bound (rule 2 only)
   seedsScored: { real: number | null; null: number | null; shuffled: number | null } | null; // seeds whose suite scored (rule 2 only)
   perSeed: { real: number[]; null: number[]; shuffled: number[] };
+  independentWindows: number | null; // the held-out windows that share no draw (rule 4)
+  sees: Q2Sees | null; // what a "within" rules out (rule 4; null: not measured for this game)
   aboveBand: boolean;
   survivesShuffled: boolean;
 }
@@ -1001,7 +1098,8 @@ export interface BestModel {
 }
 // a market game: the row its users' page (Crypto, Stocks) follows, by best book - not the History top five
 export interface Follows {
-  row: string;
+  row: string; // '' while the plan waits
+  waits: boolean; // 2026-12-23: no book is ahead of the market, the plan follows no row
   page: string; // 'Crypto' | 'Stocks'
   book: string; // 'daily' | 'week'
   byBook: boolean; // false: no book long enough yet, the best exact rate stands in
@@ -1082,6 +1180,7 @@ export interface RankRow {
   bets: number | null;
   avgHits: number | null;
   bestDay: number | null;
+  digitsShared: number | null; // pick3 since 22 Dec 2026: the distinct digits shared per draw, beside avgHits (digits in place); null elsewhere and before
   draws: number | null; // every stored draw
   live: number | null;
   recovered: number | null;
@@ -1090,7 +1189,26 @@ export interface RankRow {
   since: { value: number | null; draws: number | null; young: boolean } | null | undefined; // undefined: the game has no since record
   bySize: { size: number; profitPerBet: number | null; bets: number | null }[] | null;
   learning: LearningCheck | null; // null: not a deep-learning row, or none since 25 Oct 2026
+  trained: TrainingRecord | null; // null: not a deep-learning row, or none since 22 Dec 2026
   manual: string[] | null; // the settings it runs on by hand now (Admin > Parameters), null when none
+}
+// A deep-learning row's newest training record (src/WeightsStamp.py, 2026-12-22): how much the weights behind its newest
+// ticket were trained. cumulativeEpochs since freshStart (the newest draw of the run that began from a fresh
+// initialisation), or since countedFrom when the fresh start predates the record; fittedThrough the newest draw trained
+// on; liveWeights false = a day made again, trained from fresh weights in a temporary folder (the row's stored weights
+// untouched); restored = the warm-start guard put the loaded weights back; date = the day file that carries it.
+export interface TrainingRecord {
+  epochs: number | null;
+  cumulativeEpochs: number;
+  runs: number | null;
+  freshStart: string | null;
+  countedFrom: string | null;
+  fittedThrough: string | null;
+  warmStart: boolean;
+  liveWeights: boolean;
+  restored: boolean;
+  validationShare: number | null;
+  date: string | null;
 }
 export interface MultiPick {
   draw: number;
@@ -1127,7 +1245,13 @@ export interface Combination {
   beatsBestSingle: boolean | null;
   // null (21 Dec 2026): 'fair' = fresh fair draws (lottery), 'shuffled' = the days' own outcomes reordered (markets),
   // 'timing' = an older report's shuffled lottery control (timing only, never a luck verdict)
-  control: { null: ComboNull; replicates: number | null; bestMean: number | null; bestP95: number | null; pValue: number | null; consistentWithLuck: boolean } | { error: string } | null;
+  // draws, minEdge (22 Dec 2026): the draws the best set was scored on, and the smallest edge over the control's mean
+  // it would find about 80% of the time (null where the stored control cannot say) - a p above 0.05 reads "not
+  // distinguishable ... on N draws", never "no edge"
+  control:
+    | { null: ComboNull; replicates: number | null; bestMean: number | null; bestP95: number | null; pValue: number | null; consistentWithLuck: boolean; draws: number | null; minEdge: number | null }
+    | { error: string }
+    | null;
   ranking: ComboLine[];
 }
 // A lottery game's liveness as the daily report judged it (src/Liveness.py, 27 Oct 2026)
@@ -1176,7 +1300,18 @@ export interface LagMeta {
   trailShown: number | null;
   tracked: string;
   z: string;
+  flat: string; // what "among flat" is (22 Dec 2026); '' from an older server
+  flatAbove: number | null; // the share of flat profiles the summary counts rows above
   control: string;
+}
+// How a game's rows read among flat lag profiles (22 Dec 2026): rows with a quantile, how many lie above
+// meta.flatAbove of the flat profiles and how many chance alone puts there, the rows' median z and a flat profile's.
+export interface LagFlat {
+  rows: number;
+  above: number;
+  expected: number | null;
+  medianZ: number | null;
+  medianFlat: number | null;
 }
 export interface PhaseShiftSummary {
   game: string;
@@ -1189,6 +1324,7 @@ export interface PhaseShiftSummary {
   scanned: string | null; // the newest scan (the report's run date)
   runs: Range | null;
   commonLags: { lag: number; rows: number; tracked: number }[]; // over every row's most frequent peak
+  flat: LagFlat | null; // null on a report from before 22 Dec 2026
 }
 export interface PhaseShiftView {
   builtAt: string | null;
@@ -1204,12 +1340,19 @@ export interface TrailStep {
   to: string | null;
   avgHits: number | null;
   z: number | null;
+  zQuantile: number | null; // the share of flat profiles with a lower z; null on a run from before 22 Dec 2026
 }
 export interface LagRow {
   row: string;
   top: boolean;
   // run: the run the peak dates from; scanned: the newest scan; unchanged: that scan added no draw, so it is no run
-  peak: { lag: number | null; avgHits: number | null; z: number | null; n: number | null; profileMean: number | null; run: string | null; scanned: string | null; unchanged: boolean };
+  // lags: the lags scored; zFlat: the median z of a flat profile of as many lags (about 2 on 30, never 1); zQuantile:
+  // the share of flat profiles with a lower z - the three null on a report from before 22 Dec 2026
+  peak: {
+    lag: number | null; avgHits: number | null; z: number | null; n: number | null; profileMean: number | null;
+    lags: number | null; zFlat: number | null; zQuantile: number | null;
+    run: string | null; scanned: string | null; unchanged: boolean;
+  };
   runs: number;
   mostFrequent: { lag: number | null; runs: number; share: number | null };
   tracked: boolean;
@@ -1232,28 +1375,82 @@ export interface PhaseShiftGameView {
 }
 
 // GET /api/admin/randomness and /api/admin/randomness/:game
+// Since 22 Dec 2026 no fixed tripwire: a lottery game carries three fair-count tests, each ringing on its falseAlarm
+// share of fair looks, and the autoencoder's watch judges the newest draw by rank. Entropy and KL are figures.
+export type WatchKey = 'window' | 'history' | 'change';
 export interface RandomnessMeta {
-  tripwires: { entropyBelow: number | null; klHistoryAbove: number | null; aeBelow: number | null };
+  tests: Record<WatchKey, string>; // what each test asks
+  rate: string;
+  sees: string;
   window: string;
+  figures: string;
   ae: string;
+  aeOld: string;
   modelKl: string;
   q2: string;
   fewWindows: number | null; // Q2's power rule (controlRules.json): a record on fewer held-out windows reads "too few draws"
+}
+// One fair-count test: p (the chance of counts this uneven on fair draws), the draws counted, and the smallest bias
+// of one number it finds in half of its looks (sees, in times the fair chance; null for the window against its past).
+// The drawer adds the statistic, each digit position's own p and the number furthest from its expected count.
+export interface WatchTest {
+  p: number;
+  draws: number | null;
+  sees: number | null;
+  baseDraws: number | null;
+  from: string | null;
+  source: 'training' | 'stored' | null;
+  position: number | null;
+  stat: number | null;
+  df: number | null;
+  positions: (number | null)[];
+  skipped: number;
+  most: { position: number | null; number: number | null; count: number | null; expected: number | null; z: number | null } | null;
+}
+// The autoencoder's watch. rule 2: the newest draw's NLL ranked in a pool of scored draws, a ring ('low' | 'high')
+// on its own draw only, every ring counted once and dated. rule 1 (a record from before 22 Dec 2026): the old
+// "lowest z of the last 30 draws under -3", shown as it read (oldAlert) and never a ring.
+export interface AnomalyWatch {
+  rule: number;
+  date: string | null;
+  latestZ: number | null;
+  minZ: number | null;
+  alert: boolean;
+  oldAlert: boolean;
+  window: number | null;
+  judged: boolean;
+  pool: number | null;
+  poolMin: number | null;
+  rank: number | null;
+  falseAlarm: number | null;
+  crossing: 'low' | 'high' | null;
+  looks: number;
+  crossingsTotal: number;
+  expected: number | null;
+  since: string | null;
+  reset: string | null;
+  crossings: { date: string | null; side: 'low' | 'high'; z: number | null }[];
 }
 export interface RandomnessLine {
   game: string;
   group: GroupName;
   unit: string;
-  status: 'watch' | 'normal';
-  reasons: string[]; // 'entropy' | 'kl' | 'ae' | 'q2'
+  status: 'watch' | 'quiet' | 'untested'; // untested: nothing can ring for this game today
+  reasons: string[]; // what rings: 'window' | 'history' | 'change' | 'ae' | 'q2'
+  canRing: string[]; // what is able to
   window: number | null;
   drawsTotal: number | null;
   entropy: number | null;
   klHistory: number | null;
   klUniform: number | null;
-  ae: { minZ: number | null; latestZ: number | null; date: string | null; alert: boolean; window: number | null } | null;
+  base: 'training' | 'stored' | null; // what klHistory is measured against: the draws before the window
+  baseDraws: number | null;
+  falseAlarm: number | null;
+  tests: Record<WatchKey, WatchTest | null> | null;
+  noTest: string | null; // why a game with figures has no test
+  ae: AnomalyWatch | null;
   q2: (Q2 & { label: string; realSd: number | null; nullMean: number | null; nullSd: number | null }) | null;
-  trend: { end: string | null; entropy: number | null; klHistory: number | null; klUniform: number | null }[];
+  trend: { end: string | null; entropy: number | null; klHistory: number | null; klUniform: number | null; pFair: number | null }[];
   modelRows: number;
 }
 export interface RandomnessView {
@@ -1408,7 +1605,8 @@ export interface WeekView {
       ok: number;
       expected: number;
       missing: { key: string; day: string | null }[];
-      notDue: { key: string; next: string | null }[]; // a monthly job this weekend does not run (not missing), and its next plan day
+      // a monthly job, or one that runs every `everyWeeks` weeks (the tuners since 26 Dec 2026), that this weekend does not run (not missing), and its next plan day
+      notDue: { key: string; next: string | null; everyWeeks: number | null }[];
       running: { key: string; start: string | null } | null;
       notOk: { key: string; result: string; note: string | null }[];
       from: string | null;
@@ -1418,7 +1616,7 @@ export interface WeekView {
       newWarnings: { key: string; sig: string; n: number }[];
     };
     today: { day: string | null; run: RunLine | null; running: { start: string | null; key: string | null; name: string | null } | null };
-    tuners: (TuningTiles & { weekend: string | null; byTuner: WeekTuner[] }) | null;
+    tuners: (TuningTiles & { weekend: string | null; cadence: TuningCadence | null; byTuner: WeekTuner[] }) | null;
   } & ControlTiles;
   runs: RunLine[];
   matrix: { fewWindows: number | null; games: MatrixGame[] }; // fewWindows: Q2's power rule, "too few draws" under this many test windows
@@ -1445,6 +1643,8 @@ export interface TunerSummary {
   marginZero: number;
   marginOneSe: number;
   marginSeCounts: Record<string, number>; // records by their margin's k in standard errors ('1', '2.5'); {} from an older server
+  selectionAware: number; // records whose margin carries the selection term for the trials their challenger was the best of (since 2026-12-22)
+  outOfSample: number; // records that carry an out-of-sample score of what they serve
   replacedUnder1Se: number;
   replacedUnder1SeVsBetterReference: number;
   games: number;
@@ -1480,14 +1680,39 @@ export interface TuningView {
   byGame: GameGates[];
   unattributed: { game: string; row: string; weekend: string | null; family: string | null; why: string }[];
   history: { weekends: string[]; commits: number; error: string | null; source: string };
+  cadence: TuningCadence | null;
   meta: Record<string, string>;
 }
+// The tuners' rhythm (26 Dec 2026): they run every `weeks` weeks, next on the Saturday `next`; null from an older server
+export type TuningCadence = { weeks: number; next: string | null };
+const cadenceOf = (v: unknown): TuningCadence | null => (has(v) && num(o(v).weeks, 0) > 0 ? { weeks: num(o(v).weeks, 0), next: ostr(o(v).next) } : null);
 export interface GateSide {
   score: number | null;
   se: number | null;
   days: number | null; // backtest days the score covers (can be fewer than the window)
   fairPerBet: number | null; // keno: the score is capped profit above a fair ticket of this capped value per bet, not money
   profitPerBet: number | null; // keno: the raw, uncapped profit per bet in EUR
+}
+// the margin against one reference (since 2026-12-22): in score units, the standard error it was taken in, its basis
+// and the days both sides were scored (a paired difference)
+export interface GateMargin {
+  margin: number | null;
+  se: number | null;
+  basis: string | null;
+  days: number | null;
+  factor: number | null; // the standard errors the margin is: marginTotalSe, widened for a short paired window (22 Dec 2026)
+}
+// the served parameters' out-of-sample side: scored draws dated after their install, of the number needed for a score
+export interface GateOos {
+  score: number | null;
+  mean: number | null;
+  se: number | null;
+  days: number;
+  needed: number;
+  since: string | null;
+  kind: string | null; // 'installed' (the gate wrote them then) | 'first seen' (the first record that follows installs)
+  basis: string | null; // 'dates' | 'index'
+  reason: string | null;
 }
 // a weekend's decision: 'replaced' | 'kept' | 'reverted'; null: that weekend did not decide the row; 'not read': git could not be read
 export type GateLetter = string | null;
@@ -1518,6 +1743,19 @@ export interface GateRow {
   // the margin of the revert's default-over-incumbent comparison (since 27 Oct 2026): 0 = none (statistical, RL,
   // ensemble - the default is not picked from trials); null on an older record, whose revert took the margin
   revertMargin: number | null;
+  // since 2026-12-22 (null on an older record): the trials the challenger is the best of, what being chosen among them
+  // is worth in standard errors, that plus k, and the margin against each reference with the standard error it was
+  // taken in (basis: 'paired' day by day, 'unpaired', or the challenger's 'own')
+  nTrials: number | null;
+  selectionSe: number | null;
+  marginTotalSe: number | null;
+  marginBasis: string | null;
+  margins: { incumbent: GateMargin | null; default: GateMargin | null } | null;
+  // the other kind of score: what is served, scored on the draws dated after the record that installed it; null until
+  // oos.needed of them were scored. The challenger's, incumbent's and default's scores are in-sample (the decision's window)
+  servedScoreOos: number | null;
+  oos: GateOos | null;
+  installed: { date: string; kind: string } | null;
   // the RL Position row: whether the served sizing sits out, and why (null on every other row)
   sitOut: boolean | null;
   sitOutReason: string | null;
@@ -1631,18 +1869,33 @@ const FRESH_STATES: FreshState[] = ['running', 'stopped', 'confirmed', 'not conf
 function q0FreshOf(v: unknown): Q0Fresh | null {
   const f = o(v);
   if (!FRESH_STATES.includes(f.state as FreshState)) return null;
+  const past: Q0Past[] = arr(f.past as unknown[]).filter(has).map((x) => {
+    const q = o(x);
+    return {
+      attempt: opt(q.attempt), state: FRESH_STATES.includes(q.state as FreshState) ? (q.state as FreshState) : null, since: ostr(q.since), verdictAt: ostr(q.verdictAt),
+      verdictLength: opt(q.verdictLength), p: opt(q.p), mean: opt(q.mean), null: opt(q.null), reopened: bool(q.reopened),
+    };
+  });
   return {
     state: f.state as FreshState, since: ostr(f.since), flagDraws: opt(f.flagDraws), flagP: opt(f.flagP), flagMean: opt(f.flagMean), flagNull: opt(f.flagNull),
     verdictLength: opt(f.verdictLength), draws: num(f.draws, 0), last: ostr(f.last), verdictAt: ostr(f.verdictAt), decidedOn: ostr(f.decidedOn),
     p: opt(f.p), mean: opt(f.mean), null: opt(f.null),
+    attempt: opt(f.attempt), attempts: opt(f.attempts), alpha: opt(f.alpha), power: opt(f.power), edge: opt(f.edge), reopened: bool(f.reopened),
+    freshFrom: ostr(f.freshFrom), setAside: num(f.setAside, 0), past, flagForwardP: opt(f.flagForwardP), forwardP: opt(f.forwardP), forwardDiff: opt(f.forwardDiff),
   };
+}
+function q0ForwardOf(v: unknown): Q0Forward | null {
+  if (!has(v)) return null;
+  const f = o(v);
+  const k = o(f.persistence);
+  return { diff: opt(f.diff), p: opt(f.p), days: opt(f.days), seen: opt(f.seen), unseen: opt(f.unseen), gap: opt(f.gap), persistence: { diff: opt(k.diff), p: opt(k.p) } };
 }
 function q0LineOf(v: unknown): Q0Line | null {
   if (!has(v)) return null;
   const r = o(v);
   return {
     row: str(r.row), mean: opt(r.mean), live: num(r.live, 0), notLive: num(r.notLive, 0), null: opt(r.null), p: opt(r.p), pHolm: opt(r.pHolm), inFamily: bool(r.inFamily),
-    recovered: opt(r.recovered), fresh: has(r.fresh) ? q0FreshOf(r.fresh) : null,
+    recovered: opt(r.recovered), fresh: has(r.fresh) ? q0FreshOf(r.fresh) : null, forward: q0ForwardOf(r.forward), seriesBreak: ostr(r.seriesBreak),
   };
 }
 const q0LinesOf = (v: unknown): Q0Line[] => arr(v as unknown[]).map(q0LineOf).filter((x): x is Q0Line => x !== null);
@@ -1654,6 +1907,8 @@ function q0TestOf(v: unknown): Q0Test | null {
     permutations: opt(t.permutations), block: opt(t.block), family: num(t.family, 0), liveMax: num(t.liveMax, 0), under: num(t.under, 0), expected: num(t.expected, 0),
     holds: num(t.holds, 0), followed: num(t.followed, 0), running: num(t.running, 0), stopped: num(t.stopped, 0), confirmed: num(t.confirmed, 0),
     notConfirmed: num(t.notConfirmed, 0), checkedThrough: ostr(t.checkedThrough), stored: ostr(t.stored),
+    verdictLevels: nums(t.verdictLevels), edge: opt(t.edge), powerWanted: opt(t.powerWanted), minVerdict: opt(t.minVerdict), maxVerdict: opt(t.maxVerdict),
+    series: ostr(t.series), forward: opt(t.forward), forwardUnder: opt(t.forwardUnder),
   };
 }
 function q0Of(v: unknown): Q0 {
@@ -1680,6 +1935,12 @@ function q0Of(v: unknown): Q0 {
 const Q2_STATUS: Q2Status[] = ['above', 'within', 'too few draws', 'above band, not shuffled', 'failed'];
 // a status this page does not know is no reading: 'failed', never a clean 'within'
 const q2StatusOf = (v: unknown): Q2Status => (Q2_STATUS.includes(v as Q2Status) ? (v as Q2Status) : 'failed');
+function q2SeesOf(v: unknown): Q2Sees | null {
+  if (!has(v)) return null;
+  const s = o(v);
+  const kind = (x: unknown) => (has(x) ? { smallest: opt(o(x).smallest), unit: str(o(x).unit) } : null);
+  return { share: opt(s.share), measured: ostr(s.measured), frequency: kind(s.frequency), serial: kind(s.serial) };
+}
 function q2Of(v: unknown): Q2 | null {
   if (!has(v)) return null;
   const r = o(v);
@@ -1760,6 +2021,10 @@ export function rowsOf(v: unknown): MarketRows | null {
             .map(([key, x]) => [key, { rows: num(o(x).rows, 0), better: num(o(x).better, 0), chanceBetter: opt(o(x).chanceBetter) }]),
         )
       : null,
+    notForecast: arr(r.notForecast as unknown[]).filter(has).map((x) => {
+      const w = o(x);
+      return { row: str(w.row), exact: opt(w.exact), vsFrequencyExact: intervalOf(w.vsFrequencyExact) };
+    }),
     errors: num(r.errors, 0),
     hmmFeatures: ostr(r.hmmFeatures),
     at: ostr(r.at),
@@ -1904,6 +2169,7 @@ function normControlsGame(raw: unknown, game: string): ControlsGameView {
       thresholdExact: opt(x.thresholdExact), shuffledK: opt(x.shuffledK),
       seedsScored: has(x.seedsScored) ? { real: opt(o(x.seedsScored).real), null: opt(o(x.seedsScored).null), shuffled: opt(o(x.seedsScored).shuffled) } : null,
       perSeed: { real: nums(ps.real), null: nums(ps.null), shuffled: nums(ps.shuffled) },
+      independentWindows: opt(x.independentWindows), sees: q2SeesOf(x.sees),
       aboveBand: bool(x.aboveBand), survivesShuffled: bool(x.survivesShuffled),
     };
   }
@@ -1971,7 +2237,7 @@ function modelsChanceOf(v: unknown): ModelsChance {
 function followsOf(v: unknown): Follows | null {
   if (!has(v)) return null;
   const f = o(v);
-  return { row: str(f.row), page: str(f.page), book: str(f.book), byBook: bool(f.byBook), rule: str(f.rule) };
+  return { row: str(f.row), waits: bool(f.waits), page: str(f.page), book: str(f.book), byBook: bool(f.byBook), rule: str(f.rule) };
 }
 function sinceSummaryOf(v: unknown): SinceSummary | null {
   if (!has(v)) return null;
@@ -1983,6 +2249,16 @@ function sinceSummaryOf(v: unknown): SinceSummary | null {
   };
 }
 // a verdict other than the three LearningCheck.py writes reads as no check at all
+function trainingRecordOf(v: unknown): TrainingRecord | null {
+  const t = o(v);
+  const total = opt(t.cumulativeEpochs);
+  if (total === null) return null;
+  return {
+    epochs: opt(t.epochs), cumulativeEpochs: total, runs: opt(t.runs), freshStart: ostr(t.freshStart), countedFrom: ostr(t.countedFrom),
+    fittedThrough: ostr(t.fittedThrough), warmStart: bool(t.warmStart), liveWeights: t.liveWeights !== false, restored: bool(t.restored),
+    validationShare: opt(t.validationShare), date: ostr(t.date),
+  };
+}
 function learningCheckOf(v: unknown): LearningCheck | null {
   const l = o(v);
   if (l.verdict !== 'learns' && l.verdict !== 'counts-only' && l.verdict !== 'unchecked') return null;
@@ -2076,6 +2352,8 @@ function combinationOf(v: unknown): Combination | null {
             bestP95: opt(ctl.bestP95),
             pValue: opt(ctl.pValue),
             consistentWithLuck: bool(ctl.consistentWithLuck),
+            draws: opt(ctl.draws),
+            minEdge: opt(ctl.minEdge),
           },
     ranking: arr(c.ranking as unknown[]).map(comboLineOf),
   };
@@ -2110,9 +2388,10 @@ function normModelsGame(raw: unknown, game: string, scope: Scope): ModelsGameVie
       const since = w.since === undefined ? undefined : has(w.since) ? { value: opt(o(w.since).value), draws: opt(o(w.since).draws), young: bool(o(w.since).young) } : null;
       return {
         rank: num(w.rank, i + 1), row: str(w.row), top: bool(w.top), value: opt(w.value), allValue: opt(w.allValue), liveDraws: opt(w.liveDraws), profitPerBet: opt(w.profitPerBet), bets: opt(w.bets),
-        avgHits: opt(w.avgHits), bestDay: opt(w.bestDay), draws: opt(w.draws), live: opt(w.live), recovered: opt(w.recovered), young: bool(w.young), chance: q0LineOf(w.chance), since,
+        avgHits: opt(w.avgHits), bestDay: opt(w.bestDay), digitsShared: opt(w.digitsShared), draws: opt(w.draws), live: opt(w.live), recovered: opt(w.recovered), young: bool(w.young), chance: q0LineOf(w.chance), since,
         bySize: Array.isArray(w.bySize) ? w.bySize.map((y) => ({ size: num(o(y).size, 0), profitPerBet: opt(o(y).profitPerBet), bets: opt(o(y).bets) })) : null,
         learning: learningCheckOf(w.learning),
+        trained: trainingRecordOf(w.trained),
         manual: Array.isArray(w.manual) && w.manual.length ? strs(w.manual) : null,
       };
     }),
@@ -2132,7 +2411,7 @@ function gameLivenessOf(v: unknown): GameLiveness | null {
 
 function lagMetaOf(v: unknown): LagMeta {
   const m = o(v);
-  return { lags: str(m.lags), runsKept: opt(m.runsKept), trailShown: opt(m.trailShown), tracked: str(m.tracked), z: str(m.z), control: str(m.control) };
+  return { lags: str(m.lags), runsKept: opt(m.runsKept), trailShown: opt(m.trailShown), tracked: str(m.tracked), z: str(m.z), flat: str(m.flat), flatAbove: opt(m.flatAbove), control: str(m.control) };
 }
 function normPhaseShift(raw: unknown): PhaseShiftView {
   const r = o(raw);
@@ -2145,6 +2424,7 @@ function normPhaseShift(raw: unknown): PhaseShiftView {
         game, group: groupName(g.group, game), unit: unitOf(g.unit, game), rows: num(g.rows, 0), tracked: num(g.tracked, 0), topTracked: num(g.topTracked, 0),
         newestRun: ostr(g.newestRun), scanned: ostr(g.scanned), runs: rangeOf(g.runs),
         commonLags: arr(g.commonLags as unknown[]).map((y) => ({ lag: num(o(y).lag, 0), rows: num(o(y).rows, 0), tracked: num(o(y).tracked, 0) })),
+        flat: has(g.flat) ? { rows: num(o(g.flat).rows, 0), above: num(o(g.flat).above, 0), expected: opt(o(g.flat).expected), medianZ: opt(o(g.flat).medianZ), medianFlat: opt(o(g.flat).medianFlat) } : null,
       };
     }),
   };
@@ -2161,12 +2441,16 @@ function normPhaseShiftGame(raw: unknown, game: string, scope: Scope): PhaseShif
       const f = o(w.mostFrequent);
       return {
         row: str(w.row), top: bool(w.top),
-        peak: { lag: opt(p.lag), avgHits: opt(p.avgHits), z: opt(p.z), n: opt(p.n), profileMean: opt(p.profileMean), run: ostr(p.run), scanned: ostr(p.scanned), unchanged: bool(p.unchanged) },
+        peak: {
+          lag: opt(p.lag), avgHits: opt(p.avgHits), z: opt(p.z), n: opt(p.n), profileMean: opt(p.profileMean),
+          lags: opt(p.lags), zFlat: opt(p.zFlat), zQuantile: opt(p.zQuantile),
+          run: ostr(p.run), scanned: ostr(p.scanned), unchanged: bool(p.unchanged),
+        },
         runs: num(w.runs, 0), mostFrequent: { lag: opt(f.lag), runs: num(f.runs, 0), share: opt(f.share) }, tracked: bool(w.tracked),
-        // a step travels as [lag, runs, from, to, avgHits, z] (meta.trailFields)
+        // a step travels as [lag, runs, from, to, avgHits, z, zQuantile] (meta.trailFields); an older run's ends at z
         trail: arr(w.trail as unknown[]).filter(Array.isArray).map((s) => {
           const t = s as unknown[];
-          return { lag: opt(t[0]), runs: num(t[1], 1), from: ostr(t[2]), to: ostr(t[3]), avgHits: opt(t[4]), z: opt(t[5]) };
+          return { lag: opt(t[0]), runs: num(t[1], 1), from: ostr(t[2]), to: ostr(t[3]), avgHits: opt(t[4]), z: opt(t[5]), zQuantile: opt(t[6]) };
         }),
         earlierSteps: num(w.earlierSteps, 0),
       };
@@ -2176,21 +2460,51 @@ function normPhaseShiftGame(raw: unknown, game: string, scope: Scope): PhaseShif
 
 function randomnessMetaOf(v: unknown): RandomnessMeta {
   const m = o(v);
-  const t = o(m.tripwires);
-  return { tripwires: { entropyBelow: opt(t.entropyBelow), klHistoryAbove: opt(t.klHistoryAbove), aeBelow: opt(t.aeBelow) }, window: str(m.window), ae: str(m.ae), modelKl: str(m.modelKl), q2: str(m.q2), fewWindows: opt(m.fewWindows) };
+  const t = o(m.tests);
+  return {
+    tests: { window: str(t.window), history: str(t.history), change: str(t.change) }, rate: str(m.rate), sees: str(m.sees), window: str(m.window), figures: str(m.figures),
+    ae: str(m.ae), aeOld: str(m.aeOld), modelKl: str(m.modelKl), q2: str(m.q2), fewWindows: opt(m.fewWindows),
+  };
+}
+const WATCH_KEYS: WatchKey[] = ['window', 'history', 'change'];
+const ringSide = (v: unknown): 'low' | 'high' | null => (v === 'low' || v === 'high' ? v : null);
+function watchTestOf(v: unknown): WatchTest | null {
+  const t = o(v);
+  const p = opt(t.p);
+  if (!has(v) || p === null) return null;
+  const m = o(t.most);
+  return {
+    p, draws: opt(t.draws), sees: opt(t.sees), baseDraws: opt(t.baseDraws), from: ostr(t.from), source: t.source === 'training' || t.source === 'stored' ? t.source : null,
+    position: opt(t.position), stat: opt(t.stat), df: opt(t.df), positions: arr(t.positions as unknown[]).map((x) => opt(x)), skipped: num(t.skipped, 0),
+    most: has(t.most) ? { position: opt(m.position), number: opt(m.number), count: opt(m.count), expected: opt(m.expected), z: opt(m.z) } : null,
+  };
+}
+function anomalyWatchOf(v: unknown): AnomalyWatch | null {
+  if (!has(v)) return null;
+  const a = o(v);
+  return {
+    rule: num(a.rule, 1), date: ostr(a.date), latestZ: opt(a.latestZ), minZ: opt(a.minZ), alert: bool(a.alert), oldAlert: bool(a.oldAlert), window: opt(a.window),
+    judged: bool(a.judged), pool: opt(a.pool), poolMin: opt(a.poolMin), rank: opt(a.rank), falseAlarm: opt(a.falseAlarm), crossing: ringSide(a.crossing),
+    looks: num(a.looks, 0), crossingsTotal: num(a.crossingsTotal, 0), expected: opt(a.expected), since: ostr(a.since), reset: ostr(a.reset),
+    crossings: arr(a.crossings as unknown[]).filter((c) => ringSide(o(c).side) !== null).map((c) => ({ date: ostr(o(c).date), side: ringSide(o(c).side) as 'low' | 'high', z: opt(o(c).z) })),
+  };
 }
 function randomnessLineOf(v: unknown, fallbackGame = ''): RandomnessLine {
   const r = o(v);
   const game = str(r.game, fallbackGame);
-  const ae = o(r.ae);
   const q2 = q2Of(r.q2);
   const q = o(r.q2);
+  const tests = o(r.tests);
   return {
-    game, group: groupName(r.group, game), unit: unitOf(r.unit, game), status: r.status === 'watch' ? 'watch' : 'normal', reasons: strs(r.reasons),
+    game, group: groupName(r.group, game), unit: unitOf(r.unit, game),
+    status: r.status === 'watch' ? 'watch' : r.status === 'quiet' ? 'quiet' : 'untested', reasons: strs(r.reasons), canRing: strs(r.canRing),
     window: opt(r.window), drawsTotal: opt(r.drawsTotal), entropy: opt(r.entropy), klHistory: opt(r.klHistory), klUniform: opt(r.klUniform),
-    ae: has(r.ae) ? { minZ: opt(ae.minZ), latestZ: opt(ae.latestZ), date: ostr(ae.date), alert: bool(ae.alert), window: opt(ae.window) } : null,
+    base: r.base === 'training' || r.base === 'stored' ? r.base : null, baseDraws: opt(r.baseDraws), falseAlarm: opt(r.falseAlarm),
+    tests: has(r.tests) ? (Object.fromEntries(WATCH_KEYS.map((k) => [k, watchTestOf(tests[k])])) as Record<WatchKey, WatchTest | null>) : null,
+    noTest: ostr(r.noTest),
+    ae: anomalyWatchOf(r.ae),
     q2: q2 ? { ...q2, label: str(q.label), realSd: opt(q.realSd), nullMean: opt(q.nullMean), nullSd: opt(q.nullSd) } : null,
-    trend: arr(r.trend as unknown[]).map((x) => ({ end: ostr(o(x).end), entropy: opt(o(x).entropy), klHistory: opt(o(x).klHistory), klUniform: opt(o(x).klUniform) })),
+    trend: arr(r.trend as unknown[]).map((x) => ({ end: ostr(o(x).end), entropy: opt(o(x).entropy), klHistory: opt(o(x).klHistory), klUniform: opt(o(x).klUniform), pFair: opt(o(x).pFair) })),
     modelRows: num(r.modelRows, 0),
   };
 }
@@ -2313,7 +2627,7 @@ function normWeek(raw: unknown): WeekView {
       weekend: {
         runs: num(we.runs, 0), ok: num(we.ok, 0), expected: num(we.expected, 0),
         missing: arr(we.missing as unknown[]).filter(has).map((x) => ({ key: str(o(x).key), day: ostr(o(x).day) })),
-        notDue: arr(we.notDue as unknown[]).filter(has).map((x) => ({ key: str(o(x).key), next: ostr(o(x).next) })),
+        notDue: arr(we.notDue as unknown[]).filter(has).map((x) => ({ key: str(o(x).key), next: ostr(o(x).next), everyWeeks: opt(o(x).everyWeeks) })),
         running: has(we.running) ? { key: str(o(we.running).key), start: ostr(o(we.running).start) } : null,
         notOk: arr(we.notOk as unknown[]).filter(has).map((x) => ({ key: str(o(x).key), result: str(o(x).result), note: ostr(o(x).note) })),
         from: ostr(we.from), to: ostr(we.to), hours: opt(we.hours),
@@ -2324,7 +2638,7 @@ function normWeek(raw: unknown): WeekView {
       tuners: has(t.tuners)
         ? {
             ...tuningTilesOf(t.tuners),
-            weekend: ostr(tuners.weekend),
+            weekend: ostr(tuners.weekend), cadence: cadenceOf(tuners.cadence),
             byTuner: arr(tuners.byTuner as unknown[]).filter(has).map((x) => {
               const b = o(x);
               return { tuner: str(b.tuner), job: ostr(b.job), n: num(b.n, 0), replaced: num(b.replaced, 0), kept: num(b.kept, 0), reverted: num(b.reverted, 0), games: opt(b.games),
@@ -2362,6 +2676,7 @@ function normTuning(raw: unknown): TuningView {
   return {
     builtAt: ostr(r.builtAt),
     weekend: ostr(r.weekend),
+    cadence: cadenceOf(r.cadence),
     tiles: tuningTilesOf(r.tiles),
     byTuner: arr(r.byTuner as unknown[]).filter(has).map((x) => {
       const b = o(x);
@@ -2369,6 +2684,7 @@ function normTuning(raw: unknown): TuningView {
       return {
         tuner: str(b.tuner), job: ostr(b.job), n: num(b.n, 0), replaced: num(b.replaced, 0), kept: num(b.kept, 0), reverted: num(b.reverted, 0),
         marginZero: num(b.marginZero, 0), marginOneSe: num(b.marginOneSe, 0), marginSeCounts: countsOf(b.marginSeCounts), replacedUnder1Se: num(b.replacedUnder1Se, 0),
+        selectionAware: num(b.selectionAware, 0), outOfSample: num(b.outOfSample, 0),
         replacedUnder1SeVsBetterReference: num(b.replacedUnder1SeVsBetterReference, 0), games: num(b.games, 0), kinds: strs(b.kinds),
         aboveFair: num(b.aboveFair, 0), fairPerBet: rangeOf(b.fairPerBet),
         windowDays: rangeOf(b.windowDays), runTrials: rangeOf(b.runTrials), studyTrials: rangeOf(b.studyTrials),
@@ -2391,6 +2707,7 @@ function normTuning(raw: unknown): TuningView {
   };
 }
 const sideOf = (v: unknown): GateSide => ({ score: opt(o(v).score), se: opt(o(v).se), days: opt(o(v).days), fairPerBet: opt(o(v).fairPerBet), profitPerBet: opt(o(v).profitPerBet) });
+const gateMarginOf = (v: unknown): GateMargin | null => (has(v) ? { margin: opt(o(v).margin), se: opt(o(v).se), basis: ostr(o(v).basis), days: opt(o(v).days), factor: opt(o(v).factor) } : null);
 function normTuningGame(raw: unknown, game: string): TuningGameView {
   const r = o(raw);
   const g = str(r.game, game);
@@ -2406,6 +2723,14 @@ function normTuningGame(raw: unknown, game: string): TuningGameView {
         lockboxDays: opt(w.lockboxDays), lockboxFrom: w.lockboxFrom === 'window' || w.lockboxFrom === 'table' ? w.lockboxFrom : null,
         default: sideOf(w.default), incumbent: sideOf(w.incumbent), challenger: sideOf(w.challenger),
         margin: opt(w.margin), marginSe: opt(w.marginSe), marginK: opt(w.marginK), revertMargin: opt(w.revertMargin),
+        nTrials: opt(w.nTrials), selectionSe: opt(w.selectionSe), marginTotalSe: opt(w.marginTotalSe), marginBasis: ostr(w.marginBasis),
+        margins: has(w.margins) ? { incumbent: gateMarginOf(o(w.margins).incumbent), default: gateMarginOf(o(w.margins).default) } : null,
+        servedScoreOos: opt(w.servedScoreOos),
+        oos: has(w.oos)
+          ? { score: opt(o(w.oos).score), mean: opt(o(w.oos).mean), se: opt(o(w.oos).se), days: num(o(w.oos).days, 0), needed: num(o(w.oos).needed, 20),
+              since: ostr(o(w.oos).since), kind: ostr(o(w.oos).kind), basis: ostr(o(w.oos).basis), reason: ostr(o(w.oos).reason) }
+          : null,
+        installed: has(w.installed) && ostr(o(w.installed).date) ? { date: str(o(w.installed).date), kind: str(o(w.installed).kind, 'first seen') } : null,
         sitOut: typeof w.sitOut === 'boolean' ? w.sitOut : null, sitOutReason: ostr(w.sitOutReason),
         bar: opt(w.bar), gainSe: opt(w.gainSe), gainBestSe: opt(w.gainBestSe), gainBarSe: opt(w.gainBarSe),
         history: arr(w.history as unknown[]).map((d) => (typeof d === 'string' && DECISION_LETTERS.includes(d) ? d : null)),
@@ -2442,6 +2767,9 @@ export interface JobLine {
   nextAt: string | null; // the daily job's next slot
   trigger: string | null; // a weekly job: "when Saturday's predictor finishes"
   monthly: { since: string | null } | null; // a job of a weekly plan that runs only on the plan's first weekday of the month (from since)
+  everyWeeks: { weeks: number; since: string | null } | null; // a job of a weekly plan that runs every so many weeks (the tuners since 26 Dec 2026)
+  dueDay: string | null; // a weekly plan's job: the first plan day from today on that it runs on, today included; null from an older server
+  dueAfter: string | null; // ... and the first one after today
   usual: Usual | null; // its earlier successful runs, a weekly job's from its own log
   last: RunShort | null; // the newest run that ran
   canRun: boolean;
@@ -2709,7 +3037,8 @@ function normJobs(raw: unknown): JobsView {
       const j = o(x);
       return {
         key: str(j.key), name: str(j.name, str(j.key)), description: str(j.description), command: str(j.command), log: ostr(j.log), plan: ostr(j.plan), daily: bool(j.daily), group: ostr(j.group), game: ostr(j.game),
-        nextAt: ostr(j.nextAt), trigger: ostr(j.trigger), monthly: has(j.monthly) ? { since: ostr(o(j.monthly).since) } : null, usual: usualOf(j.usual), last: runShortOf(j.last), canRun: bool(j.canRun), refusal: ostr(j.refusal),
+        nextAt: ostr(j.nextAt), trigger: ostr(j.trigger), monthly: has(j.monthly) ? { since: ostr(o(j.monthly).since) } : null,
+        everyWeeks: has(j.everyWeeks) ? { weeks: num(o(j.everyWeeks).weeks, 0), since: ostr(o(j.everyWeeks).since) } : null, dueDay: ostr(j.dueDay), dueAfter: ostr(j.dueAfter), usual: usualOf(j.usual), last: runShortOf(j.last), canRun: bool(j.canRun), refusal: ostr(j.refusal),
       };
     }),
     runs: {
@@ -2915,7 +3244,8 @@ export type ParametersView = {
   unread: { key: string; value: ParamValue; note: string }[];
   unassigned: { key: string; value: ParamValue; note: string | null }[];
   variants: { sampled: boolean; memorise: boolean };
-  overrides: (ParamOverride & { key: string; tuned: ParamValue; rows: string[]; orphan: boolean; retrains: string[] })[];
+  // unread (23 Dec 2026): set when the key is one its rows store without reading - the manual value has no effect
+  overrides: (ParamOverride & { key: string; tuned: ParamValue; rows: string[]; orphan: boolean; unread: string | null; retrains: string[] })[];
   nextRun: string;
 };
 export const getAdminParameters = async (game: string): Promise<ParametersView> =>
@@ -2958,7 +3288,7 @@ function normParameters(raw: unknown, game: string): ParametersView {
     unread: objs(r.unread).map((x) => ({ key: str(x.key), value: x.value, note: str(x.note) })),
     unassigned: objs(r.unassigned).map((x) => ({ key: str(x.key), value: x.value, note: ostr(x.note) })),
     variants: { sampled: bool(o(r.variants).sampled), memorise: bool(o(r.variants).memorise) },
-    overrides: objs(r.overrides).map((x) => ({ key: str(x.key), value: x.value, by: ostr(x.by), at: ostr(x.at), note: ostr(x.note), tuned: x.tuned, rows: strs(x.rows), orphan: bool(x.orphan), retrains: strs(x.retrains) })),
+    overrides: objs(r.overrides).map((x) => ({ key: str(x.key), value: x.value, by: ostr(x.by), at: ostr(x.at), note: ostr(x.note), tuned: x.tuned, rows: strs(x.rows), orphan: bool(x.orphan), unread: ostr(x.unread), retrains: strs(x.retrains) })),
     nextRun: str(r.nextRun, 'the next run'),
   };
 }
@@ -3308,8 +3638,45 @@ export type HyperoptField = { default: number; min: number; max: number; integer
 export type HyperoptChange = { key: string; served: ParamValue; value: ParamValue; removed: boolean };
 export type HyperoptApplySide = { changes: HyperoptChange[]; changedSince: string[]; rows: string[] } | null;
 export type HyperoptApplied = { by: string; at: string; what: 'gate' | 'challenger'; keys: number };
+// The planted positive control of a deep-learning row (23 Dec 2026; src/PlantedControl.py, hyperopts.js plantedView): the row trained at
+// some settings on histories with a known dependency. blind: the strongest plant was not learned - a 'counts-only' reading at these
+// settings says nothing about the draws. current: the settings it ran at are the ones served (always true on a study: the settings
+// that study would write). label: 'blind at these settings', 'sees a planted signal down to rho ...', or 'not checked at the served
+// settings' when it is not current; verdict: the control's own words whatever is served. status 'error' / 'not run': no verdict (note says why).
+export type PlantedCell = { plant: string; rho: number; learns: number; seeds: number; passed: boolean; recovered: number | null };
+export type PlantedControl = {
+  model: string | null; row: string | null; status: 'passed' | 'blind' | 'error' | 'not run'; current: boolean; blind: boolean; passed: boolean;
+  weakest: number | null; strongest: number | null; cross: boolean | null; fair: boolean | null; label: string | null; verdict: string | null; note: string | null;
+  at: string | null; of: string | null; shape: string | null; mode: string | null; seeds: number | null; days: number | null; epochs: number | null;
+  trainSeconds: number | null; device: string | null; seconds: number | null; validationShare: number | null;
+  cells: PlantedCell[]; settings: Record<string, ParamValue>;
+};
+const PLANTED_STATUS = ['passed', 'blind', 'error', 'not run'];
+function normPlanted(v: unknown): PlantedControl | null {
+  if (!has(v)) return null;
+  const c = o(v);
+  if (!PLANTED_STATUS.includes(str(c.status))) return null;
+  const tri = (x: unknown): boolean | null => (typeof x === 'boolean' ? x : null);
+  return {
+    model: ostr(c.model), row: ostr(c.row), status: str(c.status) as PlantedControl['status'], current: bool(c.current), blind: bool(c.blind), passed: bool(c.passed),
+    weakest: opt(c.weakest), strongest: opt(c.strongest), cross: tri(c.cross), fair: tri(c.fair), label: ostr(c.label), verdict: ostr(c.verdict), note: ostr(c.note),
+    at: ostr(c.at), of: ostr(c.of), shape: ostr(c.shape), mode: ostr(c.mode), seeds: opt(c.seeds), days: opt(c.days), epochs: opt(c.epochs),
+    trainSeconds: opt(c.trainSeconds), device: ostr(c.device), seconds: opt(c.seconds), validationShare: opt(c.validationShare),
+    cells: arr(c.cells as unknown[]).filter(has).map((x) => ({ plant: str(o(x).plant), rho: num(o(x).rho, 0), learns: num(o(x).learns, 0), seeds: num(o(x).seeds, 0), passed: bool(o(x).passed), recovered: opt(o(x).recovered) })),
+    settings: has(c.settings) ? (o(c.settings) as Record<string, ParamValue>) : {},
+  };
+}
+// {game: {row name: control}} of every game's deep-learning rows that have one (GET /api/admin/hyperopts?view=planted): the Models page's line
+export type PlantedByGame = Record<string, Record<string, PlantedControl>>;
+export const getAdminPlanted = async (): Promise<PlantedByGame> => {
+  const r = o(o(await getJson<unknown>('/api/admin/hyperopts?view=planted')).planted);
+  return Object.fromEntries(Object.entries(r).map(([game, rows]) => [game,
+    Object.fromEntries(Object.entries(o(rows)).map(([row, x]) => [row, normPlanted(x)]).filter(([, x]) => x)) as Record<string, PlantedControl>]));
+};
 export type HyperoptStudy = {
   key: string; row: string | null; status: string; wanted: number | null; days: number | null; error: string | null; varietyLine: number | null;
+  // the planted control of this study's result (23 Dec 2026; deep learning only, null before then and for the other tuners)
+  planted: PlantedControl | null;
   progress: { done: number; states: Record<string, number>; best: { trial: number; score: number | null; params: Record<string, ParamValue> } | null } | null;
   decision: string | null; reason: string | null; params: Record<string, ParamValue> | null; challengerParams: Record<string, ParamValue> | null;
   record: Record<string, unknown> | null; rows: Record<string, Record<string, unknown>> | null; summary: string | null; startedAt: string | null; finishedAt: string | null;
@@ -3323,7 +3690,8 @@ export type Hyperopt = {
   game: string; model: string; row: string; trials: number; days: number; trainSeconds: number; pruneAfterDays: number; trialTimeout: number;
   // fresh: History "start fresh" - with historyFrom, the stamp(s) the run's studies are started fresh for (a run that continues carries
   // the row's last one). A record from before 22 Dec 2026 with fresh and no stamp is the deep-learning form's old "new run counter".
-  gate: boolean; gateSeMargin: number; fresh: boolean; historyFrom: string | null; varietyLine: number | null;
+  // defaulted (23 Dec 2026): the numbers left to the tuner's own tables ('trials', 'days'): the run passed no -t / -d for them
+  gate: boolean; gateSeMargin: number; fresh: boolean; historyFrom: string | null; varietyLine: number | null; defaulted: string[];
   // the deep-learning tuner's aim (null for the other tuners; a record from before 14 Nov 2026 is skill) and, for variety, its loss tolerance
   aim: 'variety' | 'skill' | null; lossTolerance: number | null;
   // search ranges this run changed (1 Dec 2026) with the tuner's own, and the tag of its own study (r…: these ranges, n…: a new one)
@@ -3344,11 +3712,18 @@ export const choiceName = (c: HyperoptChoice): string => (c === null ? 'none' : 
 const choices = (v: unknown): HyperoptChoice[] | null =>
   Array.isArray(v) ? v.filter((c): c is HyperoptChoice => c === null || ['string', 'number', 'boolean'].includes(typeof c)) : null;
 // a number a row's objective searches, with the tuner's own minimum and maximum, or a list it picks from (choices set;
-// hyperoptSpaces.json - a list of one value, or with a value a command line cannot name, is left out)
+// hyperoptSpaces.json - a list with a value a command line cannot name is left out). A knob with one value - low equal to
+// high, a list of one - is one the default search holds fixed (22 Dec 2026): isFixedKnob
 export type HyperoptKnob = { key: string; integer: boolean; low: number; high: number; step: number | null; log: boolean; choices: HyperoptChoice[] | null };
+export const isFixedKnob = (k: HyperoptKnob) => (k.choices ? k.choices.length === 1 : k.low === k.high);
 export type HyperoptTuner = {
   label: string; script: string; lane: 'gpu' | 'cpu'; rowWord: string; rows: Record<string, string>; games: string[]; rowGames: Record<string, string[]>;
   fields: Record<string, HyperoptField>; references: number; fixedBudget: number | null;
+  // what a run of a row on a game does when the form leaves trials and draws alone (23 Dec 2026; the tuners' own tables - deep
+  // learning's draws follow the aim: daysByAim), and whether a row's study continues or starts fresh by itself (alwaysFresh: it cannot continue)
+  own: Record<string, Record<string, { trials: number; days: number }>>; history: Record<string, 'fresh' | 'continue'>; alwaysFresh: boolean;
+  // fits a trial is the mean of (the time limit is one fit's), and the trainings of a deep-learning run's planted control
+  seeds: number; plantedRuns: number;
 };
 export type HyperoptLane = { configured: boolean; host: string | null; running: string | null; local: boolean; queued: number };
 export type HyperoptList = {
@@ -3356,6 +3731,8 @@ export type HyperoptList = {
   tuners: Record<string, HyperoptTuner>;
   variety: HyperoptField & { varietyLine: number };
   aims: Record<string, string>; aimDefault: 'variety' | 'skill'; lossTolerance: HyperoptField;
+  // the deep-learning form's days per trial under each aim (23 Dec 2026: 3 for skill, 5 for variety)
+  daysByAim: { skill: number; variety: number };
   // per tuner, the rows whose search ranges the form can change
   ranged: Record<string, string[]>;
   gpu: HyperoptLane; cpu: HyperoptLane;
@@ -3392,6 +3769,7 @@ function normStudy(v: unknown, key = ''): HyperoptStudy {
     summary: ostr(s.summary), startedAt: ostr(s.startedAt), finishedAt: ostr(s.finishedAt),
     current: c ? { role: str(c.role), trial: opt(c.trial), day: opt(c.day), days: opt(c.days), at: ostr(c.at) } : null,
     history: has(s.history) && str(o(s.history).from) ? { from: str(o(s.history).from), archivedTrials: num(o(s.history).archivedTrials, 0), archive: ostr(o(s.history).archive) } : null,
+    planted: normPlanted(s.planted),
   };
 }
 function normHyperopt(v: unknown): Hyperopt {
@@ -3401,7 +3779,7 @@ function normHyperopt(v: unknown): Hyperopt {
     id: str(h.id), tuner: str(h.tuner) || 'deeplearning', tunerLabel: str(h.tunerLabel) || 'Deep learning', worker: h.worker === 'cpu' ? 'cpu' : 'gpu', where: ostr(h.where),
     game: str(h.game), model: str(h.model), row: str(h.row), trials: num(h.trials, 0), days: num(h.days, 0), trainSeconds: num(h.trainSeconds, 0),
     pruneAfterDays: num(h.pruneAfterDays, 0), trialTimeout: num(h.trialTimeout, 0), gate: h.gate !== false, gateSeMargin: num(h.gateSeMargin, 1), fresh: bool(h.fresh), historyFrom: ostr(h.historyFrom),
-    varietyLine: opt(h.varietyLine),
+    varietyLine: opt(h.varietyLine), defaulted: strs(h.defaulted),
     aim: (str(h.tuner) || 'deeplearning') !== 'deeplearning' ? null : h.aim === 'variety' ? 'variety' : 'skill', lossTolerance: h.aim === 'variety' ? opt(h.lossTolerance) : null,
     ranges: arr(h.ranges as unknown[]).filter(has).map((x) => ({ key: str(o(x).key), low: num(o(x).low, 0), high: num(o(x).high, 0), defaultLow: num(o(x).defaultLow, 0), defaultHigh: num(o(x).defaultHigh, 0), choices: choices(o(x).choices), defaultChoices: choices(o(x).defaultChoices) })),
     studyTag: ostr(h.studyTag),
@@ -3433,11 +3811,15 @@ export const getAdminHyperopts = async (): Promise<HyperoptList> => {
       return [k, {
         label: str(t.label), script: str(t.script), lane: t.lane === 'cpu' ? 'cpu' : 'gpu', rowWord: str(t.rowWord), rows: strMap(t.rows), games: strs(t.games),
         rowGames: Object.fromEntries(Object.entries(o(t.rowGames)).map(([rk, g]) => [rk, strs(g)])), fields: normFields(t.fields), references: num(t.references, 0), fixedBudget: opt(t.fixedBudget),
+        own: Object.fromEntries(Object.entries(o(t.own)).map(([row, games]) => [row, Object.fromEntries(Object.entries(o(games)).map(([g, x]) => [g, { trials: num(o(x).trials, 0), days: num(o(x).days, 0) }]))])),
+        history: Object.fromEntries(Object.entries(o(t.history)).map(([row, x]) => [row, x === 'fresh' ? 'fresh' : 'continue'])), alwaysFresh: bool(t.alwaysFresh),
+        seeds: num(t.seeds, 1), plantedRuns: num(t.plantedRuns, 0),
       } as HyperoptTuner];
     })),
     variety: { ...normField(vr), integer: false, varietyLine: num(vr.varietyLine, 95) },
     aims: strMap(r.aims), aimDefault: r.aimDefault === 'skill' ? 'skill' : 'variety',
     lossTolerance: has(r.lossTolerance) ? { ...normField(r.lossTolerance), integer: false } : { default: 0.025, min: 0.001, max: 1, integer: false },
+    daysByAim: { skill: num(o(r.daysByAim).skill, 3), variety: num(o(r.daysByAim).variety, 5) },
     ranged: Object.fromEntries(Object.entries(o(r.ranged)).map(([k, x]) => [k, strs(x)])),
     gpu: normLane(r.gpu), cpu: normLane(r.cpu),
   };
@@ -3453,7 +3835,7 @@ export const getAdminHyperoptSpace = async (tuner: string, game: string, model: 
     : null;
   const knobs = arr(r.knobs as unknown[]).filter(has).map(o)
     .map((k) => ({ key: str(k.key), integer: k.kind === 'int', low: num(k.low, 0), high: num(k.high, 0), step: opt(k.step), log: bool(k.log), choices: k.kind === 'choice' ? choices(k.choices) : null, kind: k.kind }))
-    .filter((k) => k.kind === 'int' || k.kind === 'float' || (k.choices !== null && k.choices.length > 1 && k.choices.every((c) => /^[A-Za-z0-9._-]+$/.test(choiceName(c)))))
+    .filter((k) => k.kind === 'int' || k.kind === 'float' || (k.choices !== null && k.choices.length > 0 && k.choices.every((c) => /^[A-Za-z0-9._-]+$/.test(choiceName(c)))))
     .map(({ kind: _kind, ...k }) => k);
   return { knobs, saved: saved && saved.ranges.length ? saved : null };
 };
@@ -3474,6 +3856,7 @@ export interface TraderRulesView {
 export interface TraderTrySide {
   rules: TraderRuleSet;
   total: number | null; positions: number; wins: number; daysIn: number; randomBeaten: number | null;
+  randomShifted: boolean; // the reference is the shifted predictions (22 Dec 2026); false: an answer from before it
   allTotal: number | null; allPositions: number;
   hold: number | null; daysPossible: number;
 }
@@ -3497,7 +3880,9 @@ export const normTraderTry = (v: unknown): TraderTry => {
     const s = o(x);
     const long = o(s.long);
     const all = o(s.all);
-    return { rules: normRuleSet(s.rules), total: opt(long.total), positions: num(long.positions, 0), wins: num(long.wins, 0), daysIn: num(long.days_in, 0), randomBeaten: opt(long.random_beaten),
+    return { rules: normRuleSet(s.rules), total: opt(long.total), positions: num(long.positions, 0), wins: num(long.wins, 0), daysIn: num(long.days_in, 0),
+      // only the shifted reference's share is shown: an older answer's is the positions laid on random days
+      randomBeaten: long.random_method === 'shift' ? opt(long.random_beaten) : null, randomShifted: long.random_method === 'shift',
       allTotal: opt(all.total), allPositions: num(all.positions, 0), hold: opt(s.hold), daysPossible: num(s.days_possible, 0) };
   };
   return { market: str(r.market), from: ostr(r.from), to: ostr(r.to), days: num(r.days, 0), randomRuns: num(r.random_runs, 0), served: side(r.served), tried: side(r.tried) };

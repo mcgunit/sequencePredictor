@@ -65,7 +65,8 @@ export default function TraderRulesCard({ w }: { w: Workbench }) {
     ['Positions', (x) => String(x.positions)],
     ['Sold with a gain', (x) => String(x.wins)],
     ['Days in the market', (x) => `${x.daysIn} of ${x.daysPossible}`],
-    ['Better than random placements', (x) => (x.randomBeaten === null ? DASH : shareText(x.randomBeaten))],
+    // against chance (22 Dec 2026): the share of the shifted reruns beaten, only where the record can be read
+    ['Against chance', (x) => (x.randomBeaten !== null ? shareText(x.randomBeaten) : x.randomShifted && x.positions ? 'too short to read' : DASH)],
     ...(result && (result.served.allPositions !== result.served.positions || result.tried.allPositions !== result.tried.positions)
       ? [['With the short positions', (x: TraderTrySide) => `${money(x.allTotal)} ${w.currency} · ${x.allPositions}`] as [string, (x: TraderTrySide) => string]] : []),
   ];

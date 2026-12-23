@@ -14,14 +14,33 @@
 # order statistics - position 1 is the minimum of the draw, so its
 # distribution is genuinely predictable without the draw being predictable at
 # all. The row must therefore be compared against the OrderStatistics
-# Baseline row, never against chance. For the positional games (pick3,
-# Joker+) an honest process gives near-uniform forecasts, which makes this
-# row a useful negative control: measured on 2026-09-21 its pick3 digit
-# masses ran 0.083-0.128 against 0.100 for uniform, peaking on whichever
-# digit was over-represented in the last hundred draws - i.e. it behaves as a
-# recency-weighted frequency estimator there, and the repeated-digit tickets
-# that follow ([9, 9, 9], [8, 8, 8]) are that result, not a fault. A
-# deviation that is both large and stable across weeks would be the finding.
+# Baseline row, never against chance. Which numbers of that ticket come first
+# (the keno subsets, the stored order) follows another read: each number's
+# own "was it drawn" series.
+#
+# For the positional games (pick3, Joker+, the market games) a slot holds a
+# category, and since 2026-12-22 it is read as one: per slot, one 0/1 series
+# per digit or bin, and the row plays the one with the largest forecast mean
+# (src/FoundationModel.py, HOW A GAME IS READ). On an honest process that
+# makes the row a negative control that leans on recent frequency: on fair
+# digits its pick is spread over all ten digits and follows whatever the
+# model makes of each digit's recent run, and a digit that really comes up
+# more often is found (measured with the pinned revision, see
+# `python3 src/FoundationModel.py --worker-check chronos`). Its
+# probabilities are more spread than a count of the window would give (log
+# score on fair digits -2.36, uniform -2.30, the window's frequencies
+# -2.32): against uniform, expect "worse" on a fair game. A deviation that
+# is both large and stable across weeks would be the finding.
+#
+# WHAT THIS HEADER SAID UNTIL 2026-12-22, and why it was wrong: that the
+# pick3 masses "peak on whichever digit was over-represented in the last
+# hundred draws", and that the repeated-digit tickets ([9, 9, 9], [8, 8, 8])
+# were that result. They were the read-out: the digit was read as an ordered
+# value off the quantile curve, which put the largest mass on 1 or 8 on every
+# fair series (the pick matched the most frequent digit of the last hundred
+# draws on 26 of 150 forecasts, and every production pick3 pick of 10 Oct -
+# 21 Dec 2026 was 0, 1, 8 or 9). The row's record on the positional and
+# market games before that date is the record of that artefact.
 
 import os
 import sys

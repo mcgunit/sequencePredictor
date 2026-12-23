@@ -433,11 +433,21 @@ async function marketPart(app) {
   fs.writeFileSync(path.join(mdir, 'crypto.json'), JSON.stringify(record));
   const view = markets.describeMarket(record, { week: null });
   const w = workbench.workbenchOf('crypto', view, new Date('2026-10-05T10:00:00Z'));
-  ok(w.plan.day === '2026-10-05' && w.plan.model === 'Up Model' && w.plan.byBook === true && w.plan.book.total === 5 && w.plan.book.market === -1 && w.plan.book.ahead === 6
+  ok(w.plan.day === '2026-10-05' && w.plan.model === 'Up Model' && w.plan.byBook === true && w.plan.book.total === 5 && w.plan.book.market === -1 && w.plan.book.ahead === undefined
     && w.plan.rows[0].order === 'buy-now' && w.plan.rows[0].call.word === 'up' && w.plan.rows[0].up === 1 && w.plan.rows[0].of === 2 && w.plan.rows[0].call.move.low === 0.006,
     `Today's plan: the model followed by its book, the book against buying everything, the call and the order now: ${JSON.stringify(w.plan.rows[0])}`);
-  ok(w.plan.record.backBuilt === 1 && w.plan.record.live === 2 && w.plan.record.late === 1 && w.plan.soFar.liveDays === 2 && w.plan.soFar.total === 3 && w.plan.soFar.ahead === 4,
+  ok(w.plan.record.backBuilt === 1 && w.plan.record.live === 2 && w.plan.record.late === 1 && w.plan.soFar.liveDays === 2 && w.plan.soFar.total === 3 && w.plan.soFar.ahead === undefined,
     'the plan\'s record: back-built, live and late days, counted as the followed table counts them');
+  // 2026-12-22 (audit js-numbers-3): no "ahead of buying everything" - buying everything is a labelled fact with its own
+  // position count, the comparison holds as many positions as the plan. One coin here, so the same exposure IS the
+  // market on the plan's days: 2 Oct +1 and 4 Oct -2 against the plan's +2 and +1. The differences +1 and +3 add up to
+  // 4 with a standard error of sqrt(2 x ((1 - 2)^2 + (3 - 2)^2)) = 2: outside it, so 'ahead'. An older record (no
+  // exposure, no market positions on its points) is matched on its position count and says so.
+  const sf = w.plan.soFar;
+  ok(sf.market === -1 && sf.marketPositions === 2 && sf.matched.days === 2 && sf.matched.matched === -1 && sf.matched.diff === 4 && sf.matched.se === 2 && sf.matched.verdict === 'ahead'
+    && sf.matched.approximate === true && sf.matched.exposure === 2 && w.plan.book.marketPositions === null && w.plan.book.edge === null
+    && w.plan.pick.state === 'book' && w.plan.pick.edgeRule === false && w.plan.pick.ruleFrom === markets.PLAN_RULE_FROM && w.plan.pick.nearest === null,
+    `following the card against the same exposure, and the pick's state: ${JSON.stringify([sf, w.plan.pick])}`);
   const late = workbench.planOf('crypto', view, new Date('2026-10-06T01:00:00Z'));
   ok(late.closed && late.rows[0].order === 'too-late', 'after the day\'s close the plan says too late');
   const f = w.followed.day;
@@ -447,6 +457,69 @@ async function marketPart(app) {
     && w.models.length === 2 && w.models[0].daily.total === 5 && w.models[0].hold.trades === 5 && w.accuracy.days.length === 1 && w.days[0].instruments[0].bin === 6
     && w.example.best.name === 'Up Model' && w.example.instruments[0].close.before === 83500 && w.guard === null && w.week === null && w.judged.day === '2026-10-05',
     'the paper books\' headline (a 3-day row cannot head a book), the models, accuracy, the days, the worked example');
+  // 2026-12-22: Following the plan carries the matched comparison and the rule's break; the books' headline both
+  // position counts (null on a record without them); a row its own line and edge (null on this older record: no rate
+  // is marked, although 20% and 30% are above the design's 10% and 28%); the accuracy days the baseline's line
+  ok(f.ahead === undefined && f.matched.diff === 4 && f.matched.verdict === 'ahead' && f.marketPositions === 2 && f.ruleFrom === markets.PLAN_RULE_FROM && f.waited === 0
+    && w.books.headline.daily.best.positions === 12 && w.books.headline.daily.marketPositions === null && w.books.headline.hold.best.positions === 5
+    && w.models[0].aboveExact === false && w.models[0].aboveAdjacent === false && w.models[0].line.exact === null && w.models[0].edge === null
+    && w.accuracy.columns.join() === 'date,mean,best,bestModel,line' && w.accuracy.days[0][4] === null && w.chanceLine === null,
+    `an older record: matched on its counts, no line, no edge: ${JSON.stringify([f.matched, w.models[0].line, w.accuracy.days[0]])}`);
+  {
+    // a record written after the change, read on the first card of the edge rule (made on 27 Dec for 28 Dec): the rows
+    // carry their line and their plan figures, the followed points the market's positions and the plan's exposure
+    const lined = (m, extra) => ({ ...m, chance_exact: 0.15, chance_adjacent: 0.4, chance_direction: 0.5, chance_positions: 120, ...extra });
+    const fp = (date, model, by, positions, pnl, market, exposure) => [date, model, by, positions, pnl, 0, true, market, {}, {}, 5, exposure];
+    const base = { ...record, chance_line: { kind: 'column_frequency', alpha: 0.05, z: 1.6449, min_days: 10, text: 'the most frequent bin before the day' },
+      next: { ...record.next, made_on: '2026-12-27', made_at: '2026-12-28T00:10:00+00:00' },
+      daily: [{ date: '2026-12-27', exact_mean: 0.5, best_exact: 1, best_model: 'Up Model', chance_exact: 0.2 }],
+      trading: { ...record.trading, market_positions: { daily: 10 },
+        followed: { ...record.trading.followed, rule_from: '2026-12-28', next_rule: 'edge', min_days: 10, window: 60, margin_se: 3, next_pick: null, next_picked_by: 'wait', live_days: 3, live_positions: 3,
+          live_total: -9, live_market: -25, first_live: '2026-12-25',
+          // three live days, five coins a day: the plan held 1, 0 (waiting) and 2 positions; the market made -10, +5, -20
+          points: [fp('2026-12-25', 'Up Model', 'book', 1, -3, -10, 1), fp('2026-12-26', null, 'wait', 0, 0, 5, 0), fp('2026-12-27', 'Up Model', 'book', 2, -6, -20, 2)] } } };
+    const figures = (bound) => ({ plan_days: 40, plan_positions: 12, plan_edge: bound + 0.5, plan_edge_se: 0.5, plan_bound: bound });
+    // the row's rate is 20% exact over 120 slots against its own line of 15%: the margin is 1.6449 x sqrt(0.15 x 0.85 / 120)
+    // = 5.4 points, so 20% is NOT above; 30% within one bin is under its 40% line; 60% direction is above 50% + 7.5
+    const waitRec = { ...base, models: [lined(record.models[0], figures(-0.2)), lined(record.models[1], { plan_days: 3, plan_positions: 0, plan_edge: null, plan_edge_se: null, plan_bound: null })] };
+    const ww = workbench.workbenchOf('crypto', markets.describeMarket(waitRec, { week: null }), new Date('2026-12-28T10:00:00Z'));
+    ok(ww.plan && ww.plan.model === null && ww.plan.byBook === false && ww.plan.book === null && ww.plan.rows.length === 0 && ww.plan.day === '2026-12-28'
+      && ww.plan.pick.state === 'wait' && ww.plan.pick.edgeRule === true && ww.plan.pick.ranked === 1 && ww.plan.pick.aboveZero === 0
+      && ww.plan.pick.nearest.model === 'Up Model' && ww.plan.pick.nearest.bound === -0.2 && ww.plan.pick.nearest.mean === 0.3 && ww.plan.pick.nearest.positions === 12,
+      `no book ahead: the plan card waits and names the row nearest to being followed: ${JSON.stringify(ww.plan.pick)}`);
+    // the same exposure: 1 x -10/5 + 0 + 2 x -20/5 = -10 against the plan's -9: +1, with se sqrt(3/2 x ((-1 - 1/3)^2 +
+    // (0 - 1/3)^2 + (2 - 1/3)^2)) = 2.65 - no difference, where the old line read "16 ahead of buying everything" (-25)
+    const ws = ww.plan.soFar;
+    ok(ws.total === -9 && ws.market === -25 && ws.marketPositions === 15 && ws.matched.matched === -10 && ws.matched.diff === 1 && ws.matched.se === 2.65 && ws.matched.verdict === 'no difference'
+      && ws.matched.approximate === false && ws.matched.exposure === 3 && ww.followed.day.waited === 1 && ww.followed.day.ruleFrom === '2026-12-28' && ww.followed.day.window === 60
+      && ww.followed.day.live[1][1] === null && ww.followed.day.live[1][2] === 'wait',
+      `the plan against the same exposure, the waiting day in the table: ${JSON.stringify(ws)}`);
+    const wm = ww.models[0];
+    ok(wm.aboveExact === false && wm.aboveAdjacent === false && wm.aboveDirection === true && wm.line.exact === 0.15 && wm.line.adjacent === 0.4 && wm.edge.bound === -0.2 && wm.edge.days === 40
+      && ww.models[1].edge === null && ww.chanceLine.kind === 'column_frequency' && ww.chanceLine.minDays === 10 && ww.accuracy.days[0][4] === 0.2 && ww.accuracy.chance === 0.1
+      && ww.books.headline.daily.marketPositions === 10,
+      `a rate is marked only beyond the margin over the row's own line: ${JSON.stringify([wm.line, wm.aboveExact, wm.aboveDirection])}`);
+    // a row whose bound is above zero is followed: the card is the usual one, with the row's edge on its book line
+    const bookRec = { ...base, models: [lined(record.models[0], figures(0.4)), waitRec.models[1]] };
+    const wb = workbench.workbenchOf('crypto', markets.describeMarket(bookRec, { week: null }), new Date('2026-12-28T10:00:00Z'));
+    ok(wb.plan.model === 'Up Model' && wb.plan.byBook === true && wb.plan.pick.state === 'book' && wb.plan.pick.aboveZero === 1 && wb.plan.book.edge.mean === 0.9 && wb.plan.book.edge.se === 0.5
+      && wb.plan.book.edge.bound === 0.4 && wb.plan.book.marketPositions === 15 && wb.plan.rows.length === 1 && !/NaN|undefined/.test(JSON.stringify([ww, wb])),
+      `a row ahead of the market per position is followed: ${JSON.stringify(wb.plan.book)}`);
+    // Accuracy per day against the baseline's line, not against 10% (audit js-numbers-6): the difference per day, its
+    // mean and standard error over the days. Twelve days at a mean of 20%, the baseline hitting 20% and 0% in turn: the
+    // differences are 0 and +20 points, mean +10, se sqrt(12 x 0.01 / 11 / 12) = 3.0 points; 1.6449 x 3.0 = 5.0 < 10: above
+    const days12 = Array.from({ length: 12 }, (_, i) => ({ date: `2026-12-${String(16 + i).padStart(2, '0')}`, exact_mean: 0.2, best_exact: 0.4, best_model: 'Up Model', chance_exact: i % 2 ? 0 : 0.2 }));
+    const acc = (daily) => workbench.workbenchOf('crypto', markets.describeMarket({ ...waitRec, daily }, { week: null }), new Date('2026-12-28T10:00:00Z')).accuracy.against;
+    const a12 = acc(days12);
+    ok(a12.days === 12 && a12.mean === 0.2 && a12.baseline === 0.1 && a12.diff === 0.1 && a12.se === 0.0302 && a12.above === true && a12.minDays === 10,
+      `the days' mean against the baseline's own rate: ${JSON.stringify(a12)}`);
+    // nine days: under the minimum; a baseline as good as the rows (40% and 0% in turn): no difference - where the old
+    // card counted every one of these days as "above chance (10%)"
+    const even = acc(days12.map((d, i) => ({ ...d, chance_exact: i % 2 ? 0 : 0.4 })));
+    ok(acc(days12.slice(0, 9)).above === false && even.diff === 0 && even.above === false && days12.every((d) => d.exact_mean > 0.1)
+      && ww.accuracy.against.days === 1 && ww.accuracy.against.se === null && ww.accuracy.against.above === false && w.accuracy.against === null,
+      `too few days, or a baseline that does as well, is not above; an older record has no line: ${JSON.stringify(even)}`);
+  }
   const books = (await request(app, '/api/admin/market/crypto/workbench/books/daily', ADMIN)).body;
   ok(books.dates.length === 2 && books.series['Up Model'].join() === '2,5' && books.market.join() === '1,-1' && books.order.join() === 'Up Model'
     && (await request(app, '/api/admin/market/crypto/workbench/books/open', ADMIN)).statusCode === 404
@@ -587,8 +660,10 @@ async function partFour() {
     const weekRecord = markets.loadMarket(marketsDir, markets.WEEK_GAMES[market]);
     const rec = markets.describeMarket(markets.loadMarket(marketsDir, market), { rows: markets.loadRows(path.join(root, 'data', 'controls'), market),
       regimes: markets.loadRegimes(marketsDir, market), week: weekRecord ? markets.describeMarket(weekRecord) : null });
-    if (w.plan) ok(w.plan.model === markets.pickPlan(rec, market).model.name, `${market}: Today's plan follows ${w.plan.model}, as markets.pickPlan`);
-    if (w.week) ok(rec.week && w.week.model === markets.pickWeek(rec.week, market).model.name, `${market}: the week card follows ${w.week.model}, as markets.pickWeek`);
+    // a waiting plan (the edge rule, 2026-12-22) follows no row: model null on both sides
+    const nameOf = (pick) => (pick.model ? pick.model.name : null);
+    if (w.plan) ok(w.plan.model === nameOf(markets.pickPlan(rec, market)), `${market}: Today's plan follows ${w.plan.model}, as markets.pickPlan`);
+    if (w.week) ok(rec.week && w.week.model === nameOf(markets.pickWeek(rec.week, market)), `${market}: the week card follows ${w.week.model}, as markets.pickWeek`);
     const fd = w.followed.day;
     if (fd && fd.liveDays) {
       const f = rec.trading && rec.trading.followed;

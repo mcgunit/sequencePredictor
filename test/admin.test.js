@@ -306,6 +306,118 @@ ok(drawer.q0.table.map((r) => r.row).join() === 'L Model,M Model' && drawer.q0.t
 const lottoTable = request(app, '/api/admin/controls/lotto', ADMIN).body.q0.table;
 ok(lottoTable.map((r) => r.row).join() === 'B Model,A Model,C Model,D Model,E Model,F Model' && lottoTable.find((r) => r.row === 'E Model').fresh.state === 'not confirmed',
   'the lottery drawer: the whole family, the judged row with its verdict; the short row is not compared');
+// The row test since 22 Dec 2026 (src/RowChance.py; second audit: js-numbers-7, controls-eval-1, controls-eval-2), as
+// the readers pass it on. Each only on a report that carries it - the report above, from before, reads as it did.
+//   markets   a row's forward difference beside its block p (the drawer only; recorded, the block p stays the test)
+//   verdicts  re-testable: the attempt, its level, the verdict's power at the stated edge, the earlier verdicts (drawer)
+//   a row whose method changed: the day its flags and follow-ups read from
+//   pick3     avgHits / bestDay are digits in place, the distinct digits shared beside them under their own name
+{
+  const next = JSON.parse(JSON.stringify(report));
+  const rules = { verdictLevels: [0.01, 0.005, 0.0025], edge: 0.2, powerWanted: 0.5, minVerdict: 52, maxVerdict: 156, series: null };
+  Object.assign(next.games.crypto.chance, rules, { forward: 6, forwardUnder: 1 });
+  const lead = next.games.crypto.models[0].chance;
+  lead.forward = { diff: 0.21234, p: 0.004, days: 19, seen: 0.71234, unseen: 0.60111, gap: 0.11123, persistence: { diff: 0.05049, p: 0.21, days: 19 } };
+  lead.seriesBreak = '2026-10-01';
+  lead.fresh = { ...fresh('not confirmed', '2026-09-27', 52, 60, { verdictAt: '2026-11-20', decidedOn: '2026-11-21', p: 0.3, mean: 0.9, null: 0.85 }),
+    attempt: 2, attempts: 3, alpha: 0.005, power: 0.41, edge: 0.17, reopened: true, freshFrom: '2026-10-01', setAside: 3, flagForwardP: 0.03, forwardP: 0.2, forwardDiff: 0.1,
+    past: [{ attempt: 1, state: 'not confirmed', since: '2026-09-06', verdictAt: '2026-09-20', verdictLength: 12, p: 0.4, mean: 0.8, null: 0.8, reopened: true }, 'junk'] };
+  next.games.pick3 = { metric: 'profit_bound', minDrawsForRanking: 10, bestModel: 'P1 Model',
+    models: [
+      { name: 'P1 Model', draws: 40, avg_hits: 0.36, avg_digits_shared: 0.86, best_hits: 2, profit_bound: -0.2, profit_total: -10, profit_per_bet: -0.25, bets: 40, ...tested(40, 0, 0.36, 0.3, 0.2, 0.4) },
+      { name: 'P2 Model', draws: 40, avg_hits: 0.3, best_hits: 3, profit_bound: -0.3, profit_total: -12, profit_per_bet: -0.3, bets: 40, ...tested(40, 0, 0.3, 0.3, 0.5, 0.5) }],
+    chance: summary('exact', { family: 2, liveMax: 40, expected: 0.08, ...rules, series: '2026-12-22' }) };
+  const cd = admin.controlsDrawer('crypto', {}, next).q0;
+  const line = cd.table.find((r) => r.row === 'L Model');
+  ok(JSON.stringify(line.forward) === '{"diff":0.212,"p":0.004,"days":19,"seen":0.712,"unseen":0.601,"gap":0.111,"persistence":{"diff":0.05,"p":0.21}}'
+    && cd.test.forward === 6 && cd.test.forwardUnder === 1 && line.p === 0.03,
+    `the drawer: a market row's forward difference beside its block p, which stays its p: ${JSON.stringify(line.forward)}`);
+  ok(line.fresh.state === 'not confirmed' && line.fresh.attempt === 2 && line.fresh.attempts === 3 && line.fresh.alpha === 0.005 && line.fresh.power === 0.41 && line.fresh.edge === 0.17
+    && line.fresh.verdictLength === 52 && line.fresh.reopened === true && line.fresh.freshFrom === '2026-10-01' && line.fresh.setAside === 3
+    && line.fresh.flagForwardP === 0.03 && line.fresh.forwardP === 0.2 && line.fresh.forwardDiff === 0.1 && line.seriesBreak === '2026-10-01',
+    `the drawer: "not confirmed" with its draws, its power at the stated edge, its attempt and level: ${JSON.stringify(line.fresh)}`);
+  ok(line.fresh.past.length === 1 && line.fresh.past[0].attempt === 1 && line.fresh.past[0].verdictLength === 12 && line.fresh.past[0].reopened === true && line.fresh.past[0].p === 0.4,
+    'the drawer: the earlier verdicts, a short one marked reopened');
+  ok(JSON.stringify(cd.test.verdictLevels) === '[0.01,0.005,0.0025]' && cd.test.edge === 0.2 && cd.test.powerWanted === 0.5 && cd.test.minVerdict === 52 && cd.test.maxVerdict === 156 && cd.test.series === null,
+    'the drawer: the rule a verdict is taken under - each attempt\'s level, the edge and power its length is set for');
+  // the overview stays small: no forward figures, no earlier verdicts; the attempt and the power stay with the verdict's line
+  const over = admin.controlsOverview({}, next).groups.flatMap((g) => g.games);
+  const cryptoCard = over.find((g) => g.game === 'crypto').q0;
+  const cardLine = cryptoCard.lowest;
+  ok(cardLine.row === 'L Model' && cardLine.forward === undefined && cardLine.seriesBreak === '2026-10-01' && cryptoCard.rows.every((r) => r.forward === undefined), 'the overview: no forward figures (the drawer\'s)');
+  const lottoCard = admin.controlsOverview({}, (() => { const x = JSON.parse(JSON.stringify(next)); x.games.lotto.models[0].chance.fresh = lead.fresh; return x; })())
+    .groups.flatMap((g) => g.games).find((g) => g.game === 'lotto').q0.rows.find((r) => r.row === 'A Model').fresh;
+  ok(lottoCard.attempt === 2 && lottoCard.power === 0.41 && lottoCard.alpha === 0.005 && lottoCard.past === undefined && lottoCard.forwardP === undefined && lottoCard.flagForwardP === undefined,
+    `the overview: a verdict's attempt and power, without its earlier verdicts: ${JSON.stringify(lottoCard)}`);
+  // 2026-12-23: a running row goes without the level, power and edge of a verdict it does not have yet, the lowest row without
+  // its fresh record (its own line has it), the test without the verdict's rule (the drawer's)
+  const runs = { ...lead.fresh, state: 'running', verdictAt: null, p: null };
+  const openCard = admin.controlsOverview({}, (() => { const x = JSON.parse(JSON.stringify(next)); x.games.lotto.models[0].chance.fresh = runs; return x; })())
+    .groups.flatMap((g) => g.games).find((g) => g.game === 'lotto').q0;
+  const openRow = openCard.rows.find((r) => r.row === 'A Model').fresh;
+  ok(openRow.state === 'running' && openRow.attempt === 2 && openRow.verdictLength === 52 && ['power', 'alpha', 'edge', 'flagDraws', 'p', 'verdictAt'].every((k) => !(k in openRow))
+    && openCard.lowest.fresh === undefined && cryptoCard.test.family === cd.test.family && cryptoCard.test.verdictLevels === undefined && cryptoCard.test.forward === undefined,
+    `the overview: only what the page writes: ${JSON.stringify(openRow)}`);
+  // a report from before 22 Dec 2026: nothing of this, and nothing invented
+  const old = admin.controlsDrawer('crypto', {}, report).q0;
+  const oldLotto = admin.controlsDrawer('lotto', {}, report).q0.table.find((r) => r.row === 'E Model');
+  ok(old.table.every((r) => r.forward === undefined && r.seriesBreak === undefined) && old.test.forward === undefined && old.test.verdictLevels === undefined
+    && oldLotto.fresh.state === 'not confirmed' && oldLotto.fresh.attempt === undefined && oldLotto.fresh.past === undefined && oldLotto.fresh.power === undefined,
+    'a report from before: no forward column, a verdict without an attempt or a power, as it was written');
+  // pick3: digits in place, the shared digits by name; the game's scale date on its test
+  const pick = admin.modelsGame(next, 'pick3');
+  const p1 = pick.rows.find((r) => r.row === 'P1 Model');
+  const p2 = pick.rows.find((r) => r.row === 'P2 Model');
+  ok(p1.avgHits === 0.36 && p1.bestDay === 2 && p1.digitsShared === 0.86 && p2.digitsShared === undefined && admin.modelsGame(next, 'lotto').rows.every((r) => r.digitsShared === undefined)
+    && admin.controlsDrawer('pick3', {}, next).q0.test.series === '2026-12-22',
+    `pick3: avgHits is digits in place, the distinct digits shared stand beside it only where the report wrote them: ${JSON.stringify([p1.avgHits, p1.digitsShared, p2.digitsShared])}`);
+  ok(/digits in place/.test(admin.controlsOverview({}, next).meta.q0.metric) && /0\.005, then 0\.0025/.test(admin.controlsOverview({}, next).meta.q0.followed)
+    && /forward difference/.test(admin.controlsOverview({}, next).meta.q0.test) && !/judged once on as many new live draws as flagged it \(at least/.test(admin.controlsOverview({}, next).meta.q0.followed),
+    'the Controls page\'s own words: pick3 on digits in place, the verdict re-testable, the forward difference beside the block p');
+  // the pages show it: the Models drawer's hits column, the Controls drawer's Forward column and earlier verdicts,
+  // "not confirmed" with its power
+  const webPage = (name) => fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', name), 'utf-8');
+  const modelsDrawer = webPage('ModelsDrawer.tsx');
+  const controlsDrawer = webPage('ControlsDrawer.tsx');
+  const bits = webPage('bits.tsx');
+  ok(/r\.digitsShared !== null/.test(modelsDrawer) && /'In place'/.test(modelsDrawer) && /digits shared \{fixed\(r\.digitsShared\)\}/.test(modelsDrawer),
+    'the Models drawer: pick3\'s column reads "In place", the digits shared under it by name');
+  ok(/>Forward<\/th>/.test(controlsDrawer) && /seen − unseen \{signedFixed\(r\.forward\.gap\)\}/.test(controlsDrawer) && /pastText\(x, d\.unit, vs\)/.test(controlsDrawer)
+    && /In place per/.test(controlsDrawer) && /method changed: flags read from/.test(controlsDrawer),
+    'the Controls drawer: the Forward column with the seen-minus-unseen gap, a row\'s earlier verdicts, pick3\'s column, a method change');
+  ok(/f\.state === 'not confirmed' \? powerText\(f\) : ''/.test(bits) && /attemptText\(f\)/.test(bits) && /needs < \$\{f\.alpha \?\? verdictAlpha\}/.test(bits),
+    'a verdict\'s line: "not confirmed" with its power at the stated edge, its attempt, its own level');
+}
+// a plan that waits on the Models page (2026-12-23): from 28 Dec 2026 the plan follows no row while no book is ahead of
+// the market (markets.js, the edge rule); the page named nothing then, as if the game had no record
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-follows-'));
+  try {
+    const row = (name, bound) => ({ name, exact: 0.1, adjacent: 0.3, direction: 0.5, trades: 20, pnl_cash: 5, plan_days: 60, plan_positions: 40, plan_edge: bound + 0.3, plan_edge_se: 0.1, plan_bound: bound });
+    const recordOn = (madeOn, bounds) => ({ market: 'crypto', k: 10, generated_at: `${madeOn}T00:16:00+00:00`, instruments: [{ symbol: 'BTC', name: 'Bitcoin', active: true }], models: bounds.map((b, i) => row(`${'AB'[i]} Model`, b)),
+      best: 'A Model', next: { made_on: madeOn, instruments: { BTC: { base: 100, predictions: [] } } }, daily: [], trading: { stake: 100, followed: { points: [], rule_from: '2026-12-28' } } });
+    fs.mkdirSync(path.join(dir, 'markets')); fs.mkdirSync(path.join(dir, 'database'));
+    const followsAt = (rec) => {
+      fs.writeFileSync(path.join(dir, 'markets', 'crypto.json'), JSON.stringify(rec));
+      return admin.followsOf('crypto', require('../markets').loadMarket(path.join(dir, 'markets'), 'crypto'));
+    };
+    const waiting = followsAt(recordOn('2026-12-27', [-0.2, -0.1]));
+    ok(JSON.stringify(waiting) === JSON.stringify({ row: null, waits: true, page: 'Crypto', book: 'daily', byBook: false, rule: 'daily round trip' }), `the plan waits: said, with no row: ${JSON.stringify(waiting)}`);
+    const ahead = followsAt(recordOn('2026-12-27', [-0.2, 0.1]));
+    ok(ahead.row === 'B Model' && ahead.waits === false && ahead.byBook === true, `a book ahead: the row it follows: ${JSON.stringify(ahead)}`);
+    ok(followsAt(recordOn('2026-12-20', [-0.2, -0.1])).row === 'A Model' && admin.followsOf('lotto', {}) === null && admin.followsOf('crypto', null) === null,
+      'before the change the old rule still names a row; a lottery game and a market without its record name none');
+    const listed = admin.modelsSummary(report, {}, { follows: { crypto: waiting } }).games.find((g) => g.game === 'crypto');
+    ok(listed && listed.follows.waits === true && listed.follows.row === null, 'the Models page is sent the waiting plan');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  const src = (...p) => fs.readFileSync(path.join(__dirname, '..', 'web', 'src', ...p), 'utf-8');
+  ok(/if \(f\?\.waits\) return `[^`]*plan behind the \$\{f\.page\} page waits: no \$\{f\.book\} book is ahead of the market`/.test(src('pages', 'admin', 'bits.tsx'))
+    && /waits: bool\(f\.waits\)/.test(src('api.ts')), 'the models line says the plan waits');
+  // a deep-learning backtest's record says where its weights come from (RunBacktest.weights_note): behind the "?" of its
+  // score, in the record's own words, nothing on a record from before
+  ok(/typeof t\.weights === 'string' && t\.weights \? \(\s*<p>\s*<b>Weights<\/b>: \{t\.weights\}/.test(src('pages', 'admin', 'BacktestsPage.tsx')),
+    'the Backtests page: the deep-learning help carries the record\'s weights note');
+}
 // the Market rows help names the probability floor, each row's kind and the Regime HMM feature set (the old markets page's C16 / C17)
 ok(drawer.rows.floor === 0.001 && drawer.rows.table.map((x) => x.kind).join() === 'market,foundation,baseline' && drawer.rows.hmmFeatures === 'returns' && drawer.q2.quantum === true,
   `the drawer: the probability floor, each row's kind, the HMM feature set and the Q2 quantum flag: ${JSON.stringify([drawer.rows.floor, drawer.rows.table.map((x) => x.kind)])}`);
@@ -402,6 +514,24 @@ const kg = request(app, '/api/admin/models/keno', ADMIN).body;
 ok(kg.rows[0].bySize.length === 2 && kg.rows[0].bySize[0].size === 5 && kg.combination.measure.capped === false && kg.combination.beatsBestSingle === true, 'keno: per ticket size, the uncapped combination');
 ok(kg.combination.control.null === 'timing' && kg.combination.control.consistentWithLuck === false && kg.combination.control.replicates === 100
   && kg.combination.control.pValue === 0.297, 'combination: an older report\'s shuffled lottery control is timing only, never "no edge"');
+// A p above 0.05 is not "no edge" (22 Dec 2026): the control carries the draws its set was scored on and the smallest
+// edge over its own mean it would find about 80% of the time, from its replicates' spread - 1.512 x (p95 - mean):
+// (2 - 1.77) x 1.512 = 0.348 hits per draw on the lotto fixture's 14 draws. A timing-only control has no such figure,
+// nor a control stored without its mean or 95th percentile. The pages say "not distinguishable ... on N draws" and
+// grey a row only for a timing-only or a failed control.
+{
+  const control = all.combination.control;
+  ok(control.draws === 14 && control.minEdge === 0.348 && kg.combination.control.minEdge === null && kg.combination.control.draws === 48,
+    `combination: the draws behind the p value and the smallest edge the control would find: ${JSON.stringify(control)}`);
+  const page = fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', 'ModelsPage.tsx'), 'utf-8');
+  const drawer = fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', 'ModelsDrawer.tsx'), 'utf-8');
+  const homePage = fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'HomePage.tsx'), 'utf-8');
+  const said = (text) => /no edge over a fair draw|no better than shuffled|no better than the outcomes shuffled/.test(text);
+  ok(!said(page) && !said(drawer) && !said(homePage) && [page, drawer, homePage].every((text) => /not distinguishable from a fair draw/.test(text)),
+    'combination: no page reads a p above 0.05 as "no edge"');
+  ok(!/consistentWithLuck \? 'grey'/.test(page) && /'error' in control \|\| control\.null === 'timing'\) \? 'grey'/.test(page), 'combination: a row is greyed for a timing-only or a failed control only');
+  ok(/Smallest edge found 4 times in 5/.test(drawer) && /control\.minEdge/.test(drawer), 'combination: the drawer shows what the control could have seen');
+}
 
 // the learning check of the deep-learning rows (src/LearningCheck.py, 25 Oct 2026): every drawer row carries its
 // newest one with the losses, the input-blind fact and its day, or null; the summary names those of the best row
@@ -425,6 +555,30 @@ const plainLotto = admin.modelsSummary(unlabelled).games.find((g) => g.game === 
 ok(JSON.stringify(plain.rows.map((r) => [r.rank, r.row, r.value, r.top, r.chance])) === JSON.stringify(labelled.rows.map((r) => [r.rank, r.row, r.value, r.top, r.chance]))
   && plain.top.join() === labelled.top.join() && plainLotto.best.row === ml.best.row && plainLotto.top.join() === ml.top.join() && Object.keys(plainLotto.learning).length === 0
   && plain.rows.every((r) => r.learning === null), 'the label moves no row: the same ranking, values, best row and top five without it');
+// the training record of the deep-learning rows (src/WeightsStamp.py, 2026-12-22): every drawer row carries its newest
+// one - the epochs since the weights' last fresh start, that start, the newest draw fitted on, whether the ticket came
+// from the stored weights - or null; a record only, no row moves on it
+{
+  const stamped = JSON.parse(JSON.stringify(report));
+  const byName = (n) => stamped.games.lotto.models.find((x) => x.name === n);
+  byName('A Model').training_record = { epochs: 65, cumulativeEpochs: 194, freshStart: '2026-12-19', runs: 3, fittedThrough: '2026-12-21', warmStart: true, liveWeights: true, validationShare: 0, date: '2026-12-21' };
+  byName('B Model').training_record = { epochs: 40, cumulativeEpochs: 40, freshStart: '2026-12-10', runs: 1, fittedThrough: '2026-12-10', warmStart: false, liveWeights: false, validationShare: 0.2, date: '2026-12-10' };
+  byName('C Model').training_record = { epochs: 12, cumulativeEpochs: 12, freshStart: null, countedFrom: '2026-12-22', runs: 1, fittedThrough: '2026-12-22', warmStart: true, liveWeights: true, restored: true, date: '2026-12-22' };
+  byName('D Model').training_record = { epochs: 'many', freshStart: 'yesterday' };
+  byName('E Model').training_record = null;
+  const view = admin.modelsGame(stamped, 'lotto');
+  const tr = (n) => view.rows.find((r) => r.row === n).trained;
+  ok(JSON.stringify(tr('A Model')) === JSON.stringify({ epochs: 65, cumulativeEpochs: 194, runs: 3, freshStart: '2026-12-19', countedFrom: null, fittedThrough: '2026-12-21',
+    warmStart: true, liveWeights: true, restored: false, validationShare: 0, date: '2026-12-21' }), `the drawer: a row's training record with its fresh start and its epochs since: ${JSON.stringify(tr('A Model'))}`);
+  ok(tr('B Model').liveWeights === false && tr('B Model').warmStart === false && tr('B Model').cumulativeEpochs === 40, 'the drawer: a day made again says its ticket came from fresh weights');
+  ok(tr('C Model').freshStart === null && tr('C Model').countedFrom === '2026-12-22' && tr('C Model').restored === true && tr('C Model').validationShare === null,
+    'the drawer: weights from before the record are counted from their first stamped run');
+  ok(['D Model', 'E Model', 'F Model', 'Young Model'].every((n) => tr(n) === null) && admin.modelsGame(report, 'lotto').rows.every((r) => r.trained === null),
+    'the drawer: no record, a null one or one without an epoch count is no training record');
+  const before = admin.modelsGame(report, 'lotto');
+  ok(JSON.stringify(view.rows.map((r) => [r.rank, r.row, r.value, r.top])) === JSON.stringify(before.rows.map((r) => [r.rank, r.row, r.value, r.top])) && view.top.join() === before.top.join(),
+    'the record moves no row: the same ranking, values and top five with it');
+}
 // the check on the training draws (20 Dec 2026, src/LearningCheck.check_training): a row with validation share 0 is
 // read on all its training windows - 'counts-only' on them (by the loss alone) or 'unchecked', never 'learns' - and
 // its numbers pass through under training, with the two facts (inputBlind, near) beside the verdict; the old bare
@@ -528,15 +682,145 @@ ok(JSON.stringify(psl.commonLags) === JSON.stringify([{ lag: 4, rows: 1, tracked
   `phase shift: the common lags count every row's most frequent peak, with the tracked ones apart: ${JSON.stringify(psl.commonLags)}`);
 const rw = request(app, '/api/admin/randomness', ADMIN).body;
 const rl = rw.games.find((g) => g.game === 'lotto'); const rc = rw.games.find((g) => g.game === 'crypto');
-ok(rl.status === 'watch' && rl.reasons.join() === 'entropy,q2' && rl.q2.real === 0.59 && rc.reasons.join() === 'ae' && rc.q2.status === 'too few draws' && rc.window === null && rw.games.length === 2,
-  'randomness: which tripwire is up, the Q2 verdict next to it (too few draws is no Q2 reason); a market game with the autoencoder only');
+// 2026-12-22: no fixed tripwire. This report is from before that day (no tests, an autoencoder record of the old
+// rule): lotto's entropy of 0.94 is a figure and rings nothing (it was 'entropy' under the 0.95 tripwire), crypto's
+// old-rule "alert" is shown as that rule read it and is no ring (it was 'ae'), so crypto has nothing that can ring
+ok(rl.status === 'watch' && rl.reasons.join() === 'q2' && rl.q2.real === 0.59 && rl.entropy === 0.94 && rl.tests === null && /before 22 Dec 2026/.test(rl.noTest)
+  && rc.reasons.join() === '' && rc.status === 'untested' && rc.canRing.length === 0 && rc.ae.rule === 1 && rc.ae.oldAlert === true && rc.ae.alert === false && rc.ae.minZ === -3.5
+  && rc.q2.status === 'too few draws' && rc.window === null && rw.games.length === 2,
+  `randomness: what rings by name, the Q2 verdict next to it (too few draws is no Q2 reason); an older report rings on no fixed number: ${JSON.stringify([rl.status, rl.reasons, rc.status, rc.reasons, rc.ae])}`);
 ok(rw.meta.fewWindows === FEW && rc.q2.minWindows === FEW && rl.q2.label === 'ABOVE both controls', 'randomness: the power rule from controlRules.json, the label of an above');
 const rlg = request(app, '/api/admin/randomness/lotto?scope=top', ADMIN).body;
 ok(rlg.models.map((r) => r.row).join() === 'A Model,C Model' && rlg.of === 3 && rlg.topMissing.join() === 'B Model,D Model,E Model',
   'randomness: the model KL rows, lowest first, the top scope, and the top rows with no KL row named');
-// the readings the old cards' help gave: what the autoencoder's z is of and which way is the alarm; z near 1 is a flat lag profile
-ok(/reconstruction NLL/.test(rw.meta.ae) && /strongly negative/.test(rw.meta.ae) && /predictability spike/.test(rw.meta.ae) && /near 1 the profile is flat/.test(ps.meta.z)
-  && /number frequency rather than timing/.test(request(app, '/api/admin/phase-shift', ADMIN).body.meta.z), 'the meta texts: the autoencoder z read as the old card did, z near 1 a flat profile');
+// the readings the cards' help gives: what the autoencoder ranks and which way is which; a flat lag profile gives a z
+// of about 2 on 30 lags, never "near 1" (2026-12-22)
+ok(/reconstruction NLL/.test(rw.meta.ae) && /lowest/.test(rw.meta.ae) && /predictability spike/.test(rw.meta.ae) && /counted once/.test(rw.meta.ae) && /under -3/.test(rw.meta.aeOld)
+  && /about 2 on 30 lags/.test(ps.meta.z) && !/near 1/.test(ps.meta.z) && /share of flat profiles/.test(ps.meta.flat) && ps.meta.flatAbove === 0.95
+  && /number frequency rather than timing/.test(request(app, '/api/admin/phase-shift', ADMIN).body.meta.z) && rw.meta.tripwires === undefined,
+  'the meta texts: the autoencoder ranks its newest draw, a flat lag profile reads about 2');
+// --- the watches' own nulls (second audit, 2026-12-22; src/WatchNulls.py writes the report's side) -------------------
+// (1) the fair-count tests ring by their p against the report's own false-alarm rate, never by a fixed entropy or KL:
+//     a standing bias at the fair entropy/KL level rings (the old tripwires: silent), an entropy of 0.90 and a KL of
+//     0.3 with every p above the rate ring nothing (the old tripwires: both up);
+// (2) the autoencoder's rule 2 rings on the day its newest draw is the lowest or the highest of the pool and on that
+//     day only - yesterday's crossing is in the dated record and no ring; an unjudged pool cannot ring;
+// (3) a market game has figures and no test, with the report's reason;
+// (4) the overview carries each test's p, draws and "sees", the drawer the detail (the furthest number, each
+//     position's p, the dated crossings);
+// (5) the phase-shift z is passed with the lags scored, a flat profile's median z and the share of flat profiles
+//     below it, per run in the trail; a run from before that day has none and reads as before.
+{
+  const test = (p, extra = {}) => ({ draws: 60, stat: 45.97, df: 44, p, most: { number: 25, count: 15, expected: 8.0, z: 2.66 }, sees: 3.14, ...extra });
+  const watchOf = (over) => ({ window: 60, draws_total: 116, kl_vs_history: 0.0251, kl_vs_uniform: 0.0515, entropy_norm: 0.9865, base: 'training', base_draws: 1529, false_alarm: 0.01, no_test: null,
+    tests: { window_vs_fair: test(0.39), history_vs_fair: test(0.0776, { draws: 1589, sees: 1.36, source: 'training', from: '2011-10-01', skipped: 2 }),
+      window_vs_before: { draws: 60, base_draws: 1529, stat: 43.79, df: 44, p: 0.481 } },
+    trend: [{ end_date: '2026-09-05', kl_vs_history: 0.0838, kl_vs_uniform: 0.08, entropy_norm: 0.98, p_fair: 0.00101 }, { end_date: '2026-12-19', kl_vs_history: 0.0251, kl_vs_uniform: 0.0515, entropy_norm: 0.9865, p_fair: 0.39 }],
+    model_kl_vs_real: { 'A Model': 0.1 }, ...over });
+  const record = (over) => ({ date: '2026-12-21', latest_z: 0.4, min_z_recent: -1.2, alert: false, rule: 2, judged: true, pool: 200, pool_min: 100, rank: 57, false_alarm: 0.01, crossing: null,
+    since: '2026-12-01', reset: null, looks: 20, crossings: [], crossings_total: 0, expected: 0.2, ...over });
+  const withGame = (watch, anomaly) => {
+    const r = JSON.parse(JSON.stringify(report));
+    r.games.lotto.randomnessWatch = watch;
+    if (anomaly === null) delete r.games.lotto.anomalyWatch; else r.games.lotto.anomalyWatch = anomaly;
+    return r;
+  };
+  const line = (r, game = 'lotto') => admin.randomnessSummary(r, {}).games.find((g) => g.game === game);
+  // (1) nothing rings: every p above the rate, whatever the figures
+  const quiet = line(withGame(watchOf({}), record({})));
+  ok(quiet.status === 'quiet' && quiet.reasons.length === 0 && quiet.canRing.join() === 'window,history,change,ae' && quiet.falseAlarm === 0.01 && quiet.tests.window.p === 0.39
+    && quiet.tests.history.draws === 1589 && quiet.tests.history.sees === 1.36 && quiet.tests.history.from === '2011-10-01' && quiet.tests.change.baseDraws === 1529 && quiet.tests.change.sees === null
+    && quiet.base === 'training' && quiet.baseDraws === 1529 && quiet.noTest === null, `the watch: three tests with their p, none ringing: ${JSON.stringify(quiet)}`);
+  // a standing bias (ball 7 at twice its weight): entropy 0.9865 and KL 0.0251 are the fair levels, the history test rings
+  const biased = watchOf({});
+  biased.tests.history_vs_fair = test(1.35e-17, { draws: 1589, sees: 1.36, source: 'training', from: '2011-10-01', most: { number: 7, count: 392, expected: 211.9, z: 13.3 } });
+  const standing = line(withGame(biased, record({})));
+  ok(standing.status === 'watch' && standing.reasons.join() === 'history' && standing.entropy === 0.9865 && standing.klHistory === 0.0251,
+    `the watch: a standing bias at the fair entropy and KL rings the history test: ${JSON.stringify(standing.reasons)}`);
+  // the old tripwires' side of it: entropy 0.90 and KL 0.3 are figures, the tests decide
+  const figures = line(withGame(watchOf({ entropy_norm: 0.90, kl_vs_history: 0.3 }), record({})));
+  ok(figures.status === 'quiet' && figures.reasons.length === 0 && figures.entropy === 0.9, 'the watch: entropy and KL are figures, no tripwire');
+  const both = watchOf({});
+  both.tests.window_vs_fair = test(0.0004);
+  both.tests.window_vs_before.p = 0.009;
+  ok(line(withGame(both, record({}))).reasons.join() === 'window,change', 'the watch: each test rings on its own p');
+  // a p at the rate is no ring; a test the report could not run (too few draws before the window) cannot ring
+  const edge = watchOf({});
+  edge.tests.window_vs_fair = test(0.01);
+  edge.tests.window_vs_before = null;
+  const atRate = line(withGame(edge, null));
+  ok(atRate.status === 'quiet' && atRate.canRing.join() === 'window,history' && atRate.tests.change === null && atRate.ae === null, 'the watch: p at the rate does not ring; a missing test cannot');
+  // (2) the autoencoder's rule 2
+  const crossing = { date: '2026-12-21', side: 'low', z: -4.6 };
+  const today = line(withGame(watchOf({}), record({ alert: true, crossing: 'low', rank: 1, latest_z: -4.6, crossings: [crossing], crossings_total: 1 })));
+  ok(today.status === 'watch' && today.reasons.join() === 'ae' && today.ae.alert === true && today.ae.crossing === 'low' && today.ae.rank === 1 && today.ae.pool === 200
+    && today.ae.falseAlarm === 0.01 && today.ae.crossingsTotal === 1 && today.ae.looks === 20 && today.ae.expected === 0.2 && today.ae.crossings === undefined,
+    `the autoencoder: its newest draw the lowest of the pool rings, with the rate it rings at: ${JSON.stringify(today.ae)}`);
+  const after = withGame(watchOf({}), record({ date: '2026-12-22', looks: 21, crossings: [crossing], crossings_total: 1, expected: 0.21 }));
+  const dayAfter = line(after);
+  ok(dayAfter.status === 'quiet' && dayAfter.ae.alert === false && dayAfter.ae.crossingsTotal === 1, 'the autoencoder: a crossing rings on its draw only - the next day it is a dated record');
+  const drawer = admin.randomnessGame(after, 'lotto');
+  ok(JSON.stringify(drawer.ae.crossings) === JSON.stringify([crossing]) && drawer.ae.since === '2026-12-01' && drawer.ae.reset === null, `the drawer: the dated crossings: ${JSON.stringify(drawer.ae)}`);
+  const recut = line(withGame(watchOf({}), record({ since: '2026-12-15', reset: '2026-12-15', looks: 5, expected: 0.05 })));
+  ok(recut.ae.reset === '2026-12-15' && recut.ae.since === '2026-12-15' && recut.ae.looks === 5, 'the autoencoder: a re-cut history restarts the count, with its day');
+  const short = line(withGame(watchOf({}), record({ judged: false, pool: 60, rank: null, false_alarm: null, looks: 0, expected: 0 })));
+  ok(!short.canRing.includes('ae') && short.ae.judged === false && short.ae.pool === 60 && short.ae.poolMin === 100, 'the autoencoder: under its pool it is not judged and cannot ring');
+  // a rule-2 record that says alert without a side is no ring
+  ok(line(withGame(watchOf({}), record({ alert: true, crossing: null }))).reasons.length === 0, 'the autoencoder: no side, no ring');
+  // (3) a market game: figures, the report's reason, no test
+  const market = JSON.parse(JSON.stringify(report));
+  market.games.crypto.randomnessWatch = { window: 60, draws_total: 113, kl_vs_history: 0.0728, kl_vs_uniform: 0.0903, entropy_norm: 0.9608, base: 'training', base_draws: 2013, false_alarm: null,
+    tests: null, no_test: "no fair draw: a market's bins are cut from its own returns", trend: [{ end_date: '2026-12-21', kl_vs_history: 0.0728, kl_vs_uniform: 0.0903, entropy_norm: 0.9608 }], model_kl_vs_real: {} };
+  market.games.crypto.anomalyWatch = record({});
+  const mk = line(market, 'crypto');
+  ok(mk.tests === null && /no fair draw/.test(mk.noTest) && mk.falseAlarm === null && mk.canRing.join() === 'ae' && mk.status === 'quiet' && mk.entropy === 0.9608 && mk.base === 'training'
+    && mk.trend[0].pFair === undefined, `a market game: figures and the autoencoder, no fair-draw test: ${JSON.stringify([mk.tests, mk.noTest, mk.canRing])}`);
+  // a game with fewer stored draws than a window (Viking Lotto): the history test alone, and it can ring
+  const young = withGame({ window: null, draws_total: 25, kl_vs_history: null, kl_vs_uniform: null, entropy_norm: null, base: null, base_draws: null, false_alarm: 0.01, no_test: null,
+    tests: { window_vs_fair: null, window_vs_before: null, history_vs_fair: test(0.004, { draws: 900, sees: 1.5, source: 'training', from: '2013-01-02' }) }, trend: [], model_kl_vs_real: {} }, null);
+  const yl = line(young);
+  ok(yl.status === 'watch' && yl.reasons.join() === 'history' && yl.canRing.join() === 'history' && yl.window === null && yl.entropy === null && yl.tests.window === null && yl.noTest === null,
+    `the watch: no window yet, the training history is still tested: ${JSON.stringify([yl.status, yl.reasons, yl.canRing])}`);
+  // (4) the overview stays small, the drawer has the detail; pick3's positions
+  const positional = watchOf({});
+  positional.tests.history_vs_fair = { draws: 3000, stat: 700.2, df: 9, p: 5.3e-78, position: 2, positions: [0.494, 1.8e-78, 0.824], most: { position: 2, number: 3, count: 0, expected: 300, z: -18.26 }, sees: 1.15,
+    source: 'stored', from: '2018-01-01', skipped: 0 };
+  const pos = withGame(positional, record({}));
+  const slim = line(pos).tests.history;
+  const full = admin.randomnessGame(pos, 'lotto').tests.history;
+  ok(slim.p === 5.3e-78 && slim.position === 2 && slim.source === 'stored' && slim.most === undefined && slim.positions === undefined && slim.stat === undefined
+    && JSON.stringify(full.positions) === '[0.494,1.8e-78,0.824]' && full.most.position === 2 && full.most.number === 3 && full.most.count === 0 && full.most.z === -18.26 && full.df === 9 && full.skipped === undefined,
+    `the overview carries p, draws and sees; the drawer the furthest number and each position's p: ${JSON.stringify(full)}`);
+  ok(admin.randomnessGame(withGame(watchOf({}), record({})), 'lotto').tests.history.skipped === 2, 'the drawer: rows of another rule skipped by the history test are counted');
+  const trend = admin.randomnessGame(withGame(watchOf({}), record({})), 'lotto').trend;
+  ok(trend[0].pFair === 0.00101 && trend[1].pFair === 0.39 && rlg.trend.every((t) => t.pFair === undefined), 'the trend: each window with its own p against the fair draw (none on an older report)');
+  // (5) the phase-shift z among flat profiles
+  const flatReport = JSON.parse(JSON.stringify(report));
+  const la = flatReport.games.lotto.lagAnalysis;
+  const stamp = (row, quantiles) => { row.history.forEach((h, i) => { if (quantiles[i] !== null) Object.assign(h, { lags: 30, z_flat: 2.05, z_quantile: quantiles[i] }); }); row.peak = row.history[row.history.length - 1]; };
+  stamp(la['A Model'], [null, null, 0.41, 0.52, 0.993]);          // two runs from before the quantile, then three with it
+  stamp(la['Young Model'], [0.3, 0.6]);
+  const pg = admin.phaseShiftGame(flatReport, 'lotto');
+  const a = pg.rows.find((r) => r.row === 'A Model');
+  ok(a.peak.zQuantile === 0.993 && a.peak.zFlat === 2.05 && a.peak.lags === 30 && a.peak.z === 2.4, `phase shift: the peak's z with a flat profile's and its place among them: ${JSON.stringify(a.peak)}`);
+  // A's trail: +5 x3 (its newest run of the three has a quantile), +7, +5
+  ok(JSON.stringify(a.trail.map((s) => [s[0], s[1], s.length, s[6]])) === JSON.stringify([[5, 3, 7, 0.41], [7, 1, 7, 0.52], [5, 1, 7, 0.99]]),
+    `phase shift: every step carries its newest run's quantile: ${JSON.stringify(a.trail)}`);
+  const goneRow = pg.rows.find((r) => r.row === 'Gone Model');
+  ok(goneRow.peak.zQuantile === null && goneRow.peak.zFlat === null && goneRow.peak.lags === null && goneRow.trail.every((s) => s.length === 6), 'phase shift: a run from before the quantile reads as before');
+  const flat = admin.phaseShiftSummary(flatReport).games.find((g) => g.game === 'lotto').flat;
+  ok(flat.rows === 2 && flat.above === 1 && flat.expected === 0.1 && flat.medianFlat === 2.05 && psl.flat === null,
+    `phase shift: the rows above 95% of the flat profiles, beside what chance puts there: ${JSON.stringify(flat)}`);
+  // the pages: no chip that cannot change, no fixed tripwire, no "z near 1"
+  const src = (...parts) => fs.readFileSync(path.join(__dirname, '..', ...parts), 'utf-8');
+  const randomPage = src('web', 'src', 'pages', 'admin', 'RandomnessPage.tsx');
+  const phasePage = src('web', 'src', 'pages', 'admin', 'PhaseShiftPage.tsx');
+  const adminSource = src('admin.js');
+  ok(!/<Chip>normal<\/Chip>/.test(randomPage) && !/status === 'normal'/.test(randomPage) && !/tripwires\./.test(randomPage) && /falseAlarm/.test(randomPage) && /by chance/.test(randomPage),
+    'the Randomness page: no "normal" chip, the rate each test rings at');
+  ok(!/z near 1 means a flat/.test(phasePage) && /zQuantile/.test(phasePage) && /d\.meta\.flat/.test(phasePage), 'the Phase-shift page: the z among flat profiles, no "z near 1"');
+  ok(!/ENTROPY_LOW|KL_HIGH/.test(adminSource) && !/entropy_norm < /.test(adminSource) && !/kl_vs_history > /.test(adminSource), 'admin.js: no fixed entropy or KL tripwire');
+}
 
 // a game whose combination search found no set: the note and how many established rows were tried (the old "(N established rows)")
 const noSet = JSON.parse(JSON.stringify(report));
@@ -660,6 +944,16 @@ const d2 = admin.controlsDrawer('lotto', { ...broken.lotto, q2: q2v2({}) }, repo
 ok(d2.status === 'within' && d2.rule === 2 && d2.threshold === 0.673 && d2.thresholdExact === 0.6729 && d2.thresholdSe === 0.019 && d2.bandK === 2.19 && d2.shuffledK === 2.19
   && d2.shuffledThreshold === 0.717 && JSON.stringify(d2.seedsScored) === '{"real":20,"null":20,"shuffled":20}' && d2.seeds === 20 && d2.minWindows === FEW && d2.label === 'within the null band',
   `the drawer: a version-2 record's threshold, its error, k and the shuffled bound: ${JSON.stringify(d2)}`);
+// a version-4 record (2026-12-23 on the page): what a "within" rules out - the smallest planted bias the experiment saw -
+// and the held-out windows that share no draw; null on an older record and on a game that was not measured
+const d4 = admin.controlsDrawer('lotto', { ...broken.lotto, q2: q2v2({ version: 4, independent_windows_test: 49.6, smallest_detected: { measured: '2026-12-22', share: 0.8, suite: 'full',
+  frequency: { smallest: 1.75, unit: '5 numbers this many times as likely per pick' }, serial: { smallest: null, unit: 'this share of the draws keep 2 numbers of the draw before' } } }) }, report).q2;
+ok(d4.status === 'within' && d4.rule === 4 && d4.independentWindows === 49.6 && d4.sees.share === 0.8 && d4.sees.frequency.smallest === 1.75 && d4.sees.serial.smallest === null
+  && /keep 2 numbers/.test(d4.sees.serial.unit) && d2.sees === null && d2.independentWindows === null, `the drawer: what "within" rules out: ${JSON.stringify(d4.sees)}`);
+{
+  const drawer = fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', 'ControlsDrawer.tsx'), 'utf-8');
+  ok(/rules out: a bias this test saw in/.test(drawer) && /q\.independentWindows/.test(drawer), 'the drawer writes it beside the verdict');
+}
 ok(admin.controlsDrawer('lotto', brokenQ2, report).q2.seedsScored === null && admin.controlsDrawer('lotto', brokenQ2, report).q2.bandK === null, 'a version-1 record has none of them');
 const failedQ2 = { ...broken, lotto: { ...broken.lotto, q2: q2v2({ status: 'failed', real_max_of_suite_mean: null, real_max_of_suite_sd: null, null_threshold: null, null_threshold_se: null,
   band_k: null, shuffled_threshold: null, seeds_scored: { real: 20, null: 1, shuffled: 20 } }) } };
@@ -1149,6 +1443,40 @@ async function phaseTwo() {
     `week: a second Sunday's weekend does not list the band as missing - not due, next on the first Sunday of December: ${JSON.stringify(secondSunday)}`);
   ok(satAt('2026-11-28T08:00:00Z').notDue[0].next === '2026-12-06' && satAt('2026-12-05T08:00:00Z').missing.some((e) => e.key === 'nullControls'),
     'week: the last weekend of November names 6 Dec, and the weekend of 6 Dec expects the band again');
+  // the tuners every four weeks since 26 Dec 2026 (jobs.js everyWeeks): the Saturdays between run the retrain alone - the
+  // tuners are not due there, never "no run", and the page names the Saturday they run next
+  {
+    const JOBS = require('../jobs');
+    const every = [...TEST_JOBS.map((j) => (j.key === 'hyperoptStatistics' ? { ...j, everyWeeks: { weeks: 4, since: '2026-12-26' } } : j)),
+      { key: 'trainMetaLearner', name: 'Weekly retrain: meta-learner', log: 'TrainMetaLearner.log', plan: 'weeklyTuning' }];
+    const weekendOf = (iso) => view(iso, { current: { key: 'predictor', name: 'Daily predictor', startedAt: Z(iso) - 3600000 } }, every).tiles.weekend;
+    const keysOf = (we) => we.missing.map((e) => e.key).join();
+    const tuned = weekendOf('2026-12-26T09:00:00Z');
+    ok(keysOf(tuned) === 'predictor,hyperoptStatistics,trainMetaLearner' && !tuned.notDue.some((e) => e.everyWeeks), `week: the weekend of 26 Dec 2026 (ISO week 52) expects the tuners: ${keysOf(tuned)}`);
+    const between = weekendOf('2027-01-09T09:00:00Z');
+    ok(keysOf(between) === 'predictor,trainMetaLearner' && between.expected === 3
+      && JSON.stringify(between.notDue.find((e) => e.key === 'hyperoptStatistics')) === '{"key":"hyperoptStatistics","monthly":false,"everyWeeks":4,"next":"2027-01-30"}',
+      `week: the weekend of 9 Jan 2027 (ISO week 1) runs the retrain only - the tuner is not due, next on 30 Jan: ${JSON.stringify(between.notDue)}`);
+    ok(weekendOf('2026-12-19T09:00:00Z').missing.some((e) => e.key === 'hyperoptStatistics'), 'week: before 26 Dec 2026 the tuners were weekly');
+    // the pages' reading of a plan's days is the scheduler's, for every job of the two weekly plans, week by week to 2032
+    let wrong = 0;
+    let read = 0;
+    JOBS.JOBS.filter((j) => j.plan).forEach((j) => {
+      ok(JOBS._internals.PLANS[j.plan].weekday === admin.PLAN_WEEKDAY[j.plan], `${j.key}: the plan's weekday`);
+      for (let d = Date.parse(j.plan === 'weeklyTuning' ? '2026-08-01T12:00:00Z' : '2026-08-02T12:00:00Z'); d < Date.parse('2032-01-01'); d += 7 * 86400000) {
+        const day = new Date(d).toISOString().slice(0, 10);
+        read += 1;
+        if (admin.runsOn(j, day) !== JOBS._internals.runsOnDay(j, day)) wrong += 1;
+      }
+    });
+    ok(read > 2500 && wrong === 0, `the pages and the scheduler agree on ${read} plan days: ${wrong} differ`);
+    // the Tuning gates page: the rhythm and the next tuning Saturday, not the one whose decisions it shows
+    const cad = (weekend, iso) => JSON.stringify(admin.tuningCadence(JOBS.JOBS, weekend, new Date(iso)));
+    ok(cad('2026-12-19', '2026-12-23T10:00:00Z') === '{"weeks":4,"next":"2026-12-26"}' && cad('2026-12-19', '2026-12-26T10:00:00Z') === '{"weeks":4,"next":"2026-12-26"}'
+      && cad('2026-12-26', '2026-12-26T18:00:00Z') === '{"weeks":4,"next":"2027-01-30"}' && cad('2026-12-26', '2027-01-16T10:00:00Z') === '{"weeks":4,"next":"2027-01-30"}'
+      && admin.tuningCadence(TEST_JOBS, '2026-12-19') === null, 'tuning: the next tuning Saturday, once this one\'s decisions are the newest the one after');
+    ok(admin.dueFrom(JOBS.JOBS.find((j) => j.key === 'trainMetaLearner'), '2026-12-27') === '2027-01-02' && admin.dueFrom({ key: 'x' }, '2026-12-27') === null, 'the retrain runs every Saturday; a job of no weekly plan has no plan day');
+  }
   // --- a job per lottery game (16 Nov 2026): the week reads the games' morning as one run a day, under the one job's key
   {
     const LOT_JOBS = [
@@ -1241,7 +1569,9 @@ async function phaseTwoOnProduction() {
       ok(r.statusCode === 200 && !/NaN|undefined/.test(text), `production ${url} (${fs.existsSync(readingsAt) ? 'with' : 'without'} readings): ${r.statusCode}`);
       // the week page carries each morning's run with its seven per-game parts since the predictor became one job a
       // game (16 Nov 2026): about 3.3 KB a morning, so a full week is near 50 KB. It gets 100 KB, the rest stay at 40 KB
-      const limit = url === '/api/admin/week' ? 100 : 40;
+      // 2026-12-23: the Controls overview carries a line per followed row; with every short verdict reopened it measured 40.7 KB
+      // on production's record under the new rule, so it gets 60 KB
+      const limit = url === '/api/admin/week' ? 100 : url === '/api/admin/controls' ? 60 : 40;
       ok(text.length < limit * 1024, `production ${url}: ${text.length} bytes, under ${limit} KB`);
     }
     const t = (await requestAsync(prod, '/api/admin/tuning', ADMIN)).body;
@@ -1278,8 +1608,10 @@ if (fs.existsSync(path.join(PROD, 'database', 'modelPerformance.json'))) {
     // a game's model list grew with research step 1 (the memorise and sampled rows, first in production 9 Nov 2026:
     // keno's 32 rows became 80, 54 KB): those pages get 100 KB, the rest stay at 40 KB
     // a game's phase-shift page is one line per row too: keno's reached 87 rows and 42.8 KB on 3 Dec 2026 (about
-    // 480 bytes a row, no raw records), so those pages get 60 KB
-    const limit = /^\/api\/admin\/models\/[a-z]+(\?|$)/.test(url) ? 100 : /^\/api\/admin\/phase-shift\/[a-z]+$/.test(url) ? 60 : 40;
+    // 480 bytes a row, no raw records), so those pages got 60 KB. 2026-12-22: keno's stands at 49.6 KB with 569 of its
+    // 696 trail steps filled, and each row and each step now carries the z's place among flat profiles (about 63 KB
+    // with every trail full), so those pages get 80 KB
+    const limit = /^\/api\/admin\/models\/[a-z]+(\?|$)/.test(url) ? 100 : /^\/api\/admin\/phase-shift\/[a-z]+$/.test(url) ? 80 : url === '/api/admin/controls' ? 60 : 40;
     ok(text.length < limit * 1024, `production ${url}: ${text.length} bytes, under ${limit} KB`);
   });
   console.log(`admin.js on production: the largest model page ${sizes.filter(([u]) => /\/models\//.test(u)).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([u, n]) => `${u} ${n}`).join(', ')}`);
@@ -1301,9 +1633,12 @@ if (fs.existsSync(path.join(PROD, 'database', 'modelPerformance.json'))) {
     // the month games are in the report since production's first month run (18 Nov 2026) and not on the admin pages (admin.js GAMES)
     && pm.games.length === Object.keys(report0.games).filter((g) => admin.GAMES.includes(g)).length, 'production: every game\'s top five is the five its newest day\'s table shows a user');
   const markets = require('../markets');
-  const pickedPlan = markets.pickPlan(markets.describeMarket(markets.loadMarket(path.join(PROD, 'markets'), 'crypto')), 'crypto').model.name;
-  const pickedWeek = markets.pickWeek(markets.describeMarket(markets.loadMarket(path.join(PROD, 'markets'), 'sharesweek')), 'shares').model.name;
-  ok(pm.games.find((g) => g.game === 'crypto').follows.row === pickedPlan && pm.games.find((g) => g.game === 'sharesweek').follows.row === pickedWeek
+  // from 28 Dec 2026 a plan can wait (no book ahead of the market): row null, waits true (2026-12-23)
+  const picked = (pick) => JSON.stringify([pick.model ? pick.model.name : null, !pick.model]);
+  const said = (f) => JSON.stringify([f.row, f.waits]);
+  const pickedPlan = picked(markets.pickPlan(markets.describeMarket(markets.loadMarket(path.join(PROD, 'markets'), 'crypto')), 'crypto'));
+  const pickedWeek = picked(markets.pickWeek(markets.describeMarket(markets.loadMarket(path.join(PROD, 'markets'), 'sharesweek')), 'shares'));
+  ok(said(pm.games.find((g) => g.game === 'crypto').follows) === pickedPlan && said(pm.games.find((g) => g.game === 'sharesweek').follows) === pickedWeek
     && pm.games.find((g) => g.game === 'lotto').follows === undefined, 'production: a market game names the row its users\' page follows');
   const biggest = sizes.sort((a, b) => b[1] - a[1])[0];
   console.log(`admin.js on production: ${sizes.length} views, the largest ${biggest[0]} at ${biggest[1]} bytes`);

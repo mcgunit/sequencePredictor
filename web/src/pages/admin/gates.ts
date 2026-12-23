@@ -39,14 +39,25 @@ export function windowText(byUnit: Record<string, Range>): string {
 // '' for no decision at all (a tuner of the chain that has not written this weekend's yet) - never "margin mixed" over
 // zero gates. marginSeCounts: {k: records} by the k of their margin in standard errors (the server's since 27 Oct
 // 2026); empty from an older server, which counted 1 SE only
-export function marginText(t: { n: number; marginZero: number; marginOneSe: number | null; marginSeCounts?: Record<string, number> }): string {
+// selectionAware (since 2026-12-22): how many of the decisions took their k on top of the selection term - what the best
+// of the run's trials gains by being chosen - in standard errors of the paired difference; said after the k, so "1 SE"
+// is never read as the whole margin of such a decision
+export function marginText(t: { n: number; marginZero: number; marginOneSe: number | null; marginSeCounts?: Record<string, number>; selectionAware?: number }): string {
   if (!t.n) return '';
   if (t.marginZero === t.n) return 'margin 0';
   const counted = Object.entries(t.marginSeCounts ?? {}).filter(([, n]) => n > 0);
   const ks: [string, number][] = counted.length ? counted : t.marginOneSe ? [['1', t.marginOneSe]] : [];
-  if (!t.marginZero && ks.length === 1 && ks[0][1] === t.n) return `margin ${ks[0][0]} SE`;
-  return joinParts([t.marginZero ? `${t.marginZero} at margin 0` : '', ...ks.map(([k, n]) => `${n} at ${k} SE`)]) || 'margin mixed';
+  const aware = t.selectionAware ?? 0;
+  const selection = !aware ? '' : aware >= t.n - t.marginZero ? ' + selection term' : ` (${aware} + selection term)`;
+  if (!t.marginZero && ks.length === 1 && ks[0][1] === t.n) return `margin ${ks[0][0]} SE${selection}`;
+  const mixed = joinParts([t.marginZero ? `${t.marginZero} at margin 0` : '', ...ks.map(([k, n]) => `${n} at ${k} SE`)]);
+  return mixed ? `${mixed}${selection}` : 'margin mixed';
 }
+// The two kinds of gate score, in the words the pages use (since 2026-12-22). In-sample: the challenger's, incumbent's
+// and default's scores, on the window the decision is taken on - the incumbent was picked on nearly the same draws.
+// Out-of-sample: what is served, scored on the draws dated after the record that installed it.
+export const IN_SAMPLE = 'in-sample';
+export const OUT_OF_SAMPLE = 'out-of-sample';
 // A gate row's margin as k standard errors of the challenger's score: the margin used over its SE, else the k the tuner
 // asked for (a record kept for want of a challenger SE); null for a margin-0 row. The drawer counts its rows with it as
 // the server counts a tuner's (admin.js kOf).

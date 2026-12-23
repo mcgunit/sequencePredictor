@@ -17,7 +17,9 @@ const topLabel = (game: string) => (isMarketGame(game) ? 'History top 5' : 'top 
 // /admin/phase-shift: the old "Phase-shift check (tracked peaks)" card. Per game a collapsible card with each
 // row's peak lag now, the lag that won most of the kept runs, and the peak trail; a row opens a drawer with
 // every step's average hits and z (?game=lotto&row=...). "Tracked" is a rule, not a finding: no control
-// measures what z or the tracked share reach by chance, so nothing here is coloured.
+// measures what the tracked share reaches by chance, so nothing here is coloured. The z is the z of the highest of
+// the scored lags - about 2 on a flat profile of 30, never 1 - so since 22 Dec 2026 it is shown with the share of
+// flat profiles of as many lags that lie below it ("above 71% of flat").
 export default function PhaseShiftPage() {
   const load = useLoad(getAdminPhaseShift, []);
   const [scope, setScope] = useScope();
@@ -40,7 +42,7 @@ export default function PhaseShiftPage() {
   const head = (
     <PageHead
       title="Phase-shift"
-      sub="Tracked lag peaks per row · no control"
+      sub="Tracked lag peaks per row · z read among flat profiles"
       meta={load.kind === 'ok' ? [`ranking ${stamp(load.data.generatedAt)}`, 'Brussels time'] : []}
       aside={<ScopeSwitch scope={scope} onChange={setScope} />}
     />
@@ -65,15 +67,14 @@ export default function PhaseShiftPage() {
     <div className="admin">
       {head}
       <p className="note">
-        Lags {d.meta.lags}. Tracked: {d.meta.tracked}. {cap(d.meta.control.replace(/^none: /, ''))}.
+        Lags {d.meta.lags}. Tracked: {d.meta.tracked}. {cap(d.meta.control.replace(/^none[^:]*: /, ''))}.
       </p>
       {/* the old card's reading of the peaks, folded as every help */}
       <details className="help" style={{ marginBottom: 'var(--gap)' }}>
         <summary>How to read the peaks</summary>
         <p>
-          Each run scores every prediction against each lag and keeps only its best one. z near 1 means a flat lag profile, so the row&apos;s hits come from
-          number frequency rather than timing. Several runs agreeing on the same lag is what a real phase shift would look like; a peak that moves every run is
-          noise. The trail shows the peaks in run order: a repeated +30 ×5 means the peak is holding still, +26 → +28 → +30 that it is drifting. Pick3 is scored
+          Each run scores every prediction against each lag and keeps only its best one. z: {d.meta.z}. {cap(d.meta.flat)}. Several runs agreeing on the
+          same lag is what a real phase shift would look like; a peak that moves every run is noise. The trail shows the peaks in run order: a repeated +30 ×5 means the peak is holding still, +26 → +28 → +30 that it is drifting. Pick3 is scored
           positionally (the digit in the right place), Joker+ as its left and right positional runs.
         </p>
       </details>
@@ -85,7 +86,15 @@ export default function PhaseShiftPage() {
             <div key={group} className="stack">
               <div className="grp-label">{group}</div>
               {games.map((s) => (
-                <GameCard key={s.game} s={s} open={open.has(s.game)} onToggle={() => toggle(s.game)} scope={scope} onRow={(row) => drawer.open(s.game, row)} />
+                <GameCard
+                  key={s.game}
+                  s={s}
+                  flatAbove={d.meta.flatAbove}
+                  open={open.has(s.game)}
+                  onToggle={() => toggle(s.game)}
+                  scope={scope}
+                  onRow={(row) => drawer.open(s.game, row)}
+                />
               ))}
             </div>
           );
@@ -96,7 +105,21 @@ export default function PhaseShiftPage() {
   );
 }
 
-function GameCard({ s, open, onToggle, scope, onRow }: { s: PhaseShiftSummary; open: boolean; onToggle: () => void; scope: Scope; onRow: (row: string) => void }) {
+function GameCard({
+  s,
+  flatAbove,
+  open,
+  onToggle,
+  scope,
+  onRow,
+}: {
+  s: PhaseShiftSummary;
+  flatAbove: number | null;
+  open: boolean;
+  onToggle: () => void;
+  scope: Scope;
+  onRow: (row: string) => void;
+}) {
   return (
     <div className="card" id={`ps-${s.game}`}>
       <h2 className="fold-t">
@@ -106,6 +129,8 @@ function GameCard({ s, open, onToggle, scope, onRow }: { s: PhaseShiftSummary; o
             {s.tracked} of {s.rows} rows tracked (a rule, no control) · {s.topTracked} of the {topLabel(s.game)}
             {isMarketGame(s.game) ? ', not the users’ rows' : ''} · {range(s.runs)} runs per row · newest run {day(s.newestRun)}
             {s.scanned && s.scanned !== s.newestRun ? ` · scanned ${day(s.scanned)}` : ''}
+            {/* the rows' z among flat profiles: how many lie in the top share, and how many chance puts there */}
+            {s.flat ? ` · z above ${share(flatAbove)} of flat profiles: ${s.flat.above} of ${s.flat.rows} rows, about ${fixed(s.flat.expected, 1)} by chance` : ''}
           </span>
           {/* most frequent peak over every row, as the table's Most frequent column; of those, the tracked ones */}
           {s.commonLags.length ? (
@@ -186,7 +211,8 @@ function GameRows({ game, unit, scope, onRow }: { game: string; unit: string; sc
                   <td className="last-sm">
                     <b>+{r.peak.lag ?? DASH}</b>
                     <span className="sub">
-                      z {fixed(r.peak.z, 2)} · {day(r.peak.run)}
+                      z {fixed(r.peak.z, 2)}
+                      {r.peak.zQuantile !== null ? `, above ${share(r.peak.zQuantile)} of flat` : ''} · {day(r.peak.run)}
                     </span>
                   </td>
                   <td className="hide-sm">
@@ -305,7 +331,7 @@ function RowDrawer({ game, row, onClose }: { game: string; row: string; onClose:
       {d && !r ? <p className="line">{short(row)} has no phase-shift record in {game}.</p> : null}
       {d && r ? (
         <>
-          <Section title="Peak now" aside={r.top ? <Chip>{topLabel(game)}</Chip> : null}>
+          <Section title="Peak now" aside={r.top ? <Chip>{topLabel(game)}</Chip> : null} help={`z: ${d.meta.z}. ${cap(d.meta.flat)}.`}>
             <p className="line">
               {r.peak.unchanged
                 ? `Peak unchanged since the run of ${day(r.peak.run)} (the scan of ${day(r.peak.scanned)} added no draw, so it is no run)`
@@ -313,7 +339,11 @@ function RowDrawer({ game, row, onClose }: { game: string; row: string; onClose:
               : peak at <b>+{r.peak.lag ?? DASH}</b>, {fixed(r.peak.avgHits)} {per} over {count(r.peak.n, d.unit)}, z <b>{fixed(r.peak.z, 2)}</b> against
               the row&apos;s own lag profile (mean {fixed(r.peak.profileMean)}).
             </p>
-            <p className="line">z: {d.meta.z}; no control says what z reaches by chance.</p>
+            <p className="line">
+              {r.peak.zQuantile !== null
+                ? `A flat profile of ${r.peak.lags ?? DASH} lags gives z about ${fixed(r.peak.zFlat, 2)}; this z lies above ${share(r.peak.zQuantile)} of flat profiles.`
+                : 'A flat profile of 30 lags gives z about 2, not 1; this run was recorded before the z was read among flat profiles.'}
+            </p>
           </Section>
           <Section title="Most frequent peak" aside={<Chip>{r.tracked ? 'tracked' : 'not tracked'}</Chip>}>
             <p className="line">
@@ -335,6 +365,7 @@ function RowDrawer({ game, row, onClose }: { game: string; row: string; onClose:
                     <th>Runs from → to</th>
                     <th className="num">Avg hits</th>
                     <th className="num">z</th>
+                    <th className="num">Above, of flat</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -345,6 +376,7 @@ function RowDrawer({ game, row, onClose }: { game: string; row: string; onClose:
                       <td>{t.from === t.to ? day(t.from) : `${day(t.from)} → ${day(t.to)}`}</td>
                       <td className="num">{fixed(t.avgHits)}</td>
                       <td className="num">{fixed(t.z, 2)}</td>
+                      <td className="num">{share(t.zQuantile)}</td>
                     </tr>
                   ))}
                 </tbody>

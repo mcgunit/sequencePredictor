@@ -13,6 +13,13 @@
 # stays as the hand-run path for both and as the fallback while the schedule
 # is off; keep the commands, logs and order identical, test/jobs.test.js
 # compares the two.
+#
+# The tuners run every four weeks since 26 Dec 2026 (decision 2026-12-22;
+# jobs.js TUNING_EVERY): only in the ISO weeks whose number is a multiple of
+# four (52, 4, 8, ...). In any other week this script runs the retrain and the
+# controls and leaves the six tuning steps out, as the schedule does. A hand
+# run that must tune whatever the week: TUNERS=1 ./runHyperopt.sh (TUNERS=0
+# leaves them out whatever the week).
 
 cd /root/sequencePredictor/
 
@@ -35,33 +42,54 @@ while [ -f "$LOCK" ] && kill -0 "$(cat "$LOCK" 2>/dev/null)" 2>/dev/null; do
     waited=$((waited + 60))
 done
 
+# The week is read once, here: a chain that runs into Sunday is still the
+# Saturday's (both days are in one ISO week). 10# - weeks 08 and 09 are not octal.
+if [ -z "$TUNERS" ]; then
+    if [ $((10#$(date +%V) % 4)) -eq 0 ]; then TUNERS=1; else TUNERS=0; fi
+fi
+if [ "$TUNERS" != 1 ]; then
+    echo "$(date -u '+%F %T') runHyperopt.sh: ISO week $(date +%V) is not a multiple of four - the tuners are left out (every four weeks since 26 Dec 2026)" >> /root/sequencePredictor/log/hyperoptStatistics.log
+fi
+
+if [ "$TUNERS" = 1 ]; then
 python3 HyperoptStatistics.py >> /root/sequencePredictor/log/hyperoptStatistics.log 2>&1
+fi
 
 # Tune the boosting model (XGBoost Model) the same way, into the same
 # bestParams_<game>.json files. Runs after HyperoptStatistics.py because both
 # take the shared process.lock.
+if [ "$TUNERS" = 1 ]; then
 python3 HyperoptBoost.py >> /root/sequencePredictor/log/hyperoptBoost.log 2>&1
+fi
 
 # Tune the RL Ticket Model (pure numpy, minutes not hours) into the same
 # bestParams_<game>.json files. Shares process.lock, so it must stay sequenced
 # after the other tuners - and before TrainMetaLearner.py.
+if [ "$TUNERS" = 1 ]; then
 python3 HyperoptRLTicket.py >> /root/sequencePredictor/log/hyperoptRLTicket.log 2>&1
+fi
 
 # Select the rows the SubsetEnsemble Model votes over (README roadmap item 2).
 # Enumerates the subsets of the tracked rows on the stored day JSONs only -
 # seconds per game - and shares process.lock, so it stays sequenced with the
 # others.
+if [ "$TUNERS" = 1 ]; then
 python3 HyperoptEnsemble.py >> /root/sequencePredictor/log/hyperoptEnsemble.log 2>&1
+fi
 
 # Tune the two quantum meta-learner variants (quantum-kernel SVC and VQC) and
 # their classical RBF-SVM control into the same bestParams_<game>.json files. Shares process.lock, so it stays
 # sequenced after the other tuners - and it MUST run before TrainMetaLearner.py:
 # the whole point is that the weekly retrain trains the quantum artifacts on
 # freshly tuned quantumKernel_*/quantumVqc_*/classicalSvm_* params instead of week-old ones.
+if [ "$TUNERS" = 1 ]; then
 python3 HyperoptQuantum.py >> /root/sequencePredictor/log/hyperoptQuantum.log 2>&1
+fi
 
-# Retrain the Phase 1 stacking meta-learner on the freshly tuned bestParams_<game>.json
+# Retrain the Phase 1 stacking meta-learner on the served bestParams_<game>.json
 # files, so Predictor.py's MetaLearner Model always reflects the latest hyperopt run.
+# Every week, also when the tuners above were left out: Sunday's feature control
+# reads the table this caches.
 python3 TrainMetaLearner.py >> /root/sequencePredictor/log/TrainMetaLearner.log 2>&1
 
 # Tune how the weighted vote and the five meta-learner rows cut their keno
@@ -72,7 +100,10 @@ python3 TrainMetaLearner.py >> /root/sequencePredictor/log/TrainMetaLearner.log 
 # weighted vote on this week's statistical and XGBoost parameters. Inside the
 # first job it tuned on last weekend's artifacts, which the retrain then
 # replaced. About a quarter of an hour, most of it the day table's backtest.
+# With the tuners: every four weeks.
+if [ "$TUNERS" = 1 ]; then
 python3 HyperoptStatistics.py -g keno -s KenoSubsetTuning >> /root/sequencePredictor/log/kenoSubsetTuning.log 2>&1
+fi
 
 # The control experiments (README "Null controls"), after everything that
 # changes what is served: measurements of the rows, never inputs to them.

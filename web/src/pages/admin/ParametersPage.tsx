@@ -119,7 +119,7 @@ export default function ParametersPage() {
       {head}
       {picker}
       {!d.file.exists ? (
-        <p className="note">No {d.file.name} yet: no tuner has written this game&apos;s settings, so every model runs on its code defaults until the next weekend&apos;s tuning.</p>
+        <p className="note">No {d.file.name} yet: no tuner has written this game&apos;s settings, so every model runs on its code defaults until the next tuning weekend (every fourth Saturday).</p>
       ) : null}
       <p className="note">
         The values the tuners last wrote for {game}. A setting marked <i>not set</i> is missing from the file, and the model uses the default in its code. A manual
@@ -150,7 +150,7 @@ export default function ParametersPage() {
           </p>
         ) : null}
         {d.unread.length ? (
-          <Card title="Stored but not read" meta={[`${d.unread.length} keys`]} help="Keys from an older design of the LSTM rows. They are still in the file, but the predictor does not read them, so changing them changes nothing.">
+          <Card title="Stored but not read" meta={[`${d.unread.length} keys`]} help="Keys the file still holds that no row reads: left over from an older design of the LSTM rows, or settings of the LSTM rows that the network never used (its optimiser, L2 penalty, layer counts and bidirectional units, moved here on 23 Dec 2026). Changing them changes nothing, so they take no manual value.">
             <ParamTable game={game} lines={d.unread.map((u) => ({ key: u.key, value: u.value, read: false, note: u.note, override: null, editable: false, type: null }))} onAct={start} rows={[]} retrains={[]} />
           </Card>
         ) : null}
@@ -257,7 +257,11 @@ function OverridesCard({ d, onRelease }: { d: ParametersView; onRelease: (t: Tar
               <td>
                 <code>{o.key}</code>
                 {o.rows.length ? <span className="mut"> · {o.rows.map(short).join(', ')}</span> : null}
-                {o.orphan ? <span className="mut"> · no longer a setting this page shows</span> : null}
+                {o.unread ? (
+                  <span className="mut"> · stored but {o.unread}: this manual value has no effect; removing it retrains nothing</span>
+                ) : o.orphan ? (
+                  <span className="mut"> · no longer a setting this page shows</span>
+                ) : null}
               </td>
               <td>
                 <b>{shownValue(o.value)}</b>

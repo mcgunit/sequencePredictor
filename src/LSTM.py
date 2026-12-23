@@ -28,6 +28,7 @@ from TimeBudget import TimeBudgetCallback
 from LearningCheck import learning_check
 from SpecialEraTargets import special_loss, special_head_labels, special_head_targets, special_learning_check
 import ValidationSplit as validationSplit
+import WeightsStamp as weightsStamp
 
 helpers = Helpers()
 
@@ -53,6 +54,46 @@ class SelfAttentionBlock(layers.Layer):
         ffn_out = self.ffn(x, training=training)
         x = self.norm2(x + ffn_out)
         return x
+
+
+# The settings create_model never read that sat in the weights fingerprint until 2026-12-22 (audit finding
+# dl-core-and-fixes-5): the network is one Bidirectional(LSTM(lstm_units)) over the window, trained with Adam and no
+# regulariser, whatever these say - and so are optimizer_type and l2Regularization, which were never in the
+# fingerprint. A tuned or overridden change of one of the six made the stored weights "another architecture" and the
+# row trained from fresh weights for an identical network.
+UNREAD_FINGERPRINT_KEYS = ("num_lstm_layers", "num_bidirectional_layers", "bidirectional_lstm_units",
+                           "useFinalLSTMLayer", "num_heads", "key_dim")
+UNREAD_SETTINGS = ("optimizer_type", "l2Regularization") + UNREAD_FINGERPRINT_KEYS
+
+
+def migrate_fingerprint(model_path):
+    """
+    Rewrites the fingerprint stored beside model_path's weights without UNREAD_FINGERPRINT_KEYS, so that weights
+    saved before 2026-12-22 still match the fingerprint create_model builds now and both LSTM rows of every game keep
+    warm-starting instead of training fresh once. Safe because none of the six shaped a weight: weights saved under
+    any value of them fit the network built today from lstm_units and window_size, which stay in the fingerprint and
+    are still compared. Returns True when the file was rewritten; a missing or unreadable file is left alone (the
+    loader then trains fresh, as before).
+    """
+    path = f"{model_path}.fingerprint.json"
+    try:
+        with open(path, "r") as infile:
+            stored = json.load(infile)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(stored, dict) or not any(key in stored for key in UNREAD_FINGERPRINT_KEYS):
+        return False
+    kept = {key: value for key, value in stored.items() if key not in UNREAD_FINGERPRINT_KEYS}
+    try:
+        with open(f"{path}.tmp", "w") as outfile:
+            json.dump(kept, outfile, indent=2)
+        os.replace(f"{path}.tmp", path)
+    except OSError as e:
+        print(f"Could not rewrite the weights fingerprint {path} ({e}) - this row trains from fresh weights once")
+        return False
+    print(f"Weights fingerprint {path}: {', '.join(k for k in UNREAD_FINGERPRINT_KEYS if k in stored)} removed "
+          f"(settings this network never read) - the stored weights keep warm-starting")
+    return True
 
 
 class LSTMModel:
@@ -334,14 +375,12 @@ class LSTMModel:
             # key unconditionally would invalidate every other game's saved
             # weights for no change in their architecture.
             **({"embedding_input_dim": int(embedding_input_dim)} if embedding_input_dim != num_classes else {}),
-            "num_lstm_layers": int(self.num_lstm_layers),
-            "num_bidirectional_layers": int(self.num_bidirectional_layers),
+            # lstm_units and window_size are the two settings that shape this network. num_lstm_layers,
+            # num_bidirectional_layers, bidirectional_lstm_units, useFinalLSTMLayer, num_heads and key_dim were
+            # here until 2026-12-22 and are read by nothing above (UNREAD_FINGERPRINT_KEYS): a change of one of them
+            # trained the row from fresh weights for the same network.
             "lstm_units": int(self.lstm_units),
-            "bidirectional_lstm_units": int(self.bidirectional_lstm_units),
-            "useFinalLSTMLayer": bool(self.useFinalLSTMLayer),
             "window_size": int(self.window_size),
-            "num_heads": int(self.num_heads),
-            "key_dim": int(self.key_dim),
             # Only on the smoothed twin, like embedding_input_dim above: the
             # loss shapes no weight, but weights trained under the other loss
             # must never warm-start this row should a weights folder be
@@ -350,6 +389,8 @@ class LSTMModel:
         }
 
         if self.loadModelWeights:
+            # stored weights saved with the six unread keys keep warm-starting (2026-12-22, migrate_fingerprint)
+            migrate_fingerprint(model_path)
             helpers.load_weights_if_fingerprint_matches(model, model_path, self._weights_fingerprint)
 
         return model
@@ -365,6 +406,7 @@ class LSTMModel:
                             epochs=self.epochs, batch_size=self.batchSize, verbose=False, callbacks=[*helpers.val_loss_callbacks(self, early_stopping, reduce_lr), checkpoint, TerminateOnNaN(), *self._timeBudgetCallbacks(model_name), SelectiveProgbarLogger(verbose=1, epoch_interval=int(50))])
         return history
 
+    @weightsStamp.stamped_run
     def run(self, name='pick3', skipLastColumns=0, maxRows=0, skipRows=0, years_back=None, strict_val=False, specialColumnCount=0):
         # Load and preprocess data
         train_data, val_data, max_value, train_labels, val_labels, numbers, num_classes, unique_labels = helpers.load_data(
@@ -372,6 +414,10 @@ class LSTMModel:
         )
         # the draw dates of `numbers`, for the special head's era (src/SpecialEraTargets.py, 21 Dec 2026)
         loaded_dates = list(helpers.last_loaded_dates)
+        # The weights stamp (2026-12-22, src/WeightsStamp.py): a run whose newest draw is at or before the draw the
+        # stored weights were fitted through (a rebuilt day) trains from fresh weights in a temporary folder and
+        # leaves the stored ones as they are - self.modelPath is that folder until run() returns.
+        weightsStamp.begin(self, name, loaded_dates, skipRows)
 
         print("Numclasses: ", num_classes)
 
@@ -527,8 +573,9 @@ class LSTMModel:
         plt.savefig(os.path.join(self.modelPath, f'model_{name}_performance.png'))
 
         if weights_are_finite:
+            # with the stamp: the newest draw fitted on, the epochs since the last fresh start (2026-12-22)
             helpers.save_weights_with_fingerprint(
-                model, model_path, getattr(self, "_weights_fingerprint", None))
+                model, model_path, getattr(self, "_weights_fingerprint", None), row=self, history=history)
             model.save(model_path)
         if os.path.exists(checkpoint_path):
             os.remove(checkpoint_path)
@@ -549,6 +596,66 @@ class LSTMModel:
         latest_raw_predictions = helpers.predict_numbers(model, numbers, window_size=self.predictionWindowSize)
 
         return latest_raw_predictions
+
+
+def _self_check():
+    """
+    CUDA_VISIBLE_DEVICES=-1 python3 -c "from src import LSTM; LSTM._self_check()" (2026-12-22): the settings the
+    LSTM rows do not read change neither the network nor its fingerprint, and weights saved with the old fingerprint
+    still load. Builds small models; writes only to a temporary folder.
+    """
+    import tempfile
+
+    def build(folder=None, **settings):
+        row = LSTMModel()
+        row.setLoadModelWeights(folder is not None)
+        row.setWindowSize(6)
+        for name, value in settings.items():
+            getattr(row, name)(value)
+        model = row.create_model(9, num_classes=10, model_path=os.path.join(folder, "model_pick3.keras") if folder else "",
+                                 digitsPerDraw=3)
+        return row, model
+
+    base_row, base = build()
+    changed = {"setOptimizer": "adagrad", "setL2Regularization": 0.01, "setNumberOfBidirectionalLstmUnits": 256,
+               "setNumberOfLSTMLayers": 3, "setNumberOfBidrectionalLayers": 2, "setUseFinalLSTMLayer": False,
+               "setNumHeads": 8, "setKeyDim": 64}
+    for setter, value in changed.items():
+        row, model = build(**{setter: value})
+        assert model.count_params() == base.count_params(), f"{setter} changed the network"
+        assert type(model.optimizer).__name__ == "Adam" and not model.losses, f"{setter}: the optimiser and the regulariser stay Adam and none"
+        assert [w.shape for w in model.get_weights()] == [w.shape for w in base.get_weights()]
+        assert row._weights_fingerprint == base_row._weights_fingerprint, f"{setter} is not read, so it is not in the fingerprint"
+    assert not any(key in base_row._weights_fingerprint for key in UNREAD_FINGERPRINT_KEYS)
+    wider_row, wider = build(setNumberOfLstmUnits=32)
+    assert wider.count_params() != base.count_params() and wider_row._weights_fingerprint != base_row._weights_fingerprint, \
+        "lstm_units shapes the network and stays in the fingerprint"
+    longer_row, _ = build(setWindowSize=8)
+    assert longer_row._weights_fingerprint != base_row._weights_fingerprint
+
+    with tempfile.TemporaryDirectory() as folder:
+        model_path = os.path.join(folder, "model_pick3.keras")
+        # weights saved before 2026-12-22: the fingerprint of then, under tuned values of the unread keys
+        before = dict(helpers._versioned_fingerprint(base_row._weights_fingerprint), num_lstm_layers=1, num_bidirectional_layers=1,
+                      bidirectional_lstm_units=128, useFinalLSTMLayer=False, num_heads=2, key_dim=16)
+        base.save_weights(f"{model_path}.weights.h5")
+        with open(f"{model_path}.fingerprint.json", "w") as outfile:
+            json.dump(before, outfile)
+        row, model = build(folder)
+        assert getattr(model, "_loaded_weights_from", None), "weights saved with the old fingerprint still warm-start"
+        assert all(np.array_equal(a, b) for a, b in zip(model.get_weights(), base.get_weights()))
+        with open(f"{model_path}.fingerprint.json") as infile:
+            assert json.load(infile) == helpers._versioned_fingerprint(base_row._weights_fingerprint), "the stored file is the new fingerprint"
+        assert migrate_fingerprint(model_path) is False, "nothing left to migrate"
+        # ... and what does shape the network is still compared: other units train fresh, the file is left as it is
+        row, model = build(folder, setNumberOfLstmUnits=32)
+        assert not getattr(model, "_loaded_weights_from", None), "another lstm_units: fresh weights"
+        os.remove(f"{model_path}.fingerprint.json")
+        assert migrate_fingerprint(model_path) is False
+        with open(f"{model_path}.fingerprint.json", "w") as outfile:
+            outfile.write("{not json")
+        assert migrate_fingerprint(model_path) is False, "an unreadable fingerprint is left alone"
+    print("LSTM self-check OK")
 
 
 # Run main function if this script is run directly (not imported as a module)

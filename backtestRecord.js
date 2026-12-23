@@ -4,9 +4,14 @@
 // with the same count for random tickets. Reads data/backtestRecord/<game>.json, written by BacktestRecord.py (the
 // months, a draw's money and the random players: src/BacktestMonths.py). Nothing is computed about a model here.
 //
-//   a row            tested: its months in profit, of the months it has a played draw in, and the random reference;
+//   a row            tested: its months in profit, of the clean months it has a played draw in, and the random reference;
 //                    `changed` when the settings it was backtested with are not the ones it is served with now (the
 //                    weekend job backtests it anew). Without an entry: "not tested yet" - shown, never hidden.
+//   the clean months only the months whose draws the row's settings were not chosen on count, against random tickets
+//                    over the same months (decision 2026-12-22, built 2026-12-23). The marks are the record's
+//                    (`tunedOn`, src/BacktestMonths.py); a month without one - a record written before them - does not
+//                    count either. The months left out are sent too (`strip`), and the page greys them. A
+//                    combination's month is clean when it is clean for every member.
 //   a combination    every member played on every draw: the members' months added up. One member without a record
 //                    and the combination is not tested yet.
 //   random tickets   the average number of months in profit over the file's random players; for a combination the
@@ -90,41 +95,68 @@ function randomCount(record, members, months) {
 const playedMonths = (record, entry) => record.months.filter((m) => entry.months && entry.months[m] && entry.months[m].draws > 0);
 const round2 = (v) => Math.round(v * 100) / 100;
 const monthWord = (n) => (n === 1 ? 'month' : 'months');
+const CLEAN = 'clean';
+const MARKS_MISSING = 'the daily run has not marked yet which months the settings were chosen on';
+const marksOf = (entry) => (entry.tunedOn && entry.tunedOn.marks && typeof entry.tunedOn.marks === 'object' ? entry.tunedOn.marks : null);
+const markOf = (entry, month) => (marksOf(entry) || {})[month] || 'unknown';
+const longMonth = (m) => `${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+// The months in the fewest letters, "2511+t,2603-": in profit or not, and t (tuned on) or u (not known) where a month
+// does not count. Read by web/src/workbench.ts backtestOf.
+const stripOf = (months, profit, mark) => months.map((m) => `${m.slice(2, 4)}${m.slice(5, 7)}${profit(m) > 0 ? '+' : '-'}${mark(m) === CLEAN ? '' : mark(m)[0]}`).join(',');
 function textOf(b) {
   if (b.state !== 'tested') return b.why || NOT_TESTED;
+  const changed = b.changed ? '; settings changed since' : '';
+  if (!b.months) return `no month outside the tuning window yet${b.firstClean ? `: the first clean month is ${longMonth(b.firstClean)}` : ''}${changed}`;
   const random = b.random === null ? '' : `; random tickets: ${b.random.toFixed(1)} on average`;
-  return `profit in ${b.inProfit} of ${b.months} backtested ${monthWord(b.months)}${random}${b.changed ? '; settings changed since' : ''}`;
+  return `profit in ${b.inProfit} of ${b.months} backtested ${monthWord(b.months)}${b.leftOut ? ' outside the tuning window' : ''}${random}${changed}`;
 }
 function detailOf(b, what) {
   if (b.slow) return `${what} could not be backtested: replaying it over the ten months takes longer than the daily job has. It is tried again when its settings change.`;
   if (b.state !== 'tested') return `${what} has no backtest record yet. The record covers the rows a backtest can replay: the statistical and the boosting rows.`;
   return [
-    `Backtest over ${b.months} calendar ${monthWord(b.months)} between ${b.from} and ${b.to}: ${what} played on every draw, each draw's ticket made from the history before it.`,
-    `Staked ${b.stake.toFixed(2)} EUR, result ${b.profit.toFixed(2)} EUR.`,
+    b.months ? `Backtest over ${b.months} calendar ${monthWord(b.months)} between ${b.from} and ${b.to}: ${what} played on every draw, each draw's ticket made from the history before it.` : null,
+    b.months ? `Staked ${b.stake.toFixed(2)} EUR, result ${b.profit.toFixed(2)} EUR.` : null,
     b.unscored ? `${b.unscored} ${b.unscored === 1 ? 'draw' : 'draws'} in those months could not be played (no prize table for the draw, or no playable ticket).` : null,
-    b.random === null ? null : `Random tickets played the same way end ${b.random.toFixed(1)} of those ${monthWord(b.months)} in profit on average.`,
-    b.changed ? 'Its settings have changed since this backtest; it is backtested again at the weekend.' : null,
-    'The settings were tuned with these months in view, so the count flatters a tuned row. A count, not proof.',
+    b.months && b.random !== null ? `Random tickets played the same way end ${b.random.toFixed(1)} of those ${monthWord(b.months)} in profit on average.` : null,
+    b.leftOut ? `${b.leftOut} backtested ${monthWord(b.leftOut)} left out (${b.whyLeftOut}): a profit there shows the fit, not the row.` : null,
+    b.changed ? 'Its settings have changed since this backtest; it is backtested again.' : null,
+    b.keptOn ? 'Later tunings kept these settings partly on these draws, which can still flatter the count.' : null,
+    b.months ? 'A count, not proof.' : null,
   ].filter(Boolean).join(' ');
 }
 // brief: the few words beside a ticket on Home ("backtest 3 of 10"); text: the line; detail: the tooltip
-const briefOf = (b) => (b.state === 'tested' ? `backtest ${b.inProfit} of ${b.months}` : NOT_TESTED);
-const finish = (b, what) => ({ ...b, brief: briefOf(b), text: textOf(b), detail: detailOf(b, what) });
+const briefOf = (b) => (b.state !== 'tested' ? NOT_TESTED : b.months ? `backtest ${b.inProfit} of ${b.months}` : 'no clean backtest month yet');
+const finish = (b, what) => { const { whyLeftOut, keptOn, ...kept } = b; return { ...kept, brief: briefOf(b), text: textOf(b), detail: detailOf(b, what) }; };
 const none = (why, what) => finish({ state: 'none', why }, what);
 
+// The count of `entries` played together (one entry: a row): the clean months of `played`, and what is left out
+function tested(record, entries, played, served, what, testedAt) {
+  const mark = (m) => entries.map((e) => markOf(e, m)).filter((x) => x !== CLEAN).sort()[0] || CLEAN;   // 'tuned' before 'unknown'
+  const total = (m, key) => entries.reduce((a, e) => a + (Number(e.months[m][key]) || 0), 0);
+  const months = played.filter((m) => mark(m) === CLEAN);
+  const marked = entries.filter((e) => played.some((m) => markOf(e, m) !== CLEAN));
+  // the first month clean for every member; not known when a member's is not
+  const firsts = marked.map((e) => (e.tunedOn && e.tunedOn.firstClean) || null);
+  return finish({
+    state: 'tested', inProfit: months.filter((m) => total(m, 'profit') > 0).length, months: months.length, of: record.months.length,
+    random: randomCount(record, entries.map((e) => (Array.isArray(e.plays) && e.plays.length ? e.plays : ['ticket'])), months),
+    from: months[0] || null, to: months[months.length - 1] || null,
+    stake: round2(months.reduce((a, m) => a + total(m, 'stake'), 0)), profit: round2(months.reduce((a, m) => a + total(m, 'profit'), 0)),
+    unscored: Math.max(...entries.map((e) => months.reduce((a, m) => a + (Number(e.months[m].unscored) || 0), 0))),
+    leftOut: played.length - months.length, firstClean: firsts.length && firsts.every(Boolean) ? firsts.sort().pop() : null,
+    strip: stripOf(played, (m) => total(m, 'profit'), mark),
+    whyLeftOut: marked.length ? (entries.length > 1 ? `the settings of ${marked.length} of the ${entries.length} members were or may have been chosen on their draws` : (marksOf(marked[0]) ? marked[0].tunedOn.why || 'the settings were or may have been chosen on their draws' : MARKS_MISSING)) : null,
+    keptOn: entries.some((e) => e.tunedOn && e.tunedOn.through && months.some((m) => m > String(e.tunedOn.through).slice(0, 7))),
+    changed: entries.some((e) => !servedNow(e, served)), testedAt,
+  }, what);
+}
 function rowOf(record, name, served) {
   const entry = record && record.rows[name];
   if (entry && entry.slow && entry.slow.allowed >= SLOW_SECONDS && !(entry.months && Object.keys(entry.months).length) && servedNow(entry, served)) return finish({ state: 'none', why: TOO_SLOW, slow: true }, 'This row');
   if (!entry || !entry.months) return none(NOT_TESTED, 'This row');
-  const months = playedMonths(record, entry);
-  if (!months.length) return none(NOT_TESTED, 'This row');
-  const sum = (key) => round2(months.reduce((a, m) => a + (Number(entry.months[m][key]) || 0), 0));
-  return finish({
-    state: 'tested', inProfit: months.filter((m) => entry.months[m].profit > 0).length, months: months.length, of: record.months.length,
-    random: randomCount(record, [Array.isArray(entry.plays) && entry.plays.length ? entry.plays : ['ticket']], months),
-    from: months[0], to: months[months.length - 1], stake: sum('stake'), profit: sum('profit'), unscored: sum('unscored'),
-    changed: !servedNow(entry, served), testedAt: entry.testedAt || null,
-  }, 'this row\'s ticket');
+  const played = playedMonths(record, entry);
+  if (!played.length) return none(NOT_TESTED, 'This row');
+  return tested(record, [entry], played, served, 'this row\'s ticket', entry.testedAt || null);
 }
 function combinationOf(record, members, served) {
   const names = (members || []).map(String);
@@ -135,17 +167,9 @@ function combinationOf(record, members, served) {
     return none(`${NOT_TESTED} (${missing.length} of ${names.length} ${names.length === 1 ? 'member has' : 'members have'} no backtest)`, 'This combination');
   }
   // the months every member has a played draw in
-  const months = record.months.filter((m) => entries.every((e) => e.months[m] && e.months[m].draws > 0));
-  if (!months.length) return none(NOT_TESTED, 'This combination');
-  const total = (m, key) => entries.reduce((a, e) => a + (Number(e.months[m][key]) || 0), 0);
-  return finish({
-    state: 'tested', inProfit: months.filter((m) => total(m, 'profit') > 0).length, months: months.length, of: record.months.length,
-    random: randomCount(record, entries.map((e) => (Array.isArray(e.plays) && e.plays.length ? e.plays : ['ticket'])), months),
-    from: months[0], to: months[months.length - 1],
-    stake: round2(months.reduce((a, m) => a + total(m, 'stake'), 0)), profit: round2(months.reduce((a, m) => a + total(m, 'profit'), 0)),
-    unscored: Math.max(...entries.map((e) => months.reduce((a, m) => a + (Number(e.months[m].unscored) || 0), 0))),
-    changed: entries.some((e) => !servedNow(e, served)), testedAt: entries.map((e) => e.testedAt || '').sort()[0] || null,
-  }, 'every member\'s ticket');
+  const played = record.months.filter((m) => entries.every((e) => e.months[m] && e.months[m].draws > 0));
+  if (!played.length) return none(NOT_TESTED, 'This combination');
+  return tested(record, entries, played, served, 'every member\'s ticket', entries.map((e) => e.testedAt || '').sort()[0] || null);
 }
 
 // One game's reader: row(name), combination(members). The served settings are read once per call of this function.

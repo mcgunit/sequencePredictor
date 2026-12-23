@@ -68,7 +68,7 @@ and over which window.
 All calls are same-origin and typed in `src/api.ts`:
 
 - `GET /api/me` -> `{ user: { name, admin, open } | null }` (the sidebar and the admin guard; open = open access, no sign-in)
-- `GET /api/markets/:market` -> the whole page model (see the `MarketView` type)
+- `GET /api/markets/:market` -> the page's head and the paper trader's card and record (see the `MarketView` type)
 - `GET /api/quotes/:market` -> `{ at, quotes: { [symbol]: number } }`, fetched after the page
   model and refreshed every 60 s while the tab is visible
 

@@ -47,11 +47,11 @@ import bisect
 from datetime import date, datetime, timedelta, timezone
 
 try:
-    from src.MarketData import closes, instruments, base_instrument_id, is_week_game, is_month_game, is_period_game, base_market, history_symbol
+    from src.MarketData import closes, instruments, base_instrument_id, is_week_game, is_month_game, is_period_game, base_market, history_symbol, dividends, dividend_between, DIVIDENDS_FROM
     from src.MarketGame import (EURONEXT_CLOSED, euronext_close, euronext_open, week_closed_by, week_of, K_BINS, GAME_SCHEMA, bin_interval, direction_of, latest_edges, load_game_day,
                                 predicted_price, price_interval, representative_return)
 except ImportError:  # imported from within src/
-    from MarketData import closes, instruments, base_instrument_id, is_week_game, is_month_game, is_period_game, base_market, history_symbol
+    from MarketData import closes, instruments, base_instrument_id, is_week_game, is_month_game, is_period_game, base_market, history_symbol, dividends, dividend_between, DIVIDENDS_FROM
     from MarketGame import (EURONEXT_CLOSED, euronext_close, euronext_open, week_closed_by, week_of, K_BINS, GAME_SCHEMA, bin_interval, direction_of, latest_edges, load_game_day,
                             predicted_price, price_interval, representative_return)
 
@@ -77,6 +77,13 @@ SHARES_STAKE = 1000.0
 BOLERO_TIERS = ((250.0, 2.50), (1000.0, 5.00), (2500.0, 7.50))
 BOLERO_PER_10K = 15.00
 TOB = 0.0035
+# The shares' bars are price-only, so an ex-dividend drop is in every return. Since 2026-12-23 every share book pays the
+# dividend to a position held over the ex-date (MarketData.dividends: ex-dates from DIVIDENDS_FROM on, a SERIES BREAK of
+# the share books; the days before it stay price-only, so the rows the plan picked from them stand). A long position
+# gets it after this one tax rate: Belgium's 30% on dividends. A simplification: a foreign company's country can
+# withhold its own tax first (the Netherlands 15% on ING; none on Shell plc), which leaves a Belgian holder less than 70%,
+# and no exemption or refund is counted. A paper short pays the gross amount, as a borrower of the share does.
+DIVIDEND_WITHHOLDING = 0.30
 # The markets whose page carries the OPEN-TO-CLOSE book (ledger: "open"): the
 # stake bought at the session's open and sold at its close - the one rule a
 # reader of the page can follow when the ticket is up before the session opens
@@ -92,6 +99,33 @@ TOP_MODELS = 3         # models whose predicted course is drawn (plus every mode
 DAY_RECORDS = 30       # settled days the page lists day by day, newest first
 PLAN_MIN_TRADES = 10   # positions a book needs before Today's plan follows it (markets.js MIN_PLAN_TRADES)
 WEEK_PLAN_MIN_TRADES = 5   # the same for the Week ahead card (markets.js MIN_WEEK_TRADES)
+# Which book the plan follows (decision 2026-12-22, a SERIES BREAK of the followed record). Until then the plan
+# followed the highest total money among the rows with the minimum positions; every position pays costs, so that
+# total belonged to the row that traded least (production, 22 Dec 2026: the followed row had the fewest positions of
+# 29-30 rows in three of four games) and a newcomer's short record headed a book. From PLAN_RULE_FROM on - the first
+# game day, or the first day of the week or month, the pick is made for - a book is ranked on a figure that neither
+# costs nor record length move (book_edge): per position, the row's money minus the market's on the same instruments
+# and days, mean minus PLAN_MARGIN_SE standard errors, over the last PLAN_WINDOW settled days (the same stretch for
+# every row), among the rows with MIN_RANK_DAYS scored days and the minimum positions inside it. The plan follows
+# the row with the highest bound only when that bound is above zero; otherwise no book is ahead and the plan WAITS:
+# the point's row is None, picked_by "wait" - no call, nothing bought. Days before PLAN_RULE_FROM keep the old rule's
+# pick (what the page said then); markets.js pickPlan / pickWeek apply the same two rules by the same date.
+PLAN_RULE_FROM = "2026-12-28"
+# A row's hit rate is marked above its line (frequency_calls) only beyond a one-sided binomial margin at CHANCE_ALPHA,
+# CHANCE_Z standard errors of the line's rate over the row's scored slots, and only with MIN_RANK_DAYS days (decision
+# 2026-12-22; a bare rate > 1/K marked nearly every row). The slots of one day move together, so the margin is the
+# least a row has to clear, not a test. markets.js describeMarket applies it.
+CHANCE_ALPHA = 0.05
+CHANCE_Z = 1.6449
+PLAN_WINDOW = 60       # settled days (weeks, months) of the game the ranking reads, the newest ones
+# Standard errors under the mean a book's bound sits at: three (decision 2026-12-23; one in the build of 22 Dec, never
+# served). The margin allows for the number of rows the best bound is the best of: with about thirty rows without any
+# skill the best one clears a one-SE bound in nearly every window (placebo of 22 Dec 2026, 29 rows over 60 days x 5
+# instruments: 297 of 300 windows; 156 at two standard errors, 14 at three). At three the plan mostly waits; it follows
+# a row only on a lead that luck alone rarely gives. markets.js reads the exported bound, so this is the one place.
+PLAN_MARGIN_SE = 3.0
+PLAN_RULE_TEXT = ("per position, the row's money minus the market's on the same instruments and days (both pay the same costs), "
+                  "mean minus three standard errors over the last settled days; followed only above zero, otherwise the plan waits")
 DAY_FILE = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})\.json$")
 
 # Rows that do not predict on their own: aggregates of the others, never
@@ -165,7 +199,13 @@ class Costs:
             return value * self.fee
         return bolero_fee(value) + TOB * value if value > 0 else 0.0
 
-    def position(self, ret, money, side=1, entry=None):
+    def dividend(self, amount, units, side=1):
+        """What a dividend of `amount` gross per share does to a position of `units` shares: the net amount for a long, minus the gross one for a short; nothing for crypto."""
+        if not self.whole or not amount:
+            return 0.0
+        return units * amount * (1.0 - DIVIDEND_WITHHOLDING) if side > 0 else -units * amount
+
+    def position(self, ret, money, side=1, entry=None, dividend=0.0):
         """
         Money made by one position of `money` (the stake, scaled by a sized
         row's size) over a log move `ret`: long (side 1) bought at `entry` and
@@ -173,6 +213,8 @@ class Costs:
         back there, one cost a leg. Crypto: cash_pnl / short_pnl, no price
         needed. Shares: None when the entry price is unknown or the money
         buys no whole share - no position, not a position that made nothing.
+        `dividend` (2026-12-23) is the gross amount per share of the ex-dates
+        the position was held over.
         """
         if not self.whole:
             return cash_pnl(ret, money, self.fee) if side > 0 else short_pnl(ret, money, self.fee)
@@ -182,7 +224,7 @@ class Costs:
         if n <= 0:
             return None
         bought, sold = n * entry, n * entry * math.exp(float(ret))
-        return side * (sold - bought) - self.leg(bought) - self.leg(sold)
+        return side * (sold - bought) - self.leg(bought) - self.leg(sold) + self.dividend(dividend, n, side)
 
 
 def costs_for(market, fee=FEE_PER_LEG):
@@ -209,7 +251,37 @@ def cost_terms(market):
     return {"kind": "bolero", "whole_units": True, "tob": TOB, "broker": [list(t) for t in BOLERO_TIERS], "broker_per_10k": BOLERO_PER_10K,
             "text": (f"{stake_for(market):,.0f} EUR a position in whole shares (what the stake buys at the entry price, rounded down); "
                      f"on each buy and each sell Bolero's fee (2.50 EUR up to 250 EUR, 5.00 EUR up to 1,000 EUR, 7.50 EUR up to 2,500 EUR) "
-                     f"and the stock exchange tax (TOB) of {TOB:.2%}")}
+                     f"and the stock exchange tax (TOB) of {TOB:.2%}. "
+                     f"A dividend with an ex-date from {date.fromisoformat(DIVIDENDS_FROM):%-d %b %Y} on is added to a position held over it, after {DIVIDEND_WITHHOLDING:.0%} tax; "
+                     "the moves shown are the price's"),
+            "dividends": dividend_terms()}
+
+
+def dividend_terms():
+    """How the share books count dividends, as a record carries it; a record without it is from before 2026-12-23 (price-only)."""
+    return {"from": DIVIDENDS_FROM, "withholding": DIVIDEND_WITHHOLDING}
+
+
+def dividend_reader(conn, market):
+    """
+    (paid, day_paid): the gross dividend per share of the market's instruments. paid(symbol, after, upto) over the ex-dates
+    later than `after` up to `upto` - bought on `after` (or at its close) and still held when `upto` opened; day_paid(symbol,
+    day) over the window a settled game day spans, from the game day before it. Always 0 for crypto.
+    """
+    if not costs_for(market).whole:
+        return (lambda symbol, after, upto: 0.0), (lambda symbol, day: 0.0)
+    tables = {i["symbol"]: dividends(conn, base_instrument_id(conn, i)) for i in instruments(conn, market, active_only=False)}
+    game_dates = [r[0] for r in conn.execute("SELECT DISTINCT date FROM game_days WHERE market = ? ORDER BY date", (market,)).fetchall()] if any(tables.values()) else []
+
+    def paid(symbol, after, upto):
+        return dividend_between(tables.get(symbol), after, upto)
+
+    def day_paid(symbol, day):
+        if not tables.get(symbol):
+            return 0.0
+        g = bisect.bisect_left(game_dates, day) - 1
+        return paid(symbol, game_dates[g] if g >= 0 else (date.fromisoformat(day) - timedelta(days=1)).isoformat(), day)
+    return paid, day_paid
 
 
 def move_pct(ret):
@@ -399,10 +471,38 @@ def settle_market(conn, path, market, fee=FEE, k=K_BINS, log=print):
 # Reading back
 # ---------------------------------------------------------------------------
 
+def frequency_calls(conn, market, k=K_BINS, since=None):
+    """
+    The frequency baseline's call per instrument and game day, the line a
+    row's hit rates are read against (decision 2026-12-22): the instrument's
+    most frequent bin over every stored game day strictly before the day
+    (ties to the lowest bin) - MarketRows' column_frequency ticket
+    (Baselines.positional_column_frequency_ticket). The bins are equally
+    likely over the history each day is cut from, not within a stretch of
+    it, so a row that keeps naming a crowded bin clears 1/K without reading
+    anything (production, 22 Dec 2026: crypto's best constant bin 14.9%
+    exact and 41.9% within one, against the design's 10% and 28%); this
+    baseline does exactly that, so its own hit rate on a row's scored days
+    is the level that row has to beat. Returns {(symbol, date): (bin,
+    direction)}; no entry on an instrument's first game day. `since` limits
+    the entries (not the counts) to the dates from it on.
+    """
+    conn.executescript(GAME_SCHEMA)
+    counts, out = {}, {}
+    for r in conn.execute("SELECT date, symbol, bin, edges FROM game_days WHERE market = ? ORDER BY date, position", (market,)):
+        seen = counts.setdefault(r["symbol"], [0] * k)
+        if sum(seen) and (since is None or r["date"] >= since):
+            call = max(range(k), key=lambda b: (seen[b], -b))
+            out[(r["symbol"], r["date"])] = (call, direction_of(call, json.loads(r["edges"])))
+        if 0 <= int(r["bin"]) < k:
+            seen[int(r["bin"])] += 1
+    return out
+
+
 def _result_rows(conn, market):
     """Every settled result of the market with the bin that was played, oldest first."""
     return conn.execute(
-        "SELECT r.model, r.for_date, i.symbol, i.position, r.actual_return, r.hit_exact, r.hit_adjacent, r.hit_direction, r.pnl, p.bin, p.meta "
+        "SELECT r.model, r.for_date, i.symbol, i.position, r.actual_bin, r.actual_return, r.hit_exact, r.hit_adjacent, r.hit_direction, r.pnl, p.bin, p.meta "
         "FROM results r JOIN instruments i ON i.id = r.instrument_id "
         "LEFT JOIN predictions p ON p.model = r.model AND p.instrument_id = r.instrument_id AND p.for_date = r.for_date "
         "WHERE i.market = ? ORDER BY r.for_date, r.model, i.position", (market,)).fetchall()
@@ -414,16 +514,30 @@ def model_summary(conn, market, k=K_BINS, stake=None, fee_per_leg=FEE_PER_LEG):
     then P&L: hit rates, the fixed rule's P&L in return units (pnl_total),
     and the same positions in money (pnl_cash_total: `stake` per position,
     the market's costs on each leg - see Costs), with trades, wins and the
-    win rate.
+    win rate. chance_exact / chance_adjacent / chance_direction (2026-12-22)
+    are the frequency baseline's hit rates on the row's own scored slots
+    (frequency_calls) - the level the row's rates are read against, over
+    chance_positions slots; None when the baseline had no call there.
     """
     stake = stake_for(market) if stake is None else stake
     costs = costs_for(market, fee_per_leg)
     entry = entry_closes(conn, market) if costs.whole else None
+    _paid, day_paid = dividend_reader(conn, market)
+    results = _result_rows(conn, market)
+    baseline = frequency_calls(conn, market, k, since=min((r["for_date"] for r in results), default=None)) if results else {}
     per = {}
-    for r in _result_rows(conn, market):
+    for r in results:
         m = per.setdefault(r["model"], {"n": 0, "days": set(), "exact": 0, "adjacent": 0, "direction": 0, "trades": 0, "pnl": 0.0,
-                                        "cash": 0.0, "wins": 0, "first": r["for_date"], "last": r["for_date"]})
+                                        "cash": 0.0, "wins": 0, "first": r["for_date"], "last": r["for_date"],
+                                        "base_n": 0, "base_exact": 0, "base_adjacent": 0, "base_direction": 0})
         m["n"] += 1
+        base = baseline.get((r["symbol"], r["for_date"]))
+        if base is not None and r["actual_bin"] is not None and r["actual_return"] is not None:
+            actual_direction = 1 if r["actual_return"] > 0 else (-1 if r["actual_return"] < 0 else 0)
+            m["base_n"] += 1
+            m["base_exact"] += int(base[0] == int(r["actual_bin"]))
+            m["base_adjacent"] += int(abs(base[0] - int(r["actual_bin"])) <= 1)
+            m["base_direction"] += int(base[1] == actual_direction and base[1] != 0)
         m["days"].add(r["for_date"])
         m["exact"] += int(r["hit_exact"] or 0)
         m["adjacent"] += int(r["hit_adjacent"] or 0)
@@ -434,19 +548,24 @@ def model_summary(conn, market, k=K_BINS, stake=None, fee_per_leg=FEE_PER_LEG):
         long, scale = position_of(r["bin"], r["meta"], k)
         made = None
         if long and r["actual_return"] is not None:
-            made = costs.position(r["actual_return"], scale * stake, 1, entry(r["symbol"], r["for_date"], r["actual_return"]) if entry else None)
+            made = costs.position(r["actual_return"], scale * stake, 1, entry(r["symbol"], r["for_date"], r["actual_return"]) if entry else None,
+                                  day_paid(r["symbol"], r["for_date"]))
         if made is not None:
             m["trades"] += 1
             m["cash"] += made
             m["wins"] += int(made > 0)
     out = []
     for name, m in per.items():
-        n, trades = m["n"], m["trades"]
+        n, trades, base_n = m["n"], m["trades"], m["base_n"]
         out.append({
             "name": name, "days": len(m["days"]), "positions": n,
             "exact_rate": m["exact"] / n if n else None,
             "adjacent_rate": m["adjacent"] / n if n else None,
             "direction_rate": m["direction"] / n if n else None,
+            "chance_exact": m["base_exact"] / base_n if base_n else None,
+            "chance_adjacent": m["base_adjacent"] / base_n if base_n else None,
+            "chance_direction": m["base_direction"] / base_n if base_n else None,
+            "chance_positions": base_n,
             "trades": trades, "pnl_total": m["pnl"],
             "pnl_per_trade": (m["pnl"] / trades) if trades else None,
             "pnl_cash_total": m["cash"], "pnl_cash_per_trade": (m["cash"] / trades) if trades else None,
@@ -459,7 +578,7 @@ def model_summary(conn, market, k=K_BINS, stake=None, fee_per_leg=FEE_PER_LEG):
     return out
 
 
-def hold_book(dates, calls, returns, stake=STAKE, fee=FEE_PER_LEG, sizes=None, costs=None, entries=None):
+def hold_book(dates, calls, returns, stake=STAKE, fee=FEE_PER_LEG, sizes=None, costs=None, entries=None, paid=None):
     """
     One instrument under the HOLD rule: a position is opened at the previous
     close on the first day the call is up and kept while the calls stay up,
@@ -474,12 +593,13 @@ def hold_book(dates, calls, returns, stake=STAKE, fee=FEE_PER_LEG, sizes=None, c
     sized row). `costs` (Costs, default crypto's at `fee`) sizes and prices
     the legs; for whole shares `entries[i]` is the price a position opened on
     day i is bought at, and a day whose money buys no whole share opens
-    nothing. Returns (daily money per date, number of positions, positions
-    that made money).
+    nothing. `paid[i]` is the gross dividend per share with an ex-date inside
+    day i's return (dividend_reader), booked on that day. Returns (daily
+    money per date, number of positions, positions that made money).
     """
     costs = costs or Costs(None, fee)
     daily = [0.0] * len(dates)
-    value = None
+    value, units, received = None, 0, 0.0
     entry_cost = 0.0
     trades = wins = 0
     for i in range(len(dates)):
@@ -493,22 +613,26 @@ def hold_book(dates, calls, returns, stake=STAKE, fee=FEE_PER_LEG, sizes=None, c
                     if units <= 0:
                         continue
                     money = units * price
-                value = money
+                value, received = money, 0.0
                 entry_cost = money + costs.leg(money)
                 daily[i] -= costs.leg(money)
                 trades += 1
             grown = value * math.exp(float(returns[i]))
             daily[i] += grown - value
             value = grown
+            if paid is not None and paid[i]:
+                got = costs.dividend(paid[i], units, 1)
+                daily[i] += got
+                received += got
             last = i + 1 >= len(dates) or not (bool(calls[i + 1]) and returns[i + 1] is not None)
             if last:
                 daily[i] -= costs.leg(value)
-                wins += int(value - costs.leg(value) - entry_cost > 0)
+                wins += int(value - costs.leg(value) + received - entry_cost > 0)
                 value = None
     return daily, trades, wins
 
 
-def hold_book_ls(dates, direction, returns, stake=STAKE, fee=FEE_PER_LEG, sizes=None, costs=None, entries=None):
+def hold_book_ls(dates, direction, returns, stake=STAKE, fee=FEE_PER_LEG, sizes=None, costs=None, entries=None, paid=None):
     """
     The HOLD rule with shorts: `direction[i]` is +1 (long), -1 (short) or 0 /
     None (flat). A position is opened at the previous close on the first day
@@ -519,13 +643,13 @@ def hold_book_ls(dates, direction, returns, stake=STAKE, fee=FEE_PER_LEG, sizes=
     notional x (exp(return) - 1); the market's cost on the notional at entry
     and at exit (`costs`, `entries` as in hold_book: whole shares are sold
     short as they are bought). `sizes[i]` scales the stake of a position
-    opened on day i. Returns (daily money per date, positions, positions
-    that made money).
+    opened on day i; `paid[i]` as in hold_book, a short pays it. Returns
+    (daily money per date, positions, positions that made money).
     """
     costs = costs or Costs(None, fee)
     n = len(dates)
     daily = [0.0] * n
-    side, notional, net = 0, None, 0.0
+    side, notional, net, units = 0, None, 0.0, 0
     trades = wins = 0
     for i in range(n):
         d = int(direction[i]) if direction[i] and returns[i] is not None else 0
@@ -543,7 +667,7 @@ def hold_book_ls(dates, direction, returns, stake=STAKE, fee=FEE_PER_LEG, sizes=
             daily[i] -= costs.leg(money)
             trades += 1
         growth = math.exp(float(returns[i]))
-        change = side * notional * (growth - 1.0)
+        change = side * notional * (growth - 1.0) + (costs.dividend(paid[i], units, side) if paid is not None else 0.0)
         notional *= growth
         daily[i] += change
         net += change
@@ -586,10 +710,11 @@ def ledger(conn, market, k=K_BINS, stake=None, fee_per_leg=FEE_PER_LEG):
     # the game's own days from the store: the window a settled day spans starts after the GAME day before it
     # (not the previous SETTLED day - an unsettled day in between must not stretch a daily position over two sessions)
     game_dates = [r[0] for r in conn.execute("SELECT DISTINCT date FROM game_days WHERE market = ? ORDER BY date", (market,)).fetchall()]
+    paid, day_paid = dividend_reader(conn, market)      # the shares' dividends (2026-12-23), in every rule's money and in the market's
 
     def session(symbol, i):
         """
-        (open, close) of the window settled day i spans: the close of the
+        (open, close, first session) of the window settled day i spans: the close of the
         instrument's bar on the day and the open of its first bar after the
         game day before it - the day's own bar for a daily game, the week's
         first session for a week game (a day with no game day before it in
@@ -603,16 +728,17 @@ def ledger(conn, market, k=K_BINS, stake=None, fee_per_leg=FEE_PER_LEG):
         g = bisect.bisect_left(game_dates, dates[i]) - 1
         previous = game_dates[g] if g >= 0 else None
         j = bisect.bisect_right(ds, previous) if previous is not None else bisect.bisect_left(ds, dates[i])
-        first = b.get(ds[j]) if j < len(ds) and ds[j] <= dates[i] else last
-        return (first[0], last[1]) if first and first[0] > 0 else None
+        opened = ds[j] if j < len(ds) and ds[j] <= dates[i] else dates[i]
+        first = b.get(opened)
+        return (first[0], last[1], opened) if first and first[0] > 0 else None
     def entry_at(symbol, i, ret):
         """The previous close a daily position on settled day i is bought at: the day's close x exp(-ret)."""
         bar = bars.get(symbol, {}).get(dates[i])
         return bar[1] * math.exp(-ret) if bar and bar[1] > 0 and ret is not None else None
 
-    def priced(ret, money, side, entry):
+    def priced(ret, money, side, entry, dividend=0.0):
         """One position's money under the market's costs (Costs.position); crypto needs no price."""
-        return costs.position(ret, money, side, entry)
+        return costs.position(ret, money, side, entry, dividend)
 
     def entries_of(symbol, ret):
         return [entry_at(symbol, i, ret[i]) for i in range(n)] if costs.whole else None
@@ -645,6 +771,12 @@ def ledger(conn, market, k=K_BINS, stake=None, fee_per_leg=FEE_PER_LEG):
     daily_counts, open_counts = {}, {}   # positions per model per day under the daily and the open rule (followed_plan's thresholds)
     daily_by, open_by = {}, {}           # per model, per day, the money per instrument under each rule (followed_plan's positions, 15 Oct 2026)
     daily_move, open_move = {}, {}       # the same positions' moves in percent (the cards show them; whole shares and fixed fees hide them in the money)
+    # the plan's ranking figure (book_edge, 2026-12-22): per model and day under each rule, over the slots the row was
+    # scored on and the market could buy - S the slots, M the market's money on them (one stake each), C the row's
+    # exposure (its positions' sizes; a count for an unsized row), R the row's money on them
+    edge = {"daily": {}, "open": {}}
+    # the market itself per day under each rule: its positions (instruments it could buy) - the matched-exposure yardstick
+    market_counts = {"daily": [0] * n, "open": [0] * n}
     # the same rules with shorts on (a lower-half bin is a short): money per model and the position counts
     ls_daily, ls_daily_stats, ls_hold, ls_hold_stats, ls_open, ls_open_stats = {}, {}, {}, {}, {}, {}
     for (model, symbol), call in calls.items():
@@ -664,20 +796,36 @@ def ledger(conn, market, k=K_BINS, stake=None, fee_per_leg=FEE_PER_LEG):
         oby = open_by.setdefault(model, {})
         dmv = daily_move.setdefault(model, {})
         omv = open_move.setdefault(model, {})
+        dedge = edge["daily"].setdefault(model, {key: [0.0] * n for key in "SMCR"})
+        oedge = edge["open"].setdefault(model, {key: [0.0] * n for key in "SMCR"})
         for i in range(n):
             if ret[i] is None:
                 continue
             bar = session(symbol, i)
             entry = entry_at(symbol, i, ret[i]) if costs.whole else None
             oret = math.log(bar[1] / bar[0]) if bar else None
+            # the dividends each rule's position is held over: from the close before the window, or from its first open
+            ddiv, odiv = day_paid(symbol, dates[i]), paid(symbol, bar[2], dates[i]) if bar else 0.0
+            # the market's own position on this slot under each rule (None: nothing it could buy there)
+            dmarket = priced(ret[i], stake, 1, entry, ddiv)
+            omarket = priced(oret, stake, 1, bar[0], odiv) if bar else None
+            if dmarket is not None:
+                dedge["S"][i] += 1
+                dedge["M"][i] += dmarket
+            if omarket is not None:
+                oedge["S"][i] += 1
+                oedge["M"][i] += omarket
             if call[i]:
-                pnl = priced(ret[i], size[i] * stake, 1, entry)
+                pnl = priced(ret[i], size[i] * stake, 1, entry, ddiv)
                 if pnl is not None:
                     day[i] += pnl
                     dby.setdefault(dates[i], {})[symbol] = round(pnl, 4)
                     dmv.setdefault(dates[i], {})[symbol] = move_pct(ret[i])
                     dcount[i] += 1
-                pnl = priced(oret, size[i] * stake, 1, bar[0]) if bar else None
+                    if dmarket is not None:
+                        dedge["C"][i] += size[i]
+                        dedge["R"][i] += pnl
+                pnl = priced(oret, size[i] * stake, 1, bar[0], odiv) if bar else None
                 if pnl is not None:
                     oday[i] += pnl
                     oby.setdefault(dates[i], {})[symbol] = round(pnl, 4)
@@ -685,26 +833,30 @@ def ledger(conn, market, k=K_BINS, stake=None, fee_per_leg=FEE_PER_LEG):
                     ocount[i] += 1
                     ostat["trades"] += 1
                     ostat["wins"] += int(pnl > 0)
+                    if omarket is not None:
+                        oedge["C"][i] += size[i]
+                        oedge["R"][i] += pnl
             if side[i]:
-                pnl = priced(ret[i], size[i] * stake, side[i], entry)
+                pnl = priced(ret[i], size[i] * stake, side[i], entry, ddiv)
                 if pnl is not None:
                     lday[i] += pnl
                     lstat["trades"] += 1
                     lstat["wins"] += int(pnl > 0)
-                pnl = priced(oret, size[i] * stake, side[i], bar[0]) if bar else None
+                pnl = priced(oret, size[i] * stake, side[i], bar[0], odiv) if bar else None
                 if pnl is not None:
                     loday[i] += pnl
                     lostat["trades"] += 1
                     lostat["wins"] += int(pnl > 0)
         entries = entries_of(symbol, ret)
-        held, trades, wins = hold_book(dates, call, ret, stake, fee_per_leg, sizes=size, costs=costs, entries=entries)
+        dividend = [day_paid(symbol, d) for d in dates] if costs.whole else None
+        held, trades, wins = hold_book(dates, call, ret, stake, fee_per_leg, sizes=size, costs=costs, entries=entries, paid=dividend)
         hday = hold_models.setdefault(model, [0.0] * n)
         for i in range(n):
             hday[i] += held[i]
         stat = hold_stats.setdefault(model, {"trades": 0, "wins": 0})
         stat["trades"] += trades
         stat["wins"] += wins
-        held, trades, wins = hold_book_ls(dates, side, ret, stake, fee_per_leg, sizes=size, costs=costs, entries=entries)
+        held, trades, wins = hold_book_ls(dates, side, ret, stake, fee_per_leg, sizes=size, costs=costs, entries=entries, paid=dividend)
         lhday = ls_hold.setdefault(model, [0.0] * n)
         for i in range(n):
             lhday[i] += held[i]
@@ -718,16 +870,22 @@ def ledger(conn, market, k=K_BINS, stake=None, fee_per_leg=FEE_PER_LEG):
         for i in range(n):
             if ret[i] is not None:
                 entry = entry_at(symbol, i, ret[i]) if costs.whole else None
-                bench_daily[i] += priced(ret[i], stake, 1, entry) or 0.0
-                sold_daily[i] += priced(ret[i], stake, -1, entry) or 0.0
+                ddiv = day_paid(symbol, dates[i])
+                bought = priced(ret[i], stake, 1, entry, ddiv)
+                bench_daily[i] += bought or 0.0
+                market_counts["daily"][i] += int(bought is not None)
+                sold_daily[i] += priced(ret[i], stake, -1, entry, ddiv) or 0.0
                 bar = session(symbol, i)
                 if bar:
-                    oret = math.log(bar[1] / bar[0])
-                    bench_open[i] += priced(oret, stake, 1, bar[0]) or 0.0
-                    sold_open[i] += priced(oret, stake, -1, bar[0]) or 0.0
+                    oret, odiv = math.log(bar[1] / bar[0]), paid(symbol, bar[2], dates[i])
+                    bought = priced(oret, stake, 1, bar[0], odiv)
+                    bench_open[i] += bought or 0.0
+                    market_counts["open"][i] += int(bought is not None)
+                    sold_open[i] += priced(oret, stake, -1, bar[0], odiv) or 0.0
         entries = entries_of(symbol, ret)
-        held, _, _ = hold_book(dates, [r is not None for r in ret], ret, stake, fee_per_leg, costs=costs, entries=entries)
-        sold, _, _ = hold_book_ls(dates, [-1 if r is not None else 0 for r in ret], ret, stake, fee_per_leg, costs=costs, entries=entries)
+        dividend = [day_paid(symbol, d) for d in dates] if costs.whole else None
+        held, _, _ = hold_book(dates, [r is not None for r in ret], ret, stake, fee_per_leg, costs=costs, entries=entries, paid=dividend)
+        sold, _, _ = hold_book_ls(dates, [-1 if r is not None else 0 for r in ret], ret, stake, fee_per_leg, costs=costs, entries=entries, paid=dividend)
         for i in range(n):
             bench_hold[i] += held[i]
             sold_hold[i] += sold[i]
@@ -735,9 +893,12 @@ def ledger(conn, market, k=K_BINS, stake=None, fee_per_leg=FEE_PER_LEG):
         "dates": dates,
         # internal: positions per model per day; export_page_json reads it for followed_plan and drops it from the page record
         "_counts": {"daily": daily_counts, "open": open_counts, "seen": {m: sorted(v) for m, v in seen.items()},
-                    "by_instrument": {"daily": daily_by, "open": open_by}, "moves": {"daily": daily_move, "open": open_move}},
+                    "by_instrument": {"daily": daily_by, "open": open_by}, "moves": {"daily": daily_move, "open": open_move},
+                    "edge": edge, "market": market_counts},
         "models": {m: series(day, seen[m]) for m, day in daily_models.items()},
         "benchmark": series(bench_daily),
+        # the positions each market line is made of (2026-12-22): a book's total is read next to the market's with both counts
+        "market_positions": {"daily": sum(market_counts["daily"]), "open": sum(market_counts["open"])},
         "hold": {"models": {m: series(day, seen[m]) for m, day in hold_models.items()}, "benchmark": series(bench_hold),
                  "stats": {m: {"trades": st["trades"], "wins": st["wins"], "total": round(sum(hold_models[m]), 4),
                                "win_rate": (st["wins"] / st["trades"]) if st["trades"] else None,
@@ -758,8 +919,12 @@ def ledger(conn, market, k=K_BINS, stake=None, fee_per_leg=FEE_PER_LEG):
     }
 
 
-def daily_series(conn, market):
-    """Per settled day: mean exact / direction rate over every model and position, and the best model's exact rate."""
+def daily_series(conn, market, k=K_BINS):
+    """
+    Per settled day: mean exact / direction rate over every model and position, and the best model's exact rate.
+    chance_exact (2026-12-22): the frequency baseline's exact rate that day over the day's instruments
+    (frequency_calls) - the line the day's mean is drawn against; None on a day it had no call.
+    """
     rows = conn.execute(
         "SELECT r.for_date AS day, r.model, AVG(r.hit_exact) AS exact, AVG(r.hit_direction) AS direction, SUM(r.pnl) AS pnl "
         "FROM results r JOIN instruments i ON i.id = r.instrument_id WHERE i.market = ? GROUP BY r.for_date, r.model ORDER BY r.for_date",
@@ -767,11 +932,20 @@ def daily_series(conn, market):
     by_day = {}
     for r in rows:
         by_day.setdefault(r["day"], []).append(r)
+    baseline = frequency_calls(conn, market, k, since=min(by_day)) if by_day else {}
+    line = {}
+    for r in conn.execute("SELECT date, symbol, bin FROM game_days WHERE market = ? AND date >= ?", (market, min(by_day) if by_day else "")):
+        base = baseline.get((r["symbol"], r["date"]))
+        if base is not None:
+            hit = line.setdefault(r["date"], [0, 0])
+            hit[0] += int(base[0] == int(r["bin"]))
+            hit[1] += 1
     series = []
     for day in sorted(by_day):
         group = by_day[day]
         best = max(group, key=lambda g: g["exact"])
         series.append({"date": day, "models": len(group),
+                       "chance_exact": (line[day][0] / line[day][1]) if day in line else None,
                        "exact_mean": sum(g["exact"] for g in group) / len(group),
                        "direction_mean": sum(g["direction"] for g in group) / len(group),
                        "best_exact": best["exact"], "best_model": best["model"],
@@ -909,22 +1083,85 @@ def entry_instant(market, day, previous_game_day=None):
     return close_instant(market, day)
 
 
-def followed_plan(conn, market, book, path=None, k=K_BINS):
+def book_edge(per_day, positions, lo, hi, margin=PLAN_MARGIN_SE):
+    """
+    The plan's ranking figure for one row over the settled days lo..hi-1
+    (decision 2026-12-22): how much more one position of the row made than
+    one position of the market on the same instruments and days. `per_day`
+    holds, per settled day, over the slots the row was scored on and the
+    market could buy: S the slots, M the market's money on them (one stake
+    each, the same costs), C the row's exposure (its positions' sizes: a
+    count for an unsized row), R the row's money on them; `positions` the
+    row's positions per day.
+
+    With c the row's size on a slot (0 when flat) and m the market's money
+    there, the edge is the covariance form sum((c - mean c) x (m - mean m))
+    over the slots, divided by the exposure: the mean money of the row's
+    positions minus the market's mean position on the same slots. Costs
+    cancel (both sides pay them on every position), a row that is always
+    long or never long has an edge of exactly zero, and trading less earns
+    nothing. The standard error treats a day as one observation (the
+    instruments of a day move together): the day sums g_d of the products,
+    se = sqrt(D / (D - 1) x sum((g_d - mean g)^2)) / exposure. The bound is
+    mean - margin x se. Returns {days, positions, exposure, mean, se, bound,
+    market_mean}; mean, se and bound are None without two scored days or
+    without a position.
+    """
+    S, M, C, R = (per_day[key][lo:hi] for key in "SMCR")
+    slots, exposure = sum(S), sum(C)
+    days = sum(1 for v in S if v > 0)
+    taken = int(sum(positions[lo:hi]))
+    out = {"days": days, "positions": taken, "exposure": round(exposure, 4), "mean": None, "se": None, "bound": None,
+           "market_mean": (sum(M) / slots) if slots else None}
+    if days < 2 or not exposure > 0:
+        return out
+    mbar, cbar = sum(M) / slots, exposure / slots
+    g = [R[j] - C[j] * mbar - cbar * (M[j] - S[j] * mbar) for j in range(len(S)) if S[j] > 0]
+    total = sum(g)
+    centre = total / days
+    se = math.sqrt(days / (days - 1.0) * sum((v - centre) ** 2 for v in g)) / exposure
+    mean = total / exposure
+    out.update({"mean": mean, "se": se, "bound": mean - margin * se})
+    return out
+
+
+def plan_pick(edges, min_days, min_trades, order=None):
+    """
+    The plan's rule on the rows' edges ({row: book_edge}): among the rows
+    with `min_days` scored days and `min_trades` positions in the window the
+    highest bound, ties to `order` (the page's model order) then the name -
+    followed only when that bound is above zero. Returns (row, "book") or
+    (None, "wait"). markets.js pickByEdge is the same rule on the exported
+    figures (a test holds the two to the same answer).
+    """
+    rank = {m: j for j, m in enumerate(order or [])}
+    ranked = sorted((m for m, e in edges.items() if e["bound"] is not None and e["days"] >= min_days and e["positions"] >= min_trades),
+                    key=lambda m: (-edges[m]["bound"], rank.get(m, len(rank)), m))
+    if ranked and edges[ranked[0]]["bound"] > 0:
+        return ranked[0], "book"
+    return None, "wait"
+
+
+def followed_plan(conn, market, book, path=None, k=K_BINS, rule_from=None):
     """
     What following the page's own plan would have made, settled day by settled
     day (Today's plan for a daily market, the Week ahead card for a week game).
 
     On every settled day the row is picked the way the page picks it, from the
     record as it stood after the PREVIOUS settled day - nothing of the day
-    itself is used: the best book under the plan's rule (open to close where
-    the market has it, else the daily round trip) among the rows with at
-    least PLAN_MIN_TRADES positions (WEEK_PLAN_MIN_TRADES for a week game),
-    ties to the page's model order; while no book has that many positions the
-    page fell back to the best exact rate (rows with fewer than MIN_RANK_DAYS
-    days last), and so does this. That row's money on the day under the same
-    rule is what a follower made; a picked row without a call that day made
-    nothing. The market under the same rule - every instrument, the same stake
-    and fees - is the yardstick.
+    itself is used. For a day (a week or month by its first day) before
+    PLAN_RULE_FROM, the old rule: the best book under the plan's rule (open
+    to close where the market has it, else the daily round trip) among the
+    rows with at least PLAN_MIN_TRADES positions (WEEK_PLAN_MIN_TRADES for a
+    week game), ties to the page's model order; while no book has that many
+    positions the page fell back to the best exact rate (rows with fewer than
+    MIN_RANK_DAYS days last), and so does this. From PLAN_RULE_FROM on
+    (`rule_from` moves it for a test or a what-if): the book with the highest
+    edge bound above zero (book_edge, plan_pick), else no row - picked_by
+    "wait", nothing bought. The followed row's money on the day under the
+    same rule is what a follower made; a picked row without a call that day
+    made nothing. The market under the same rule - every instrument, the same
+    stake and fees - is the yardstick.
 
     Each point says whether the day's ticket was made before the plan's
     entry (ticket_times against entry_instant: the open for shares, the end
@@ -933,11 +1170,24 @@ def followed_plan(conn, market, book, path=None, k=K_BINS):
     the rule would have done, not a record.
 
     Returns {rule, min_trades, points: [[date, model, picked_by, positions,
-    pnl, total, live, market_pnl, by_symbol, moves]], first_live, totals} or
-    None without settled days. by_symbol (15 Oct 2026) is {symbol: money} of
-    the followed row's positions that day under the rule - the user page's
-    positions, per coin or share; moves (31 Oct 2026) the same positions'
-    moves in percent, which whole shares and fixed fees hide in the money.
+    pnl, total, live, market_pnl, by_symbol, moves, market_positions,
+    exposure]], first_live, totals} or None without settled days. by_symbol
+    (15 Oct 2026) is {symbol: money} of the followed row's positions that day
+    under the rule - the user page's positions, per coin or share; moves
+    (31 Oct 2026) the same positions' moves in percent, which whole shares
+    and fixed fees hide in the money. market_positions and exposure
+    (2026-12-22): the positions the market's money that day is made of, and
+    the followed positions' sizes added up (their count for an unsized row) -
+    what the pages need to hold the plan against the SAME exposure (exposure
+    x the day's mean market position) instead of against buying everything.
+
+    What the readers of this record get when no book is ahead (2026-12-22):
+    the point's model is None and its picked_by "wait"; next_pick is None and
+    next_picked_by "wait". src/MarketTrader.py and src/MarketOrders.py read
+    the model (points[i][1], next_pick) and a missing model has no call - the
+    state they already met on the first settled day. `edges` are the rows'
+    figures the next pick was made on ({row: book_edge}), `rule_from` the
+    first day of the new rule, `pick_rule` its text.
     """
     dates = book.get("dates") or []
     if not dates:
@@ -964,15 +1214,40 @@ def followed_plan(conn, market, book, path=None, k=K_BINS):
     points, total, first_live = [], 0.0, None
     live_total = live_market = 0.0
     live_days = live_positions = 0
-    def pick():
-        known = list(cum_days)
+    rule_from = PLAN_RULE_FROM if rule_from is None else rule_from
+    edge_by = (book["_counts"].get("edge") or {}).get("open" if rule == "open" else "daily", {})
+    market_counts = (book["_counts"].get("market") or {}).get("open" if rule == "open" else "daily", [])
+    base = base_market(market)
 
+    def model_order():
         def summary_key(m):
             rate = cum_exact[m] / cum_pos[m] if cum_pos.get(m) else 0.0
             return (cum_days[m] < MIN_RANK_DAYS, -rate, -cum_ret[m], m)
-        order = sorted(known, key=summary_key)
+        return sorted(cum_days, key=summary_key)
+
+    def edges_at(upto):
+        """
+        Every row's book_edge over the PLAN_WINDOW settled days before index `upto`, rounded to six decimals: the
+        figures the record exports, so the pick here and markets.js pickByEdge on the record read the same numbers.
+        """
+        lo = max(0, upto - PLAN_WINDOW)
+        return {m: {key: (round(v, 6) if isinstance(v, float) else v)
+                    for key, v in book_edge(per_day, counts.get(m, [0] * len(dates)), lo, upto).items()}
+                for m, per_day in edge_by.items()}
+
+    def first_day(target, previous):
+        """The day a pick is made for: the game day itself, a week's or month's first session after the game day before it."""
+        if not is_period_game(market) or previous is None:
+            return target
+        return next_session(base, previous)
+
+    def pick(upto, start):
+        """The plan's row for the day at index `upto`, from the record before it; `start` decides which rule applies."""
+        if start is not None and start >= rule_from:
+            return plan_pick(edges_at(upto), MIN_RANK_DAYS, min_trades, model_order())
+        order = model_order()
         rank = {m: j for j, m in enumerate(order)}
-        books = sorted((m for m in known if cum_trades.get(m, 0) >= min_trades), key=lambda m: (-cum_money.get(m, 0.0), rank[m]))
+        books = sorted((m for m in cum_days if cum_trades.get(m, 0) >= min_trades), key=lambda m: (-cum_money.get(m, 0.0), rank[m]))
         if books:
             return books[0], "book"
         if order:
@@ -980,16 +1255,17 @@ def followed_plan(conn, market, book, path=None, k=K_BINS):
         return None, None
 
     for i, d in enumerate(dates):
-        model, picked_by = pick()
+        g = bisect.bisect_left(game_dates, d) - 1
+        model, picked_by = pick(i, first_day(d, game_dates[g] if g >= 0 else None))
         pnl = pnl_by.get(model, {}).get(d) if model else None
         positions = counts.get(model, [0] * len(dates))[i] if model else 0
+        exposure = edge_by.get(model, {}).get("C", [0.0] * len(dates))[i] if model and pnl is not None else 0.0
         per_symbol = dict(by_symbol.get(model, {}).get(d, {})) if model and pnl is not None else {}
         moves = {sym: v for sym, v in moves_by.get(model, {}).get(d, {}).items() if sym in per_symbol}
         if pnl is None:
             pnl, positions = 0.0, 0          # no call from the picked row that day: nothing bought
         total += pnl
         stamp = made.get(d)
-        g = bisect.bisect_left(game_dates, d) - 1
         live = stamp is not None and stamp < entry_instant(market, d, game_dates[g] if g >= 0 else None)
         market_pnl = bench_by.get(d)
         if live:
@@ -998,7 +1274,8 @@ def followed_plan(conn, market, book, path=None, k=K_BINS):
             live_market += market_pnl or 0.0
             live_days += 1
             live_positions += positions
-        points.append([d, model, picked_by, positions, round(pnl, 4), round(total, 4), live, None if market_pnl is None else round(market_pnl, 4), per_symbol, moves])
+        points.append([d, model, picked_by, positions, round(pnl, 4), round(total, 4), live, None if market_pnl is None else round(market_pnl, 4), per_symbol, moves,
+                       market_counts[i] if i < len(market_counts) else None, round(exposure, 4)])
         # the day settles: it enters the record the NEXT day's pick reads
         for m, pts in pnl_by.items():
             v = pts.get(d)
@@ -1012,8 +1289,13 @@ def followed_plan(conn, market, book, path=None, k=K_BINS):
             cum_ret[m] = cum_ret.get(m, 0.0) + ret
     market_total = sum(v or 0.0 for v in bench_by.values())
     # the row the plan follows next, picked from the whole settled record (the page's pick for the coming day or week)
-    next_model, next_picked_by = pick()
+    next_start = next_session(base, dates[-1])
+    next_model, next_picked_by = pick(len(dates), next_start)
+    edges = edges_at(len(dates))
     return {"rule": rule, "min_trades": min_trades, "points": points, "first_live": first_live, "next_pick": next_model, "next_picked_by": next_picked_by,
+            # the plan's rule (2026-12-22): the first day it picks for, the rows' figures the next pick stands on, its thresholds
+            "rule_from": rule_from, "next_rule": "edge" if next_start >= rule_from else "total", "pick_rule": PLAN_RULE_TEXT,
+            "min_days": MIN_RANK_DAYS, "window": PLAN_WINDOW, "margin_se": PLAN_MARGIN_SE, "edges": edges,
             "total": round(total, 4), "market_total": round(market_total, 4),
             "live_total": round(live_total, 4), "live_market": round(live_market, 4), "live_days": live_days, "live_positions": live_positions}
 
@@ -1030,6 +1312,35 @@ GUARD_RULE = ("the week call is the permission, the daily call the trigger: a co
 # too, but booked after the fact: the Admin market page marks them. The user pages count this book only from the
 # first full week they showed it (markets.GUARD_SHOWN_FROM, 26 Oct) and the plain week before it.
 GUARD_FORWARD_FROM = "2026-10-19"
+# When a guarded position is SOLD (decision 2026-12-22, a SERIES BREAK of the guarded week book). The rule above held
+# a position through the day its daily call named flat or down and sold at that day's close, while the call is known
+# before the day starts: an up call was used on its own day, a flat or down call only from the next day on, so a
+# right daily call lost about 40% of what it was worth on crypto and could not end ahead on shares. From the week
+# whose first day is GUARD_ENTRY_SELL_FROM on, the sale is at the ENTRY of the first day called flat or down:
+#   shares  that day's open - the ticket is up the evening before, and the buy is at an open too;
+#   crypto  both legs at the reader's hour, 09:00 Brussels time (src/MarketTrader.py Prices.exec_price): the buy on
+#           the first up day, the sale on the first flat or down day, a position held to the week's end on the
+#           morning after it. The close before the day (00:00 UTC) precedes the 00:05 ticket, so mirroring the old
+#           buy would have made both legs unfollowable. Without the hour's bar a leg falls back to the close before
+#           its day and the week is not live.
+# Weeks before it keep the old rule and their money; every point says which rule booked it (index 10: "close" or
+# "entry") and carries the week's money under the old rule (index 11), so the old series stays its own line.
+GUARD_ENTRY_SELL_FROM = "2026-12-28"
+GUARD_RULE_ENTRY = ("from the week of 28 Dec 2026: the same permission and trigger, but a held position is sold at the entry of "
+                    "the first day whose daily call is flat or down - that day's open for a share; for a coin both the buy and "
+                    "the sale are booked at 09:00 Brussels time, and a position held to the week's end is sold the morning "
+                    "after it - so a day called flat or down is never held")
+
+
+def guard_held(days, entry, exit_day, reason, sell="close"):
+    """
+    The game days one guarded position is held over: from its entry day to
+    its exit day inclusive under the old rule (sold at that day's close) and
+    for a week-end sale; under the entry-sell rule (GUARD_ENTRY_SELL_FROM) a
+    guard sale happens at the START of the exit day, so that day is not held.
+    """
+    held = [d for d in days if entry <= d < exit_day]
+    return held if (sell == "entry" and reason == "guard") else held + [exit_day]
 
 
 def guard_trades(days, verdict):
@@ -1078,7 +1389,7 @@ def next_session(market, day):
     return d.isoformat()
 
 
-def guarded_week(conn, market, path, week_followed, k=K_BINS, stake=None, fee=FEE_PER_LEG):
+def guarded_week(conn, market, path, week_followed, k=K_BINS, stake=None, fee=FEE_PER_LEG, sell_from=None):
     """
     The week game played with the daily guard (GUARD_RULE) - the rule the
     user page follows for its week positions since 17 Oct 2026; the plain
@@ -1105,9 +1416,17 @@ def guarded_week(conn, market, path, week_followed, k=K_BINS, stake=None, fee=FE
     reason, move in percent]; the money under the market's Costs (whole
     shares at Bolero's costs for the shares), 0 for a share position whose
     money buys no whole share.
+
+    The sale of a guarded position follows the week's sell rule
+    (GUARD_ENTRY_SELL_FROM, `sell_from` for a test or a what-if): "close"
+    for the weeks before it, "entry" from it on. A point is [week, row,
+    positions, money, total, live, market, by_symbol, trades, guarded, sell
+    rule, money under the old rule]; a record from before 2026-12-22 ends at
+    `guarded` and is all "close".
     """
     if not week_followed or not week_followed.get("points"):
         return None
+    sell_from = GUARD_ENTRY_SELL_FROM if sell_from is None else sell_from
     stake = stake_for(market) if stake is None else stake
     costs = costs_for(market, fee)
     base = base_market(market)
@@ -1135,6 +1454,7 @@ def guarded_week(conn, market, path, week_followed, k=K_BINS, stake=None, fee=FE
     symbols = [i["symbol"] for i in instruments(conn, market, active_only=False)]
     bars = {i["symbol"]: bars_by_date(conn, base_instrument_id(conn, i)) for i in instruments(conn, base, active_only=False)}
     bar_days = {symbol: sorted(b) for symbol, b in bars.items()}
+    paid, _day_paid = dividend_reader(conn, base)     # a share position is bought at an open: every ex-date after its entry day up to its exit day is its
 
     def entry_price(symbol, day):
         """The price a position bought on `day` is booked from: the day's open for shares, the close before it for crypto."""
@@ -1164,7 +1484,7 @@ def guarded_week(conn, market, path, week_followed, k=K_BINS, stake=None, fee=FE
         if a is None or z is None or a <= 0 or z <= 0:
             return None
         ret = math.log(z / a)
-        return costs.position(ret, scale * stake, 1, a) or 0.0, ret
+        return costs.position(ret, scale * stake, 1, a, paid(symbol, held[0], held[-1])) or 0.0, ret
 
     def verdict_for(symbol):
         def verdict(d):
@@ -1172,21 +1492,75 @@ def guarded_week(conn, market, path, week_followed, k=K_BINS, stake=None, fee=FE
             return calls.get((m, symbol, d)) if m else None
         return verdict
 
-    def run_week(symbol, days, scale, close_day):
+    hour = {}
+
+    def hour_prices(symbol):
+        """The instrument's prices at the reader's hour (MarketTrader.Prices), read once; None when they cannot be."""
+        if "prices" not in hour:
+            try:
+                try:
+                    from src.MarketTrader import Prices, _bars, _hourly, exec_instant
+                except ImportError:
+                    from MarketTrader import Prices, _bars, _hourly, exec_instant
+                hour["prices"] = {i["symbol"]: Prices(base, _bars(conn, base_instrument_id(conn, i)), _hourly(conn, base_instrument_id(conn, i)))
+                                  for i in instruments(conn, base, active_only=False)}
+                hour["instant"] = exec_instant
+            except Exception as exc:      # the trader's module is not this one's to break on
+                print(f"{market}: the reader's-hour prices could not be read - {type(exc).__name__}: {exc}")
+                hour["prices"], hour["instant"] = {}, None
+        return hour["prices"].get(symbol)
+
+    def legs(symbol, e, x, reason, sell):
+        """
+        (entry price, exit price, followable) of one position bought on day `e` and sold on day `x` under the
+        week's sell rule. "close": the book's old prices (entry_price, exit_price). "entry" (GUARD_ENTRY_SELL_FROM):
+        a share is bought at e's open and sold at x's open on a guard sale (x's close at the week's end); a coin's
+        legs are both at the reader's hour (Prices.exec_price) - the sale on x for a guard sale, on the morning
+        after x at the week's end - followable only when both hours' bars are stored.
+        """
+        if sell != "entry":
+            return entry_price(symbol, e), exit_price(symbol, x), True
+        if rule == "open":
+            b = bars.get(symbol, {})
+            return (b[e][0] if e in b else None), ((b[x][0] if x in b else None) if reason == "guard" else exit_price(symbol, x)), True
+        p = hour_prices(symbol)
+        if p is None:
+            return None, None, False
+        out_day = x if reason == "guard" else next_session(base, x)
+        return p.exec_price(e), p.exec_price(out_day), p.followable(e) and p.followable(out_day)
+
+    def trade_money(symbol, e, x, reason, scale, sell):
+        """One position at `scale` times the stake under the sell rule: (money, log move, followable) - None when a price is missing."""
+        a, z, ok = legs(symbol, e, x, reason, sell)
+        if a is None or z is None or a <= 0 or z <= 0:
+            return None
+        ret = math.log(z / a)
+        return costs.position(ret, scale * stake, 1, a, paid(symbol, e, x)) or 0.0, ret, ok
+
+    def run_week(symbol, days, scale, close_day, sell="close"):
         """
         The positions of one instrument over the week's days in the daily record; a position still held after
         them runs to the week's close (`close_day`, its last game day: a last day missing from the daily record
         has no call and keeps the position) when that day has a price, else to the last day present. A position
-        whose price is missing keeps its place with money None (the week is then not live).
+        whose price is missing keeps its place with money None (the week is then not live). Returns (positions,
+        every leg followable).
         """
         trades, entry = guard_trades(days, verdict_for(symbol))
         end = close_day if close_day and exit_price(symbol, close_day) is not None else (days[-1] if days else None)
-        out = []
+        out, followable = [], True
         for e, x, reason in trades + ([(entry, end, "week end")] if entry is not None and end else []):
-            held = [d for d in days if e <= d < x] + [x]
-            got = money(symbol, held, scale)
+            got = trade_money(symbol, e, x, reason, scale, sell)
+            followable = followable and (got is None or got[2])
             out.append([symbol, e, x, None if got is None else round(got[0], 4), reason, None if got is None else move_pct(got[1])])
-        return out
+        return out, followable
+
+    made = ticket_times(path, base)
+
+    def in_time(days):
+        """Every day's daily ticket was up before the reader's hour of that day (the entry-sell rule's test for a coin)."""
+        hour_prices(None)
+        instant = hour.get("instant")
+        return instant is not None and all(made.get(d) is not None and made[d] < instant(d, base) for d in days)
 
     def expected_days(w):
         """The game days of the ISO week ending on `w`: Monday to `w` for crypto, the Euronext sessions among them for shares."""
@@ -1216,11 +1590,22 @@ def guarded_week(conn, market, path, week_followed, k=K_BINS, stake=None, fee=FE
         # call for: the week cannot be vouched for as followed; a day without a bar was no game day (a closure)
         gap = any(d in bars.get(sym, {}) for d in expected if d not in settled_base for sym in symbols)
         trades = []
+        sell = "entry" if guarded and expected[0] >= sell_from else "close"
+        followable, old_pnl = True, None
         if model and guarded:
+            old_trades = []
             for symbol in symbols:
                 scale = week_up.get((model, symbol, w)) or 0.0
                 if scale > 0:
-                    trades.extend(run_week(symbol, days, scale, expected[-1]))
+                    got, ok = run_week(symbol, days, scale, expected[-1], sell)
+                    trades.extend(got)
+                    followable = followable and ok
+                    if sell == "entry":       # the same week under the old rule: the old series' own line
+                        old_trades.extend(run_week(symbol, days, scale, expected[-1], "close")[0])
+            if sell == "entry":
+                old_pnl = round(sum(t[3] for t in old_trades if t[3] is not None), 4)
+                # a coin's legs are at the reader's hour: the daily tickets had to be up before it
+                followable = followable and (rule == "open" or in_time(days))
         elif model:
             # a week from before the daily game's record (the week history goes back further): no daily call to
             # guard with, so the plain week - each up call held from the week's start to its close
@@ -1234,26 +1619,44 @@ def guarded_week(conn, market, path, week_followed, k=K_BINS, stake=None, fee=FE
             if t[3] is not None:
                 by_symbol[t[0]] = round(by_symbol.get(t[0], 0.0) + t[3], 4)
         total += pnl
-        live = wlive and guarded and priced and not gap and all(day_live.get(d, False) for d in days)
+        live = wlive and guarded and priced and followable and not gap and all(day_live.get(d, False) for d in days)
         if live:
             first_live = first_live or w
             live_total += pnl
             live_market += market_pnl or 0.0
             live_weeks += 1
             live_positions += len(trades)
-        points.append([w, model, len(trades), round(pnl, 4), round(total, 4), live, market_pnl, by_symbol, trades, guarded])
+        points.append([w, model, len(trades), round(pnl, 4), round(total, 4), live, market_pnl, by_symbol, trades, guarded,
+                       sell if guarded else None, round(pnl, 4) if old_pnl is None else old_pnl])
 
-    return {"rule": GUARD_RULE, "forward_from": GUARD_FORWARD_FROM, "points": points, "first_live": first_live, "total": round(total, 4),
+    def now_legs(sell):
+        """guarded_now's prices under the running week's sell rule: (trade, entry price of a day)."""
+        def trade(symbol, e, x, reason, scale):
+            got = trade_money(symbol, e, x, reason, scale, sell)
+            return None if got is None else got[:2]
+
+        def entry_of(symbol, day):
+            return legs(symbol, day, day, "week end", sell)[0]
+        return trade, entry_of
+
+    return {"rule": GUARD_RULE, "rule_entry": GUARD_RULE_ENTRY, "sell_from": sell_from,
+            "forward_from": GUARD_FORWARD_FROM, "points": points, "first_live": first_live, "total": round(total, 4),
             "live_total": round(live_total, 4), "live_market": round(live_market, 4), "live_weeks": live_weeks,
             "live_positions": live_positions,
             "now": guarded_now(conn, market, path, week_followed.get("next_pick"), day_followed.get("next_pick"),
                                base_days, verdict_for, words, week_of, k, money=money, entry_price=entry_price,
-                               exit_price=exit_price)}
+                               exit_price=exit_price, sell_from=sell_from, legs_for=now_legs)}
 
 
 def guarded_now(conn, market, path, week_model, day_model_next, base_days, verdict_for, words, week_of_fn, k=K_BINS, money=None, entry_price=None,
-                exit_price=None):
-    """The week in progress under the guard (guarded_week's `now`), or None when the tickets do not line up."""
+                exit_price=None, sell_from=None, legs_for=None):
+    """
+    The week in progress under the guard (guarded_week's `now`), or None when the tickets do not line up.
+    `sell_at` says when the running week's sales are booked: "close" (the running day's close, the rule until
+    GUARD_ENTRY_SELL_FROM) or "entry" (the entry of the day called flat or down: a "sell" is then that day's open for
+    a share, 09:00 Brussels time for a coin; the week's end stays the close for a share and is the morning after for
+    a coin). `legs_for(sell)` gives the rule's prices (guarded_week); without it the old prices are used.
+    """
     base = base_market(market)
     week_next = next_day_predictions(conn, market, path)
     day_next = next_day_predictions(conn, base, path)
@@ -1263,6 +1666,8 @@ def guarded_now(conn, market, path, week_model, day_model_next, base_days, verdi
     first_day = next_session(base, week_next["made_on"])
     if week_of_fn(running) != week_of_fn(first_day):
         return None          # the week ticket is not this week's (a run missed it, or the week has closed): no guard to apply
+    sell = "entry" if first_day >= (GUARD_ENTRY_SELL_FROM if sell_from is None else sell_from) else "close"
+    trade, entry_of = legs_for(sell) if (legs_for and sell == "entry") else (None, None)
     settled = [d for d in base_days if week_of_fn(d) == week_of_fn(running) and d < running]
     is_last = (date.fromisoformat(running).weekday() == 6) if base == "crypto" else week_closed_by("sharesweek", running)
     out = {}
@@ -1287,18 +1692,26 @@ def guarded_now(conn, market, path, week_model, day_model_next, base_days, verdi
                 reason = "guard" if trades else "call"
         closed = []
         for e, x, r in trades:
+            if trade:
+                got = trade(symbol, e, x, r, scale)
+                ratio = math.exp(got[1]) if got is not None else None
+                a = entry_of(symbol, e)
+                closed.append([e, x, r, None if got is None else round(got[0], 4), None if got is None else round(got[1], 6),
+                               a, None if a is None or ratio is None else a * ratio])
+                continue
             got = money(symbol, [d for d in settled if e <= d <= x], scale) if money else None
             closed.append([e, x, r, None if got is None else round(got[0], 4), None if got is None else round(got[1], 6),
                            entry_price(symbol, e) if entry_price else None, exit_price(symbol, x) if exit_price else None])
         held_from = entry if entry is not None else (running if action == "buy" else None)
+        price_of = entry_of or entry_price
         out[symbol] = {"action": action, "reason": reason, "entry": held_from, "scale": scale,
-                       "entry_price": (entry_price(symbol, held_from) if entry_price and held_from else None),
+                       "entry_price": (price_of(symbol, held_from) if price_of and held_from else None),
                        "call": word, "sold_on": trades[-1][1] if trades and entry is None else None,
                        # None unless every sale's money is known: a partial sum would read as the whole
                        "realized": round(sum(c[3] for c in closed), 4) if closed and all(c[3] is not None for c in closed) else None,
                        "trades": closed}
     return {"running_day": running, "first_day": first_day, "last_day": is_last, "week_model": week_model, "day_model": day_model_next,
-            "settled_days": settled, "symbols": out}
+            "settled_days": settled, "symbols": out, "sell_at": sell}
 
 
 def day_records(conn, market, days=CHART_DAYS, k=K_BINS):
@@ -1319,6 +1732,7 @@ def day_records(conn, market, days=CHART_DAYS, k=K_BINS):
     costs = costs_for(market)
     stake = stake_for(market)
     entry_of = entry_closes(conn, market) if costs.whole else (lambda *_: None)
+    _paid, day_paid = dividend_reader(conn, market)
     out = []
     for day in dates:
         game_day = load_game_day(conn, market, day)
@@ -1351,7 +1765,7 @@ def day_records(conn, market, days=CHART_DAYS, k=K_BINS):
             # size is above zero and scales the stake by it (until 13 Oct 2026 this used the bin rule at full stake,
             # so the Day by day table showed the RL Position Model trading on days it sat out)
             long, scale = position_of(r["bin"], r["meta"], k)
-            made = costs.position(r["actual_return"], scale * stake, 1, entry_of(r["symbol"], day, r["actual_return"])) if long and r["actual_return"] is not None else None
+            made = costs.position(r["actual_return"], scale * stake, 1, entry_of(r["symbol"], day, r["actual_return"]), day_paid(r["symbol"], day)) if long and r["actual_return"] is not None else None
             if made is not None:
                 entry["trades"] += 1
                 entry["pnl_cash"] += made
@@ -1457,6 +1871,7 @@ def export_results_csv(conn, path, market):
     costs = costs_for(market)
     stake = stake_for(market)
     entry_of = entry_closes(conn, market) if costs.whole else (lambda *_: None)
+    _paid, day_paid = dividend_reader(conn, market)
     folder = os.path.join(path, "data", "markets", market)
     os.makedirs(folder, exist_ok=True)
     by_year = {}
@@ -1472,7 +1887,7 @@ def export_results_csv(conn, path, market):
                 # pnl_cash through position_of, as every book reads it: a sized row's size decides long and scales the stake
                 # (the bin rule at full stake until 13 Oct 2026, which contradicted the sized "pnl" column next to it)
                 long, scale = position_of(r["predicted_bin"], r["meta"])
-                made = costs.position(r["actual_return"], scale * stake, 1, entry_of(r["symbol"], r["for_date"], r["actual_return"])) if long else None
+                made = costs.position(r["actual_return"], scale * stake, 1, entry_of(r["symbol"], r["for_date"], r["actual_return"]), day_paid(r["symbol"], r["for_date"])) if long else None
                 writer.writerow([r["for_date"], r["model"], r["symbol"], r["predicted_bin"], r["actual_bin"], f"{r['actual_return']:.8f}",
                                  r["hit_exact"], r["hit_adjacent"], r["hit_direction"], f"{r['pnl']:.8f}",
                                  f"{made or 0.0:.4f}"])
@@ -1480,13 +1895,13 @@ def export_results_csv(conn, path, market):
     return files
 
 
-def export_page_json(conn, path, market, chart_days=CHART_DAYS, top_models=TOP_MODELS, fee=FEE, k=K_BINS):
-    """data/markets/<market>.json: everything the market page draws."""
+def export_page_json(conn, path, market, chart_days=CHART_DAYS, top_models=TOP_MODELS, fee=FEE, k=K_BINS, plan_rule_from=None):
+    """data/markets/<market>.json: everything the market page draws. `plan_rule_from` moves the plan's break (PLAN_RULE_FROM) for a test."""
     models = model_summary(conn, market, k)
     book = ledger(conn, market, k)
     # what following the page's own plan made, picked day by day from the record before each day (before the
     # open book is dropped for the markets without one: followed_plan reads the rule's own book)
-    followed = followed_plan(conn, market, book, path=path, k=k)
+    followed = followed_plan(conn, market, book, path=path, k=k, rule_from=plan_rule_from)
     # the week game played with the daily guard - the user page's week positions (GUARD_RULE)
     guarded = guarded_week(conn, market, path, followed, k) if is_week_game(market) else None
     upcoming = next_day_predictions(conn, market, path)
@@ -1518,7 +1933,16 @@ def export_page_json(conn, path, market, chart_days=CHART_DAYS, top_models=TOP_M
     if market not in OPEN_RULE_MARKETS:
         book.pop("open", None)
         book["short"].pop("open", None)
+        book["market_positions"].pop("open", None)
     for m in models:
+        # the plan's ranking figures of the row (book_edge over the window before the next pick, 2026-12-22):
+        # markets.js pickPlan / pickWeek pick from these by the same rule as plan_pick
+        edge = ((followed or {}).get("edges") or {}).get(m["name"]) or {}
+        m["plan_days"] = edge.get("days")
+        m["plan_positions"] = edge.get("positions")
+        m["plan_edge"] = edge.get("mean")
+        m["plan_edge_se"] = edge.get("se")
+        m["plan_bound"] = edge.get("bound")
         st = book["hold"]["stats"].get(m["name"])
         m["hold_total"] = st["total"] if st else None
         m["hold_trades"] = st["trades"] if st else None
@@ -1560,6 +1984,10 @@ def export_page_json(conn, path, market, chart_days=CHART_DAYS, top_models=TOP_M
     newest = latest_edges(conn, market)
     record = {
         "market": market, "generated_at": utc_now(), "k": k, "fee": fee, "chance": chance_levels(k),
+        # the line a row's rates are read against (2026-12-22): per row in models[].chance_*, per day in daily[].chance_exact;
+        # "chance" above stays the design's levels, which the stored days do not hold to
+        "chance_line": {"kind": "column_frequency", "alpha": CHANCE_ALPHA, "z": CHANCE_Z, "min_days": MIN_RANK_DAYS,
+                        "text": "each instrument's most frequent bin over the game days before the day: its hit rate on the row's own scored days"},
         "newest_game_day": newest["date"] if newest else None,
         "instruments": instruments_out, "models": models, "drawn_models": drawn, "best_model": drawn[0] if drawn else None,
         "trading": {"stake": stake_for(market), "fee_per_leg": None if costs_for(market).whole else FEE_PER_LEG,
@@ -1651,6 +2079,24 @@ def _guard_check():
     assert next_session("crypto", "2026-10-17") == "2026-10-18" and next_session("shares", "2026-10-16") == "2026-10-19"
     assert next_session("sharesweek", "2026-04-02") == "2026-04-07" and next_session("shares", "2026-11-25") == "2026-11-26", "Easter is skipped, Thanksgiving no longer"
     print("guard rule: bought on an up daily call, held until a flat or down one (sold at that day's close), bought again on the next up call")
+    # 2026-12-22 (GUARD_ENTRY_SELL_FROM): with a daily call that is always right, the entry-sell rule holds no day with a
+    # negative return; the old rule held every day it sold on, which such a call had named down
+    import random
+    rng = random.Random(5)
+    held_down_old = positions = 0
+    for _ in range(400):
+        rets = {d: rng.gauss(0.0, 1.0) for d in days}
+        trades, open_entry = guard_trades(days, lambda d: rets[d] > 0)
+        for e, x, reason in trades + ([(open_entry, days[-1], "week end")] if open_entry else []):
+            positions += 1
+            new_held = guard_held(days, e, x, reason, "entry")
+            assert new_held and all(rets[d] > 0 for d in new_held), ("entry-sell rule: a held day with a negative return", e, x, reason, rets)
+            assert guard_held(days, e, x, reason) == [d for d in days if e <= d <= x]
+            held_down_old += sum(1 for d in guard_held(days, e, x, reason, "close") if rets[d] <= 0)
+    assert positions > 300 and held_down_old > 100, (positions, held_down_old)
+    assert guard_held(days, "d1", "d3", "guard", "entry") == ["d1", "d2"] and guard_held(days, "d1", "d3", "guard", "close") == ["d1", "d2", "d3"]
+    assert guard_held(days, "d2", "d5", "week end", "entry") == ["d2", "d3", "d4", "d5"], "a position held to the week's end holds its last day under both rules"
+    print(f"guard sale at the entry of the flat or down day: no held day called down over {positions} positions (the old rule held {held_down_old})")
 
 
 def _self_check():
@@ -1852,8 +2298,10 @@ def _self_check():
         assert ticket_written(late_path) == datetime.fromisoformat(late_data["madeAt"])
         relived = followed_plan(conn, "crypto", ledger(conn, "crypto"), path=root)
         for _p in relived["points"]:   # the per-symbol money of a point adds up to its day, one entry per position
-            assert len(_p) == 10 and isinstance(_p[8], dict) and set(_p[9]) == set(_p[8]) and abs(sum(_p[8].values()) - _p[4]) < 1e-3, ("per-symbol money", _p)
+            assert len(_p) == 12 and isinstance(_p[8], dict) and set(_p[9]) == set(_p[8]) and abs(sum(_p[8].values()) - _p[4]) < 1e-3, ("per-symbol money", _p)
             assert len(_p[8]) == _p[3], ("one entry per position", _p)
+            # the market's positions that day and the followed positions' exposure (2026-12-22): five coins, and the sizes added up
+            assert _p[10] == 5 and (_p[11] == _p[3] if _p[1] != "Sized Model" else _p[11] == 2 * _p[3]), ("market positions and exposure", _p)
         flags = [p_[6] for p_ in relived["points"]]
         assert flags[26] is False and flags[21:26] == [True] * 5 and flags[27:] == [True] * 3, flags
         assert relived["first_live"] == tdates[21] and relived["live_days"] == 8, "a late ticket after the live start is left out of the live total"
@@ -2146,6 +2594,467 @@ def _self_check():
     print("MarketSettle self-check OK")
 
 
+def _plan_fixture(root, thin=False, rule_from=None, game="crypto"):
+    """
+    A falling synthetic crypto market with three rows, exported like a page (2026-12-22; the plan's rule in
+    _plan_check and in test/markets.test.js, which holds markets.js pickPlan and pickWeek to this record's own pick):
+      Edge Model    names every bin right, so it is long on the better half of the slots - its positions lose less
+                    than the market's, but in a falling market they lose, and it has many of them;
+      Idle Model    one position every second day in turn, without skill - few costs, the highest total;
+                    `thin`: one every fifth day instead (under the minimum positions) and no Edge Model;
+      Always Model  long everywhere: the market itself.
+    `game` "cryptoweek": the same three rows on the week game (its last 20 weeks) - the week card's pick.
+    Returns the page record (export_page_json; `rule_from` moves the plan's break).
+    """
+    import numpy as np
+    try:
+        from src.MarketData import connect, install_universe, upsert_bars
+        from src.MarketGame import build_game, store_game_days
+    except ImportError:
+        from MarketData import connect, install_universe, upsert_bars
+        from MarketGame import build_game, store_game_days
+    rng = np.random.default_rng(11)
+    conn = connect(":memory:")
+    install_universe(conn)
+    days = [(date(2024, 1, 1) + timedelta(days=i)).isoformat() for i in range(400 if game == "crypto" else 420)]
+    for member in instruments(conn, "crypto"):
+        walk = 100.0 * np.exp(np.cumsum(rng.normal(-0.015, 0.01, size=len(days))))
+        upsert_bars(conn, member["id"], [{"date": d, "open": c, "high": c, "low": c, "close": c, "volume": 1.0} for d, c in zip(days, walk)], fetched_at="t")
+    game_days, symbols = build_game(conn, game, k=10, min_history=250 if game == "crypto" else 30)
+    store_game_days(conn, game, game_days, symbols)
+    folder = os.path.join(root, "data", "database", game)
+    os.makedirs(folder)
+    every = 5 if thin else 2
+    for j, day in enumerate(game_days[-(40 if game == "crypto" else 20):]):
+        d = date.fromisoformat(day["date"])
+        idle = [9 if (j % every == 0 and p == (j // every) % 5) else 0 for p in range(5)]
+        rows = [{"name": "Idle Model", "predictions": [idle]}, {"name": "Always Model", "predictions": [[9] * 5]}]
+        if not thin:
+            rows.insert(0, {"name": "Edge Model", "predictions": [list(day["bins"])]})
+        with open(os.path.join(folder, f"{d.year}-{d.month}-{d.day}.json"), "w") as handle:
+            json.dump({"realResult": day["bins"], "currentPrediction": rows, "newPrediction": [dict(r, predictions=[[9, 0, 9, 0, 9]]) for r in rows]}, handle)
+    settle_market(conn, root, game, log=lambda *_: None)
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()):       # the order book's notes are not this fixture's
+        _out, record = export_page_json(conn, root, game, chart_days=45, plan_rule_from=rule_from)
+    conn.close()
+    return record
+
+
+def _plan_check():
+    """The plan's rule, the chance line and the matched yardstick's inputs (2026-12-22): python3 -m src.MarketSettle."""
+    import tempfile
+    # book_edge by hand: two days, two slots a day. The market made [1, -3] and [-1, -5]; a row long on the first slot
+    # of each day holds the better half: its positions' mean 0 against the market's -2 on the same slots
+    hand = {"S": [2, 2], "M": [-2.0, -6.0], "C": [1.0, 1.0], "R": [1.0, -1.0]}
+    edge = book_edge(hand, [1, 1], 0, 2)
+    assert edge["days"] == 2 and edge["positions"] == 2 and abs(edge["mean"] - 2.0) < 1e-12 and abs(edge["market_mean"] + 2.0) < 1e-12, edge
+    assert abs(edge["se"]) < 1e-12 and abs(edge["bound"] - 2.0) < 1e-12, "both days gave the same excess: no spread"
+    always = book_edge({"S": [2, 2], "M": [-2.0, -6.0], "C": [2.0, 2.0], "R": [-2.0, -6.0]}, [2, 2], 0, 2)
+    assert abs(always["mean"]) < 1e-12 and always["bound"] <= 1e-12, "a row that is always long is the market: no edge, whatever the market did"
+    never = book_edge({"S": [2, 2], "M": [-2.0, -6.0], "C": [0.0, 0.0], "R": [0.0, 0.0]}, [0, 0], 0, 2)
+    assert never["mean"] is None and never["bound"] is None and never["positions"] == 0, "a row that never trades has no edge: not trading earns nothing"
+    # doubling every position's size leaves the per-position edge where it is
+    sized = book_edge({"S": [2, 2], "M": [-2.0, -6.0], "C": [2.0, 2.0], "R": [2.0, -2.0]}, [1, 1], 0, 2)
+    assert abs(sized["mean"] - 2.0) < 1e-12, sized
+    assert plan_pick({"A": {"bound": 0.4, "days": 12, "positions": 20}, "B": {"bound": 0.9, "days": 9, "positions": 30},
+                      "C": {"bound": 0.7, "days": 12, "positions": 4}}, 10, 10) == ("A", "book"), "too few days or positions: not ranked"
+    assert plan_pick({"A": {"bound": 0.0, "days": 12, "positions": 20}, "B": {"bound": -0.2, "days": 30, "positions": 90}}, 10, 10) == (None, "wait")
+    assert plan_pick({"A": {"bound": None, "days": 12, "positions": 20}}, 10, 10) == (None, "wait") and plan_pick({}, 10, 10) == (None, "wait")
+    assert plan_pick({"B": {"bound": 0.5, "days": 12, "positions": 20}, "A": {"bound": 0.5, "days": 12, "positions": 20}}, 10, 10, ["B", "A"]) == ("B", "book")
+
+    with tempfile.TemporaryDirectory() as root:
+        old = _plan_fixture(root, rule_from="2999-01-01")
+    fol = old["trading"]["followed"]
+    by = {m["name"]: m for m in old["models"]}
+    edge_m, idle_m, always_m = by["Edge Model"], by["Idle Model"], by["Always Model"]
+    # the defect: the old rule's book is the row with the FEWEST positions and no edge; the row whose positions beat
+    # the market's has the lower total only because it trades more
+    assert fol["next_pick"] == "Idle Model" and fol["next_picked_by"] == "book" and fol["next_rule"] == "total", (fol["next_pick"], fol["next_picked_by"])
+    assert idle_m["trades"] == 20 < edge_m["trades"] < always_m["trades"] == 200 and idle_m["pnl_cash_total"] > edge_m["pnl_cash_total"] > always_m["pnl_cash_total"]
+    assert edge_m["pnl_cash_per_trade"] > idle_m["pnl_cash_per_trade"], "per position the busy row did better"
+    assert edge_m["plan_bound"] > 0 and edge_m["plan_edge"] > 2 * edge_m["plan_edge_se"] and edge_m["plan_days"] == 40 and edge_m["plan_positions"] == edge_m["trades"]
+    assert abs(always_m["plan_edge"]) < 1e-9 and always_m["plan_bound"] <= 1e-9 and idle_m["plan_bound"] is not None, (always_m, idle_m)
+    assert all(p[2] in ("book", "exact", None) for p in fol["points"]), "before the break no point waits"
+
+    with tempfile.TemporaryDirectory() as root:
+        new = _plan_fixture(root, rule_from="2000-01-01")
+    fol_new = new["trading"]["followed"]
+    assert fol_new["next_pick"] == "Edge Model" and fol_new["next_picked_by"] == "book" and fol_new["next_rule"] == "edge", (fol_new["next_pick"], fol_new["next_picked_by"])
+    assert fol_new["rule_from"] == "2000-01-01" and fol_new["window"] == PLAN_WINDOW and fol_new["min_days"] == MIN_RANK_DAYS and fol_new["margin_se"] == PLAN_MARGIN_SE
+    pts = fol_new["points"]
+    # no row has MIN_RANK_DAYS scored days before the eleventh day: the plan waits - no row, no position, no money
+    assert all(p[1] is None and p[2] == "wait" and p[3] == 0 and p[4] == 0.0 and p[8] == {} and p[11] == 0.0 for p in pts[:MIN_RANK_DAYS]), pts[:MIN_RANK_DAYS]
+    assert all(p[1] == "Edge Model" and p[2] == "book" for p in pts[MIN_RANK_DAYS:]), [p[:3] for p in pts[MIN_RANK_DAYS:]]
+    # no lookahead: each pick's figures are the record BEFORE the day - rebuilt by hand for one day from the per-slot results
+    assert [p[0] for p in pts] == new["trading"]["dates"]
+
+    # the dated break in one record: the old rule's picks before it stay what they were, the new rule's follow from it
+    dates = old["trading"]["dates"]
+    with tempfile.TemporaryDirectory() as root:
+        mixed = _plan_fixture(root, rule_from=dates[30])
+    mpts = mixed["trading"]["followed"]["points"]
+    assert [p[:5] for p in mpts[:30]] == [p[:5] for p in fol["points"][:30]], "the days before the break keep the old rule's row and money"
+    assert [p[:5] for p in mpts[30:]] == [p[:5] for p in pts[30:]] and mixed["trading"]["followed"]["rule_from"] == dates[30]
+    assert any(p[1] == "Idle Model" for p in mpts[:30]) and all(p[1] == "Edge Model" for p in mpts[30:])
+
+    with tempfile.TemporaryDirectory() as root:
+        wait = _plan_fixture(root, thin=True, rule_from="2000-01-01")
+    fol_wait = wait["trading"]["followed"]
+    # no book ahead: the market itself has no edge and the idle row is under the minimum positions. What the readers
+    # of the record get: no row on any point and no next pick - src/MarketTrader.py reads that as no call
+    assert fol_wait["next_pick"] is None and fol_wait["next_picked_by"] == "wait" and all(p[1] is None and p[2] == "wait" for p in fol_wait["points"])
+    assert fol_wait["total"] == 0.0 and fol_wait["live_positions"] == 0 and {m["name"]: m["plan_positions"] for m in wait["models"]}["Idle Model"] == 8
+    # the week game: the same two rules on the weeks, from WEEK_PLAN_MIN_TRADES positions on (the Week ahead card's pick)
+    week = {}
+    for name, thin_rows, start in (("old", False, "2999-01-01"), ("edge", False, "2000-01-01"), ("wait", True, "2000-01-01")):
+        with tempfile.TemporaryDirectory() as root:
+            week[name] = _plan_fixture(root, thin=thin_rows, rule_from=start, game="cryptoweek")["trading"]["followed"]
+    assert week["old"]["min_trades"] == WEEK_PLAN_MIN_TRADES and (week["old"]["next_pick"], week["old"]["next_rule"]) == ("Idle Model", "total"), week["old"]["next_pick"]
+    assert (week["edge"]["next_pick"], week["edge"]["next_picked_by"], week["edge"]["next_rule"]) == ("Edge Model", "book", "edge"), week["edge"]["next_pick"]
+    assert (week["wait"]["next_pick"], week["wait"]["next_picked_by"]) == (None, "wait") and week["wait"]["edges"]["Idle Model"]["positions"] == 4 < WEEK_PLAN_MIN_TRADES
+    assert all(p[2] == "wait" for p in week["edge"]["points"][:MIN_RANK_DAYS]) and all(p[1] == "Edge Model" for p in week["edge"]["points"][MIN_RANK_DAYS:])
+    print(f"plan rule: the old rule followed the idle row ({idle_m['trades']} positions, {idle_m['pnl_cash_total']:+.2f}) over the row whose positions beat the market's "
+          f"({edge_m['trades']} positions, {edge_m['pnl_cash_total']:+.2f}, edge {edge_m['plan_edge']:+.3f} a position, bound {edge_m['plan_bound']:+.3f}); "
+          "the edge rule follows that row, waits when no bound is above zero, and the days before the break keep their row")
+
+    # --- the chance line (2026-12-22): the frequency baseline's hit rate on each row's own scored slots ------------------
+    try:
+        from src.MarketData import connect
+    except ImportError:
+        from MarketData import connect
+    toy = connect(":memory:")
+    toy.executescript(GAME_SCHEMA)
+    edges9 = json.dumps([-0.04, -0.03, -0.02, -0.01, 0.0, 0.01, 0.02, 0.03, 0.04])
+    for j, b in enumerate([3, 3, 5, 5, 5, 2]):
+        toy.execute("INSERT INTO game_days (market, date, position, symbol, ret, bin, edges) VALUES ('toy', ?, 0, 'A', 0.0, ?, ?)", (f"2026-01-0{j + 1}", b, edges9))
+    calls = frequency_calls(toy, "toy")
+    assert ("A", "2026-01-01") not in calls and [calls[("A", f"2026-01-0{j}")][0] for j in range(2, 7)] == [3, 3, 3, 3, 5], calls
+    assert calls[("A", "2026-01-06")][1] == 1 and calls[("A", "2026-01-02")][1] == -1, "the call's direction is its bin's side of zero"
+    assert set(frequency_calls(toy, "toy", since="2026-01-05")) == {("A", "2026-01-05"), ("A", "2026-01-06")}, "since limits the entries, not the counts"
+    toy.close()
+    # on the fixture every row is scored on the same 200 slots, so all three read the same line - and it is the
+    # baseline's own rate there, not 1/K; the per-day line averages to it
+    lines = {(m["chance_exact"], m["chance_adjacent"], m["chance_direction"], m["chance_positions"]) for m in old["models"]}
+    assert len(lines) == 1 and edge_m["chance_positions"] == 200 and 0.0 < edge_m["chance_exact"] < 0.5 and edge_m["chance_exact"] <= edge_m["chance_adjacent"], lines
+    per_day = [d["chance_exact"] for d in old["daily"]]
+    assert len(per_day) == 40 and all(v is not None for v in per_day) and abs(sum(per_day) / 40 - edge_m["chance_exact"]) < 1e-9
+    assert old["chance"]["exact"] == 0.1 and old["chance_line"]["kind"] == "column_frequency" and old["chance_line"]["min_days"] == MIN_RANK_DAYS
+    print(f"chance line: the frequency baseline's own hit rate on a row's scored slots ({edge_m['chance_exact']:.1%} exact, "
+          f"{edge_m['chance_adjacent']:.1%} within one bin on the fixture, where the design says 10% and 28%)")
+
+
+def _guard_week_check():
+    """
+    The guarded week on a synthetic Euronext market under both sell rules (2026-12-22): a week row that calls every
+    share up, a daily row whose call is always right (up exactly on the days that rose). python3 -m src.MarketSettle.
+    """
+    import tempfile
+    import numpy as np
+    try:
+        from src.MarketData import connect, install_universe, upsert_bars
+        from src.MarketGame import build_game, store_game_days
+    except ImportError:
+        from MarketData import connect, install_universe, upsert_bars
+        from MarketGame import build_game, store_game_days
+    rng = np.random.default_rng(3)
+    conn = connect(":memory:")
+    install_universe(conn)
+    shares = instruments(conn, "shares")
+    sessions, d = [], date(2024, 1, 1)
+    while len(sessions) < 420:
+        if d.weekday() < 5 and d.isoformat() not in EURONEXT_CLOSED:
+            sessions.append(d.isoformat())
+        d += timedelta(days=1)
+    for member, level in zip(shares, [30.0, 20.0, 55.0, 40.0, 80.0]):
+        walk = level * np.exp(np.cumsum(rng.normal(0.0, 0.015, size=len(sessions))))
+        gaps = np.exp(rng.normal(0.0, 0.004, size=len(sessions)))      # the open is not the close before it
+        upsert_bars(conn, member["id"], [{"date": dd, "open": (walk[j - 1] if j else c) * gaps[j], "high": c, "low": c, "close": c, "volume": 1.0}
+                                         for j, (dd, c) in enumerate(zip(sessions, walk))], fetched_at="t")
+    day_game, symbols = build_game(conn, "shares", k=10, min_history=250)
+    store_game_days(conn, "shares", day_game, symbols)
+    week_game, week_symbols = build_game(conn, "sharesweek", k=10, min_history=60)
+    store_game_days(conn, "sharesweek", week_game, week_symbols)
+    assert symbols == week_symbols and len(week_game) >= 8, len(week_game)
+    weeks = week_game[-6:]
+    first = (date.fromisoformat(weeks[0]["date"]) - timedelta(days=10)).isoformat()
+    with tempfile.TemporaryDirectory() as root:
+        for game, rows_of, picked in (("shares", lambda g: [9 if r > 0 else 0 for r in g["returns"]], [g for g in day_game if g["date"] >= first]),
+                                      ("sharesweek", lambda g: [9] * len(g["bins"]), weeks)):
+            folder = os.path.join(root, "data", "database", game)
+            os.makedirs(folder)
+            for g in picked:
+                dd = date.fromisoformat(g["date"])
+                with open(os.path.join(folder, f"{dd.year}-{dd.month}-{dd.day}.json"), "w") as handle:
+                    json.dump({"realResult": g["bins"], "currentPrediction": [{"name": "Call Model", "predictions": [rows_of(g)]}]}, handle)
+            settle_market(conn, root, game, log=lambda *_: None)
+        week_followed = followed_plan(conn, "sharesweek", ledger(conn, "sharesweek"), path=root)
+        old = guarded_week(conn, "sharesweek", root, week_followed, sell_from="2999-01-01")
+        new = guarded_week(conn, "sharesweek", root, week_followed, sell_from="2000-01-01")
+        dated = guarded_week(conn, "sharesweek", root, week_followed, sell_from=(date.fromisoformat(weeks[3]["date"]) - timedelta(days=4)).isoformat())
+        default = guarded_week(conn, "sharesweek", root, week_followed)
+    bars = {m["symbol"]: bars_by_date(conn, m["id"]) for m in shares}
+    rets = {(sym, g["date"]): g["returns"][p] for g in day_game for p, sym in enumerate(symbols)}
+    game_dates = [g["date"] for g in day_game]
+    guards = held_down_old = 0
+    for po, pn in zip(old["points"], new["points"]):
+        assert po[9] == pn[9] and (po[10], pn[10]) == (("close", "entry") if po[9] else (None, None)), (po[:2], po[9:], pn[9:])
+        assert pn[11] == po[3] == po[11], "the week's money under the old rule rides along: the old series stays its own line"
+        assert [t[:3] + t[4:5] for t in po[8]] == [t[:3] + t[4:5] for t in pn[8]], "the same positions, the same days: only the sale's moment moved"
+        for to, tn in zip(po[8], pn[8]):
+            sym, e, x, _money, reason, move = tn
+            week_days = [dd for dd in game_dates if e <= dd <= x]
+            held = guard_held(week_days, e, x, reason, "entry")
+            # an always-right daily call: under the entry-sell rule no held day has a negative return
+            assert held and all(rets[(sym, dd)] > 0 for dd in held), (tn, [rets[(sym, dd)] for dd in held])
+            held_down_old += sum(1 for dd in guard_held(week_days, e, x, reason, "close") if rets[(sym, dd)] <= 0)
+            if reason == "guard":
+                guards += 1
+                assert abs(move - move_pct(math.log(bars[sym][x][0] / bars[sym][e][0]))) < 1e-9, "bought at an open, sold at the open of the day called down"
+                assert abs(to[5] - move_pct(math.log(bars[sym][x][1] / bars[sym][e][0]))) < 1e-9, "the old rule sold at that day's close"
+                assert rets[(sym, x)] <= 0, "the day the guard sells on was called down, rightly"
+            else:
+                assert tn[3] == to[3] and tn[5] == to[5], "a position held to the week's end is the same under both rules"
+    assert guards >= 10 and held_down_old == guards, (guards, held_down_old)
+    # the dated break: the weeks before it keep the old rule's money, the weeks from it the new rule's
+    rules = [p[10] for p in dated["points"] if p[9]]
+    assert "close" in rules and "entry" in rules and rules == sorted(rules), rules
+    for pd_, po, pn in zip(dated["points"], old["points"], new["points"]):
+        assert pd_[3] == (pn[3] if pd_[10] == "entry" else po[3]) and pd_[11] == po[3]
+    assert new["sell_from"] == "2000-01-01" and new["rule"] == GUARD_RULE and new["rule_entry"] == GUARD_RULE_ENTRY
+    # the fixture's weeks are from before GUARD_ENTRY_SELL_FROM: as the book stands they are the old rule's, to the cent
+    assert default["sell_from"] == GUARD_ENTRY_SELL_FROM and [p[:10] for p in default["points"]] == [p[:10] for p in old["points"]]
+    conn.close()
+    print(f"guarded week, sale at the open of the day called down: {guards} guard sales, none holding a falling day "
+          f"(the old rule held {held_down_old}); the old rule's money stays in every point, the weeks before the break keep it")
+
+
+def _guard_hour_check():
+    """
+    The guarded crypto week under the entry-sell rule (2026-12-22): both legs at the reader's hour, 09:00 Brussels
+    time (src/MarketTrader.py Prices.exec_price) - the buy on the first up day, the sale on the first day called flat
+    or down, a position held to the week's end sold the morning after it. A week row that calls every coin up, a daily
+    row whose call is always right. python3 -m src.MarketSettle.
+    """
+    import tempfile
+    import numpy as np
+    try:
+        from src.MarketData import connect, install_universe, upsert_bars, upsert_intraday
+        from src.MarketGame import build_game, store_game_days
+        from src.MarketTrader import Prices, _bars, _hourly, exec_instant
+    except ImportError:
+        from MarketData import connect, install_universe, upsert_bars, upsert_intraday
+        from MarketGame import build_game, store_game_days
+        from MarketTrader import Prices, _bars, _hourly, exec_instant
+    rng = np.random.default_rng(7)
+    conn = connect(":memory:")
+    install_universe(conn)
+    coins = instruments(conn, "crypto")
+    days = [(date(2024, 1, 1) + timedelta(days=i)).isoformat() for i in range(420)]      # a Monday to a Sunday
+    assert date.fromisoformat(days[-1]).weekday() == 6
+    hourly_from = len(days) - 60
+    for member in coins:
+        walk = 100.0 * np.exp(np.cumsum(rng.normal(0.0, 0.02, size=len(days))))
+        upsert_bars(conn, member["id"], [{"date": d, "open": (walk[j - 1] if j else c), "high": c, "low": c, "close": c, "volume": 1.0}
+                                         for j, (d, c) in enumerate(zip(days, walk))], fetched_at="t")
+        hours = []
+        for j in range(hourly_from, len(days) + 1):       # one morning past the last day: the week-end sale of the last week
+            d = date.fromisoformat(days[-1]) + timedelta(days=1) if j == len(days) else date.fromisoformat(days[j])
+            start, end = walk[j - 1], (walk[j] if j < len(days) else walk[j - 1] * 1.01)
+            for h in range(24 if j < len(days) else 12):
+                # the hour's open on the straight line of the day, off it by a little: never the day's open or close
+                px = (start + (end - start) * h / 24.0) * float(np.exp(rng.normal(0.0, 0.003)))
+                hours.append({"start": datetime(d.year, d.month, d.day, h, tzinfo=timezone.utc).isoformat(), "open": px, "high": px, "low": px, "close": px, "volume": 1.0})
+        upsert_intraday(conn, member["id"], "1h", hours, fetched_at="t")
+    day_game, symbols = build_game(conn, "crypto", k=10, min_history=250)
+    store_game_days(conn, "crypto", day_game, symbols)
+    week_game, week_symbols = build_game(conn, "cryptoweek", k=10, min_history=30)
+    store_game_days(conn, "cryptoweek", week_game, week_symbols)
+    weeks = week_game[-6:]
+    assert symbols == week_symbols and len(weeks) == 6 and weeks[-1]["date"] == days[-1], (len(week_game), weeks[-1]["date"] if weeks else None)
+    first = (date.fromisoformat(weeks[0]["date"]) - timedelta(days=10)).isoformat()
+
+    def at_five_past(day_text):
+        """00:05 UTC of the day after: when the run that closes `day_text` writes its file and the next ticket."""
+        nxt = date.fromisoformat(day_text) + timedelta(days=1)
+        return datetime(nxt.year, nxt.month, nxt.day, 0, 5, tzinfo=timezone.utc).isoformat()
+
+    with tempfile.TemporaryDirectory() as root:
+        for game, rows_of, picked in (("crypto", lambda g: [9 if r > 0 else 0 for r in g["returns"]], [g for g in day_game if g["date"] >= first]),
+                                      ("cryptoweek", lambda g: [9] * len(g["bins"]), week_game[-7:])):
+            folder = os.path.join(root, "data", "database", game)
+            os.makedirs(folder)
+            for g in picked:
+                dd = date.fromisoformat(g["date"])
+                with open(os.path.join(folder, f"{dd.year}-{dd.month}-{dd.day}.json"), "w") as handle:
+                    json.dump({"realResult": g["bins"], "madeAt": at_five_past(g["date"]), "currentPrediction": [{"name": "Call Model", "predictions": [rows_of(g)]}]}, handle)
+            settle_market(conn, root, game, log=lambda *_: None)
+        week_followed = followed_plan(conn, "cryptoweek", ledger(conn, "cryptoweek"), path=root)
+        old = guarded_week(conn, "cryptoweek", root, week_followed, sell_from="2999-01-01")
+        new = guarded_week(conn, "cryptoweek", root, week_followed, sell_from="2000-01-01")
+        prices = {m["symbol"]: Prices("crypto", _bars(conn, m["id"]), _hourly(conn, m["id"])) for m in coins}
+        rets = {(sym, g["date"]): g["returns"][p] for g in day_game for p, sym in enumerate(symbols)}
+        game_dates = [g["date"] for g in day_game]
+        guards = ends = 0
+        for po, pn in zip(old["points"], new["points"]):
+            if not pn[9]:
+                continue
+            assert (po[10], pn[10]) == ("close", "entry") and pn[11] == po[3] == po[11], "the week's money under the old rule rides along"
+            assert [t[:3] + t[4:5] for t in po[8]] == [t[:3] + t[4:5] for t in pn[8]], "the same positions on the same days: only the legs' moment moved"
+            for sym, e, x, _money, reason, move in pn[8]:
+                out_day = x if reason == "guard" else next_session("crypto", x)
+                a, z = prices[sym].exec_price(e), prices[sym].exec_price(out_day)
+                assert prices[sym].followable(e) and prices[sym].followable(out_day), (sym, e, out_day)
+                assert abs(move - move_pct(math.log(z / a))) < 1e-9, ("both legs at the reader's hour", sym, e, x, reason)
+                # the reader's hour is neither the close before the day (the old buy) nor the day's close (the old sale)
+                assert abs(a - prices[sym].daily[e][0]) > 1e-9 and abs(z - prices[sym].close(x)) > 1e-9
+                held = guard_held([dd for dd in game_dates if e <= dd <= x], e, x, reason, "entry")
+                assert held and all(rets[(sym, dd)] > 0 for dd in held), "an always-right daily call: no held day has a negative return"
+                guards += int(reason == "guard")
+                ends += int(reason == "week end")
+        assert guards >= 10 and ends >= 3, (guards, ends)
+        live_new = [p[0] for p in new["points"] if p[5]]
+        assert len(live_new) >= 4 and live_new == [p[0] for p in old["points"] if p[5]], (live_new, [p[0] for p in old["points"] if p[5]])
+        # without the hour's bar a leg falls back to the close before its day and the week is not live
+        week, trade = next((p[0], t) for p in reversed(new["points"]) if p[5] for t in p[8] if t[4] == "guard")
+        sold_at = exec_instant(trade[2], "crypto")
+        member = next(m for m in coins if m["symbol"] == trade[0])
+        conn.execute("DELETE FROM intraday_bars WHERE instrument_id = ? AND interval = '1h' AND start = ?", (member["id"], sold_at.isoformat()))
+        gap = guarded_week(conn, "cryptoweek", root, week_followed, sell_from="2000-01-01")
+        gp = next(p for p in gap["points"] if p[0] == week)
+        gt = next(t for t in gp[8] if t[:3] == trade[:3])
+        before = prices[trade[0]].daily[(date.fromisoformat(trade[2]) - timedelta(days=1)).isoformat()][3]
+        assert gp[5] is False and abs(gt[5] - move_pct(math.log(before / prices[trade[0]].exec_price(trade[1])))) < 1e-9, (gp[:6], gt)
+        assert [p[5] for p in gap["points"] if p[0] != week] == [p[5] for p in new["points"] if p[0] != week], "only that week loses its live flag"
+        # the daily tickets must be up before the reader's hour: one written at 10:00 Brussels time takes the week's live flag
+        late_day = date.fromisoformat(trade[1]) - timedelta(days=1)
+        late_file = os.path.join(root, "data", "database", "crypto", f"{late_day.year}-{late_day.month}-{late_day.day}.json")
+        with open(late_file) as handle:
+            content = json.load(handle)
+        content["madeAt"] = (exec_instant(trade[1], "crypto") + timedelta(hours=1)).isoformat()
+        with open(late_file, "w") as handle:
+            json.dump(content, handle)
+        late = guarded_week(conn, "cryptoweek", root, week_followed, sell_from="2000-01-01")
+        assert next(p for p in late["points"] if p[0] == week)[5] is False, "a daily ticket after 09:00 could not be followed at 09:00"
+    conn.close()
+    print(f"guarded crypto week, both legs at 09:00 Brussels time: {guards} guard sales and {ends} week-end sales (the morning after), "
+          "no held day called down; a missing hour bar or a late ticket takes the week's live flag")
+
+
+def _dividend_check():
+    """
+    The shares' dividends in every book (2026-12-23): prices that stand still but for one ex-dividend drop, so the total
+    return is flat - a long position books its costs and the tax on the dividend, a paper short its costs alone.
+    python3 -m src.MarketSettle.
+    """
+    global PLAN_RULE_FROM
+    import tempfile
+    import numpy as np
+    try:
+        from src.MarketData import connect, install_universe, upsert_bars, upsert_dividends
+        from src.MarketGame import build_game, store_game_days
+    except ImportError:
+        from MarketData import connect, install_universe, upsert_bars, upsert_dividends
+        from MarketGame import build_game, store_game_days
+    costs, stake = costs_for("shares"), stake_for("shares")
+    # by hand: 10 shares bought at 100, 4.00 gross paid, sold at 96
+    legs = costs.leg(1000.0) + costs.leg(960.0)
+    tax = 10 * 4.0 * DIVIDEND_WITHHOLDING
+    drop = math.log(0.96)
+    assert abs(costs.position(drop, stake, 1, 100.0, 4.0) + legs + tax) < 1e-9 and abs(costs.position(drop, stake, -1, 100.0, 4.0) + legs) < 1e-9
+    assert abs(costs.position(drop, stake, 1, 100.0) + 40.0 + legs) < 1e-9, "without the dividend the drop is a loss"
+    assert costs_for("crypto").position(0.01, 100.0, 1, None, 4.0) == cash_pnl(0.01), "crypto pays none"
+
+    conn = connect(":memory:")
+    install_universe(conn)
+    shares = instruments(conn, "shares")
+    sessions, d = [], date(2025, 10, 6)
+    while d <= date(2027, 1, 29):
+        if d.weekday() < 5 and d.isoformat() not in EURONEXT_CLOSED:
+            sessions.append(d.isoformat())
+        d += timedelta(days=1)
+    ex, still_from = "2027-01-20", "2027-01-01"         # a Wednesday; the prices stand still from the new year on
+    rng = np.random.default_rng(4)
+    for member in shares:
+        moving = sum(1 for dd in sessions if dd < still_from)
+        noise = rng.normal(0.0, 0.01, size=moving)
+        walk = 100.0 * np.exp(np.cumsum(noise) - noise.sum())
+        close = [float(walk[j]) if j < moving else (96.0 if member["symbol"] == "KBC" and dd >= ex else 100.0) for j, dd in enumerate(sessions)]
+        upsert_bars(conn, member["id"], [{"date": dd, "open": c, "high": c, "low": c, "close": c, "volume": 1.0} for dd, c in zip(sessions, close)], fetched_at="t")
+    kbc = next(m for m in shares if m["symbol"] == "KBC")
+    results = {}
+    for paid in (False, True):
+        if paid:
+            upsert_dividends(conn, kbc["id"], [{"ex_date": ex, "amount": 4.0}], "EUR", "yahoo", fetched_at="t")
+        with tempfile.TemporaryDirectory() as root:
+            for game, history in (("shares", 200), ("sharesweek", 30)):
+                game_days, symbols = build_game(conn, game, k=10, min_history=history, now=date(2027, 1, 30))
+                store_game_days(conn, game, game_days, symbols)
+                folder = os.path.join(root, "data", "database", game)
+                os.makedirs(folder)
+                for g in [g for g in game_days if "2027-01-08" < g["date"]]:
+                    dd = date.fromisoformat(g["date"])
+                    with open(os.path.join(folder, f"{dd.year}-{dd.month}-{dd.day}.json"), "w") as handle:
+                        json.dump({"realResult": g["bins"], "currentPrediction": [{"name": "Long Model", "predictions": [[9] * 5]}, {"name": "Short Model", "predictions": [[0] * 5]}]}, handle)
+                settle_market(conn, root, game, log=lambda *_: None)
+            out = {}
+            for game in ("shares", "sharesweek"):
+                book = ledger(conn, game)
+                at = book["dates"].index(ex if game == "shares" else "2027-01-22")
+                money = lambda series: series[at][1]
+                out[game] = {"daily": money(book["models"]["Long Model"]), "bench": money(book["benchmark"]), "open": money(book["open"]["models"]["Long Model"]),
+                             "short": money(book["short"]["daily"]["models"]["Short Model"]), "sold": money(book["short"]["daily"]["benchmark"]),
+                             "short_open": money(book["short"]["open"]["models"]["Short Model"]),
+                             "hold": book["hold"]["benchmark"][-1][2], "short_hold": book["short"]["hold"]["benchmark"][-1][2],
+                             "summary": next(m for m in model_summary(conn, game) if m["name"] == "Long Model")["pnl_cash_total"], "total": book["models"]["Long Model"][-1][2],
+                             "days": sum(e["pnl_cash"] for r in day_records(conn, game) for e in r["models"] if e["name"] == "Long Model")}
+                with open(export_results_csv(conn, root, game)[-1]) as handle:
+                    out[game]["csv"] = sum(float(r["pnl_cash"]) for r in csv.DictReader(handle, delimiter=";") if r["model"] == "Long Model")
+            # the guarded week needs a followed row with calls on both games: the long row alone, under the plan's old rule
+            conn.execute("DELETE FROM results WHERE model = 'Short Model'")
+            kept, PLAN_RULE_FROM = PLAN_RULE_FROM, "2999-01-01"
+            try:
+                week = followed_plan(conn, "sharesweek", ledger(conn, "sharesweek"), path=root)
+                for sell in ("close", "entry"):
+                    out[sell] = guarded_week(conn, "sharesweek", root, week, sell_from="2000-01-01" if sell == "entry" else "2999-01-01")["points"]
+            finally:
+                PLAN_RULE_FROM = kept
+            results[paid] = out
+    flat = -2 * costs.leg(1000.0)            # a share whose price stood still: the two legs
+    got, before = results[True], results[False]
+    for game in ("shares", "sharesweek"):
+        g, b = got[game], before[game]
+        others = 4 * flat
+        entitled_open = -tax if game == "sharesweek" else 0.0      # bought at the ex-date's own open: no dividend, and no drop either
+        legs_open = legs if game == "sharesweek" else 2 * costs.leg(960.0)
+        assert abs(g["daily"] - (others - legs - tax)) < 1e-3 and g["bench"] == g["daily"], (game, g["daily"], others - legs - tax)
+        assert abs(b["daily"] - (others - legs - 40.0)) < 1e-3, "price-only: the drop is booked as a loss"
+        assert abs(g["short"] - (others - legs)) < 1e-3 and g["sold"] == g["short"] and abs(b["short"] - g["short"] - 40.0) < 1e-3, (game, g["short"], b["short"])
+        # at the ex-date's open 10 shares cost 960 (whole shares for 1,000 EUR): the costs of that order
+        assert abs(g["open"] - (others - legs_open + entitled_open)) < 1e-3, (game, g["open"], others - legs_open + entitled_open)
+        assert abs(g["hold"] - (5 * flat + 2 * costs.leg(1000.0) - legs - tax)) < 1e-3 and abs(g["short_hold"] - (5 * flat + 2 * costs.leg(1000.0) - legs)) < 1e-3, (game, g["hold"], g["short_hold"])
+        assert abs(g["summary"] - g["total"]) < 1e-3 and abs(g["days"] - g["total"]) < 1e-3 and abs(g["csv"] - g["total"]) < 1e-2, "one money in every table"
+    # the guarded week: whoever held the share from the week's start to its end was paid; the week's money and the position's agree
+    held = 0
+    for sell in ("close", "entry"):
+        for new, old in zip(got[sell], before[sell]):
+            for t, u in zip(new[8], old[8]):
+                entitled = t[0] == "KBC" and t[1] < ex <= t[2]
+                held += int(entitled)
+                assert t[:3] == u[:3] and t[5] == u[5] and abs(t[3] - u[3] - (40.0 - tax if entitled else 0.0)) < 1e-3, (sell, t, u)
+    assert held == 2, held
+    terms = cost_terms("shares")
+    assert terms["dividends"] == {"from": DIVIDENDS_FROM, "withholding": DIVIDEND_WITHHOLDING} and "28 Dec 2026" in terms["text"] and "dividends" not in cost_terms("crypto")
+    conn.close()
+    print(f"dividends: a long held over an ex-date with a flat total return books its costs and the {DIVIDEND_WITHHOLDING:.0%} tax ({-legs - tax:+.2f} EUR, price-only {-legs - 40:+.2f}), "
+          f"a paper short its costs ({-legs:+.2f}); bought at the ex-date's open: neither")
+
+
 if __name__ == "__main__":
     _guard_check()
+    _dividend_check()
+    _plan_check()
+    _guard_week_check()
+    _guard_hour_check()
     _self_check()

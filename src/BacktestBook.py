@@ -20,7 +20,7 @@ PER DRAW (draw_book), from the day's ticket rows and the drawn result:
            1 EUR, the 20-number row is none; pick3: the four bet types on one ticket; Joker+: one ticket)
   hits     the numbers matched by the first row (the model's own ticket), main pool only, on the card's scale
            (src/RowChance.py): the numbers in common for the set games, keno's 20-number row and pick3 (a digit counts
-           whichever its place, as on the History card), the leading plus the trailing run for Joker+
+           whichever its place, the report's separate digits-shared column), the leading plus the trailing run for Joker+
   numbers  the different numbers that row played that can be drawn - what hits can reach: a repeated number counts
            once, as it does in hits (Joker+: its positions)
   ticket, result  that row's main numbers and the drawn main numbers

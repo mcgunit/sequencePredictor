@@ -23,7 +23,7 @@ from src.TuningGate import challenge, make_defaults, evaluate_reference
 from src import TuningResult as tres
 from src import SearchRanges as sranges
 from src import StudyArchive as sarchive
-from src.TuningScore import score_bets_by_day, attrs_for_trial
+from src.TuningScore import score_bets_by_day, attrs_for_trial, day_series
 
 # Reuse the per-game min/max/draw_size/skip_last_columns/special_column_count
 # table and the (day, number) -> [scores, label] table builder instead of
@@ -34,6 +34,11 @@ from src.TuningScore import score_bets_by_day, attrs_for_trial
 # fitted and played exactly the way the persisted artifact will be.
 from HyperoptStatistics import GAME_CONFIG
 from src.MarketData import PERIOD_MARKETS
+# The fixed design and the seed average (2026-12-22) are the RL tuner's: one implementation for the two tuners whose
+# trials are seed-averaged (run_history: every study of a run starts fresh; DESIGN_STAMP: a study from before the
+# default search starts fresh even in a run that continues).
+from HyperoptRLTicket import (DESIGN_STAMP, design_points, drop_waiting, enqueue_design, requeue_stopped, run_history,
+                              run_ranges, seed_average)
 from TrainMetaLearner import (
     build_training_table, load_meta_score_table, save_meta_score_table, meta_table_kind, meta_table_start_index,
     build_positional_training_table, fit_position_models, evaluate_positional_holdout, positional_profit,
@@ -119,76 +124,177 @@ def print_intro():
     print("Find best parameters for the quantum meta-learner models and their classical SVM control")
 
 
-# The encoding-scale grid shared by both quantum variants (see
-# suggest_quantum_kernel). 0.1 to 2.0 by 0.05: 39 points, the old 0.5-2.0
-# by 0.25 grid a subset of it.
+# --- The default search (2026-12-22, decided on the review of 61,788 past trials) -----------------------------------
+# What the old box found (4,365 trials, 216 gated row-weeks, and a grid check of 1,450 fits under the ranking of
+# 21 Dec): the parameters explain nothing (out-of-bag R2 0.003 / -0.025 / -0.041), one fit moves 0.60-1.15 SE with
+# its seed while seed-averaged configurations differ by 0.00-0.73 SE, and a study's top decile came 80-87% from two
+# weeks. So a study is no longer a box a sampler walks through:
+#
+# - A FIXED DESIGN: one searched knob per row on four values (row_design), the same points every run, enqueued
+#   instead of sampled - a configuration is then scored on new draws run after run, the one way a weak effect can
+#   add up. The encoding scale is 0.5-2.0 in steps of 0.5 on the five set games (0.25 read lowest on lotto and
+#   keno); on Pick3, Joker+ and the market games its range stays 0.1-2.0 by 0.05 until the grid check has been run
+#   there (pick3 serves 0.45 and 0.25, and those games' old trials scored the SVM's argmin: they say nothing), and
+#   the four points are spread over that range. The RBF gamma stays the log float it was - a list would refuse the
+#   served keno 0.025 and pick3 0.011 - and its grid (0.1, 0.25, 1, 3: both ends of 0.01-10 read lowest) is the
+#   design's. -t above the design's size adds sampled trials behind it, -t below takes its first points; a point
+#   outside this run's own --ranges is left out.
+# - FIXED_PARAMS: the knobs no longer searched, each a one-value range in its suggest call (never a removed call:
+#   Predictor would go on serving the stale key while the gate scored the code default). The two lists (the kernel
+#   rows' maxTrainSamples, the VQC's batch size) keep their values in the call and are held to one through the
+#   --choices path (HELD): 12 served list values differ from the fixed ones, and a served value outside a list
+#   narrowed in code raises in the gate's FixedTrial - the incumbent then "could not be scored" and blocks nothing.
+#   src/ResetServedParams.py reads FIXED_PARAMS to reset what is served; --ranges / --choices widen a knob again
+#   for one run. quantumVqc_epochs is fixed at 60 (30-120 read within +-0.04 z; 120 at batch 64 cost 270 s against
+#   87) while the untuned default the gate reverts to stays the model's own 80 (QUANTUM_DEFAULTS).
+# - SEEDS: a trial is the mean of SEEDS fits (seeded_models), and so are the gate's references - they go through
+#   the same objective. The first seed is the factories' own (0, what TrainMetaLearner fits the artifact with). The
+#   record's standard error holds the seed spread and its per-day series is the seeds' mean per day (seed_average).
+#   --trial-timeout is the budget of one fit's worth: a trial and a reference get it once per seed, so a served
+#   parameter set that fitted inside the budget before is still scored.
+# - Four trials per study (trials_for), -d 300 as before; -t and -d override them for a run.
+# - A fresh history (run_history): every study of a run starts fresh, its earlier trials archived and removed
+#   first (src/StudyArchive.ensure) - after 21 Dec they are on another ranking and window anyway, and a fixed
+#   design reads none. --continue-history keeps them, except in a study from before DESIGN_STAMP: the held lists
+#   cannot continue in a stored study (Optuna refuses a changed list).
 ENCODING_SCALE_LOW = 0.1
 ENCODING_SCALE_HIGH = 2.0
 ENCODING_SCALE_STEP = 0.05
+SET_GAME_ENCODING_SCALE = (0.5, 2.0, 0.5)
+DESIGN_SIZE = 4
+SVM_GAMMA_DESIGN = (0.1, 0.25, 1.0, 3.0)
+SEEDS = (0, 1, 2)
+FIXED_PARAMS = {
+    "quantumKernel_encodingLayers": 2, "quantumKernel_C": 1.0, "quantumKernel_maxTrainSamples": 2000,
+    "quantumVqc_numLayers": 2, "quantumVqc_learningRate": 0.05, "quantumVqc_epochs": 60, "quantumVqc_batchSize": 128,
+    "classicalSvm_C": 1.0, "classicalSvm_maxTrainSamples": 2000,
+}
+HELD = {key: sranges.Choices((str(FIXED_PARAMS[key]),)) for key in
+        ("quantumKernel_maxTrainSamples", "quantumVqc_batchSize", "classicalSvm_maxTrainSamples")}
+# the one knob each row still searches
+DESIGN_KEYS = {"quantum_kernel": "quantumKernel_encodingScale", "quantum_vqc": "quantumVqc_encodingScale",
+               "classical_svm": "classicalSvm_gamma"}
 
 
-def suggest_quantum_kernel(trial):
+def encoding_scale_range(game=None):
+    """(low, high, step) of both quantum rows' encoding scale: 0.5-2.0 by 0.5 on a set game, 0.1-2.0 by 0.05 on a
+    positional one (Pick3, Joker+, the market games) and when no game is named."""
+    if game is not None and not helpers.is_positional_game(game):
+        return SET_GAME_ENCODING_SCALE
+    return ENCODING_SCALE_LOW, ENCODING_SCALE_HIGH, ENCODING_SCALE_STEP
+
+
+def spread_values(low, high, count, step=None):
+    """`count` values from low to high, both ends among them, evenly apart and each on the step's grid - no draw."""
+    values = []
+    for i in range(count):
+        value = low + (high - low) * i / (count - 1) if count > 1 else low
+        if step:
+            value = low + round((value - low) / step) * step
+        value = round(float(value), 10)
+        if value not in values:
+            values.append(value)
+    return values
+
+
+def row_design(variant_name, game):
     """
-    Search space for QuantumKernelClassifier. The suggest names ARE the
-    bestParams keys fit_quantum_kernel reads (see src/QuantumModels.py), so
+    The fixed design of a row on a game: [{key: value}] over its one searched knob (DESIGN_KEYS) - the gamma grid of
+    the RBF control, DESIGN_SIZE values spread over the game's encoding-scale range for the two quantum rows (0.5,
+    1.0, 1.5, 2.0 on a set game; 0.1, 0.75, 1.35, 2.0 elsewhere). The same list on every call.
+    """
+    key = DESIGN_KEYS[variant_name]
+    if variant_name == "classical_svm":
+        return [{key: value} for value in SVM_GAMMA_DESIGN]
+    low, high, step = encoding_scale_range(game)
+    return [{key: value} for value in spread_values(low, high, DESIGN_SIZE, step)]
+
+
+def trials_for(variant_name, game, asked=None):
+    """The trials of a row's study: -t when given, else its design's size."""
+    return int(asked) if asked is not None else len(row_design(variant_name, game))
+
+
+def _one(trial, kind, name, **kwargs):
+    """A fixed knob as a one-value range of its kind (FIXED_PARAMS): suggested, so it is recorded, served and gated."""
+    value = FIXED_PARAMS[name]
+    return getattr(trial, f"suggest_{kind}")(name, value, value, **kwargs)
+
+
+def suggest_quantum_kernel(trial, game=None):
+    """
+    Search space for QuantumKernelClassifier on `game`. The suggest names ARE
+    the bestParams keys fit_quantum_kernel reads (see src/QuantumModels.py), so
     study.best_params can be merged into bestParams_<game>.json verbatim.
     nQubits stays a single-value categorical: 4 qubits (16 amplitudes) is the
     README quantum track's deliberate starting width, but routing it through
     Optuna anyway makes the tuned value land in the json for TrainMetaLearner
     to read and turns a future widening into a one-list change here.
 
-    encodingScale (the kernel bandwidth, see README) searches 0.1-2.0 in
-    steps of 0.05 since 28 Sept 2026 - it was 0.5-2.0 by 0.25 and the tuned
-    values sat on its lower edge. Every old grid value lies on the new grid,
-    and Optuna continues the persisted studies: a parameter whose
-    distribution changed is sampled independently of the earlier trials.
+    Since 2026-12-22 (the default search's comment above) the encoding scale
+    (the kernel bandwidth, see README) is the one searched knob - 0.5-2.0 by
+    0.5 on a set game, 0.1-2.0 by 0.05 elsewhere (encoding_scale_range; the
+    range of 28 Sept 2026) - and layers, C and the sample cap are fixed: C and
+    layers read within 0.008-0.06 hits across their levels on all five set
+    games, the sample cap showed no direction and 4000 costs 2.5x. The cap's
+    list keeps its three values here; a trial is held to 2000 (HELD).
     """
+    low, high, step = encoding_scale_range(game)
     return {
         "quantumKernel_nQubits": trial.suggest_categorical("quantumKernel_nQubits", [4]),
-        "quantumKernel_encodingLayers": trial.suggest_int("quantumKernel_encodingLayers", 1, 3),
-        "quantumKernel_encodingScale": trial.suggest_float("quantumKernel_encodingScale", ENCODING_SCALE_LOW,
-                                                           ENCODING_SCALE_HIGH, step=ENCODING_SCALE_STEP),
-        "quantumKernel_C": trial.suggest_float("quantumKernel_C", 0.1, 100, log=True),
+        "quantumKernel_encodingLayers": _one(trial, "int", "quantumKernel_encodingLayers"),
+        "quantumKernel_encodingScale": trial.suggest_float("quantumKernel_encodingScale", low, high, step=step),
+        "quantumKernel_C": _one(trial, "float", "quantumKernel_C", log=True),
         "quantumKernel_maxTrainSamples": trial.suggest_categorical("quantumKernel_maxTrainSamples", [1000, 2000, 4000]),
     }
 
 
-def suggest_quantum_vqc(trial):
+def suggest_quantum_vqc(trial, game=None):
     """
-    Search space for VariationalQuantumClassifier - same key-name contract as
-    suggest_quantum_kernel. epochs steps by 30 rather than searching finely:
-    the training loss surface is noisy enough that neighboring epoch counts
-    are indistinguishable, and coarse steps keep the trial budget on the
-    parameters that actually move the score (layers, scale, learning rate).
+    Search space for VariationalQuantumClassifier on `game` - same key-name
+    contract as suggest_quantum_kernel. Since 2026-12-22 the encoding scale is
+    the one searched knob (as the kernel's); learning rate (rank correlation
+    -0.06 with the score), layers (z 0.01 / -0.10 / 0.04 / 0.03 at 16 / 36 /
+    64 / 101 s a fit), epochs (z within 0.04) and batch size (64 is 3-5x
+    slower for nothing) are fixed. epochs keeps its step of 30 and the batch
+    size its list of three (held to 128, HELD), for a run that widens them.
     """
+    low, high, step = encoding_scale_range(game)
     return {
         "quantumVqc_nQubits": trial.suggest_categorical("quantumVqc_nQubits", [4]),
-        "quantumVqc_numLayers": trial.suggest_int("quantumVqc_numLayers", 1, 4),
-        "quantumVqc_encodingScale": trial.suggest_float("quantumVqc_encodingScale", ENCODING_SCALE_LOW,
-                                                        ENCODING_SCALE_HIGH, step=ENCODING_SCALE_STEP),
-        "quantumVqc_learningRate": trial.suggest_float("quantumVqc_learningRate", 0.005, 0.1, log=True),
-        "quantumVqc_epochs": trial.suggest_int("quantumVqc_epochs", 30, 120, step=30),
+        "quantumVqc_numLayers": _one(trial, "int", "quantumVqc_numLayers"),
+        "quantumVqc_encodingScale": trial.suggest_float("quantumVqc_encodingScale", low, high, step=step),
+        "quantumVqc_learningRate": _one(trial, "float", "quantumVqc_learningRate", log=True),
+        "quantumVqc_epochs": _one(trial, "int", "quantumVqc_epochs", step=30),
         "quantumVqc_batchSize": trial.suggest_categorical("quantumVqc_batchSize", [64, 128, 256]),
     }
 
 
-def suggest_classical_svm(trial):
+def suggest_classical_svm(trial, game=None):
     """
     Search space for the quantum kernel's classical control
     (RbfKernelClassifier), same key-name contract. nFeatures mirrors the
     quantum rows' nQubits and stays 4 so the two rows keep reducing to the
     same width; gamma is the RBF width (sklearn's "scale" default is about
-    1 / n_features on standardised features, so 0.25 sits inside the range),
-    C and the sample cap the same ranges as the quantum kernel. RBF fits on
-    at most 4000 rows take seconds, so this study costs a fraction of the
-    quantum ones.
+    1 / n_features on standardised features, so 0.25 sits inside the range).
+    Since 2026-12-22 gamma is the one searched knob: its range and log scale
+    are as they were (0.01-10; the served keno 0.025 and pick3 0.011 are
+    inside it) and the trials take the design's four values (SVM_GAMMA_DESIGN);
+    C (within 0.013-0.054 hits across its levels) and the sample cap (no
+    direction; 0.6 / 1.6 / 5.3 s) are fixed, the same on every game.
     """
     return {
         "classicalSvm_nFeatures": trial.suggest_categorical("classicalSvm_nFeatures", [4]),
         "classicalSvm_gamma": trial.suggest_float("classicalSvm_gamma", 0.01, 10.0, log=True),
-        "classicalSvm_C": trial.suggest_float("classicalSvm_C", 0.1, 100, log=True),
+        "classicalSvm_C": _one(trial, "float", "classicalSvm_C", log=True),
         "classicalSvm_maxTrainSamples": trial.suggest_categorical("classicalSvm_maxTrainSamples", [1000, 2000, 4000]),
     }
+
+
+def row_suggest(suggest_func, game, ranges=None):
+    """A row's suggest function on a game as a run sees it: the lists held by default (HELD), then the run's own
+    --ranges / --choices. A gate reference (a FixedTrial) is scored as it is, whatever the range or the list."""
+    return sranges.with_ranges(functools.partial(suggest_func, game=game), run_ranges(HELD, ranges))
 
 
 # The champion/challenger gate (src/TuningGate.py, since 14 Oct 2026 for these
@@ -255,7 +361,9 @@ VARIETY_LINE = tres.DEFAULT_VARIETY_LINE
 # globals like VARIETY_LINE: the trial processes inherit them through the fork.
 RANGES = {}
 STUDY_TAG = None
-# History (2026-12-22, src/StudyArchive.py): the run's --fresh / --history-from, None = continue the studies
+# History (2026-12-22, src/StudyArchive.py): what StudyArchive.ensure is given for this run's studies - main() sets
+# run_history (every study starts fresh unless --continue-history); None (a caller of tune_game that sets nothing)
+# continues the studies
 HISTORY = None
 # What the trial processes and the gate's reference children report as "current" in the result file (12 Nov 2026):
 # set in the parent before a reference is forked (the child inherits it), "trial" otherwise. A quantum fit takes
@@ -282,9 +390,11 @@ def collect_score_table(dataset_name, game_cfg, path, days_back, lockbox=None, p
     the expensive part (XGBoost genuinely trains per day) while the tunables
     only affect the quantum classifier fitted on top, so re-collecting per
     trial or per study would multiply minutes of work for identical tables.
-    Returns (results, model_names, main_actual_key, lockbox_withheld) or None
-    when the game has no usable data; lockbox_withheld is how many table days
-    the lockbox took out (0 without one), for the gate's records.
+    Returns (results, model_names, main_actual_key, lockbox_withheld, dates)
+    or None when the game has no usable data; lockbox_withheld is how many
+    table days the lockbox took out (0 without one), for the gate's records;
+    dates is the history's date per row index (2026-12-22: the gate's per-day
+    series are dated from it, holdout_days).
 
     The positional games (Pick3, Joker+ - Helpers.is_positional_game) collect
     the POSITIONAL table instead (positional base models, game=<name> so the
@@ -381,7 +491,7 @@ def collect_score_table(dataset_name, game_cfg, path, days_back, lockbox=None, p
             return None
 
     if is_positional:
-        return results, model_names, "actual_ordered", len(locked)
+        return results, model_names, "actual_ordered", len(locked), dates
 
     # Tune on the MAIN-number table only, labeled with the same actual_main
     # key subtlety TrainMetaLearner relies on: for special-column games the
@@ -393,7 +503,7 @@ def collect_score_table(dataset_name, game_cfg, path, days_back, lockbox=None, p
     # from it), the main table carries far more days x numbers of signal, and
     # the ticket-level hits metric below only exists for the main draw.
     main_actual_key = "actual_main" if game_cfg["special_column_count"] > 0 else "actual"
-    return results, model_names, main_actual_key, len(locked)
+    return results, model_names, main_actual_key, len(locked), dates
 
 
 def build_day_split(results, model_names, game_cfg, main_actual_key):
@@ -508,48 +618,98 @@ def report_trial_start(trial, result_file, study_key):
         tres.safe_write_result(result_file, study_key, current=tres.current(CURRENT_ROLE, None, None, trial=trial.number))
 
 
+def seeded_models(fit, X, y, seeds):
+    """
+    [(seed, fitted model)] of `fit(X, y)` for every seed (2026-12-22: a trial is the mean of its seeds). The first
+    model is the factory's own fit, with the random_state it builds its model with (0 for the three quantum
+    factories - what TrainMetaLearner fits the artifact with); every other seed is a copy of that model with
+    random_state set, fitted again on the same rows - fit() rebuilds everything from the constructor's fields
+    (the scaler and PCA, the training subsample, the VQC's initial angles and batch order), so the copy is the model
+    the class would give with that random_state (_self_check_design holds the two against each other).
+    A model without a random_state (a stand-in of the self-checks) is its own only fit: [(None, model)].
+    """
+    base = fit(X, y)
+    own = getattr(base, "random_state", None)
+    if not isinstance(own, int) or isinstance(own, bool) or not callable(getattr(base, "fit", None)):
+        return [(None, base)]
+    models = []
+    for seed in seeds:
+        if int(seed) == own:
+            models.append((int(seed), base))
+            continue
+        twin = copy.copy(base)
+        twin.random_state = int(seed)
+        models.append((int(seed), twin.fit(X, y)))
+    return models
+
+
+def _seeds_text(tuning):
+    """' | 3 seeds: +0.9000, +1.0000, +1.1000' for a seed-averaged record's log line, '' for a one-fit record."""
+    if not tuning.get("seeds"):
+        return ""
+    return f" | {tuning['seeds']} seeds: " + ", ".join("-" if v is None else f"{v:+.4f}" for v in tuning["seed_scores"])
+
+
 def objective_quantum(trial, suggest_func, fit_func, study_label,
-                      X_train, y_train, X_test, y_test, n_test_days, draw_size, variety_line=None, result_file=None):
+                      X_train, y_train, X_test, y_test, n_test_days, draw_size, variety_line=None, result_file=None,
+                      seeds=None, days=None):
     """
     One trial: fit the variant on the early-day table with the suggested
-    params, score the late-day holdout. Both quantum classes seed their own
-    RNG from a fixed random_state default, so identical params always produce
-    identical scores - trial differences come from the hyperparameters, not
-    sampling luck (same reasoning as the Backtester's per-day reseed).
+    params, once per seed (`seeds`, default SEEDS; 2026-12-22 - until then one
+    fit on the classes' fixed random_state, and a fit is mostly its seed:
+    0.60-1.15 SE between seeds of one configuration), and score the late-day
+    holdout with each. The trial value is the mean of the seeds' scores
+    (seed_average: the record's standard error holds the seed spread, its
+    per-day series is the seeds' mean hits per day). The seeds are fixed, so
+    identical params always produce identical scores - trial differences come
+    from the hyperparameters, not sampling luck. The gate's references run
+    through this function too, so they are seed-averaged the same way.
     Per-trial elapsed is printed because these fits are the budget: a study
     must stay at seconds-to-minutes per trial to fit runHyperopt.sh's weekly
     window, and the timing makes a runaway configuration visible in the log.
 
     variety_line (12 Nov 2026): the record also carries the draws variety fields of the holdout tickets (VARIETY_LINE's
-    comment); result_file: "current" is written at the trial's start (study_label is the result file's key).
+    comment) - of the seed with the least variety; result_file: "current" is written at the trial's start
+    (study_label is the result file's key); days: (keys, dates) of the holdout days (holdout_days) for the per-day
+    series the gate pairs day by day (src/TuningGate.py, 2026-12-22) - None: positions 0..n-1, no dates.
     """
     trialStart = time.time()
     report_trial_start(trial, result_file, study_label)
 
     params = suggest_func(trial)
-    model = fit_func(X_train, y_train, params=params)
-    value, mean_hits, auc, hits, tickets = score_holdout(model, X_test, y_test, n_test_days, draw_size)
-    # what the score was made of, for the gate's record (TuningGate.challenge reads "tuning"), and the standard
-    # error of the per-day hits - the unit of the gate's margin (GATE_SE_MARGIN)
-    tuning = {"score": float(value), "kind": "holdout_hits", "days": int(n_test_days),
-              "hits_mean": float(mean_hits), "auc": float(auc), "score_se": hits_standard_error(hits)}
-    if variety_line is not None:
-        tuning.update(tres.variety_of_tickets(tickets, variety_line))
-    trial.set_user_attr("tuning", tuning)
+    keys, dates = days if days is not None else (list(range(n_test_days)), None)
+    records = []
+    for _seed, model in seeded_models(functools.partial(fit_func, params=params), X_train, y_train,
+                                      SEEDS if seeds is None else seeds):
+        value, mean_hits, auc, hits, tickets = score_holdout(model, X_test, y_test, n_test_days, draw_size)
+        # what the score was made of, for the gate's record (TuningGate.challenge reads "tuning"), and the standard
+        # error of the per-day hits - the unit of the gate's margin (GATE_SE_MARGIN)
+        record = {"score": float(value), "kind": "holdout_hits", "days": int(n_test_days),
+                  "hits_mean": float(mean_hits), "auc": float(auc), "score_se": hits_standard_error(hits)}
+        record.update(day_series(keys, hits, dates))
+        if variety_line is not None:
+            record.update(tres.variety_of_tickets(tickets, variety_line))
+        records.append(record)
+    tuning = seed_average(records)
+    trial.set_user_attr("tuning", attrs_for_trial(tuning))
+    value = tuning["score"]
 
-    print(f"{study_label} trial {trial.number}: hits/day={mean_hits:.3f} "
-          f"auc={auc:.4f} value={value:.4f} ({time.time() - trialStart:.1f}s)")
+    print(f"{study_label} trial {trial.number}: hits/day={tuning['hits_mean']:.3f} "
+          f"auc={tuning['auc']:.4f} value={value:.4f}{_seeds_text(tuning)} ({time.time() - trialStart:.1f}s)")
     return value
 
 
 def objective_quantum_positional(trial, suggest_func, fit_func, study_label,
                                  X_train, y_train, X_test, test_actual_ordered, positions, game, slot_bound=True,
-                                 variety_line=None, result_file=None):
+                                 variety_line=None, result_file=None, seeds=None, days=None):
     """
     Positional-game trial: fit one classifier per position on the early days
     (the suggested params bound with functools.partial, the same way
     TrainMetaLearner binds them for the persisted artifact) and play the
-    argmax ticket on every holdout day.
+    argmax ticket on every holdout day - once per seed (2026-12-22, as
+    objective_quantum: every position's classifier is fitted with each of
+    `seeds`, the ticket of seed k is played by the positions' k-th fits, and
+    the trial value is the mean of the seeds' scores, seed_average).
 
     Pick3 and Joker+ (slot_bound=True, since 14 Oct 2026) are scored with
     the statistical tuner's positional objective (src/TuningScore.
@@ -583,48 +743,77 @@ def objective_quantum_positional(trial, suggest_func, fit_func, study_label,
     the positional and the special artifact from it.
 
     variety_line (12 Nov 2026): Pick3 and Joker+ records also carry the draws variety fields of the holdout's argmax
-    tickets (never a market's: tune_game passes none there); result_file: "current" at the trial's start.
+    tickets (never a market's: tune_game passes none there); result_file: "current" at the trial's start; days:
+    (keys, dates) of the holdout days for the per-day series (slot hits, or a market's P&L), as objective_quantum.
     """
     trialStart = time.time()
     report_trial_start(trial, result_file, study_label)
 
     params = suggest_func(trial)
-    position_models = fit_position_models(
-        X_train, y_train, functools.partial(fit_func, params=params), positions, POSITIONAL_CLASSES)
-    mean_profit, accuracies, tickets = evaluate_positional_holdout(
-        position_models, X_test, test_actual_ordered, positions, POSITIONAL_CLASSES, game)
-    mean_accuracy = float(np.mean(accuracies))
-
+    fit = functools.partial(fit_func, params=params)
+    use = SEEDS if seeds is None else seeds
+    # per position, its fit for every seed; seed k's ticket is played by the positions' k-th fits
+    by_position = fit_position_models(X_train, y_train, lambda X, y: seeded_models(fit, X, y, use),
+                                      positions, POSITIONAL_CLASSES)
+    keys, dates = days if days is not None else (list(range(len(test_actual_ordered))), None)
     actual = [[int(digit) for digit in day[:positions]] for day in test_actual_ordered]
-    played = [[int(digit) for digit in ticket] for ticket in tickets]
-    profits = [positional_profit(game, ticket, day) for ticket, day in zip(played, actual)]
-    accuracy_text = "/".join(f"{accuracy:.3f}" for accuracy in accuracies)
-    if not slot_bound:
-        value = float(mean_profit) + 0.01 * mean_accuracy
-        trial.set_user_attr("tuning", {"score": value, "kind": "holdout_profit", "days": len(profits),
-                                       "profit_per_day": float(mean_profit), "top1_accuracy": mean_accuracy,
-                                       "score_se": hits_standard_error(profits)})
-        print(f"{study_label} trial {trial.number}: profit/day={mean_profit:.3f} "
-              f"top1 acc per pos={accuracy_text} (mean {mean_accuracy:.4f}) value={value:.4f} "
-              f"({time.time() - trialStart:.1f}s)")
-        return value
-    if helpers.is_jokerplus(game):
-        hits_by_day = [sum(helpers.jokerplus_runs(ticket, day)) for ticket, day in zip(played, actual)]
-    else:
-        hits_by_day = [sum(1 for t, a in zip(ticket, day) if t == a) for ticket, day in zip(played, actual)]
-    tuning = score_bets_by_day([[profit] for profit in profits], hits_by_day, payout=False, positional=True)
-    tuning.update({"profit_per_day": float(mean_profit), "top1_accuracy": mean_accuracy})
-    attrs = attrs_for_trial(tuning)
-    if variety_line is not None:
-        attrs.update(tres.variety_of_tickets(played, variety_line))
-    trial.set_user_attr("tuning", attrs)
+    records = []
+    for k in range(min(len(models) for models in by_position)):
+        position_models = [models[k][1] for models in by_position]
+        mean_profit, accuracies, tickets = evaluate_positional_holdout(
+            position_models, X_test, test_actual_ordered, positions, POSITIONAL_CLASSES, game)
+        mean_accuracy = float(np.mean(accuracies))
+        played = [[int(digit) for digit in ticket] for ticket in tickets]
+        profits = [positional_profit(game, ticket, day) for ticket, day in zip(played, actual)]
+        if not slot_bound:
+            record = {"score": float(mean_profit) + 0.01 * mean_accuracy, "kind": "holdout_profit", "days": len(profits),
+                      "profit_per_day": float(mean_profit), "top1_accuracy": mean_accuracy,
+                      "score_se": hits_standard_error(profits)}
+            record.update(day_series(keys, profits, dates))
+        else:
+            if helpers.is_jokerplus(game):
+                hits_by_day = [sum(helpers.jokerplus_runs(ticket, day)) for ticket, day in zip(played, actual)]
+            else:
+                hits_by_day = [sum(1 for t, a in zip(ticket, day) if t == a) for ticket, day in zip(played, actual)]
+            record = score_bets_by_day([[profit] for profit in profits], hits_by_day, payout=False, positional=True,
+                                       keys={"bets": keys, "hits": keys},
+                                       dates=dates if isinstance(dates, dict) else (dict(zip(keys, dates)) if dates else None))
+            record.update({"profit_per_day": float(mean_profit), "top1_accuracy": mean_accuracy})
+            if variety_line is not None:
+                record.update(tres.variety_of_tickets(played, variety_line))
+        records.append(record)
+    tuning = seed_average(records)
+    trial.set_user_attr("tuning", attrs_for_trial(tuning))
     value = tuning["score"]
 
+    accuracy = tuning.get("top1_accuracy")
+    accuracy_text = f"{accuracy:.4f}" if accuracy is not None else "-"
+    profit_text = f"{tuning['profit_per_day']:.3f}" if tuning.get("profit_per_day") is not None else "-"
+    if not slot_bound:
+        print(f"{study_label} trial {trial.number}: profit/day={profit_text} top1 acc (mean over positions)={accuracy_text} "
+              f"value={value:.4f}{_seeds_text(tuning)} ({time.time() - trialStart:.1f}s)")
+        return value
     hits_text = f"{tuning['hits_mean']:.3f}" if tuning.get("hits_mean") is not None else "-"
     print(f"{study_label} trial {trial.number}: {'paid runs' if helpers.is_jokerplus(game) else 'slot hits'}/day={hits_text} "
-          f"(bound {value:.4f}) profit/day={mean_profit:.3f} top1 acc per pos={accuracy_text} (mean {mean_accuracy:.4f}) "
-          f"({time.time() - trialStart:.1f}s)")
+          f"(bound {value:.4f}) profit/day={profit_text} top1 acc (mean over positions)={accuracy_text}"
+          f"{_seeds_text(tuning)} ({time.time() - trialStart:.1f}s)")
     return value
+
+
+def holdout_days(results, dates=None):
+    """
+    (keys, dates) of the holdout days of a score table - the days build_day_split / build_positional_day_split score
+    (tuning_day_bounds) - for the per-day series the gate pairs and counts out-of-sample days by (2026-12-22): the
+    key is the Backtester row's "index" (its place in the history; the position in the holdout for a row without
+    one), the date the history's date at that index where `dates` (the loader's list) has one.
+    """
+    split_index, scored_end = tuning_day_bounds(len(results))
+    rows = results[split_index:scored_end]
+    indexes = [row.get("index") for row in rows]
+    if not all(isinstance(i, int) and not isinstance(i, bool) for i in indexes) or len(set(indexes)) != len(indexes):
+        return list(range(len(rows))), None
+    dated = {i: dates[i] for i in indexes if 0 <= i < len(dates)} if dates is not None else {}
+    return indexes, (dated if len(dated) == len(indexes) else None)
 
 
 def study_name(dataset_name, variant_name):
@@ -636,10 +825,14 @@ def study_name(dataset_name, variant_name):
 
 
 def search_spaces():
-    """{row: {game: [knob]}}: each variant's search space, and under '' (all three rows) the three together."""
-    rows = {name: sranges.probe(suggest) for name, _, suggest in VARIANTS}
-    rows[""] = [knob for name, _, _ in VARIANTS for knob in rows[name]]
-    return {row: {game: knobs for game in GAME_CONFIG} for row, knobs in rows.items()}
+    """
+    {row: {game: [knob]}}: each variant's search space on each game as a run without --ranges / --choices searches it
+    (the encoding scale differs by game since 2026-12-22; a fixed knob is a one-value range, a held list shows the
+    value it is held to), and under '' (all three rows) the three together.
+    """
+    rows = {name: {game: sranges.probe(row_suggest(suggest, game)) for game in GAME_CONFIG} for name, _, suggest in VARIANTS}
+    rows[""] = {game: [knob for name, _, _ in VARIANTS for knob in rows[name][game]] for game in GAME_CONFIG}
+    return rows
 
 
 def _optimize(studyName, optunaDatabase, objective, n_trials, parallel, trialTimeout, on_trial_done):
@@ -658,6 +851,8 @@ def tune_game(dataset_name, game_cfg, path, days_back, n_trials, parallel, trial
     three studies and put each through the gate. Extracted from __main__ on
     14 Oct 2026 so a scratch root can exercise it; __main__ only parses the
     arguments and loops over the games.
+
+    n_trials None (2026-12-22): each row's own count, its fixed design's size (trials_for).
 
     12 Nov 2026 (the Hyperopts page): `variants` the variant names to tune (None: all three - quantum_kernel,
     quantum_vqc, classical_svm); `variety_line` the variety rule's line (None: off; main() always passes one; never
@@ -693,7 +888,8 @@ def tune_game(dataset_name, game_cfg, path, days_back, n_trials, parallel, trial
         for variant_name, _, _ in selected:
             tres.safe_write_result(result_file, studyKeys[variant_name], tuner="quantum", game=dataset_name,
                                    row=VARIANT_ROWS[variant_name], variant=variant_name, status="running",
-                                   wanted=int(n_trials), days=int(days_back), gate=bool(GATE_ENABLED),
+                                   wanted=trials_for(variant_name, dataset_name, n_trials), days=int(days_back),
+                                   gate=bool(GATE_ENABLED),
                                    varietyLine=varietyLine, startedAt=tres.now_iso(), current=None)
     tableWritten = [0.0]
 
@@ -712,7 +908,8 @@ def tune_game(dataset_name, game_cfg, path, days_back, n_trials, parallel, trial
     if collected is None:
         skip("no usable data or no backtest rows (outside the lockbox)")
         return
-    results, model_names, main_actual_key, lockboxWithheld = collected
+    results, model_names, main_actual_key, lockboxWithheld = collected[:4]
+    tableDates = collected[4] if len(collected) > 4 else None
 
     if len(results) < MIN_EVALUATION_DAYS:
         skip(f"only {len(results)} backtest days collected "
@@ -734,6 +931,8 @@ def tune_game(dataset_name, game_cfg, path, days_back, n_trials, parallel, trial
         skip("train or holdout labels contain a single class")
         return
 
+    # the holdout days by name (row index) and date: the per-day series the gate pairs (2026-12-22)
+    holdoutDays = holdout_days(results, tableDates)
     trainDays = tuning_day_bounds(len(results))[0]
     print(f"Tuning on {trainDays} train days / {n_test_days} holdout days, the newest "
           f"{len(results) - trainDays - n_test_days} left to TrainMetaLearner's report "
@@ -751,8 +950,9 @@ def tune_game(dataset_name, game_cfg, path, days_back, n_trials, parallel, trial
         try:
             tune_variant(dataset_name, variant_name, fit_func, suggest_func, studyName, existingData,
                          jsonBestParamsFilePath, is_positional, slot_bound, positions, X_train, y_train, X_test, y_test,
-                         n_test_days, test_actual_ordered, game_cfg, lockboxWithheld, n_trials, parallel, trialTimeout,
-                         optunaDatabase, varietyLine, result_file)
+                         n_test_days, test_actual_ordered, game_cfg, lockboxWithheld,
+                         trials_for(variant_name, dataset_name, n_trials), parallel, trialTimeout,
+                         optunaDatabase, varietyLine, result_file, holdoutDays)
         except Exception as e:
             tres.safe_write_result(result_file, studyName, status="failed", current=None, error=str(e)[:500])
             raise
@@ -761,18 +961,26 @@ def tune_game(dataset_name, game_cfg, path, days_back, n_trials, parallel, trial
 def tune_variant(dataset_name, variant_name, fit_func, suggest_func, studyName, existingData, jsonBestParamsFilePath,
                  is_positional, slot_bound, positions, X_train, y_train, X_test, y_test, n_test_days,
                  test_actual_ordered, game_cfg, lockboxWithheld, n_trials, parallel, trialTimeout, optunaDatabase,
-                 varietyLine, result_file):
+                 varietyLine, result_file, holdoutDays=None):
     """One variant's study, its gate and the write (tune_game's loop body until 12 Nov 2026)."""
     global CURRENT_ROLE
-    suggest_func = sranges.with_ranges(suggest_func, RANGES)   # the run's own search ranges (--ranges)
+    # the row's suggest calls on this game, under the lists held by default and the run's own --ranges / --choices
+    suggest_func = row_suggest(suggest_func, dataset_name, RANGES)
+    # A trial fits every seed, and so does a gate reference: --trial-timeout is one fit's worth of budget
+    # (2026-12-22). At one fit's budget a slow served parameter set, scored on three seeds, timed out - "could not
+    # be scored" - and blocked nothing.
+    trialBudget = trialTimeout * len(SEEDS)
     # History (2026-12-22): a run asked to start fresh - or a row marked so on the Hyperopts page since this
     # study's trials - has the study archived and removed before it is opened
     sarchive.ensure(studyName, optunaDatabase, HISTORY, tuner="quantum", game=dataset_name, row=variant_name,
                     tag=STUDY_TAG, result_file=result_file)
     study = open_study(studyName, optunaDatabase, parallel=parallel)
     fail_stale_running_trials(study)
+    drop_waiting(study)
     # the trials that existed before this run: the gate judges only this run's (TuningGate.run_trials)
     known_trials = {t.number for t in study.get_trials(deepcopy=False)}
+    # the fixed design (2026-12-22): the same points every run, enqueued - the study's next trials are these
+    enqueue_design(study, design_points(row_design(variant_name, dataset_name), n_trials, RANGES))
     # what this study's decision changes, for the result file (TuningResult.writes_between)
     servedBefore = copy.deepcopy(existingData)
 
@@ -781,14 +989,14 @@ def tune_variant(dataset_name, variant_name, fit_func, suggest_func, studyName, 
             objective_quantum_positional(
                 trial, suggest_func, fit_func, studyName,
                 X_train, y_train, X_test, test_actual_ordered, positions, dataset_name, slot_bound=slot_bound,
-                variety_line=varietyLine, result_file=result_file
+                variety_line=varietyLine, result_file=result_file, days=holdoutDays
             )
     else:
         objective = lambda trial, suggest_func=suggest_func, fit_func=fit_func, studyName=studyName: \
             objective_quantum(
                 trial, suggest_func, fit_func, studyName,
                 X_train, y_train, X_test, y_test, n_test_days, game_cfg["draw_size"],
-                variety_line=varietyLine, result_file=result_file
+                variety_line=varietyLine, result_file=result_file, days=holdoutDays
             )
 
     def report_progress():
@@ -803,8 +1011,15 @@ def tune_variant(dataset_name, variant_name, fit_func, suggest_func, studyName, 
     # process through the fork - collected once, fitted many
     # times in parallel.
     CURRENT_ROLE = "trial"
-    _optimize(studyName, optunaDatabase, objective, n_trials, parallel, trialTimeout,
-              report_progress if result_file else None)
+
+    def after_trial():
+        # a design point the runner stopped under memory pressure is this run's next trial again, not a sampled
+        # one (HyperoptRLTicket.requeue_stopped, 2026-12-23); then the page's progress
+        requeue_stopped(studyName, optunaDatabase, known_trials, parallel)
+        if result_file:
+            report_progress()
+
+    _optimize(studyName, optunaDatabase, objective, n_trials, parallel, trialBudget, after_trial)
     print(f"Study {studyName} finished in {time.time() - studyStart:.1f}s")
     study = open_study(studyName, optunaDatabase, parallel=parallel, quiet=True)
 
@@ -819,7 +1034,7 @@ def tune_variant(dataset_name, variant_name, fit_func, suggest_func, studyName, 
             global CURRENT_ROLE
             CURRENT_ROLE = role
             try:
-                return evaluate_reference(objective, params, trialTimeout + 60, f"{studyName} {role}")
+                return evaluate_reference(objective, params, trialBudget + 60, f"{studyName} {role}")
             finally:
                 CURRENT_ROLE = "trial"
 
@@ -833,11 +1048,12 @@ def tune_variant(dataset_name, variant_name, fit_func, suggest_func, studyName, 
     # The variety rule (12 Nov 2026, VARIETY_LINE) on the lottery games.
     outcome = challenge(study, known_trials, objective, existingData,
                         make_defaults(QUANTUM_DEFAULTS[variant_name], existingData),
-                        timeout_seconds=trialTimeout + 60, label=studyName,
+                        timeout_seconds=trialBudget + 60, label=studyName,
                         margin=GATE_MARGIN, enabled=GATE_ENABLED, window_days=n_test_days, se_margin=GATE_SE_MARGIN,
                         lockbox_withheld=lockboxWithheld, revert_margin=None, evaluate=gateEvaluate,
                         variety=varietyLine is not None,
-                        variety_rule=tres.variety_rule(varietyLine, "draws") if varietyLine is not None else None)
+                        variety_rule=tres.variety_rule(varietyLine, "draws") if varietyLine is not None else None,
+                        row=VARIANT_ROWS[variant_name])
     print(outcome["summary"])
     # The lockbox days left the score table before the day split (collect_score_table, 26 Oct 2026), so the
     # count is the table's: the holdout - window_days - is cut from the days left and holds none of them, unlike
@@ -911,7 +1127,10 @@ def _self_check_table():
         with tempfile.TemporaryDirectory() as root:
             _check_write_history(root, "pick3", history, 3)
             with contextlib.redirect_stdout(io.StringIO()):
-                rows, _names, key, withheld = collect_score_table("pick3", cfg, root, 6, lockbox=box)
+                rows, _names, key, withheld, tableDates = collect_score_table("pick3", cfg, root, 6, lockbox=box)
+            # the history's dates travel with the table (2026-12-22): the gate's per-day series are dated from them
+            assert [iso_day(d) for d in tableDates] == [iso_day(d) for d in history], tableDates
+            assert holdout_days(rows, tableDates) == ([10], {10: tableDates[10]}), holdout_days(rows, tableDates)
             path = meta_table_cache_path(root, "pick3", "position")
             assert calls == [(6, 12)] and joblib.load(path)["history_dates"] == [iso_day(d) for d in history], calls
             assert key == "actual_ordered" and withheld == 2 and [r["index"] for r in rows] == [6, 7, 10, 11], rows
@@ -1123,8 +1342,327 @@ def _self_check():
                         assert set(entry["challengerParams"]) == set(QUANTUM_DEFAULTS["classical_svm"]), entry["challengerParams"]
     finally:
         module["collect_score_table"], module["VARIANTS"] = saved
+    _self_check_design()
     print("HyperoptQuantum self-check OK: a classifier stuck on one ranking is input-blind and never written; the result "
-          "file goes running -> done with what the decision wrote, or skipped with the reason")
+          "file goes running -> done with what the decision wrote, or skipped with the reason; the default search is a "
+          "fixed design - the same four points of one knob per row on every run, a trial the mean of three seeded fits "
+          "with the seed spread in its standard error, a served value outside a held list or a one-value range still "
+          "scored by the gate on every seed, a study from before the design archived and started fresh once")
+
+
+def _self_check_design():
+    """
+    The default search of 2026-12-22 (FIXED_PARAMS' comment), no backtest:
+    python3 -c 'import HyperoptQuantum; HyperoptQuantum._self_check_design()'
+    - the tables: the encoding scale 0.5-2.0 by 0.5 on the five set games and 0.1-2.0 by 0.05 elsewhere, gamma the
+      log float it was, every other knob one value; four design points per row, the same list on every call; -t
+      over the count; a run's own --ranges / --choices open a knob again;
+    - seeded_models on the three real classifiers (small tables): the copy fitted with seed k is the model the class
+      gives with random_state k, the first fit stays the factory's own, and the seeds do differ;
+    - a trial is the mean of its seeds (a stand-in with a random_state): the seeds' scores, the seed-averaged days
+      and a standard error of sqrt(day part^2 + seed spread^2 / seeds); one seed is the record of before - the
+      value the old objective gave, on the real RBF classifier; the positional objectives the same (Pick3's slot
+      bound, a market's P&L);
+    - the gate's reference: what is served outside a held list (a sample cap of 4000), a one-value range (C 37,
+      120 epochs) or the narrowed scale (0.45) is fitted as it is, on every seed - in the code, a narrowed list
+      raises in the gate's FixedTrial;
+    - two runs of tune_game on a scratch root: a study from before the design (a trial on the old list) is archived
+      and started fresh even when asked to continue; the default run starts fresh again and scores the same four
+      points to the same values; a trial's budget is one fit's worth per seed; the gate counts the four trials it
+      chose among and pairs them with the references by day.
+    """
+    import contextlib
+    import glob
+    import io
+    import tempfile
+    import warnings
+    import optuna
+    from src.QuantumModels import QuantumKernelClassifier, VariationalQuantumClassifier, RbfKernelClassifier
+
+    # 1. the tables and the design
+    set_games = [g for g in GAME_CONFIG if not helpers.is_positional_game(g)]
+    assert sorted(set_games) == ["eurodreams", "euromillions", "keno", "lotto", "vikinglotto"], set_games
+    spaces = search_spaces()
+    knob = lambda row, game, key: next(k for k in spaces[row][game] if k["key"] == key)
+    for game in GAME_CONFIG:
+        wanted = {"low": 0.5, "high": 2.0, "step": 0.5} if game in set_games else {"low": 0.1, "high": 2.0, "step": 0.05}
+        for row, key in (("quantum_kernel", "quantumKernel_encodingScale"), ("quantum_vqc", "quantumVqc_encodingScale")):
+            found = knob(row, game, key)
+            assert {k: found[k] for k in wanted} == wanted and found["kind"] == "float" and not found.get("log"), (game, found)
+            points = [p[key] for p in row_design(row, game)]
+            assert points == ([0.5, 1.0, 1.5, 2.0] if game in set_games else [0.1, 0.75, 1.35, 2.0]), (game, points)
+            # every point is on the range's own grid: a stored trial of it is one the sampler could have drawn
+            assert all(abs((p - found["low"]) / found["step"] - round((p - found["low"]) / found["step"])) < 1e-9 for p in points)
+        gamma = knob("classical_svm", game, "classicalSvm_gamma")
+        assert (gamma["kind"], gamma["low"], gamma["high"], gamma.get("log"), gamma.get("step")) == ("float", 0.01, 10.0, True, None), gamma
+        assert [p["classicalSvm_gamma"] for p in row_design("classical_svm", game)] == [0.1, 0.25, 1.0, 3.0]
+        for row in DESIGN_KEYS:
+            assert row_design(row, game) == row_design(row, game) and trials_for(row, game) == 4 == DESIGN_SIZE \
+                and trials_for(row, game, 9) == 9, "the same points on every call; -t overrides the count"
+            for found in spaces[row][game]:
+                if found["key"] in FIXED_PARAMS:
+                    fixed = FIXED_PARAMS[found["key"]]
+                    assert found.get("choices") == [fixed] or found.get("low") == found.get("high") == fixed, found
+                else:
+                    assert found["key"] == DESIGN_KEYS[row] or found.get("choices") == [4], found
+        assert spaces[""][game] == [k for row, _, _ in VARIANTS for k in spaces[row][game]]
+    assert set(HELD) <= set(FIXED_PARAMS) and all(len(HELD[key]) == 1 and HELD[key].has(FIXED_PARAMS[key]) for key in HELD)
+    # fixed at what an untuned row serves - but the VQC's epochs, fixed at 60 while the model's own default stays 80
+    defaults = {key: value for row in QUANTUM_DEFAULTS.values() for key, value in row.items()}
+    assert {key for key in FIXED_PARAMS if FIXED_PARAMS[key] != defaults[key]} == {"quantumVqc_epochs"}, FIXED_PARAMS
+    assert design_points(row_design("classical_svm", "lotto"), 2) == [{"classicalSvm_gamma": 0.1}, {"classicalSvm_gamma": 0.25}]
+    assert design_points(row_design("quantum_kernel", "lotto"), 9, {"quantumKernel_encodingScale": (1.0, 1.5)}) == \
+        [{"quantumKernel_encodingScale": 1.0}, {"quantumKernel_encodingScale": 1.5}], "a run's own range leaves the points outside it out"
+    # a run's own --ranges / --choices open a fixed knob and a held list again
+    opened = {k["key"]: k for k in sranges.probe(row_suggest(suggest_classical_svm, "lotto", sranges.parse(
+        "classicalSvm_C,0.1,100", "classicalSvm_maxTrainSamples,2,1000,4000")))}
+    assert (opened["classicalSvm_C"]["low"], opened["classicalSvm_C"]["high"]) == (0.1, 100.0) \
+        and opened["classicalSvm_maxTrainSamples"]["choices"] == [1000, 4000], opened
+    assert HISTORY is None and SEEDS == (0, 1, 2) and GATE_SE_MARGIN == 2.5, "the margin's number is not this change's"
+
+    # 2. seeded_models on the real classifiers: 300 rows, a sample cap of 80 so that the seed picks the subsample
+    rng = np.random.RandomState(3)
+    X = rng.rand(300, 6)
+    y = (rng.rand(300) < 0.25).astype(int)
+    small = {"quantumKernel_maxTrainSamples": 80, "classicalSvm_maxTrainSamples": 80, "quantumVqc_epochs": 2, "quantumVqc_batchSize": 64}
+    made = {fit_quantum_kernel: lambda seed: QuantumKernelClassifier(max_train_samples=80, random_state=seed),
+            fit_classical_svm: lambda seed: RbfKernelClassifier(max_train_samples=80, random_state=seed),
+            fit_quantum_vqc: lambda seed: VariationalQuantumClassifier(epochs=2, batch_size=64, random_state=seed)}
+    for fit_func, by_class in made.items():
+        fit = functools.partial(fit_func, params=small)
+        models = seeded_models(fit, X, y, SEEDS)
+        assert [seed for seed, _ in models] == [0, 1, 2] and len({id(model) for _, model in models}) == 3, fit_func.__name__
+        ranks = [ranking_scores(model, X) for _, model in models]
+        for seed, rank in zip(SEEDS, ranks):
+            assert np.allclose(rank, ranking_scores(by_class(seed).fit(X, y), X)), (fit_func.__name__, seed)
+        assert np.allclose(ranks[0], ranking_scores(fit(X, y), X)), "the first seed is the factory's own fit, untouched by the copies"
+        assert not np.allclose(ranks[0], ranks[1]) and not np.allclose(ranks[1], ranks[2]), (fit_func.__name__, "the seeds give other models")
+    # a stand-in without a random_state is its own only fit
+    plain = object()
+    assert seeded_models(lambda X, y: plain, X, y, SEEDS) == [(None, plain)]
+
+    # 3. a trial is the mean of its seeds
+    cfg = GAME_CONFIG["lotto"]
+    names = ["A Model", "B Model"]
+    numbers = list(range(cfg["min"], cfg["max"] + 1))
+
+    def table(days, seed=5):
+        draw = np.random.RandomState(seed)
+        rows = []
+        for index in range(days):
+            drawn = sorted(int(n) for n in draw.choice(numbers, cfg["draw_size"], replace=False))
+            # A Model's score is the label (a perfect ranking for whoever reads it), B Model's a draw
+            rows.append({"index": 100 + index, "A Model_scores": {n: float(n in drawn) for n in numbers},
+                         "B Model_scores": {n: float(draw.rand()) for n in numbers}, "actual": drawn})
+        return rows
+
+    class Seeded:
+        """
+        A stand-in with a random_state. It ranks by a draw of its seed and its row's searched knob - or, at a
+        sample cap of 4000 (a value no trial is given: the held list), by the label A Model's score holds.
+        """
+        fits = []
+
+        def __init__(self, params, random_state=0):
+            self.params, self.random_state = dict(params or {}), int(random_state)
+
+        def fit(self, X, y):
+            Seeded.fits.append((self.random_state, dict(self.params)))
+            return self
+
+        def rank_scores(self, X):
+            X = np.asarray(X, dtype=float)
+            if 4000 in (self.params.get("classicalSvm_maxTrainSamples"), self.params.get("quantumKernel_maxTrainSamples")):
+                return X[:, 0]
+            searched = next(float(self.params[key]) for key in DESIGN_KEYS.values() if key in self.params)
+            return np.random.RandomState(1000 * self.random_state + int(round(searched * 100))).rand(len(X))
+
+        def predict_proba(self, X):
+            score = self.rank_scores(X)
+            return np.column_stack([1.0 - score, score])
+
+    def seeded_fit(X, y, params=None):
+        return Seeded(params).fit(X, y)
+
+    def se_of(values):
+        return float(np.std(np.asarray(values, dtype=float), ddof=1) / math.sqrt(len(values)))
+
+    rows = table(60)
+    X_train, y_train, X_test, y_test, n_test = build_day_split(rows, names, cfg, "actual")
+    days = holdout_days(rows)
+    assert n_test == 15 and days == ([100 + i for i in range(33, 48)], None), days
+
+    def score(params, suggest=suggest_classical_svm, fit=seeded_fit, game="lotto", **kwargs):
+        Seeded.fits = []
+        trial = optuna.trial.FixedTrial(dict(params))
+        with contextlib.redirect_stdout(io.StringIO()), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            value = objective_quantum(trial, row_suggest(suggest, game), fit, "self-check", X_train, y_train, X_test, y_test,
+                                      n_test, cfg["draw_size"], days=days, **kwargs)
+        return value, trial.user_attrs["tuning"], list(Seeded.fits)
+
+    value, tuning, fits = score(QUANTUM_DEFAULTS["classical_svm"])
+    per_seed = [score_holdout(Seeded(QUANTUM_DEFAULTS["classical_svm"], seed), X_test, y_test, n_test, cfg["draw_size"]) for seed in SEEDS]
+    seed_scores = [float(s[0]) for s in per_seed]
+    by_day = [sum(s[3][d] for s in per_seed) / 3 for d in range(n_test)]
+    seed_sd = float(np.std(seed_scores, ddof=1))
+    assert [seed for seed, _ in fits] == [0, 1, 2] and tuning["seeds"] == 3 and tuning["seed_scores"] == seed_scores, tuning
+    assert abs(value - sum(seed_scores) / 3) < 1e-12 and value == tuning["score"] and len(set(seed_scores)) > 1 and seed_sd > 0, tuning
+    assert tuning["day_keys"] == days[0] and max(abs(a - b) for a, b in zip(tuning["day_values"], by_day)) < 1e-6, tuning
+    assert abs(tuning["day_se"] - se_of(by_day)) < 1e-9 and abs(tuning["seed_sd"] - seed_sd) < 1e-12 \
+        and abs(tuning["score_se"] - math.sqrt(se_of(by_day) ** 2 + seed_sd ** 2 / 3)) < 1e-9, tuning
+    assert abs(tuning["hits_mean"] - sum(s[1] for s in per_seed) / 3) < 1e-12 and tuning["kind"] == "holdout_hits" and tuning["days"] == 15
+    # one seed: the record of before - its standard error is the days' alone, another number than the three seeds'
+    value, single, fits = score(QUANTUM_DEFAULTS["classical_svm"], seeds=(0,))
+    assert value == seed_scores[0] and "seeds" not in single and len(fits) == 1 \
+        and abs(single["score_se"] - se_of(per_seed[0][3])) < 1e-12 and single["score_se"] != tuning["score_se"], single
+    # ... and on the real RBF classifier the one-seed value is the old objective's: one fit of the factory, scored
+    params = dict(QUANTUM_DEFAULTS["classical_svm"])
+    value, real, _ = score(params, fit=fit_classical_svm, seeds=(0,))
+    assert value == score_holdout(fit_classical_svm(X_train, y_train, params), X_test, y_test, n_test, cfg["draw_size"])[0], value
+    value, real, _ = score(params, fit=fit_classical_svm)
+    assert real["seeds"] == 3 and abs(value - sum(real["seed_scores"]) / 3) < 1e-12, real
+    # the variety fields are those of the seed with the least variety
+    value, varied, _ = score(QUANTUM_DEFAULTS["classical_svm"], variety_line=0.95)
+    assert varied["input_blind"] is False and varied["tickets"] == 15 and abs(varied["score"] - tuning["score"]) < 1e-12, varied
+
+    # the positional objectives: Pick3's slot bound and a market's P&L, seed-averaged the same way
+    def positional(game, positions, days_count=40):
+        draw = np.random.RandomState(7)
+        table_rows = [{"index": day, "actual_ordered": [int(d) for d in draw.randint(0, 10, positions)],
+                       **{f"{name}_position_scores": [{d: float(draw.rand()) for d in range(10)} for _ in range(positions)]
+                          for name in names}} for day in range(days_count)]
+        Xp, yp, Xt, yt, actual = build_positional_day_split(table_rows, names, positions)
+        out = []
+        for seeds in (None, (0,)):
+            trial = optuna.trial.FixedTrial(dict(QUANTUM_DEFAULTS["classical_svm"]))
+            with contextlib.redirect_stdout(io.StringIO()), warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                value = objective_quantum_positional(
+                    trial, row_suggest(suggest_classical_svm, game), seeded_fit, "self-check", Xp, yp, Xt, actual, positions, game,
+                    slot_bound=not helpers.is_market_game(game), seeds=seeds, days=holdout_days(table_rows))
+            out.append((value, trial.user_attrs["tuning"]))
+        return out, len(actual)
+
+    for game, positions in (("pick3", 3), ("crypto", 5)):
+        ((value, three), (one_value, one)), scored = positional(game, positions)
+        assert three["seeds"] == 3 and abs(value - sum(three["seed_scores"]) / 3) < 1e-12 and three["seed_scores"][0] == one_value, (game, three)
+        assert "seeds" not in one and three["kind"] == one["kind"] and len(three["day_values"]) == scored == len(one["day_values"]) \
+            and three["day_keys"] == one["day_keys"], (game, three)
+        assert abs(three["score_se"] - math.sqrt(three["day_se"] ** 2 + three["seed_sd"] ** 2 / 3)) < 1e-9 and three["seed_sd"] > 0, (game, three)
+        assert abs(three["day_se"] - se_of(three["day_values"])) < 1e-5, (game, three)
+
+    # 4. the gate's reference: what is served, outside a held list, a one-value range and the narrowed scale
+    served_svm = {"classicalSvm_nFeatures": 4, "classicalSvm_gamma": 0.011, "classicalSvm_C": 37.0, "classicalSvm_maxTrainSamples": 4000}
+    value, tuning, fits = score(served_svm)
+    assert [seed for seed, _ in fits] == [0, 1, 2] and all(params == served_svm for _, params in fits), fits
+    assert tuning["hits_mean"] == cfg["draw_size"] and tuning["seeds"] == 3 and abs(value - (cfg["draw_size"] + 0.01)) < 1e-9, tuning
+    served_vqc = {"quantumVqc_nQubits": 4, "quantumVqc_numLayers": 4, "quantumVqc_encodingScale": 0.45,
+                  "quantumVqc_learningRate": 0.007, "quantumVqc_epochs": 120, "quantumVqc_batchSize": 64}
+    _, _, fits = score(served_vqc, suggest=suggest_quantum_vqc)
+    assert len(fits) == 3 and all(params == served_vqc for _, params in fits), fits
+    for name, held in (("classicalSvm_maxTrainSamples", 4000), ("quantumVqc_batchSize", 64)):
+        try:
+            optuna.trial.FixedTrial({name: held}).suggest_categorical(name, [FIXED_PARAMS[name]])
+            raise AssertionError("a list narrowed in the code scores a served value outside it?")
+        except ValueError:
+            pass   # why the lists keep their values in the suggest call and are held through the --choices path
+    # a trial is given the fixed knobs around its design point, whatever the sampler
+    verbosity = optuna.logging.get_verbosity()
+    optuna.logging.set_verbosity(optuna.logging.ERROR)
+    study = optuna.create_study(direction="maximize")
+    with contextlib.redirect_stdout(io.StringIO()):
+        enqueue_design(study, design_points(row_design("quantum_vqc", "keno"), 1))
+    study.optimize(lambda t: float(len(row_suggest(suggest_quantum_vqc, "keno")(t))), n_trials=1)
+    assert study.trials[0].params == {"quantumVqc_nQubits": 4, "quantumVqc_numLayers": 2, "quantumVqc_encodingScale": 0.5,
+                                      "quantumVqc_learningRate": 0.05, "quantumVqc_epochs": 60, "quantumVqc_batchSize": 128}, study.trials[0].params
+
+    # 5. two runs of tune_game on a scratch root
+    module = globals()
+    saved = (module["collect_score_table"], module["VARIANTS"], module["HISTORY"], module["_optimize"])
+    budgets = []
+
+    def spy_optimize(studyName, optunaDatabase, objective, n_trials, parallel, trialTimeout, on_trial_done):
+        budgets.append((studyName, n_trials, trialTimeout))
+        return saved[3](studyName, optunaDatabase, objective, n_trials, parallel, trialTimeout, on_trial_done)
+
+    try:
+        module["collect_score_table"] = lambda *a, **k: (rows, names, "actual", 0)
+        module["VARIANTS"] = [("quantum_kernel", seeded_fit, suggest_quantum_kernel), ("classical_svm", seeded_fit, suggest_classical_svm)]
+        module["_optimize"] = spy_optimize
+        with tempfile.TemporaryDirectory() as root, warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            served = {**served_svm, "quantumKernel_nQubits": 4, "quantumKernel_encodingLayers": 3, "quantumKernel_encodingScale": 0.45,
+                      "quantumKernel_C": 37.0, "quantumKernel_maxTrainSamples": 4000}
+            with open(os.path.join(root, "bestParams_lotto.json"), "w") as handle:
+                json.dump(served, handle)
+            url = f"sqlite:///{os.path.join(root, 'db.sqlite3')}"
+            svm, kernel = study_name("lotto", "classical_svm"), study_name("lotto", "quantum_kernel")
+            # a study from before the design: its trial is on the old list, and it refuses the list held to one value
+            before = open_study(svm, url, quiet=True)
+            before.optimize(lambda t: float(t.suggest_categorical("classicalSvm_maxTrainSamples", [1000, 2000, 4000])), n_trials=1)
+            try:
+                before.optimize(lambda t: float(t.suggest_categorical("classicalSvm_maxTrainSamples", [2000])), n_trials=1)
+                raise AssertionError("a stored study takes a narrowed list?")
+            except ValueError:
+                pass
+            del before
+
+            def run(resultName, history, n_trials=None):
+                module["HISTORY"] = history
+                resultPath = os.path.join(root, "results", resultName)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    tune_game("lotto", cfg, root, 300, n_trials, 2, 60, url, variants=["quantum_kernel", "classical_svm"],
+                              variety_line=0.95, result_file=resultPath)
+                with open(resultPath) as handle:
+                    entries = json.load(handle)["studies"]
+                trials = {name: sorted(open_study(name, url, quiet=True).get_trials(deepcopy=False), key=lambda t: t.number)
+                          for name in (kernel, svm)}
+                return entries, trials
+
+            archived = lambda name: sorted(glob.glob(os.path.join(root, "data", "hyperoptArchive", f"{name}-*.json.gz")))
+            # the first run is asked to continue (--continue-history): the study from before the design is archived
+            # and started fresh all the same
+            entries, trials = run("first.json", run_history(None, True))
+            assert len(archived(svm)) == 1 and sarchive.read_archive(archived(svm)[0])["trialCount"] == 2 and not archived(kernel), archived(svm)
+            assert entries[svm]["history"]["archivedTrials"] == 2 and entries[svm]["history"]["from"] == DESIGN_STAMP, entries[svm].get("history")
+            assert open_study(svm, url, quiet=True).user_attrs.get(sarchive.ATTR) == DESIGN_STAMP
+            assert budgets == [(kernel, 4, 180), (svm, 4, 180)], f"four trials, one fit's budget per seed: {budgets}"
+            first = {}
+            for name, key, points in ((kernel, "quantumKernel_encodingScale", [0.5, 1.0, 1.5, 2.0]), (svm, "classicalSvm_gamma", [0.1, 0.25, 1.0, 3.0])):
+                entry, mine = entries[name], trials[name]
+                assert entry["status"] == "done" and entry["wanted"] == 4 and entry["days"] == 300 and entry["holdoutDays"] == 15, entry
+                assert [t.state.name for t in mine] == ["COMPLETE"] * 4 and [t.params[key] for t in mine] == points, [t.params for t in mine]
+                assert all({k: v for k, v in t.params.items() if k in FIXED_PARAMS} == {k: FIXED_PARAMS[k] for k in t.params if k in FIXED_PARAMS}
+                           and len(t.params) == len(QUANTUM_DEFAULTS[name.split("-", 1)[1]]) for t in mine), [t.params for t in mine]
+                assert all(t.user_attrs["tuning"]["seeds"] == 3 and len(t.user_attrs["tuning"]["day_values"]) == 15 for t in mine)
+                assert [t.user_attrs["design"] for t in mine] == [{"point": i, "of": 4} for i in range(4)]
+                # the gate scored what is served (a cap of 4000: the stand-in's perfect ranking) on every seed, and
+                # it stays; the challenger is the best of the four points the gate counted, paired by day
+                record = entry["record"]
+                assert record["decision"] == "kept" and abs(record["incumbent"] - (cfg["draw_size"] + 0.01)) < 1e-9 \
+                    and record["incumbent_tuning"]["seeds"] == 3 and record["default_tuning"]["seeds"] == 3, record
+                assert record["n_trials"] == 4 and record["run_trials"] == 4 and record["margin_se"] == 2.5 \
+                    and record["margins"]["incumbent"]["basis"] == "paired" and record["margins"]["incumbent"]["days"] == 15 \
+                    and "day_values" not in record["challenger_tuning"], record
+                first[name] = [(t.params, t.value) for t in mine]
+            with open(os.path.join(root, "bestParams_lotto.json")) as handle:
+                assert {k: v for k, v in json.load(handle).items() if k != "tuningGate"} == served, "what is served stays"
+
+            # the second run, the default: fresh again - the first run's trials are archived, the same four points
+            # are scored, and on the same table they score the same
+            later = run_history(None)
+            assert later[""] > DESIGN_STAMP
+            entries, trials = run("second.json", later)
+            for name in (kernel, svm):
+                assert len(archived(name)) == (2 if name == svm else 1) and entries[name]["history"]["archivedTrials"] == 4, entries[name].get("history")
+                assert [(t.params, t.value) for t in trials[name]] == first[name], "the same four points on every run, scored the same on the same days"
+    finally:
+        module["collect_score_table"], module["VARIANTS"], module["HISTORY"], module["_optimize"] = saved
+        optuna.logging.set_verbosity(verbosity)
+    print("HyperoptQuantum design self-check OK: one searched knob per row on four fixed points, every other knob one value "
+          "or a list held to one; a trial is the mean of three seeded fits and its standard error holds their spread; the "
+          "gate scores what is served as it is; a run starts its studies fresh")
 
 
 if __name__ == "__main__":
@@ -1160,7 +1698,10 @@ if __name__ == "__main__":
         # most expensive stage (the doubled collection cost was flagged in
         # review). Bonus: tuning holdout grows from ~37 to ~75 days.
         parser.add_argument('-d', '--days', type=int, default=300)
-        parser.add_argument('-t', '--trials', type=int, default=15)
+        parser.add_argument('-t', '--trials', type=int, default=None,
+                            help='Trials per study for this run. Default (22 Dec 2026; 15 until then): the row\'s fixed '
+                                 'design, four values of its one searched knob, each trial the mean of three seeded '
+                                 'fits. More than the design adds sampled trials behind it; fewer takes its first points.')
         parser.add_argument(
             '--parallel-trials', type=int, default=0,
             help='Upper bound on trials evaluated at the same time, each in its own process. 0 '
@@ -1168,8 +1709,9 @@ if __name__ == "__main__":
                  'only while the memory gate allows (see HyperoptRunner.optimize_study). 1 = off.')
         parser.add_argument(
             '--trial-timeout', type=int, default=1800,
-            help='Wall-clock budget in seconds per trial; a trial over budget is killed and recorded '
-                 'as pruned. Fits are seconds to minutes, this catches a runaway qubit/sample count.')
+            help='Wall-clock budget in seconds for one fit\'s worth of a trial: a trial fits every seed (3), so it '
+                 'is killed and recorded as pruned after this many seconds per seed. Fits are seconds to minutes, '
+                 'this catches a runaway qubit/sample count.')
         parser.add_argument('-s', '--save', type=helpers.str2bool, default=True)
         parser.add_argument(
             '--gate-margin', type=float, default=0.0,
@@ -1178,7 +1720,8 @@ if __name__ == "__main__":
         parser.add_argument('--no-gate', action='store_true', help="Write each study's best trial of this run without the comparison")
         parser.add_argument(
             '--gate-se-margin', type=float, default=GATE_SE_MARGIN,
-            help="The margin in standard errors of the challenger's own score; the larger of this and --gate-margin "
+            help="The margin in standard errors of the day-by-day difference with what it is compared to, on top of the "
+                 "allowance for being the best of the run's trials (src/TuningGate.py, 22 Dec 2026); the larger of this and --gate-margin "
                  "applies. 2.5 since 27 Oct 2026 (1 until then): a single fit moves about 0.9 SE with its seed alone")
         parser.add_argument(
             '-v', '--variants', type=str, default=",".join(v[0] for v in VARIANTS),
@@ -1217,12 +1760,22 @@ if __name__ == "__main__":
             help='Run the studies under their name with -<tag> added (letters and digits): studies of their own, so '
                  'the trials of another search box do not steer this one.')
         sarchive.add_arguments(parser)   # --fresh / --history-from (2026-12-22)
+        parser.add_argument(
+            '--continue-history', action='store_true',
+            help='Keep the studies\' earlier trials. Default (22 Dec 2026): every study of a run starts fresh - its '
+                 'trials are archived (data/hyperoptArchive/) and removed first; a run scores a fixed design, so '
+                 'nothing reads them. A study from before the 22 Dec 2026 search starts fresh even with this.')
         args = parser.parse_args()
 
         print_intro()
         RANGES = sranges.parse(args.ranges, args.choices)
         STUDY_TAG = args.study_tag or None
-        HISTORY = sarchive.asked(args)
+        # every study of a run starts fresh unless --continue-history (run_history, 2026-12-22)
+        ASKED_HISTORY = sarchive.asked(args)
+        HISTORY = run_history(ASKED_HISTORY, args.continue_history)
+        print("History: the earlier trials are kept (--continue-history), except in a study from before the "
+              f"22 Dec 2026 search ({DESIGN_STAMP})" if args.continue_history
+              else "History: every study of this run starts fresh - its earlier trials are archived and removed first")
         sranges.study_name("check", STUDY_TAG)
         if RANGES:
             print(f"Search ranges of this run: {sranges.describe(RANGES)}")
@@ -1230,7 +1783,8 @@ if __name__ == "__main__":
             print(f"Studies of their own: -{STUDY_TAG} added to their names")
 
         days_back = int(args.days)
-        n_trials = int(args.trials)
+        # None: each row's own count, its fixed design's size (trials_for)
+        n_trials = None if args.trials is None else int(args.trials)
         pushToGit = bool(args.save)
         cores = max(1, cpu_count() - 1)
         parallel = cores if int(args.parallel_trials) <= 0 else max(1, min(int(args.parallel_trials), cores))
@@ -1251,7 +1805,7 @@ if __name__ == "__main__":
         print("Selected variants:", variants)
 
         print("Push to git: ", pushToGit)
-        print("Running ", n_trials, "trials")
+        print("Running ", "the fixed design's" if n_trials is None else n_trials, "trials,", len(SEEDS), "seeds per trial")
 
         games = [g.strip() for g in args.games.split(',') if g.strip()]
         unknown_games = [g for g in games if g not in GAME_CONFIG]

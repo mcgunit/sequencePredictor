@@ -27,6 +27,7 @@ from TimeBudget import TimeBudgetCallback
 from LearningCheck import learning_check
 from SpecialEraTargets import special_loss, special_head_labels, special_head_targets, special_learning_check
 import ValidationSplit as validationSplit
+import WeightsStamp as weightsStamp
 
 helpers = Helpers()
 
@@ -266,12 +267,17 @@ class TCNModel:
     # ---------------------------
     # Run Training + Prediction
     # ---------------------------
+    @weightsStamp.stamped_run
     def run(self, name="pick3", skipLastColumns=0, maxRows=0, skipRows=0, years_back=None, strict_val=True, specialColumnCount=0):
         train_data, val_data, max_value, train_labels, val_labels, numbers, num_classes, unique_labels = helpers.load_data(
             self.dataPath, skipLastColumns, maxRows=maxRows, skipRows=skipRows, years_back=years_back
         )
         # the draw dates of `numbers`, for the special head's era (src/SpecialEraTargets.py, 21 Dec 2026)
         loaded_dates = list(helpers.last_loaded_dates)
+        # The weights stamp (2026-12-22, src/WeightsStamp.py): a run whose newest draw is at or before the draw the
+        # stored weights were fitted through (a rebuilt day) trains from fresh weights in a temporary folder and
+        # leaves the stored ones as they are - self.modelPath is that folder until run() returns.
+        weightsStamp.begin(self, name, loaded_dates, skipRows)
 
         # Trailing specialColumnCount positions (stars/dream number/viking
         # number) get their own num_classes/label range - see create_model's
@@ -390,8 +396,9 @@ class TCNModel:
         plt.savefig(os.path.join(self.modelPath, f"model_{name}_performance.png"))
 
         if weights_are_finite:
+            # with the stamp: the newest draw fitted on, the epochs since the last fresh start (2026-12-22)
             helpers.save_weights_with_fingerprint(
-                model, model_path, getattr(self, "_weights_fingerprint", None))
+                model, model_path, getattr(self, "_weights_fingerprint", None), row=self, history=history)
             model.save(model_path)
         if os.path.exists(checkpoint_path):
             os.remove(checkpoint_path)

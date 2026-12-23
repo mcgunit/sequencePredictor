@@ -23,7 +23,7 @@ from src.Markov import Markov
 from src.MarkovMonteCarlo import MarkovMonteCarlo
 from src.MarkovBayesian import MarkovBayesian
 from src.MarkovBayesianEnhanched import MarkovBayesianEnhanced
-from src.PoissonMonteCarlo import PoissonMonteCarlo
+from src.PoissonMonteCarlo import PoissonMonteCarlo, window_from
 from src.PoissonMarkov import PoissonMarkov
 from src.LaplaceMonteCarlo import LaplaceMonteCarlo
 from src.HybridStatisticalModel import HybridStatisticalModel
@@ -46,6 +46,7 @@ from src.DataFetcher import DataFetcher, no_data_status, run_status, daily_fetch
 from src.MarketGame import daily_refresh as market_refresh
 from src.MarketSettle import settle_and_export as market_settle
 from src.MarketModels import build_market_models, GARCH_NAME
+from src.ModelFactory import STATISTICAL_DEFAULTS, MARKET_FIXED_DEFAULTS
 from src import RowVariants as rowVariants
 from src import CouncilTicket as councilTicket
 from src import RebuildWindow as rebuildWindow
@@ -53,6 +54,7 @@ from src import ParamOverrides as paramOverrides
 from src.MultiPick import config_for as multiPickConfig, ordered_and_extras as multiPickOrder, order_for as probabilityOrder, in_score_order as inScoreOrder
 from src.PrizeTables import game_of as prizeTableGame, backfill as prizeBackfill
 from src.VoteRows import POSITIONAL_VOTE_DEFAULT_ROWS, effective_members, positional_vote, voter_count, subset_vote_scores
+from src.VoteRows import VOTE_EXCLUDED_ROWS, voting_rows, vote_ranks, weight_scores, stamp_methods, present_members   # the set games' vote on scores (2026-12-22)
 
 tcn = TCNModel()
 lstm = LSTMModel()
@@ -703,7 +705,8 @@ def runMemoriseDeepLearningRows(dlRows, repoPath, name, dataPath, skipLastColumn
             dlRows = deepLearningMethod(
                 dlRows, latest_raw_predictions.tolist(), rowLabels, modelDisplayName=rowName, gameName=name,
                 kenoSubsetSizes=getKenoSubsetSizes(name, bestParams_json_object),
-                learningCheck=getattr(model, "last_learning_check", None))
+                learningCheck=getattr(model, "last_learning_check", None),
+                trainingRecord=getattr(model, "last_training_record", None))
             for row in dlRows[before:]:
                 row["variant"], row["parent"] = rowVariants.MEMORISE, displayName
             print(f"{rowName}: {time.time() - started:.0f}s")
@@ -794,7 +797,9 @@ def deepLearningStep(name, dataPath, modelPath, skipLastColumns, bestParams_json
                 name, skipLastColumns, skipRows=skipRows, years_back=years_back,
                 specialColumnCount=specialColumnCount)
             # newPredictionRaw and the day's labels stay LSTM Base Model's, as before the twin
-            if freshAsked:
+            # a rebuilt day trains in a temporary folder (src/WeightsStamp.py, 2026-12-22): the row's stored weights
+            # are not the fresh ones then, and the request stays pending for the next run on a new draw
+            if freshAsked and freshWeightsStored(modelToUse, displayName, name):
                 freshRetrainDone(repoPath, name, displayName, freshAsked)
             if modelToUse is lstm:
                 predictedSequence = latest_raw_predictions.tolist()
@@ -802,7 +807,8 @@ def deepLearningStep(name, dataPath, modelPath, skipLastColumns, bestParams_json
             dlRows = deepLearningMethod(
                 dlRows, latest_raw_predictions.tolist(), rowLabels, modelDisplayName=displayName, gameName=name,
                 kenoSubsetSizes=getKenoSubsetSizes(name, bestParams_json_object),
-                learningCheck=getattr(modelToUse, "last_learning_check", None))
+                learningCheck=getattr(modelToUse, "last_learning_check", None),
+                trainingRecord=getattr(modelToUse, "last_training_record", None))
             print(f"{displayName}: {time.time() - started:.0f}s")
         except Exception as e:
             print(f"Failed to perform {displayName} prediction: ", e)
@@ -918,6 +924,14 @@ def runDeepLearningStepInChild(name, dataPath, modelPath, skipLastColumns, bestP
                 os.remove(os.path.join(cacheDir, leftover))
             except Exception:
                 pass
+    # A rebuilt day trains each row in a temporary folder (src/WeightsStamp.py); a child killed below dies without
+    # removing it. Decision 2026-12-23: the folders of past runs left untouched for a day are removed here, at the
+    # next deep-learning step.
+    try:
+        from src import WeightsStamp as weightsStamp
+        weightsStamp.sweep_stale()
+    except Exception as e:
+        print("Could not sweep the temporary weights folders: ", e)
     partialPath = os.path.join(cacheDir, f"dl_partial_{name}_{os.getpid()}_{time.time_ns()}.json")
     deadline = dlChildDeadline(bestParams_json_object, fullAi, name)
     trainSeconds = float(DL_MODEL_SECONDS) if DL_MODEL_SECONDS and DL_MODEL_SECONDS > 0 else None
@@ -1642,6 +1656,15 @@ def _appendVoteEnsembleRow(current_json_object, name, rows, rowName, model_score
     row carries a per-slot "positionConfidence" (winning vote share) and the
     WeightedEnsemble vote writes "positionFrequency" (one digit histogram per
     slot) into the day JSON for the per-slot chart.
+
+    The set games vote on scores since 2026-12-22 (second audit;
+    Helpers.count_vote_scores): every row that left its own number scores
+    (the stash applyMultiPick sets, read by src/VoteRows.vote_ranks) votes
+    with its rank-normalised ranking of the whole range, a row without them
+    with its ticket's membership as before; keno's sub-selections are taken
+    from the same vote. Both vote rows of every game carry the methods stamp
+    (src/VoteRows.stamp_methods), by which HyperoptEnsemble.py tells the
+    days it may score.
     """
     predictions = current_json_object.get("newPrediction", [])
     ticket_size = next((len(model["predictions"][0]) for model in rows if model.get("predictions")), 0)
@@ -1652,7 +1675,8 @@ def _appendVoteEnsembleRow(current_json_object, name, rows, rowName, model_score
         vote = positional_vote(rows, ticket_size, model_scores=model_scores, game=name)
         if not vote:
             return
-        predictions.append({"name": rowName, "predictions": [vote["ticket"]], "positionConfidence": vote["confidence"]})
+        predictions.append(stamp_methods({"name": rowName, "predictions": [vote["ticket"]],
+                                          "positionConfidence": vote["confidence"]}))
         if rowName == "WeightedEnsemble Model":
             current_json_object["positionFrequency"] = vote["frequency"]
         return
@@ -1660,20 +1684,23 @@ def _appendVoteEnsembleRow(current_json_object, name, rows, rowName, model_score
     specialColumnCount = next((count for game, count in SPECIAL_COLUMN_COUNTS.items() if game in name), 0)
     mainCount = ticket_size - specialColumnCount
 
+    # what each row votes with: its own ranking of the whole range (2026-12-22)
+    rowRanks = vote_ranks(rows, name)
     ensemblePredictions = helpers.build_vote_ensemble_predictions(
         rows, mainCount, specialColumnCount, model_scores=model_scores,
         keno_subset_sizes=getKenoSubsetSizes(name, bestParams_json_object),
-        subset_mode=subsetMode, subset_temperature=subsetTemperature)
+        subset_mode=subsetMode, subset_temperature=subsetTemperature, row_ranks=rowRanks)
     if not ensemblePredictions:
         return
 
-    row = {"name": rowName, "predictions": ensemblePredictions}
+    row = stamp_methods({"name": rowName, "predictions": ensemblePredictions})
     if orderedGame(name):
-        # the vote's own ranking - the weighted votes per main number, the
+        # the vote's own ranking - the weighted vote per main number, the
         # same count the ticket was taken from - orders the six and names
         # the next three
         try:
-            counted = helpers.count_number_frequencies_by_position({"newPrediction": rows}, mainCount, model_scores=model_scores)
+            counted = helpers.count_vote_scores({"newPrediction": rows}, mainCount, model_scores=model_scores,
+                                                row_ranks=rowRanks)
             mainVotes = counted[0] if isinstance(counted, (tuple, list)) else counted
             applyMultiPick(name, row, mainVotes)
         except Exception as e:
@@ -1712,6 +1739,13 @@ def addWeightedEnsemblePrediction(current_json_object, name, model_scores=None, 
         if not positionalEnsembleEnabled(name, bestParams_json_object):
             return
         rows = [row for row in rows if row.get("name") in POSITIONAL_VOTE_DEFAULT_ROWS]
+    else:
+        # the yardstick never votes (2026-12-22, src/VoteRows.VOTE_EXCLUDED_ROWS): until then the OrderStatistics
+        # Baseline was one of the voters on the set games
+        rows = voting_rows(rows)
+    # a set game's vote is weighted by out-of-sample scores only - equal weights until a gate record carries one
+    # (2026-12-22, src/VoteRows.weight_scores); the positional games keep modelScores
+    model_scores = weight_scores(name, bestParams_json_object, model_scores)
     _appendVoteEnsembleRow(
         current_json_object, name, rows, "WeightedEnsemble Model",
         model_scores, bestParams_json_object,
@@ -1726,14 +1760,19 @@ def addSubsetEnsemblePrediction(current_json_object, name, model_scores=None, be
     bestParams "subsetEnsembleModels" (the member names) and
     "subsetEnsembleWeighted" (vote with the modelScores weights - on the
     market games with the tuner's own "subsetEnsembleWeights" once written,
-    src/VoteRows.subset_vote_scores - or count every member once). Nothing
+    on the set games with the rows' out-of-sample scores only since
+    2026-12-22, src/VoteRows.subset_vote_scores - or count every member
+    once). Nothing
     is served until the tuner has written a selection of at least two rows
-    (two voters: XGBoost and LightGBM are one on a market). A day on which a
-    selected member did not run is skipped for this row: the subset was
-    scored only on days every member was present, and a vote among the
-    remaining rows would be a different ensemble wearing this row's name. So
-    is a day on which one member outweighs the rest
-    (src/VoteRows.effective_members). Positional
+    (two voters: XGBoost and LightGBM are one on a market). On a day on which
+    selected members did not run (src/VoteRows.present_members, the rule the
+    tuner scores its days by too, 2026-12-23): a broad selection - the plain
+    vote of every candidate row, or that minus one - votes with the members
+    that did while they are at least half of it, so one failed row does not
+    take this row off the day; a selection of fewer than five rows is
+    skipped, a vote among what is left would be a different ensemble wearing
+    this row's name. A day on which one member outweighs the rest is skipped
+    too (src/VoteRows.effective_members). Positional
     games vote per slot over the selected rows (any row the tuner picked,
     unlike the untuned WeightedEnsemble Model); Joker+ only with
     JOKERPLUS_ENSEMBLE_FLAG.
@@ -1744,7 +1783,9 @@ def addSubsetEnsemblePrediction(current_json_object, name, model_scores=None, be
     if Helpers.is_positional_game(name) and not positionalEnsembleEnabled(name, bestParams_json_object):
         return
 
-    members = bestParams_json_object.get("subsetEnsembleModels") or []
+    # the yardstick never votes (2026-12-22): a selection written before that day may still name it
+    members = [member for member in (bestParams_json_object.get("subsetEnsembleModels") or [])
+               if member not in VOTE_EXCLUDED_ROWS]
     if len(members) < 2:
         return
     if voter_count(members, name) < 2:
@@ -1756,13 +1797,18 @@ def addSubsetEnsemblePrediction(current_json_object, name, model_scores=None, be
             if row.get("name") in members and row.get("predictions") and row["predictions"][0]]
     present = {row["name"] for row in rows}
     missing = [member for member in members if member not in present]
-    if missing:
+    voting = present_members(members, present, name)
+    if voting is None:
         print(f"SubsetEnsemble Model skipped for {name}: selected member(s) not predicted today: {missing}")
         return
+    if missing:
+        print(f"SubsetEnsemble Model for {name}: votes with {len(voting)} of its {len(members)} members, not predicted today: {missing}")
+    members = voting
 
     # On the markets modelScores weigh only the four statistical rows - every other member 1.0 - so the tuner writes
     # one score per candidate from its own objective and window, and the weighted vote reads those (25 Oct 2026);
-    # until the first Saturday run after that writes them, modelScores as before
+    # until the first Saturday run after that writes them, modelScores as before. A set game: the rows'
+    # out-of-sample scores only, equal weights without one (2026-12-22, src/VoteRows.weight_scores)
     weights = subset_vote_scores(name, bestParams_json_object, model_scores) \
         if bestParams_json_object.get("subsetEnsembleWeighted", True) else None
     # A member whose weight is strictly greater than the others' together wins every slot they disagree on: the
@@ -1782,8 +1828,137 @@ def addSubsetEnsemblePrediction(current_json_object, name, model_scores=None, be
                                    bestParams_json_object.get("weightedEnsembleSubsetTemperature", 0.5)))
 
 
+def _self_check_vote_rows():
+    """
+    python3 -c "import Predictor; Predictor._self_check_vote_rows()" (2026-12-23, the second audit's finding
+    boost-foundation-ensemble-4): the two vote rows as this file assembles them, on a hand-made keno day.
+    - A and B are per-position rows: their tickets are the modes of the order statistics, their own scores rank
+      31..50 (A) and 21..40 (B) first; C left no scores and plays 31..50; the OrderStatistics Baseline holds the modes. By ticket
+      membership - the vote until 2026-12-22, baseline included - three of four tickets are the modes and so is the
+      vote. On scores, without the baseline, the WeightedEnsemble Model plays 31..50, its 5-number sub-selection
+      comes from the same vote, and the ticket is stored most-probable-first.
+    - modelScores (the tuners' in-sample scores) no longer weigh a set game's vote: with them alone it is the equal
+      vote; a gate record's out-of-sample score does weigh it.
+    - the SubsetEnsemble Model drops the baseline from a selection written before that day, and both rows carry the
+      methods stamp HyperoptEnsemble.py reads.
+    - a plain vote votes with the rows that ran (2026-12-23).
+    - pick3 still votes per slot under modelScores.
+    """
+    from contextlib import redirect_stdout
+    from io import StringIO
+    from src.VoteRows import METHODS_KEY, METHODS_SINCE, OOS_SCORE_KEY
+    modes = [1, 4, 8, 12, 15, 19, 23, 26, 30, 34, 37, 41, 45, 48, 52, 56, 59, 63, 67, 70]
+    scores_a = {n: (2.0 if 31 <= n <= 50 else 1.0) + n * 1e-4 for n in range(1, 71)}
+    scores_b = {n: (2.0 if 21 <= n <= 40 else 1.0) + n * 1e-4 for n in range(1, 71)}
+
+    def day():
+        rows = [{"name": "A Model", "predictions": [list(modes)]}, {"name": "B Model", "predictions": [list(modes)]},
+                {"name": "C Model", "predictions": [list(range(31, 51))]},
+                {"name": "OrderStatistics Baseline", "predictions": [list(modes)]}]
+        rowVariants.stash_scores(rows[0], scores_a)
+        rowVariants.stash_scores(rows[1], scores_b)
+        rowVariants.stash_scores(rows[3], {n: 1.0 for n in modes})
+        return {"newPrediction": rows}
+
+    def vote_row(current, name="WeightedEnsemble Model"):
+        return next((row for row in current["newPrediction"] if row["name"] == name), None)
+
+    in_sample = {"A Model": 0.9, "B Model": 0.1, "C Model": 0.1}
+    served = {"use_5": True, "weightedEnsembleSubsetMode": "top", "modelScores": in_sample}
+    # the recipe until 2026-12-22, for the contrast: every row's ticket, the baseline with them
+    old = helpers.build_vote_ensemble_predictions(day()["newPrediction"], 20, 0, keno_subset_sizes=[5], subset_mode="top")
+    assert sorted(old[0]) == modes and {1, 70} <= set(old[0]), old
+
+    current = day()
+    addWeightedEnsemblePrediction(current, "keno", model_scores=in_sample, bestParams_json_object=served)
+    row = vote_row(current)
+    assert row is not None and row[METHODS_KEY] == METHODS_SINCE, row
+    ticket, subset = row["predictions"][0], row["predictions"][1]
+    assert sorted(ticket) == list(range(31, 51)) and not {1, 70} & set(ticket), ticket
+    assert len(subset) == 5 and set(subset) <= set(ticket), subset
+    # stored most-probable-first: the order of the vote's own scores, which the row leaves for its sampled twin
+    votes = {int(n): v for n, v in row[rowVariants.SCORES_KEY].items()}
+    assert len(votes) == 70 and ticket == sorted(ticket, key=lambda n: -votes[n]) and ticket != sorted(ticket), ticket
+    # 31..40 are in all three votes, 40 highest in A's and B's ranking; then A's and C's 50..41
+    assert ticket == list(range(40, 30, -1)) + list(range(50, 40, -1)) and subset == [40, 39, 38, 37, 36], (ticket, subset)
+    # modelScores alone: the equal vote (A 0.9 against 0.1 would have weighed 2.0 against 1.0)
+    equal = day()
+    addWeightedEnsemblePrediction(equal, "keno", model_scores=None, bestParams_json_object={k: v for k, v in served.items() if k != "modelScores"})
+    assert vote_row(equal)["predictions"] == row["predictions"], "in-sample scores weigh nothing on a set game"
+    # an out-of-sample score in A's gate record: A weighs 2.0, and its own first number, 50, moves up from place 11 to 8
+    gated = {**served, "aDepth": 3, "tuningGate": {
+        row: {OOS_SCORE_KEY: score, "served_params": params, "incumbent_tuning": {"kind": "capped_profit"}}
+        for row, score, params in (("A Model", 0.4, {"aDepth": 3}), ("B Model", 0.1, {"bDepth": 2}), ("C Model", 0.1, {"cDepth": 2}))}}
+    weighted = day()
+    addWeightedEnsemblePrediction(weighted, "keno", model_scores=in_sample, bestParams_json_object=gated)
+    assert ticket.index(50) == 10 and vote_row(weighted)["predictions"][0].index(50) == 7, vote_row(weighted)["predictions"][0]
+    # ...and not once the parameters it was measured on are no longer the ones served
+    moved = day()
+    addWeightedEnsemblePrediction(moved, "keno", model_scores=in_sample, bestParams_json_object={**gated, "aDepth": 4})
+    assert vote_row(moved)["predictions"][0] == ticket, "a figure of other parameters weighs nothing"
+
+    # SubsetEnsemble: a selection from before 2026-12-22 that names the baseline - it does not vote
+    selection = {**served, "subsetEnsembleModels": ["A Model", "C Model", "OrderStatistics Baseline"], "subsetEnsembleWeighted": True}
+    current = day()
+    addSubsetEnsemblePrediction(current, "keno", model_scores=in_sample, bestParams_json_object=selection)
+    subsetRow = vote_row(current, "SubsetEnsemble Model")
+    assert subsetRow is not None and subsetRow[METHODS_KEY] == METHODS_SINCE, current["newPrediction"][-1]
+    assert sorted(subsetRow["predictions"][0]) == list(range(31, 51)), subsetRow["predictions"][0]
+    alone = day()
+    addSubsetEnsemblePrediction(alone, "keno", bestParams_json_object={**served, "subsetEnsembleModels": ["A Model", "OrderStatistics Baseline"]})
+    assert vote_row(alone, "SubsetEnsemble Model") is None, "one voter left: no row"
+
+    # the plain vote of many rows on a day some did not run (2026-12-23): six rows selected, D left no ticket and E no
+    # row at all - the vote is that of the four that ran, not a day without the row. Three of six gone: still half.
+    # Four gone, or one of a selection of four: skipped
+    six = ["A Model", "B Model", "C Model", "D Model", "E Model", "F Model"]
+
+    def short_day(gone):
+        made = day()
+        made["newPrediction"][3:3] = [{"name": row, "predictions": [list(range(31, 51))]} for row in six[3:]]
+        made["newPrediction"] = [row for row in made["newPrediction"] if row["name"] not in gone]
+        return made
+
+    def served_on(made, members):
+        with redirect_stdout(StringIO()):
+            addSubsetEnsemblePrediction(made, "keno", bestParams_json_object={**served, "subsetEnsembleModels": members})
+        return vote_row(made, "SubsetEnsemble Model")
+    made = short_day({"E Model"})
+    next(row for row in made["newPrediction"] if row["name"] == "D Model")["predictions"] = []
+    short, four = served_on(made, six), served_on(short_day({"D Model", "E Model"}), ["A Model", "B Model", "C Model", "F Model"])
+    assert short is not None and four is not None and short["predictions"] == four["predictions"], (short, four)
+    assert short[METHODS_KEY] == METHODS_SINCE and served_on(short_day(set(six[3:])), six) is not None
+    assert served_on(short_day(set(six[2:])), six) is None and served_on(short_day({"D Model"}), six[:4]) is None
+
+    # pick3: per slot, under modelScores, as before - Markov 2.0 against two rows of 1.0 that disagree with each other
+    pick3 = {"newPrediction": [{"name": "Markov Model", "predictions": [[1, 2, 3]]}, {"name": "XGBoost Model", "predictions": [[4, 5, 6]]},
+                               {"name": "LightGBM Model", "predictions": [[7, 5, 9]]}, {"name": "OrderStatistics Baseline", "predictions": [[0, 0, 0]]}]}
+    addWeightedEnsemblePrediction(pick3, "pick3", model_scores={"Markov Model": 0.9, "XGBoost Model": 0.1, "LightGBM Model": 0.1}, bestParams_json_object={})
+    row = vote_row(pick3)
+    assert row["predictions"] == [[1, 2, 3]] or row["predictions"] == [[1, 5, 3]], row
+    assert row["predictions"][0][0] == 1 and row[METHODS_KEY] == METHODS_SINCE and "positionFrequency" in pick3, row
+    print("Predictor vote rows self-check OK: on a set game the rows vote with their own ranking of the whole range, "
+          "the OrderStatistics Baseline does not vote, the ticket and keno's sub-selection come from the same vote and "
+          "are stored most-probable-first; modelScores weigh nothing there, an out-of-sample score does; both rows "
+          "carry the methods stamp; pick3 votes per slot as before")
+
+
+def freshWeightsStored(model, displayName, name):
+    """
+    Whether a fresh retrain that was asked for (freshRetrainAsked) is in the row's stored weights after this run
+    (2026-12-22, src/WeightsStamp.py). Not on a rebuilt day: that run trains in a temporary folder and leaves the
+    stored weights - trained under the settings from before the request - as they are, so the request must stay
+    pending until a run on a new draw trains and saves the fresh ones.
+    """
+    from src import WeightsStamp as weightsStamp
+    stored = weightsStamp.saved_live(model)
+    if not stored:
+        print(f"{displayName} ({name}): a rebuilt day - the fresh retrain stays asked for until a run on a new draw")
+    return stored
+
+
 def deepLearningMethod(listOfDecodedPredictions, newPredictionRaw, unique_labels, modelDisplayName="LSTM Base Model",
-                       gameName="", kenoSubsetSizes=None, learningCheck=None):
+                       gameName="", kenoSubsetSizes=None, learningCheck=None, trainingRecord=None):
 
     try:
         nthPredictions = {
@@ -1795,11 +1970,19 @@ def deepLearningMethod(listOfDecodedPredictions, newPredictionRaw, unique_labels
         # for the admin pages only - no ensemble, ranking or tuner drops on it.
         if learningCheck:
             nthPredictions["learningCheck"] = learningCheck
+        # How much the weights behind this ticket were trained (the model's last_training_record,
+        # src/WeightsStamp.py, 2026-12-22): this run's epochs, the epochs since the last fresh start and its date,
+        # the newest draw fitted on, and whether the run used the row's stored weights or - a rebuilt day - fresh
+        # ones in a temporary folder. A record for the admin pages only: nothing ranks or votes on it.
+        if isinstance(trainingRecord, dict) and trainingRecord:
+            nthPredictions["trainingRecord"] = dict(trainingRecord)
 
         # The ticket (src/DeepLearningDecode.py, shared with HyperoptDeepLearning.py so the tuner scores what is
-        # served, 21 Dec 2026): the per-position argmax; on a set game the main block keeps each number once and
-        # refills the free places from the row's own inclusion ranking (the argmax alone put a number on the
-        # ticket twice, so the row played fewer numbers than the game draws). Positional games unchanged.
+        # served, 21 Dec 2026). A set game (2026-12-22): the top n numbers by the row's own inclusion probability,
+        # summed over the main positions, most probable first - no longer the per-position argmax, which played
+        # the range edges and lost a number whose probability is spread over positions; two stars are the top two
+        # by their summed probability, never one star twice. A series break for these rows' hits and for the vote
+        # rows. Positional games: the per-position argmax, unchanged.
         from src import DeepLearningDecode as dlDecode
         predicted_digits = dlDecode.decode_ticket(newPredictionRaw, unique_labels, gameName)
 
@@ -1838,6 +2021,8 @@ def deepLearningMethod(listOfDecodedPredictions, newPredictionRaw, unique_labels
         # 2026 led most DL rows' ranking with the edge numbers 44 and 1 and put
         # 45 among the extras). Only the main positions count: a star's or the
         # dream number's softmax is over another pool sharing the same labels.
+        # Since 2026-12-22 the ticket is the head of this same ranking, so the
+        # order is the decode's own and lotto's extras are its numbers 7 to 9.
         if orderedGame(gameName):
             try:
                 mainsCount = probabilityOrder(gameName)[1]
@@ -1854,6 +2039,93 @@ def deepLearningMethod(listOfDecodedPredictions, newPredictionRaw, unique_labels
     return listOfDecodedPredictions
 
 
+def _self_check_deep_learning_rows():
+    """
+    python3 -c "import Predictor; Predictor._self_check_deep_learning_rows()" (2026-12-22, the second audit's
+    dl-core-and-fixes-3, -4, -7 and -9): a deep-learning row's ticket on a set game is the head of its own inclusion
+    ranking (lotto's extras the numbers after it, keno's subsets its first numbers, two different stars); the row
+    entry carries the training record of the weights behind it; and a fresh retrain that was asked for is not marked
+    done by a rebuilt day, whose fresh weights stay in a temporary folder. Stub models: nothing is trained or written.
+    """
+    from src import DeepLearningDecode as dlDecode
+    from src.DeepLearningDecode import _peaked
+
+    # lotto: 20 has 0.15 on each of the six positions and is no position's argmax; the positions peak at the edges
+    labels = list(range(1, 46))
+    raw = _peaked(6, 45, [0, 8, 17, 26, 35, 44], peak=0.22, extra={19: 0.15})
+    ranking = dlDecode.ranked_numbers(dlDecode.inclusion_scores(raw, labels, "lotto"))
+    record = {"epochs": 65, "cumulativeEpochs": 194, "freshStart": "2026-12-19", "runs": 3, "fittedThrough": "2026-12-21",
+              "warmStart": True, "liveWeights": True, "validationShare": 0.0}
+    row = deepLearningMethod([], raw.tolist(), labels, modelDisplayName="TCN Base Model", gameName="lotto", trainingRecord=record)[0]
+    assert row["predictions"][0] == ranking[:6] and row["predictions"][0][0] == 20, row["predictions"]
+    assert row["multiPick"] == ranking[6:9], (row["multiPick"], ranking[:9])
+    assert row["predictions"][0] != dlDecode.argmax_ticket(raw, labels), "the per-position argmax is no longer the ticket"
+    assert row["trainingRecord"] == record and row["trainingRecord"] is not record
+    assert "trainingRecord" not in deepLearningMethod([], raw.tolist(), labels, gameName="lotto")[0], "no record: no key"
+
+    # EuroMillions: both star positions peak at 3 - two different stars, in the stars' range, after five mains
+    main = _peaked(5, 50, [6, 6, 20, 33, 44])
+    stars = _peaked(2, 12, [2, 2], extra={8: 0.2})
+    combined, combLabels = helpers.combine_special_prediction(main, stars, range(1, 51), range(1, 13))
+    ticket = deepLearningMethod([], combined.tolist(), combLabels, gameName="euromillions")[0]["predictions"][0]
+    assert len(ticket) == 7 and len(set(ticket[:5])) == 5 and ticket[5:] == [3, 9], ticket
+
+    # keno: the 20 numbers in ranking order, each served subset its first numbers
+    klabels = list(range(1, 71))
+    kraw = _peaked(20, 70, [0, 0] + [3 * i for i in range(1, 19)], extra={69: 0.25})
+    tickets = deepLearningMethod([], kraw.tolist(), klabels, gameName="keno", kenoSubsetSizes=[5, 10])[0]["predictions"]
+    assert len(tickets) == 3 and len(set(tickets[0])) == 20 and tickets[0][0] == 70, tickets
+    assert tickets[1] == tickets[0][:5] and tickets[2] == tickets[0][:10], tickets
+
+    # positional: the per-position argmax, a repeated digit included
+    praw = _peaked(3, 10, [5, 5, 2])
+    assert deepLearningMethod([], praw.tolist(), list(range(10)), gameName="pick3")[0]["predictions"][0] == [5, 5, 2]
+
+    # The fresh retrain: done when the run stored its weights, pending after a rebuilt day - in both loops
+    class Stub:
+        """A row as the two loops drive it: every setter accepted, run() answers a pick3 output and its record."""
+        window_size = 20
+
+        def __init__(self, live):
+            self.last_training_record = {"epochs": 4, "cumulativeEpochs": 4, "freshStart": "2026-12-20", "runs": 1,
+                                         "fittedThrough": "2026-12-20", "warmStart": False, "liveWeights": live}
+            self.last_learning_check = None
+
+        def __getattr__(self, name):
+            if name.startswith("set"):
+                return lambda *args, **kwargs: None
+            raise AttributeError(name)
+
+        def run(self, *args, **kwargs):
+            return _peaked(3, 10, [1, 2, 3]), list(range(10))
+
+    global UNIFIED_DL_MODELS, LSTM_ROWS, freshRetrainAsked, freshRetrainDone
+    real = UNIFIED_DL_MODELS, LSTM_ROWS, freshRetrainAsked, freshRetrainDone
+    done = []
+    try:
+        freshRetrainAsked = lambda repoPath, name, displayName: {"asked": displayName}
+        freshRetrainDone = lambda repoPath, name, displayName, asked: done.append(displayName)
+        quiet = {"useMemoriseRows": False}
+        for live in (True, False):
+            done.clear()
+            UNIFIED_DL_MODELS = [(Stub(live), "tcn", "TCN Base Model", "tcn_model", {})]
+            LSTM_ROWS = [(Stub(live), "useLstm", "LSTM Base Model", None, False)]
+            rows = deepLearningStep("pick3", "data", "models", 0, quiet, None, 0, 0, "repo")[2]
+            assert [r["name"] for r in rows] == ["LSTM Base Model", "TCN Base Model"], rows
+            assert all(r["trainingRecord"]["liveWeights"] is live and r["predictions"] == [[1, 2, 3]] for r in rows), rows
+            assert done == (["LSTM Base Model", "TCN Base Model"] if live else []), (live, done)
+    finally:
+        UNIFIED_DL_MODELS, LSTM_ROWS, freshRetrainAsked, freshRetrainDone = real
+
+    # the step that runs the child sweeps the temporary folders a killed child left behind (2026-12-23), before it
+    # starts the next one
+    import inspect
+    step = inspect.getsource(runDeepLearningStepInChild)
+    assert "weightsStamp.sweep_stale()" in step and step.index("weightsStamp.sweep_stale()") < step.index("executor.submit("), \
+        "runDeepLearningStepInChild sweeps the stale temporary weights folders before the child starts"
+    print("Predictor deep-learning rows OK: inclusion ticket, two different stars, training record, fresh retrain kept for a new draw")
+
+
 # (model instance, bestParams key prefix, display name, model_type folder) -
 # shared by both places the LSTM deep learning model runs, so
 # TCN Base Model / UnifiedLstmTcn Model / UnifiedLstmGruTcn Model show up as
@@ -1865,13 +2137,32 @@ def deepLearningMethod(listOfDecodedPredictions, newPredictionRaw, unique_labels
 # range attention is its whole point) and the Autoencoder defaults to zero
 # label smoothing (its reconstruction NLL doubles as the anomaly signal -
 # smoothing would bias the NLL floor and mask predictability spikes).
+#
+# The code defaults of 2026-12-23 (audit findings dl-core-and-fixes-1 and -2; src/DeepLearningTuning.py's
+# _PREFIXED_DEFAULTS / _MODEL_DEFAULTS mirror these two tables and say what was measured): what a row trains with
+# for a key bestParams_<game>.json does not hold. Until then every row shared window 20, learning rate 0.001,
+# L2 0.0005, batch 16, 64 units, 4 heads and keyDim 32, and the planted control (src/PlantedControl.py) read the
+# TCN, both unified rows, the GNN and the Autoencoder at those settings as blind: none learned a strong planted
+# dependency. UNIFIED_DL_DEFAULTS are settings the unified rows pass it with; a row's own dict below holds what that
+# row needed besides (the TCN and the Autoencoder a short window, a higher learning rate and less regularisation, the
+# GNN its one graph layer - numGcnLayers is read by the GNN alone) or what it already passed with (the Transformer:
+# its settings of before, unchanged).
+UNIFIED_DL_DEFAULTS = {
+    "batchSize": 32, "epochs": 1000, "lstmUnits": 32, "tcnUnits": 32, "numTcnLayers": 2, "gruUnits": 32,
+    "dModel": 64, "numLayers": 2, "ffnFactor": 4, "gcnUnits": 32, "numGcnLayers": 1, "embeddingDim": 16,
+    "decay": 0.999, "latentDim": 16, "encoderUnits": 64, "numEncoderLayers": 2, "dropout": 0.3,
+    "l2Regularization": 0.0001, "learningRate": 0.0003, "earlyStopPatience": 20, "reduceLearningRatePatience": 5,
+    "reduceLearningRateFactor": 0.5, "windowSize": 12, "labelSmoothing": 0.05, "numHeads": 2, "keyDim": 16,
+}
 UNIFIED_DL_MODELS = [
-    (tcn, "tcn", "TCN Base Model", "tcn_model", {}),
+    (tcn, "tcn", "TCN Base Model", "tcn_model", {"windowSize": 4, "learningRate": 0.001, "dropout": 0.1, "l2Regularization": 0.00001}),
     (unifiedLstmTcn, "unifiedLstmTcn", "UnifiedLstmTcn Model", "unified_lstm_tcn_model", {}),
     (unifiedLstmGruTcn, "unifiedLstmGruTcn", "UnifiedLstmGruTcn Model", "unified_lstm_gru_tcn_model", {}),
-    (transformer, "transformer", "Transformer Model", "transformer_model", {"windowSize": 30, "requiresFullAi": False}),
+    (transformer, "transformer", "Transformer Model", "transformer_model",
+     {"windowSize": 30, "learningRate": 0.001, "l2Regularization": 0.0005, "batchSize": 16, "numHeads": 4, "keyDim": 32, "requiresFullAi": False}),
     (gnn, "gnn", "GNN Model", "gnn_model", {"requiresFullAi": False}),
-    (autoencoderAnomaly, "autoencoder", "Autoencoder Model", "autoencoder_model", {"labelSmoothing": 0.0, "dropout": 0.2, "requiresFullAi": False}),
+    (autoencoderAnomaly, "autoencoder", "Autoencoder Model", "autoencoder_model",
+     {"labelSmoothing": 0.0, "windowSize": 4, "dropout": 0.1, "learningRate": 0.001, "l2Regularization": 0.00001, "requiresFullAi": False}),
 ]
 
 
@@ -1911,56 +2202,58 @@ def rowYearsOfHistory(bestParams_json_object, prefix, years_back):
 
 def configureUnifiedModel(model, prefix, modelDefaults, bestParams_json_object, trainSeconds=None):
     """A UNIFIED_DL_MODELS row's tuned keys (bestParams "<prefix>_<key>", the defaults when absent) and budget."""
-    model.setBatchSize(bestParams_json_object.get(f"{prefix}_batchSize", 16))
-    model.setEpochs(bestParams_json_object.get(f"{prefix}_epochs", 1000))
+    # the default of a key the file does not hold (2026-12-23): the row's own (modelDefaults), else the shared one
+    default = lambda name: modelDefaults[name] if name in modelDefaults else UNIFIED_DL_DEFAULTS[name]
+    model.setBatchSize(bestParams_json_object.get(f"{prefix}_batchSize", default("batchSize")))
+    model.setEpochs(bestParams_json_object.get(f"{prefix}_epochs", default("epochs")))
     # Architecture-specific setters are all hasattr-guarded: the
     # registry mixes TCN-, LSTM-, attention-, graph- and
     # autoencoder-shaped models, and an unconditional call to a
     # setter a model doesn't have would land in this try/except and
     # silently cost that model's row for the day.
     if hasattr(model, "setLstmUnits"):
-        model.setLstmUnits(bestParams_json_object.get(f"{prefix}_lstmUnits", 64))
+        model.setLstmUnits(bestParams_json_object.get(f"{prefix}_lstmUnits", default("lstmUnits")))
     if hasattr(model, "setTcnUnits"):
-        model.setTcnUnits(bestParams_json_object.get(f"{prefix}_tcnUnits", 64))
+        model.setTcnUnits(bestParams_json_object.get(f"{prefix}_tcnUnits", default("tcnUnits")))
     if hasattr(model, "setNumTcnLayers"):
-        model.setNumTcnLayers(bestParams_json_object.get(f"{prefix}_numTcnLayers", 2))
+        model.setNumTcnLayers(bestParams_json_object.get(f"{prefix}_numTcnLayers", default("numTcnLayers")))
     if hasattr(model, "setGruUnits"):
-        model.setGruUnits(bestParams_json_object.get(f"{prefix}_gruUnits", 64))
+        model.setGruUnits(bestParams_json_object.get(f"{prefix}_gruUnits", default("gruUnits")))
     if hasattr(model, "setDModel"):
-        model.setDModel(bestParams_json_object.get(f"{prefix}_dModel", 64))
+        model.setDModel(bestParams_json_object.get(f"{prefix}_dModel", default("dModel")))
     if hasattr(model, "setNumLayers"):
-        model.setNumLayers(bestParams_json_object.get(f"{prefix}_numLayers", 2))
+        model.setNumLayers(bestParams_json_object.get(f"{prefix}_numLayers", default("numLayers")))
     if hasattr(model, "setFfnFactor"):
-        model.setFfnFactor(bestParams_json_object.get(f"{prefix}_ffnFactor", 4))
+        model.setFfnFactor(bestParams_json_object.get(f"{prefix}_ffnFactor", default("ffnFactor")))
     if hasattr(model, "setGcnUnits"):
-        model.setGcnUnits(bestParams_json_object.get(f"{prefix}_gcnUnits", 32))
+        model.setGcnUnits(bestParams_json_object.get(f"{prefix}_gcnUnits", default("gcnUnits")))
     if hasattr(model, "setNumGcnLayers"):
-        model.setNumGcnLayers(bestParams_json_object.get(f"{prefix}_numGcnLayers", 2))
+        model.setNumGcnLayers(bestParams_json_object.get(f"{prefix}_numGcnLayers", default("numGcnLayers")))
     if hasattr(model, "setEmbeddingDim"):
-        model.setEmbeddingDim(bestParams_json_object.get(f"{prefix}_embeddingDim", 16))
+        model.setEmbeddingDim(bestParams_json_object.get(f"{prefix}_embeddingDim", default("embeddingDim")))
     if hasattr(model, "setDecay"):
-        model.setDecay(bestParams_json_object.get(f"{prefix}_decay", 0.999))
+        model.setDecay(bestParams_json_object.get(f"{prefix}_decay", default("decay")))
     if hasattr(model, "setLatentDim"):
-        model.setLatentDim(bestParams_json_object.get(f"{prefix}_latentDim", 16))
+        model.setLatentDim(bestParams_json_object.get(f"{prefix}_latentDim", default("latentDim")))
     if hasattr(model, "setEncoderUnits"):
-        model.setEncoderUnits(bestParams_json_object.get(f"{prefix}_encoderUnits", 64))
+        model.setEncoderUnits(bestParams_json_object.get(f"{prefix}_encoderUnits", default("encoderUnits")))
     if hasattr(model, "setNumEncoderLayers"):
-        model.setNumEncoderLayers(bestParams_json_object.get(f"{prefix}_numEncoderLayers", 2))
-    model.setDropout(bestParams_json_object.get(f"{prefix}_dropout", modelDefaults.get("dropout", 0.3)))
-    model.setL2Regularization(bestParams_json_object.get(f"{prefix}_l2Regularization", 0.0005))
-    model.setLearningRate(bestParams_json_object.get(f"{prefix}_learningRate", 0.001))
-    model.setEarlyStopPatience(bestParams_json_object.get(f"{prefix}_earlyStopPatience", 20))
+        model.setNumEncoderLayers(bestParams_json_object.get(f"{prefix}_numEncoderLayers", default("numEncoderLayers")))
+    model.setDropout(bestParams_json_object.get(f"{prefix}_dropout", default("dropout")))
+    model.setL2Regularization(bestParams_json_object.get(f"{prefix}_l2Regularization", default("l2Regularization")))
+    model.setLearningRate(bestParams_json_object.get(f"{prefix}_learningRate", default("learningRate")))
+    model.setEarlyStopPatience(bestParams_json_object.get(f"{prefix}_earlyStopPatience", default("earlyStopPatience")))
     # the share of the newest draws held back from training (src/ValidationSplit.py, 15 Dec 2026)
     model.setValidationShare(bestParams_json_object.get(f"{prefix}_validationShare", 0.2))
-    model.setReduceLearningRatePatience(bestParams_json_object.get(f"{prefix}_reduceLearningRatePatience", 5))
-    model.setReducedLearningRateFactor(bestParams_json_object.get(f"{prefix}_reduceLearningRateFactor", 0.5))
-    model.setWindowSize(bestParams_json_object.get(f"{prefix}_windowSize", modelDefaults.get("windowSize", 20)))
+    model.setReduceLearningRatePatience(bestParams_json_object.get(f"{prefix}_reduceLearningRatePatience", default("reduceLearningRatePatience")))
+    model.setReducedLearningRateFactor(bestParams_json_object.get(f"{prefix}_reduceLearningRateFactor", default("reduceLearningRateFactor")))
+    model.setWindowSize(bestParams_json_object.get(f"{prefix}_windowSize", default("windowSize")))
     model.setPredictionWindowSize(model.window_size)
-    model.setLabelSmoothing(bestParams_json_object.get(f"{prefix}_labelSmoothing", modelDefaults.get("labelSmoothing", 0.05)))
+    model.setLabelSmoothing(bestParams_json_object.get(f"{prefix}_labelSmoothing", default("labelSmoothing")))
     if hasattr(model, "setNumHeads"):
-        model.setNumHeads(bestParams_json_object.get(f"{prefix}_numHeads", 4))
+        model.setNumHeads(bestParams_json_object.get(f"{prefix}_numHeads", default("numHeads")))
     if hasattr(model, "setKeyDim"):
-        model.setKeyDim(bestParams_json_object.get(f"{prefix}_keyDim", 32))
+        model.setKeyDim(bestParams_json_object.get(f"{prefix}_keyDim", default("keyDim")))
     if hasattr(model, "setTrainSeconds"):
         model.setTrainSeconds(trainSeconds)
 
@@ -2012,9 +2305,11 @@ def runUnifiedDeepLearningModels(listOfDecodedPredictions, path, name, dataPath,
             listOfDecodedPredictions = deepLearningMethod(
                 listOfDecodedPredictions, latest_raw_predictions.tolist(), unique_labels, modelDisplayName=displayName,
                 gameName=name, kenoSubsetSizes=getKenoSubsetSizes(name, bestParams_json_object),
-                learningCheck=getattr(model, "last_learning_check", None))
+                learningCheck=getattr(model, "last_learning_check", None),
+                trainingRecord=getattr(model, "last_training_record", None))
 
-            if freshAsked:
+            # not on a rebuilt day, whose fresh weights stay in a temporary folder (src/WeightsStamp.py, 2026-12-22)
+            if freshAsked and freshWeightsStored(model, displayName, name):
                 freshRetrainDone(path, name, displayName, freshAsked)
             if model is autoencoderAnomaly:
                 autoencoderRan = True
@@ -2034,22 +2329,28 @@ def runUnifiedDeepLearningModels(listOfDecodedPredictions, path, name, dataPath,
     # reconstruct) is a predictability spike - the alert condition. Must run
     # here, inside the spawned DL child, because the trained model dies with
     # the child process.
+    #
+    # Rule 2 (2026-12-22, src/WatchNulls.anomaly_watch): the NEWEST draw
+    # alone is judged, on both sides, by its rank among this game's own
+    # scored NLLs - it rings when it is the lowest or the highest of them -
+    # so 2 draws in the pool ring by chance on every game (1 in 100 on 200
+    # scored draws), whatever the NLL's shape; "alert" is that crossing and
+    # belongs to its draw. Until then: "the lowest z of the last 30 draws
+    # under -3", which held one crossing for 30 draws, rang on 7% of fair
+    # days and was almost out of reach on a sorted draw. "tail" fingerprints
+    # the newest draws, so the report can tell a re-cut history and restart
+    # its count of crossings there.
     anomalyWatch = None
     if autoencoderRan:
         try:
+            from src import WatchNulls as watchNulls
             scores = autoencoderAnomaly.computeAnomalyScores(
                 name, skipLastColumns, skipRows=skipRows,
                 years_back=rowYearsOfHistory(bestParams_json_object, "autoencoder", years_back),
                 specialColumnCount=specialColumnCount)
             if scores:
-                recent = [entry["z"] for entry in scores[-30:] if entry.get("z") is not None]
-                anomalyWatch = {
-                    "model": "Autoencoder Model",
-                    "latest_z": scores[-1].get("z"),
-                    "min_z_recent": round(min(recent), 3) if recent else None,
-                    "alert": bool(recent and min(recent) < -3.0),
-                    "scores": scores[-120:],
-                }
+                scoredDraws = (getattr(autoencoderAnomaly, "_anomaly_cache", None) or {}).get("numbers")
+                anomalyWatch = watchNulls.anomaly_watch(scores, numbers=scoredDraws)
         except Exception as e:
             print("Failed to compute autoencoder anomaly scores: ", e)
 
@@ -2134,6 +2435,82 @@ def runStatisticalMemoriseRows(rows, name, skipRows, skipLastColumns, specialCol
             print(f"Failed to perform {variantName}: ", e)
 
 
+def _self_check_served_defaults():
+    """
+    python3 -c "import Predictor; Predictor._self_check_served_defaults()" (2026-12-23): a base row whose settings
+    bestParams_<game>.json does not hold is served what HyperoptStatistics.py scores as its default (the fixed values
+    of the default search), in both places the rows are set up - the rows' own blocks and the re-apply before the
+    meta rows - and the PoissonMonteCarlo row reads the one window key (poissonMonteCarloNumberOfRecentDraws). The
+    model runs are stubbed: only what the rows were set to is read.
+    """
+    import tempfile
+    from contextlib import redirect_stdout
+    from io import StringIO
+    import HyperoptStatistics as tuner
+    from src.MarketModels import MARKET_DEFAULTS
+
+    defaults = tuner.SERVED_DEFAULTS
+    rowsOf = {"markov": (markov, {"min_occurrences": "markovMinOccurences", "recency_weight": "markovRecencyWeight", "blend_mode": "markovBlendMode",
+                                  "markov_order": "markovOrder", "smoothing_factor": "markovSmoothingFactor", "alpha": "markovAlpha"}),
+              "markovMc": (markovMcBase, {"min_occurrences": "markovMcMinOccurences", "recency_weight": "markovMcRecencyWeight", "markov_order": "markovMcOrder"}),
+              "bayes": (markovBayesian, {"min_occurrences": "markovBayesianMinOccurences"}),
+              "enhanced": (markovBayesianEnhanced, {"min_occurrences": "markovBayesianEnhancedMinOccurences"}),
+              "poisson": (poissonMonteCarlo, {"recent_draws": "poissonMonteCarloNumberOfRecentDraws", "recent_weight_factor": "poissonMonteCarloWeightFactor"}),
+              "hybrid": (hybridStatisticalModel.markov, {"min_occurrences": "hybridStatisticalModelMinOcurrences"})}
+    flags = ("useMarkov", "useMarkovMonteCarlo", "useMarkovBayesian", "usevMarkovBayesianEnhanced", "usePoissonMonteCarlo", "usePoissonMarkov",
+             "useLaplaceMonteCarlo", "useHybridStatisticalModel")
+    module = globals()
+    keptRunner = helpers.run_model_with_special_column
+    keptMarket = module["marketRowsFor"]
+    marketParams = []
+    ran = []
+
+    def oneRun(root, name, params, metaBlock):
+        with open(os.path.join(root, f"bestParams_{name}.json"), "w") as handle:
+            json.dump({**{flag: not metaBlock for flag in flags}, "useChronosFeature": False, "useTimesFmFeature": False, "useChronosModel": False,
+                       "useTimesFmModel": False, "useOrderStatisticsBaseline": False, **params}, handle)
+        artifact = os.path.join(root, "data", "models", name, "meta_learner.joblib")
+        os.makedirs(os.path.dirname(artifact), exist_ok=True)
+        if metaBlock:
+            open(artifact, "w").close()             # not a readable artifact: its row fails after the re-apply that is checked here
+        for model, attributes in rowsOf.values():   # nothing may be left over from another run
+            for attribute in attributes:
+                setattr(model, attribute, None)
+        ran.clear()
+        with redirect_stdout(StringIO()):
+            statisticalMethod([], os.path.join(root, "data", "trainingData", name), root, name)
+        if os.path.exists(artifact):
+            os.remove(artifact)
+
+    def held(row, want, where):
+        model, attributes = rowsOf[row]
+        for attribute, key in attributes.items():
+            assert getattr(model, attribute) == want.get(key, defaults[key]), (where, row, key, getattr(model, attribute), want.get(key, defaults[key]))
+
+    try:
+        helpers.run_model_with_special_column = lambda model, **kwargs: (ran.append(model), ([1, 2, 3], {}))[1]
+        module["marketRowsFor"] = lambda name, dataPath, path, params: (marketParams.append(dict(params)), {})[1]
+        with tempfile.TemporaryDirectory() as root:
+            for metaBlock in (False, True):
+                rows = [row for row in rowsOf if not (metaBlock and row == "hybrid")]     # the hybrid row is no meta feature
+                for want in ({}, {"poissonMonteCarloNumberOfRecentDraws": 37, "markovMinOccurences": 4}):
+                    oneRun(root, "lotto", want, metaBlock)
+                    for row in rows:
+                        held(row, want, f"lotto, meta block {metaBlock}")
+                    assert markov.sorted_prediction is True and markov.use_pair_scoring is False, "a set game's ticket is sorted without the key too"
+                    assert metaBlock or any(model is poissonMonteCarlo for model in ran)
+                oneRun(root, "cryptomonth", {}, metaBlock)      # a month game has no file of its own yet
+                for row in ("markov", "markovMc", "poisson"):
+                    held(row, {}, f"cryptomonth, meta block {metaBlock}")
+                assert markov.sorted_prediction is False and markov.use_pair_scoring is True, "what the tuner scores a positional game on"
+        assert marketParams and all({**MARKET_DEFAULTS, **{k: v for k, v in p.items() if k in MARKET_DEFAULTS}}
+                                    == {k: defaults[k] for k in MARKET_DEFAULTS} for p in marketParams), "the market rows' defaults"
+    finally:
+        helpers.run_model_with_special_column = keptRunner
+        module["marketRowsFor"] = keptMarket
+    print("Predictor served-defaults self-check OK")
+
+
 def statisticalMethod(listOfDecodedPredictions, dataPath, path, name, skipRows=0, skipLastColumns=0, liveDay=True):
 
     bestParams_json_object = {
@@ -2152,43 +2529,14 @@ def statisticalMethod(listOfDecodedPredictions, dataPath, path, name, skipRows=0
         "usePoissonMarkov":True,
         "useLaplaceMonteCarlo":False,
         "useHybridStatisticalModel":True,
-        "markovSoftMaxTemperature":0.10002049510925136,
-        "markovMinOccurences":9,
-        "markovAlpha":0.20682688936213361,
-        "markovRecencyWeight":1.591825953176242,
-        "markovRecencyMode":"constant",
-        "markovPairDecayFactor":0.34980042438509473,
-        "markovSmoothingFactor":0.6342058116675424,
-        "markovSubsetSelectionMode":"softmax",
-        "markovBlendMode":"log",
-        "markovOrder": 1,             
-        "markovPairScoringWeight": 0, 
-        "markovSortedPrediction": False, 
-        "markovUsePairScoring": False,
-        "markovMcSoftMaxTemperature":0.1,
-        "markovMcMinOccurences":9,
-        "markovMcAlpha":0.2,
-        "markovMcRecencyWeight":1.0,
-        "markovMcRecencyMode":"constant",
-        "markovMcPairDecayFactor":0.3,
-        "markovMcSmoothingFactor":0.6,
-        "markovMcOrder": 1,
-        "markovMcNumSimulations": 1000,
-        "markovBayesianSoftMaxTemperature":0.24235148017270242,
-        "markovBayesianMinOccurences":14,
-        "markovBayesianAlpha":0.1452615422969012,
-        "markovBayesianEnhancedSoftMaxTemperature":0.4244268734953605,
-        "markovBayesianEnhancedAlpha":0.4015984866176651,
-        "markovBayesianEnhancedMinOccurences":19,
-        "poissonMonteCarloNumberOfSimulations":600,
-        "poissonMonteCarloWeightFactor":0.836053158339262,
-        "poissonMarkovWeight":0.48068822894893704,
-        "poissonMarkovNumberOfSimulations":100,
-        "laplaceMonteCarloNumberOfSimulations":900,
-        "hybridStatisticalModelSoftMaxTemperature":0.918188590362822,
-        "hybridStatisticalModelAlpha":0.7874157368729954,
-        "hybridStatisticalModelMinOcurrences": 19,
-        "hybridStatisticalModelNumberOfSimulations": 900,
+        # The base rows' settings the file does not hold (decision 2026-12-23): src/ModelFactory.STATISTICAL_DEFAULTS and
+        # MARKET_FIXED_DEFAULTS, the one table build_models and the tuner's "default" reference read too, so a row is
+        # served what the gate scored. The literals that stood here still held the minimums 9 / 9 / 14 / 19 / 19 of
+        # before 21 Dec 2026.
+        **STATISTICAL_DEFAULTS,
+        **MARKET_FIXED_DEFAULTS,
+        "markovSortedPrediction": not Helpers.is_positional_game(name),
+        "markovUsePairScoring": Helpers.is_positional_game(name),
         "batchSize": 8,
         "epochs": 1000,
         "num_lstm_layers": 1,
@@ -2395,6 +2743,7 @@ def statisticalMethod(listOfDecodedPredictions, dataPath, path, name, skipRows=0
             poissonMonteCarlo.setDataPath(dataPath)
             poissonMonteCarlo.setNumOfSimulations(bestParams_json_object["poissonMonteCarloNumberOfSimulations"])
             poissonMonteCarlo.setWeightFactor(bestParams_json_object["poissonMonteCarloWeightFactor"])
+            poissonMonteCarlo.setRecentDraws(window_from(bestParams_json_object))   # the row's one window key (2026-12-23)
             poissonMonteCarlo.setSortedPrediction(sortedPrediction)
             poissonMonteCarlo.clear()
 
@@ -2676,6 +3025,7 @@ def statisticalMethod(listOfDecodedPredictions, dataPath, path, name, skipRows=0
             poissonMonteCarlo.setDataPath(dataPath)
             poissonMonteCarlo.setNumOfSimulations(bestParams_json_object["poissonMonteCarloNumberOfSimulations"])
             poissonMonteCarlo.setWeightFactor(bestParams_json_object["poissonMonteCarloWeightFactor"])
+            poissonMonteCarlo.setRecentDraws(window_from(bestParams_json_object))   # the row's one window key (2026-12-23)
             poissonMonteCarlo.setSortedPrediction(sortedPrediction)
 
             poissonMarkov.setDataPath(dataPath)
@@ -3198,7 +3548,7 @@ if __name__ == "__main__":
             help='Hard deadline in seconds for the whole per-day deep learning child; at the deadline '
                  'the child is killed and the rows it had finished are kept (cheap rows run first). '
                  '0 (default) = auto: enabled models x (--dl-model-seconds + 60 s of load/compile/predict '
-                 'overhead) + 120 s child start-up - 42 min for 8 models at the default budget. With '
+                 'overhead) + 120 s child start-up - 42 min for 8 models at the default budget, more with the Memorise rows. With '
                  '--dl-model-seconds 0 there is no automatic deadline; pass one here to keep a hard cap.')
         parser.add_argument(
             '-b', '--boost', type=helpers.str2bool, default=True,

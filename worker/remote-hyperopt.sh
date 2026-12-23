@@ -30,6 +30,12 @@ set -u
 ID="${1:?hyperopt id}"; BUDGET="${2:?budget seconds}"; shift 3   # the run id ($3) only marks the process for workers.js
 TUNER="HyperoptDeepLearning.py"
 case "${1:-}" in Hyperopt*.py) TUNER="$1"; shift ;; esac
+# what a stopped run leaves behind: only the deep-learning tuner resumes one, the others score their whole design
+# again on every run (2026-12-23)
+case "$TUNER" in
+  HyperoptDeepLearning.py) AFTER="the same settings with History on Continue resume the run" ;;
+  *) AFTER="its finished trials stay in the study until the row's next run" ;;
+esac
 : "${WORKER_HOST:?WORKER_HOST not set}" "${WORKER_DIR:?WORKER_DIR not set}" "${WORKER_PYTHON:?WORKER_PYTHON not set}"
 REMOTE_ENV="${WORKER_REMOTE_ENV:-}"
 NOT_STARTED=75   # workers.js: the DL360 did not come up or could not be copied to - run it on this server
@@ -99,7 +105,7 @@ stopping() {
     sleep 2
   done
   fetch
-  edit stopped "stopped by an administrator - the same settings with History on Continue resume the run"
+  edit stopped "stopped by an administrator - $AFTER"
   exit 130
 }
 trap stopping TERM INT
@@ -182,8 +188,8 @@ say "$TUNER on $WORD ended with status $status"
 # 3. the record
 case "$status" in
   0) edit done "" ;;
-  124|137) edit "out of time" "over its budget of $(( BUDGET / 3600 )) h - the finished trials stay in the study; the same settings resume the run" ;;
-  130|143) edit stopped "stopped on $WORD - the same settings with History on Continue resume the run" ;;
+  124|137) edit "out of time" "over its budget of $(( BUDGET / 3600 )) h - $AFTER" ;;
+  130|143) edit stopped "stopped on $WORD - $AFTER" ;;
   *) edit failed "the tuner ended with status $status - see its log" ;;
 esac
 exit "$status"

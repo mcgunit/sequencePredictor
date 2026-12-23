@@ -155,13 +155,40 @@ def evaluate(game, dataPath, days, foundation=False, refit_every=REFIT_EVERY):
         value = (entry.get("main") or {}).get("hits", entry.get("hits_avg"))
         if value is not None:
             scores[name] = float(value)
-    # Pick3 note: the Backtester's "_hits" is the historical SET count (a box
-    # counts three), and so is the History page's average hits for pick3
-    # (Helpers.generate_model_performance_report) - the band is shown against
-    # that column, so it stays in that currency. The tuners score pick3 on
-    # slot hits instead (src/TuningScore); that is a different question.
-    # Joker+ is runs on both sides.
+    # Pick3 (22 Dec 2026): digits in place, as the report's avg_hits and the
+    # row test read it since that day (Helpers.generate_model_performance_report,
+    # src/RowChance.py) and as the tuners always did. The Backtester's "_hits"
+    # is the distinct digits shared, whichever their place (a box counts three)
+    # - the currency of both until then - so the rows' tickets are counted
+    # again here, slot by slot. A series break for pick3's band: a record
+    # written before carries metric "hits per draw", this one PICK3_METRIC, and
+    # the page reads only the new one (controls.js). Joker+ is runs on both sides.
+    if "pick3" in game:
+        in_place = pick3_slot_scores(results)
+        scores = {name: in_place[name] for name in scores if name in in_place}
     return scores, len(results)
+
+
+# what a pick3 record's numbers are since 22 Dec 2026 (the page's band label; controls.js holds the same text)
+PICK3_METRIC = "digits in place per draw"
+
+
+def pick3_slot_scores(results):
+    """{row: mean digits in place} over a pick3 backtest's rows: each "<row>_prediction" against the draw in drawn
+    order ("actual_ordered"), a digit counting only in its own position. A row without a ticket that day is left out
+    of its mean, as the Backtester's own average leaves it."""
+    totals, counts = {}, {}
+    for row in results or []:
+        actual = row.get("actual_ordered")
+        if not actual:
+            continue
+        for key, ticket in row.items():
+            if not key.endswith("_prediction") or not isinstance(ticket, (list, tuple)) or not ticket:
+                continue
+            name = key[:-len("_prediction")]
+            totals[name] = totals.get(name, 0) + sum(1 for p, a in zip(ticket, actual) if int(p) == int(a))
+            counts[name] = counts.get(name, 0) + 1
+    return {name: totals[name] / counts[name] for name in totals}
 
 
 # --- the number this exists for ----------------------------------------------
@@ -242,8 +269,9 @@ def run(game, mode, seeds, days, foundation, recent=None, refit_every=REFIT_EVER
                    # days per boosting fit (7 Dec 2026); a record without it was fitted every day
                    "refit_every": max(1, int(refit_every)),
                    # what the numbers are, for the History page's band label:
-                   # the same count the page's "Avg hits" column uses
-                   "metric": "hits per draw",
+                   # the same count the page's "Avg hits" column uses (pick3:
+                   # digits in place since 22 Dec 2026, a series break)
+                   "metric": PICK3_METRIC if "pick3" in game else "hits per draw",
                    "winner_per_seed": winners, "generated_at": datetime.now().isoformat(timespec="seconds")})
     os.makedirs(RESULT_DIR, exist_ok=True)
     with open(os.path.join(RESULT_DIR, f"{game}-{mode}.json"), "w") as handle:
@@ -276,7 +304,13 @@ def _self_check():
     assert set_refit_cadence(models, REFIT_EVERY) == ["XGBoost Model"] and models["XGBoost Model"].refit_every == 7
     assert not hasattr(models["Markov Model"], "refit_every")
     assert set_refit_cadence(models, 0) == ["XGBoost Model"] and models["XGBoost Model"].refit_every == 1
-    print("NullControls self-check OK: the selection report ranks the main rows only, the special rows stay listed")
+    # pick3 is scored on digits in place (22 Dec 2026): a ticket holding the drawn digits in another order scores 0,
+    # where the Backtester's set count gave it 3; a day without a ticket is left out of the row's mean
+    rows = [{"actual_ordered": [1, 2, 3], "A Model_prediction": [3, 1, 2], "A Model_hits": 3, "random_prediction": [1, 2, 9], "random_hits": 2},
+            {"actual_ordered": [4, 4, 5], "A Model_prediction": [4, 5, 5], "A Model_hits": 2, "random_prediction": [], "B Model_error": "x"}]
+    assert pick3_slot_scores(rows) == {"A Model": 1.0, "random": 2.0}, pick3_slot_scores(rows)
+    assert pick3_slot_scores([]) == {} and PICK3_METRIC == "digits in place per draw"
+    print("NullControls self-check OK: the selection report ranks the main rows only, the special rows stay listed; pick3 counts digits in place")
 
 
 def main():

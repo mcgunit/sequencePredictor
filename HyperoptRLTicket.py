@@ -8,12 +8,12 @@ os.environ.setdefault("MKL_NUM_THREADS", "1")
 import optuna
 from multiprocessing import cpu_count
 from art import text2art
-from datetime import datetime
+from datetime import datetime, timezone
 
 from src.RLTicketModel import RLTicketModel, feature_rows
 from src.RLPositionModel import RLPositionModel, ROW_NAME as POSITION_ROW
 from src.MarketSettle import cash_pnl, leg_rate
-from src.TuningScore import score_bets_by_day, attrs_for_trial, describe
+from src.TuningScore import score_bets_by_day, attrs_for_trial, describe, day_series, SERIES_KEYS
 from src.TuningGate import challenge, make_defaults, evaluate_reference
 from src import TuningResult as tres
 from src import SearchRanges as sranges
@@ -129,7 +129,9 @@ VARIETY_LINE = tres.DEFAULT_VARIETY_LINE
 # globals like VARIETY_LINE: the trial processes inherit them through the fork.
 RANGES = {}
 STUDY_TAG = None
-# History (2026-12-22, src/StudyArchive.py): the run's --fresh / --history-from, None = continue the studies
+# History (2026-12-22, src/StudyArchive.py): what StudyArchive.ensure is given for this run's studies - main() sets
+# run_history (every study starts fresh unless --continue-history); None (a caller of tune_ticket / tune_position
+# that sets nothing) continues the studies
 HISTORY = None
 # The Hyperopts page's result file (--result-file, 12 Nov 2026): "current" per walk-forward day of a trial or a gate
 # reference (a day retrains the policy for up to rlTicketMaxTrainSeconds / rlPositionMaxTrainSeconds), at most every
@@ -137,6 +139,236 @@ HISTORY = None
 # reference (the child inherits it); trials run as "trial".
 CURRENT_ROLE = "trial"
 RESULT_THROTTLE_SECONDS = 5.0
+
+# --- The default search (2026-12-22, decided on the review of 61,788 past trials) -----------------------------------
+# What the old box found (1,200 ticket trials, 48 gated row-weeks): the knobs explain nothing (out-of-bag R2 0.007),
+# one walk-forward moves 0.22-0.47 SE with its seed alone - as much as the 20x learning-rate range - and the gate
+# replaced on exactly that (pick3 5 of 8 weeks). So the search is no longer a random box that a sampler walks through:
+#
+# - A FIXED DESIGN. The same points every run (TICKET_DESIGN, POSITION_DESIGN), enqueued instead of sampled, so a
+#   configuration is scored on new draws run after run - the one way a weak effect can add up. The learning rate stays
+#   the log float it was (a list would refuse the served values, and a stored study refuses a number turned into a
+#   list); the grid is the design's. -t above the design's size adds sampled trials behind it, -t below takes its
+#   first points; a point outside this run's own --ranges is left out. A point whose trial the runner stops under
+#   memory pressure is put back in the queue (requeue_stopped, 2026-12-23): the runner's replacement trial would
+#   otherwise be a sampled one.
+# - FIXED_PARAMS: the knobs that are no longer searched, each a one-value range in the objective (never a removed
+#   suggest call: Predictor would go on serving the stale key while the gate scored the code default). The two lists
+#   (samples per day, train days) keep their values in the suggest call and are held to one through the --choices
+#   path (HELD): a served value outside a list narrowed in code raises in the gate's FixedTrial, and the incumbent
+#   then "could not be scored" and blocks nothing. A one-time tool (src/ResetServedParams.py) reads FIXED_PARAMS to
+#   reset what is served; --ranges / --choices widen a knob again for one run.
+# - SEEDS. A ticket trial is the mean of TICKET_SEEDS walk-forwards (the old objective ran seed 42 only), and so are
+#   the gate's references - they go through the same objective. Its standard error holds the seed spread
+#   (seed_average), and its per-day series (TuningScore's day_keys / day_values, which the gate pairs day by day)
+#   is the seeds' mean per day. The position studies keep one seed: their objective rewards betting less whatever
+#   the seed.
+# - Trials and scored days per game in code (trials_for, days_for); -t and -d override them for a run.
+# - A fresh history (run_history): every study of a run starts fresh - its earlier trials are archived
+#   (data/hyperoptArchive/) and removed first, through the History mechanism of src/StudyArchive.ensure. With a
+#   fixed design nothing reads them, and what a sampler read was scored on other windows. --continue-history keeps
+#   them - except in a study from before DESIGN_STAMP, which starts fresh even then: the lists held above cannot
+#   continue in a stored study (Optuna refuses a changed list, every trial would fail).
+TICKET_DESIGN = [{"rlTicketLearningRate": value} for value in (0.01, 0.03, 0.08, 0.2)]
+# 0.02-0.1, not wider: at the old upper bound (0.2) the policy collapsed to size 0, the fastest way to the bound's 0
+POSITION_LEARNING_RATE = (0.02, 0.1)
+POSITION_DESIGN = [{"rlPositionLearningRate": value} for value in (0.02, 0.05, 0.1)]
+FIXED_PARAMS = {
+    "rlTicketEpochs": 30, "rlTicketSamplesPerDay": 32, "rlTicketTrainDays": 120,
+    "rlPositionEpochs": 30, "rlPositionSamplesPerDay": 16, "rlPositionTrainDays": 120, "rlPositionRiskAversion": 0.1,
+}
+HELD = {key: sranges.Choices((str(FIXED_PARAMS[key]),)) for key in
+        ("rlTicketSamplesPerDay", "rlTicketTrainDays", "rlPositionSamplesPerDay", "rlPositionTrainDays")}
+TICKET_SEEDS = (42, 43, 44)
+# Scored days: 40, and 80 on the two daily games (keno, pick3), whose 40 days are six weeks - twice the days halves
+# the variance of the score. The window is the days walked; the lockbox's days in it are not scored.
+DEFAULT_DAYS = 40
+TICKET_DAYS = {"keno": 80, "pick3": 80}
+DESIGN_STAMP = "20261222T193140Z"
+
+
+def trials_for(dataset_name, asked=None):
+    """The trials of a game's study: -t when given, else its design's size (4 ticket points, 3 position points)."""
+    if asked is not None:
+        return int(asked)
+    return len(POSITION_DESIGN if GAME_CONFIG[dataset_name].get("position") else TICKET_DESIGN)
+
+
+def days_for(dataset_name, asked=None):
+    """The walk-forward window of a game's study: -d when given, else the table's (TICKET_DAYS, DEFAULT_DAYS)."""
+    if asked is not None:
+        return int(asked)
+    if GAME_CONFIG[dataset_name].get("position"):
+        return DEFAULT_DAYS
+    return TICKET_DAYS.get(dataset_name, DEFAULT_DAYS)
+
+
+def run_ranges(held, ranges):
+    """This run's own ranges and lists (--ranges, --choices) laid over the lists the tuner holds by default."""
+    return {**(held or {}), **(ranges or {})}
+
+
+def run_history(asked, continue_history=False, now=None):
+    """
+    The run's fresh start for src/StudyArchive.ensure ({'': stamp, row: stamp}), from what the run asked for
+    (StudyArchive.asked: --fresh / --history-from, or None). By default every study of a run starts fresh, at this
+    moment's stamp. --continue-history keeps the trials, except in a study that was not started fresh at
+    DESIGN_STAMP or later (the default search's comment). A later stamp of the run or the page counts as it did.
+    """
+    history = dict(asked or {})
+    history[""] = sarchive.latest(history.get(""), DESIGN_STAMP if continue_history else sarchive.stamp_now(now))
+    return history
+
+
+def design_points(design, n_trials=None, ranges=None):
+    """
+    The design points a run enqueues: `design` in its own order, without the points outside this run's own ranges
+    ({key: (low, high)} or a held list, src/SearchRanges), cut to n_trials. Nothing here is drawn: the same
+    arguments give the same points on every run and every machine.
+    """
+    def inside(point):
+        for key, value in point.items():
+            box = (ranges or {}).get(key)
+            if isinstance(box, sranges.Choices):
+                if not box.has(value):
+                    return False
+            elif box is not None and not (box[0] <= value <= box[1]):
+                return False
+        return True
+    points = [dict(point) for point in design if inside(point)]
+    return points if n_trials is None else points[:max(0, int(n_trials))]
+
+
+def drop_waiting(study):
+    """
+    Design points a killed run enqueued and never started are failed (process.lock: one tuner at a time, so a
+    WAITING trial at this point is nobody's). Left alone they would be this run's first trials, and its own points
+    would stay behind for the next. Returns how many.
+    """
+    waiting = study.get_trials(deepcopy=False, states=(optuna.trial.TrialState.WAITING,))
+    for t in waiting:
+        print(f"Marking waiting trial {t.number} of {study.study_name} as failed (enqueued by an earlier run)")
+        study._storage.set_trial_state_values(t._trial_id, state=optuna.trial.TrialState.FAIL)
+    return len(waiting)
+
+
+def enqueue_design(study, points):
+    """
+    The design points as the study's next trials (Optuna hands a waiting trial out before it samples one, to one
+    trial process each), each marked with its place in the design (user attribute "design": {point, of}) so a
+    point's scores of successive runs can be read together. A point names its design knobs only: every other knob
+    is suggested by the objective, a one-value range unless the run widened it.
+    """
+    for index, point in enumerate(points):
+        study.enqueue_trial(dict(point), user_attrs={"design": {"point": index, "of": len(points)}})
+    if points:
+        print(f"{study.study_name}: {len(points)} design point(s) - " + "; ".join(
+            ", ".join(f"{key} {value:g}" for key, value in point.items()) for point in points))
+    return len(points)
+
+
+# how often a design point the runner stopped under memory pressure is put back in the queue
+REQUEUE_LIMIT = 2
+
+
+def requeue_stopped(study_name, storage_url, known_numbers, parallel=1):
+    """
+    A design point whose trial the runner stopped under memory pressure is enqueued again (2026-12-23). HyperoptRunner.
+    optimize_study records such a trial as pruned, does not count it and starts a further one - which, the queue
+    being empty by then, was a sampled trial: the run lost a point of its design and the gate chose among a draw
+    instead (seen on the first scratch run, pick3, on a loaded machine). Called in the coordinator after every
+    ended trial (on_trial_done), before the next one is started, so that next trial is the point again; its
+    "design" attribute says which time ("again"). A point that ran out of its time budget (pruned with "timeout"),
+    that the tuner's cost gate skipped ("skipped") or its pruner stopped ("pruned_early": HyperoptBoost, which uses
+    this too) was judged and is not repeated, nor is one that failed, and no point is put back more than
+    REQUEUE_LIMIT times. Returns how many were enqueued.
+    """
+    states = optuna.trial.TrialState
+    study = open_study(study_name, storage_url, parallel=parallel, quiet=True)
+    by_point = {}
+    for t in study.get_trials(deepcopy=False):
+        design = t.user_attrs.get("design")
+        if t.number not in known_numbers and isinstance(design, dict) and "point" in design:
+            by_point.setdefault(design["point"], []).append(t)
+    again = 0
+    for point, trials in sorted(by_point.items()):
+        stopped = all(t.state == states.PRUNED and not any(t.user_attrs.get(name) for name in ("timeout", "skipped", "pruned_early"))
+                      for t in trials)
+        fixed = trials[-1].system_attrs.get("fixed_params")
+        if not stopped or len(trials) > REQUEUE_LIMIT or not isinstance(fixed, dict):
+            continue
+        study.enqueue_trial(dict(fixed), user_attrs={"design": {**trials[0].user_attrs["design"], "again": len(trials)}})
+        said = ", ".join(f"{key} {value:g}" if _number(value) else f"{key} {value}" for key, value in fixed.items())
+        print(f"{study_name}: design point {point} ({said}) was "
+              f"stopped under memory pressure - it is this run's next trial again")
+        again += 1
+    return again
+
+
+# what seed_average takes from the seed with the least variety instead of averaging
+VARIETY_FIELDS = ("variety_measure", "variety_line", "same_ticket_mean", "distinct_tickets", "tickets", "input_blind")
+
+
+def seed_average(records):
+    """
+    One parameter set scored on several seeds, as one tuning record (2026-12-22). `records` are the seeds' own
+    records (TuningScore's dict, or a tuner's own with "score" and "score_se"), each with the per-day series its
+    standard error is of where it has one (TuningScore.SERIES_KEYS: day_keys, day_values, day_dates).
+
+      score       the mean of the seeds' scores (-inf when a seed has none)
+      score_se    sqrt(day_se^2 + seed_sd^2 / seeds): the day-to-day standard error of the seed-averaged days, and
+                  the spread between the seeds' scores as it is left in a mean of that many. Against one seed's
+                  record: the day part is at most the mean of the seeds' own standard errors and below it where
+                  the seeds disagree from day to day, the seed part is new - a score that is mostly its seed no
+                  longer looks as sure as its days alone make it. The days' noise is in both parts, so this errs
+                  on the large side. Seeds that score alike on every day give exactly the one-seed standard error.
+                  None when it cannot be measured (a seed without a score, one day).
+      day_se, seed_sd, seeds, seed_scores, se_basis   the parts, for the reader. se_basis says where day_se is
+                  from: "seed-averaged days", or - the seeds did not score the same days - "mean of the seeds'
+                  standard errors", an upper bound of it.
+      day_keys, day_values, day_dates   the seed-averaged days when the seeds scored the same days (none
+                  otherwise): what the gate pairs day by day with a reference averaged the same way
+      the other numbers   their mean over the seeds; what the seeds agree on stays as it is
+      the variety fields  those of the seed with the least variety: a parameter set whose policy is stuck on one
+                  ticket under one of its seeds can be served stuck, so it is input-blind.
+
+    One record comes back as it is: a one-seed run writes what it always wrote.
+    """
+    records = [dict(record or {}) for record in records]
+    if len(records) == 1:
+        return records[0]
+    n = len(records)
+    out = {key: value for key, value in records[0].items() if key not in SERIES_KEYS}
+    for key, first in list(out.items()):
+        values = [record.get(key) for record in records]
+        if any(value != first for value in values):
+            out[key] = float(sum(values) / n) if all(_number(value) for value in values) else None
+    scores = [record.get("score") for record in records]
+    scored = all(_number(score) for score in scores)
+    mean = sum(scores) / n if scored else None
+    seed_sd = math.sqrt(sum((score - mean) ** 2 for score in scores) / (n - 1)) if scored else None
+
+    day_se = basis = None
+    keys = records[0].get("day_keys")
+    if isinstance(keys, list) and keys and all(record.get("day_keys") == keys and isinstance(record.get("day_values"), list)
+                                               and len(record["day_values"]) == len(keys) for record in records):
+        by_day = [sum(record["day_values"][i] for record in records) / n for i in range(len(keys))]
+        out.update(day_series(keys, by_day, records[0].get("day_dates")))
+        if len(by_day) >= 2:
+            centre = sum(by_day) / len(by_day)
+            day_se = math.sqrt(sum((v - centre) ** 2 for v in by_day) / (len(by_day) - 1)) / math.sqrt(len(by_day))
+            basis = "seed-averaged days"
+    if day_se is None and all(_number(record.get("score_se")) for record in records):
+        day_se = sum(record["score_se"] for record in records) / n
+        basis = "mean of the seeds' standard errors"
+    out["score"] = float(mean) if scored else float("-inf")
+    out["score_se"] = math.sqrt(day_se ** 2 + seed_sd ** 2 / n) if scored and day_se is not None else None
+    out.update({"seeds": n, "seed_scores": [float(score) if _number(score) else None for score in scores],
+                "seed_sd": seed_sd, "day_se": day_se, "se_basis": basis})
+    if any("input_blind" in record for record in records):
+        stuck = max(records, key=lambda record: record.get("same_ticket_mean") if _number(record.get("same_ticket_mean")) else -1.0)
+        out.update({key: stuck.get(key) for key in VARIETY_FIELDS if key in stuck})
+    return out
 
 
 def is_running():
@@ -361,21 +593,29 @@ def objective_rl_position(trial, dataset_name, evaluation_days, historyDir, data
     result_file / study_key (12 Nov 2026): "current" per walked day (day_reporter). No variety fields: a size per
     instrument is not a ticket (TICKET_VARIETY's comment).
     """
-    trial = sranges.RangedTrial(trial, RANGES) if RANGES else trial   # the run's own search ranges (--ranges)
+    # the run's own search ranges (--ranges, --choices) over the lists held by default (HELD); a gate reference (a
+    # FixedTrial: what is served, the defaults) is scored as it is, whatever the range or the list
+    trial = sranges.RangedTrial(trial, run_ranges(HELD, RANGES))
     report = day_reporter(result_file, study_key, trial, len(evaluation_days))
     policyDir = os.path.join(policyDir, f"trial_{os.getpid()}")
     clear_folder(policyDir)
     model = RLPositionModel()
     model.setModelPath(policyDir)
-    model.setLearningRate(trial.suggest_float('rlPositionLearningRate', 0.005, 0.2, log=True))
-    model.setEpochs(trial.suggest_int('rlPositionEpochs', 10, 60, step=10))
+    # The default search of 2026-12-22 (FIXED_PARAMS' comment): the learning rate on 0.02-0.1 (0.005-0.2 until then;
+    # its three design points are POSITION_DESIGN), every other knob a one-value range or a list held to one value.
+    # The old box's best trials piled up at the upper bounds of learning rate, epochs and samples - the fastest
+    # route to size 0, which is what this objective rewards - and risk aversion is the "bet less" lever itself.
+    fixed = FIXED_PARAMS
+    model.setLearningRate(trial.suggest_float('rlPositionLearningRate', *POSITION_LEARNING_RATE, log=True))
+    model.setEpochs(trial.suggest_int('rlPositionEpochs', fixed['rlPositionEpochs'], fixed['rlPositionEpochs'], step=10))
     model.setSamplesPerDay(trial.suggest_categorical('rlPositionSamplesPerDay', [8, 16, 32]))
     model.setTrainDays(trial.suggest_categorical('rlPositionTrainDays', [60, 120, 240]))
-    model.setRiskAversion(trial.suggest_float('rlPositionRiskAversion', 0.0, 0.5))
+    model.setRiskAversion(trial.suggest_float('rlPositionRiskAversion', fixed['rlPositionRiskAversion'], fixed['rlPositionRiskAversion']))
     # untuned, the production cap: a trial is scored as production would run it
     model.setMaxTrainSeconds(maxTrainSeconds)
     model.setSeed(42)
     bets_by_day = []
+    bet_days = []   # the scored days by name (their dates): the per-day series the gate pairs (TuningScore, 2026-12-22)
     sizes_taken = []
     for dayNumber, (fileDate, rows, _) in enumerate(evaluation_days, 1):
         ret = returns.get(fileDate.strftime("%Y-%m-%d"))
@@ -388,9 +628,10 @@ def objective_rl_position(trial, dataset_name, evaluation_days, historyDir, data
         if not row or not row.get("positions") or lockbox_covers(lockbox, fileDate):
             continue
         bets_by_day.append(position_bets(row["positions"], ret, dataset_name))
+        bet_days.append(fileDate.strftime("%Y-%m-%d"))
         sizes_taken.extend(float(s) for s in row["positions"])
     shutil.rmtree(policyDir, ignore_errors=True)
-    tuning = score_bets_by_day(bets_by_day, payout=True)
+    tuning = score_bets_by_day(bets_by_day, payout=True, keys=bet_days, dates={day: day for day in bet_days})
     # A policy that sits out everywhere scores exactly 0 - no money, no spread -
     # and under the bound that is the ceiling of a market whose calls lose
     # money net of fees; a sizing is served only when it beats that, which
@@ -444,19 +685,27 @@ def day_reporter(result_file, study_key, trial, days):
 def run_study(studyName, optunaDatabase, objective, n_trials, parallel, known_trials, result_file):
     """
     optimize_study with the result file's per-trial progress (12 Nov 2026), through HyperoptRunner's on_trial_done
-    when this checkout's runner offers it; without a result file exactly the call it replaces.
+    when this checkout's runner offers it. After every ended trial a design point that was stopped under memory
+    pressure is put back in the queue first (requeue_stopped, 2026-12-23).
     """
     global CURRENT_ROLE
     CURRENT_ROLE = "trial"
+
+    def report_progress():
+        study = open_study(studyName, optunaDatabase, parallel=parallel, quiet=True)
+        tres.safe_write_result(result_file, studyName, progress=tres.trial_progress(
+            study.get_trials(deepcopy=False), known_trials))
+
+    def after_trial():
+        requeue_stopped(studyName, optunaDatabase, known_trials, parallel)
+        if result_file:
+            report_progress()
+
     kwargs = {}
     if result_file:
-        def report_progress():
-            study = open_study(studyName, optunaDatabase, parallel=parallel, quiet=True)
-            tres.safe_write_result(result_file, studyName, progress=tres.trial_progress(
-                study.get_trials(deepcopy=False), known_trials))
         report_progress()
-        if "on_trial_done" in inspect.signature(optimize_study).parameters:
-            kwargs["on_trial_done"] = report_progress
+    if "on_trial_done" in inspect.signature(optimize_study).parameters:
+        kwargs["on_trial_done"] = after_trial
     optimize_study(studyName, optunaDatabase, objective, n_trials, parallel=parallel, expected_trial_gb=0.3, **kwargs)
 
 
@@ -594,8 +843,11 @@ def tune_position(dataset_name, path, policyDir, evaluationDayCount, n_trials, p
     """
     One market game's position study, gated, written to bestParams_<market>.json. result_file (12 Nov 2026): the
     Hyperopts page's JSON file - running, per-trial progress, "current" per walked day, gate, done (or skipped /
-    failed); None writes nothing.
+    failed); None writes nothing. evaluationDayCount / n_trials None (2026-12-22): the game's own, from the tables
+    in code (days_for, trials_for).
     """
+    evaluationDayCount = days_for(dataset_name, evaluationDayCount)
+    n_trials = trials_for(dataset_name, n_trials)
     studyName = position_study_name(dataset_name)
     tres.safe_write_result(result_file, studyName, tuner="rlticket", game=dataset_name, row=POSITION_ROW,
                            status="running", wanted=int(n_trials), days=int(evaluationDayCount), gate=bool(GATE_ENABLED),
@@ -641,7 +893,10 @@ def _tune_position(dataset_name, path, policyDir, evaluationDayCount, n_trials, 
                     result_file=result_file)
     study = open_study(studyName, optunaDatabase, parallel=parallel)
     fail_stale_running_trials(study)
+    drop_waiting(study)
     known_trials = {t.number for t in study.get_trials(deepcopy=False)}
+    # the fixed design (2026-12-22): the same points every run, enqueued - the study's next trials are these
+    enqueue_design(study, design_points(POSITION_DESIGN, n_trials, RANGES))
     objective = lambda trial: objective_rl_position(trial, dataset_name, evaluation_days, historyDir, dataPath,
                                                     policyDir, modelScores, maxTrainSeconds, returns, lockbox,
                                                     result_file=result_file, study_key=studyName)
@@ -655,7 +910,7 @@ def _tune_position(dataset_name, path, policyDir, evaluationDayCount, n_trials, 
                         timeout_seconds=timeout, label=studyName,
                         margin=GATE_MARGIN, enabled=GATE_ENABLED, window_days=len(evaluation_days),
                         lockbox_withheld=withheld, se_margin=GATE_SE_MARGIN, revert_margin=GATE_REVERT_MARGIN,
-                        evaluate=gate_evaluate(objective, timeout, studyName, result_file))
+                        evaluate=gate_evaluate(objective, timeout, studyName, result_file), row=POSITION_ROW)
     print(outcome["summary"])
     record = outcome["record"]
     record["plain_rule"] = attrs_for_trial(plain)
@@ -704,8 +959,11 @@ def tune_ticket(dataset_name, game_cfg, path, policyDir, evaluationDayCount, n_t
     One lottery game's RL ticket study, gated, written to bestParams_<game>.json (a function since 13 Oct 2026).
     variety_line (12 Nov 2026): the variety rule's line (None: off; main() passes one while TICKET_VARIETY);
     result_file: the Hyperopts page's JSON file - running, per-trial progress, "current" per walked day, gate, done
-    (or skipped / failed); None writes nothing.
+    (or skipped / failed); None writes nothing. evaluationDayCount / n_trials None (2026-12-22): the game's own,
+    from the tables in code (days_for: 80 on keno and pick3, 40 elsewhere; trials_for: the design's four points).
     """
+    evaluationDayCount = days_for(dataset_name, evaluationDayCount)
+    n_trials = trials_for(dataset_name, n_trials)
     studyName = ticket_study_name(dataset_name)
     tres.safe_write_result(result_file, studyName, tuner="rlticket", game=dataset_name, row=TICKET_ROW,
                            status="running", wanted=int(n_trials), days=int(evaluationDayCount), gate=bool(GATE_ENABLED),
@@ -768,7 +1026,10 @@ def _tune_ticket(dataset_name, game_cfg, path, policyDir, evaluationDayCount, n_
                     result_file=result_file)
     study = open_study(studyName, optunaDatabase, parallel=parallel)
     fail_stale_running_trials(study)
+    drop_waiting(study)
     known_trials = {t.number for t in study.get_trials(deepcopy=False)}
+    # the fixed design (2026-12-22): the same points every run, enqueued - the study's next trials are these
+    enqueue_design(study, design_points(TICKET_DESIGN, n_trials, RANGES))
 
     objective = lambda trial, dataset_name=dataset_name, game_cfg=game_cfg, evaluation_days=evaluation_days, \
                        historyDir=historyDir, numberRange=numberRange, kenoSubsetSizes=kenoSubsetSizes, \
@@ -797,7 +1058,10 @@ def _tune_ticket(dataset_name, game_cfg, path, policyDir, evaluationDayCount, n_
     # ones and the challenger did not clear them (GATE_REVERT_MARGIN). Until 13 Oct the study's all-time
     # best was written, ungated.
     # The variety rule (12 Nov 2026, TICKET_VARIETY) when a line is given.
-    timeout = len(evaluation_days) * (maxTrainSeconds + 5) + 120
+    # A reference is scored like a trial - the mean of TICKET_SEEDS walk-forwards (2026-12-22) - so its budget is
+    # that many walks: at one walk's budget a slow served parameter set timed out, "could not be scored" and
+    # blocked nothing.
+    timeout = len(TICKET_SEEDS) * len(evaluation_days) * (maxTrainSeconds + 5) + 120
     outcome = challenge(study, known_trials, objective, existingData,
                         make_defaults(RL_TICKET_DEFAULTS, existingData),
                         timeout_seconds=timeout, label=studyName,
@@ -805,7 +1069,8 @@ def _tune_ticket(dataset_name, game_cfg, path, policyDir, evaluationDayCount, n_
                         lockbox_withheld=withheld, se_margin=GATE_SE_MARGIN, revert_margin=GATE_REVERT_MARGIN,
                         evaluate=gate_evaluate(objective, timeout, studyName, result_file),
                         variety=variety_line is not None,
-                        variety_rule=tres.variety_rule(variety_line, "draws") if variety_line is not None else None)
+                        variety_rule=tres.variety_rule(variety_line, "draws") if variety_line is not None else None,
+                        row=TICKET_ROW)
     print(outcome["summary"])
     existingData.setdefault("tuningGate", {})[TICKET_ROW] = outcome["record"]
     if outcome["params"] is not None:
@@ -824,24 +1089,33 @@ def _tune_ticket(dataset_name, game_cfg, path, policyDir, evaluationDayCount, n_
 
 def objective_rl_ticket(trial, dataset_name, game_cfg, evaluation_days, historyDir,
                         policyDir, numberRange, kenoSubsetSizes, maxTrainSeconds, lockbox=None,
-                        variety_line=None, result_file=None, study_key=None):
+                        variety_line=None, result_file=None, study_key=None, seeds=None):
     """
     Honest walk-forward over the pipeline's own day JSONs: for each evaluation
     day D the model is trained with cutoffDate=D (so it only ever sees days
     strictly before D - the history rebuild's look-ahead guard: the files from the draw the ticket is for are hidden)
-    and its emitted ticket is scored against D's realResult. Trial value is
+    and its emitted ticket is scored against D's realResult. A walk's score is
     the tuners' common lower-bound objective (rl_row_material, 13 Oct 2026;
     the plain mean per day before, which one straight or keno tier decided).
     A lockbox day is walked through - the policy trains and warm-starts on
     it - but its ticket is not scored (26 Oct 2026).
 
+    The trial value is the mean of one such walk per seed (`seeds`, default TICKET_SEEDS; 2026-12-22 - until then
+    one walk on seed 42, which moved 0.22-0.47 SE with the seed alone): every seed starts from a blank policy and
+    walks the same days, and seed_average makes the record - the score's standard error with the seed spread in it,
+    the seed-averaged days as the per-day series the gate pairs (day_keys: the days' dates). The gate's references
+    run through this function, so they are seed-averaged the same way.
+
     variety_line (12 Nov 2026): the record also carries the draws variety fields of the row's main ticket on the
-    scored days (TICKET_VARIETY's comment; pick3's in slot order, the others' as a set); result_file / study_key:
-    "current" per walked day (day_reporter).
+    scored days (TICKET_VARIETY's comment; pick3's in slot order, the others' as a set) - of the seed with the least
+    variety; result_file / study_key: "current" per walked day (day_reporter), counted over all the seeds' walks.
     """
     is_pick3 = "pick3" in dataset_name
     is_keno = "keno" in dataset_name
-    trial = sranges.RangedTrial(trial, RANGES) if RANGES else trial   # the run's own search ranges (--ranges)
+    # the run's own search ranges (--ranges, --choices) over the lists held by default (HELD); a gate reference (a
+    # FixedTrial: what is served, the defaults) is scored as it is, whatever the range or the list
+    trial = sranges.RangedTrial(trial, run_ranges(HELD, RANGES))
+    seeds = tuple(TICKET_SEEDS if seeds is None else seeds)
 
     # Fresh policy per trial - and pointed at the hyperopt cache, NEVER at
     # data/models/rl_model: the live policy there is what production warm
@@ -850,71 +1124,94 @@ def objective_rl_ticket(trial, dataset_name, game_cfg, evaluation_days, historyD
     # Trials run in parallel processes (HyperoptRunner.optimize_study), so each
     # gets its own scratch policy dir - removed again at the end of the trial.
     policyDir = os.path.join(policyDir, f"trial_{os.getpid()}")
-    clear_folder(policyDir)
 
-    # Fresh instance per trial (rather than Predictor.py's module-level
-    # singleton) so no internal state (_mainCount etc.) bleeds between trials.
-    rlTicket = RLTicketModel()
-    rlTicket.setModelPath(policyDir)
-    rlTicket.setLearningRate(trial.suggest_float('rlTicketLearningRate', 0.005, 0.2, log=True))
-    rlTicket.setEpochs(trial.suggest_int('rlTicketEpochs', 10, 60, step=10))
-    rlTicket.setSamplesPerDay(trial.suggest_categorical('rlTicketSamplesPerDay', [16, 32, 64]))
-    rlTicket.setTrainDays(trial.suggest_categorical('rlTicketTrainDays', [60, 120, 240]))
-    # Deliberately untuned and kept at the production cap: a high-epoch trial
-    # must be scored as production would actually run it - truncated by the
-    # wall clock - not as an uncapped idealization production never executes.
-    rlTicket.setMaxTrainSeconds(maxTrainSeconds)
-    # Fixed seed so identical params always produce identical scores - trial
-    # differences should come from the hyperparameters, not REINFORCE sampling
-    # luck (same reasoning as the Backtester's per-day reseed in the other
-    # tuners).
-    rlTicket.setSeed(42)
+    # The default search of 2026-12-22 (FIXED_PARAMS' comment): the learning rate keeps its log range - its four
+    # design points are TICKET_DESIGN - and epochs, samples per day and train days are a one-value range or a list
+    # held to one value (HELD). The old box's z-scores: epochs +0.08 at 10 and +0.10 at 60 without a trend, samples
+    # 0.00 / +0.01 / -0.02, train days -0.22 / +0.11 / -0.07.
+    fixed = FIXED_PARAMS
+    learningRate = trial.suggest_float('rlTicketLearningRate', 0.005, 0.2, log=True)
+    epochs = trial.suggest_int('rlTicketEpochs', fixed['rlTicketEpochs'], fixed['rlTicketEpochs'], step=10)
+    samplesPerDay = trial.suggest_categorical('rlTicketSamplesPerDay', [16, 32, 64])
+    trainDays = trial.suggest_categorical('rlTicketTrainDays', [60, 120, 240])
 
-    report = day_reporter(result_file, study_key, trial, len(evaluation_days))
-    bets_by_day, hits_by_day, tickets = [], [], []
-    for dayNumber, (fileDate, rows, realResult) in enumerate(evaluation_days, 1):
-        drawSize = derive_draw_size(rows, game_cfg["special_column_count"], game_cfg["draw_size"])
-        gameConfig = {
-            "numberRange": numberRange,
-            "drawSize": drawSize,
-            "kenoSubsetSizes": kenoSubsetSizes,
-            "isPick3": is_pick3,
-            "perPositionClasses": 10,
-            # The cutoff makes training see only days strictly before D, even
-            # though every later day JSON already sits on disk with its
-            # realResult - without it the trial would be scored on data the
-            # policy peeked at.
-            "cutoffDate": fileDate,
-        }
-        # Within the trial the policy warm-starts day-over-day chronologically
-        # (run() persists to policyDir and reloads it next call) - kept on
-        # purpose, since that is exactly production's online behavior: each
-        # day retrains on top of yesterday's theta.
-        rlRow = rlTicket.run(dataset_name, rows, historyDir, gameConfig)
-        report(dayNumber)
-        if lockbox_covers(lockbox, fileDate):
-            continue
-        bets, hits = rl_row_material(rlRow, realResult, drawSize, is_pick3, is_keno)
-        bets_by_day.append(bets)
-        if hits is not None:
-            hits_by_day.append(hits)
-        if variety_line is not None and not (is_keno and not bets):
-            # the scored days' tickets (a keno day without a playable subset places no bet and is no scored day);
-            # an empty row is a day without a ticket
-            mainTicket = ((rlRow or {}).get("predictions") or [None])[0]
-            tickets.append(None if not mainTicket else
-                           ([int(n) for n in mainTicket] if is_pick3 else sorted(int(n) for n in mainTicket)))
+    report = day_reporter(result_file, study_key, trial, len(evaluation_days) * len(seeds))
+    records = []
+    for seedNumber, seed in enumerate(seeds):
+        # every seed's walk starts from a blank policy: a warm start off the seed before would make the walks one
+        clear_folder(policyDir)
+        # Fresh instance per walk (rather than Predictor.py's module-level
+        # singleton) so no internal state (_mainCount etc.) bleeds between them.
+        rlTicket = RLTicketModel()
+        rlTicket.setModelPath(policyDir)
+        rlTicket.setLearningRate(learningRate)
+        rlTicket.setEpochs(epochs)
+        rlTicket.setSamplesPerDay(samplesPerDay)
+        rlTicket.setTrainDays(trainDays)
+        # Deliberately untuned and kept at the production cap: a high-epoch trial
+        # must be scored as production would actually run it - truncated by the
+        # wall clock - not as an uncapped idealization production never executes.
+        rlTicket.setMaxTrainSeconds(maxTrainSeconds)
+        # A fixed seed per walk, so identical params give identical scores - trial
+        # differences should come from the hyperparameters, not REINFORCE sampling
+        # luck; production runs unseeded, which is why one seed is not the score.
+        rlTicket.setSeed(seed)
+
+        bets_by_day, hits_by_day, tickets = [], [], []
+        # the scored days by name (their dates), for the per-day series the gate pairs (TuningScore, 2026-12-22)
+        bet_days, hit_days = [], []
+        for dayNumber, (fileDate, rows, realResult) in enumerate(evaluation_days, 1):
+            drawSize = derive_draw_size(rows, game_cfg["special_column_count"], game_cfg["draw_size"])
+            gameConfig = {
+                "numberRange": numberRange,
+                "drawSize": drawSize,
+                "kenoSubsetSizes": kenoSubsetSizes,
+                "isPick3": is_pick3,
+                "perPositionClasses": 10,
+                # The cutoff makes training see only days strictly before D, even
+                # though every later day JSON already sits on disk with its
+                # realResult - without it the trial would be scored on data the
+                # policy peeked at.
+                "cutoffDate": fileDate,
+            }
+            # Within a walk the policy warm-starts day-over-day chronologically
+            # (run() persists to policyDir and reloads it next call) - kept on
+            # purpose, since that is exactly production's online behavior: each
+            # day retrains on top of yesterday's theta.
+            rlRow = rlTicket.run(dataset_name, rows, historyDir, gameConfig)
+            report(seedNumber * len(evaluation_days) + dayNumber)
+            if lockbox_covers(lockbox, fileDate):
+                continue
+            bets, hits = rl_row_material(rlRow, realResult, drawSize, is_pick3, is_keno)
+            day = fileDate.strftime("%Y-%m-%d")
+            bets_by_day.append(bets)
+            bet_days.append(day)
+            if hits is not None:
+                hits_by_day.append(hits)
+                hit_days.append(day)
+            if variety_line is not None and not (is_keno and not bets):
+                # the scored days' tickets (a keno day without a playable subset places no bet and is no scored day);
+                # an empty row is a day without a ticket
+                mainTicket = ((rlRow or {}).get("predictions") or [None])[0]
+                tickets.append(None if not mainTicket else
+                               ([int(n) for n in mainTicket] if is_pick3 else sorted(int(n) for n in mainTicket)))
+
+        # the tuners' common objective: the lower confidence bound over the days of the capped profit per bet (keno,
+        # above a fair ticket of each size), of the slot hits with the capped profit as a tie-breaker (pick3), or of
+        # the hits (the other games) - one lucky payout counts as one good bet, not as the study's best trial
+        tuning = score_bets_by_day(bets_by_day, hits_by_day, payout=is_keno, positional=is_pick3,
+                                   keys={"bets": bet_days, "hits": hit_days},
+                                   dates={day: day for day in bet_days})
+        if variety_line is not None:
+            tuning = {**tuning, **tres.variety_of_tickets(tickets, variety_line)}
+        records.append(tuning)
 
     shutil.rmtree(policyDir, ignore_errors=True)
-    # the tuners' common objective: the lower confidence bound over the days of the capped profit per bet (keno,
-    # above a fair ticket of each size), of the slot hits with the capped profit as a tie-breaker (pick3), or of
-    # the hits (the other games) - one lucky payout counts as one good bet, not as the study's best trial
-    tuning = score_bets_by_day(bets_by_day, hits_by_day, payout=is_keno, positional=is_pick3)
-    attrs = attrs_for_trial(tuning)
-    if variety_line is not None:
-        attrs = {**(attrs or {}), **tres.variety_of_tickets(tickets, variety_line)}
-    trial.set_user_attr("tuning", attrs)
-    print(f"Trial {trial.number}: {describe(tuning)}")
+    tuning = seed_average(records)
+    trial.set_user_attr("tuning", attrs_for_trial(tuning))
+    print(f"Trial {trial.number}: {describe(tuning)}" + (
+        f" | {tuning['seeds']} seeds: " + ", ".join("-" if v is None else f"{v:+.4f}" for v in tuning["seed_scores"])
+        if tuning.get("seeds") else ""))
     return tuning["score"]
 
 
@@ -958,11 +1255,12 @@ def _self_check():
                 value = objective_rl_ticket(trial, "lotto", GAME_CONFIG["lotto"], days, policyDir, policyDir,
                                             (1, 45), [], 60, lockbox)
                 return value, trial.user_attrs["tuning"], list(StubTicket.walked)
+            # every seed of a trial walks every day (2026-12-22: a trial is the mean of TICKET_SEEDS walks)
             value, tuning, walked = score(None)
-            assert tuning["days"] == 12 and tuning["hits_mean"] == 2.0 and len(walked) == 12, tuning
+            assert tuning["days"] == 12 and tuning["hits_mean"] == 2.0 and len(walked) == 12 * len(TICKET_SEEDS), tuning
             value, tuning, walked = score(box)
             assert tuning["days"] == 8 and tuning["hits_mean"] == 0.0 and value == 0.0, tuning
-            assert walked == [d[0] for d in days], "every day is walked, the lockbox's too"
+            assert walked == [d[0] for d in days] * len(TICKET_SEEDS), "every day is walked, the lockbox's too"
 
         # the position studies' plain rule, read against: a lockbox day pays nothing either way
         class StubPosition:
@@ -981,11 +1279,348 @@ def _self_check():
     _self_check_gate()
     _self_check_variety_and_result()
     _self_check_loader()
+    _self_check_design()
     print("HyperoptRLTicket self-check OK: the lockbox days are walked through (the policy trains on them) but never "
           "scored - not by a ticket trial, not by the position studies' plain rule; the gates take one standard error "
           "and revert without a margin; the position row sits out unless its sizing's mean is over two standard errors "
           "above 0 - every market of 24 Oct; a policy stuck on one ticket is input-blind and never written, a sizing "
-          "carries no variety fields; the result file goes running -> done with what the decision wrote")
+          "carries no variety fields; the result file goes running -> done with what the decision wrote; the default "
+          "search is a fixed design - the same points on every run, a ticket trial the mean of its seeds with the "
+          "seed spread in its standard error, a served value outside a narrowed list still scored by the gate, a "
+          "study from before the design archived and started fresh once, a design point stopped under memory "
+          "pressure run again instead of a sampled trial")
+
+
+def _self_check_design():
+    """
+    The default search of 2026-12-22 (FIXED_PARAMS' comment), with stub RL models on a scratch root:
+    - the tables: days and trials per game, -d and -t over them; the design's points are the same list on every
+      call, cut by -t and by a run's own ranges;
+    - seed_average: seeds that score alike give the one-seed standard error, seeds that disagree from day to day
+      shrink the day part and add the seed part, seeds on other days fall back to the mean of their standard errors;
+    - a ticket trial is the mean of its seeds' walks, each from a blank policy, and one seed is the old record;
+    - the gate: a served value outside a narrowed list or range is scored as it is (in the code, a narrowed list
+      raises in the gate's FixedTrial), on every seed;
+    - three runs of tune_ticket: a study from before the design (its trials on the old lists, which refuse the held
+      ones) is archived and started fresh even when asked to continue; a default run starts fresh again and scores
+      the same four points; a continued run fails the point a killed run left waiting and samples a fifth trial
+      behind the design, inside the range. The gate counts the trials it chose among and pairs them by day;
+    - a design point the runner stopped under memory pressure is put back in the queue (requeue_stopped), at most
+      REQUEUE_LIMIT times, not one that ran out of its time budget - and through the runner itself: the point is
+      the run's next trial again, nothing is sampled in its place.
+    """
+    import contextlib
+    import glob
+    import io
+    import tempfile
+    import warnings
+
+    # 1. the tables and the design
+    assert [days_for(g) for g in ("keno", "pick3", "lotto", "euromillions", "eurodreams", "vikinglotto", "crypto",
+                                  "shares", "cryptoweek", "sharesweek")] == [80, 80, 40, 40, 40, 40, 40, 40, 40, 40]
+    assert days_for("keno", 25) == 25 and days_for("lotto", 25) == 25, "-d overrides the table"
+    assert [trials_for(g) for g in ("lotto", "keno", "crypto", "sharesweek")] == [4, 4, 3, 3] and trials_for("lotto", 9) == 9
+    rates = lambda points, key="rlTicketLearningRate": [p[key] for p in points]
+    assert rates(design_points(TICKET_DESIGN)) == [0.01, 0.03, 0.08, 0.2] == rates(design_points(TICKET_DESIGN)), "the same points on every call"
+    assert rates(design_points(TICKET_DESIGN, 2)) == [0.01, 0.03] and design_points(TICKET_DESIGN, 0) == []
+    assert rates(design_points(TICKET_DESIGN, 9, {"rlTicketLearningRate": (0.02, 0.1)})) == [0.03, 0.08], "a run's own range leaves the points outside it out"
+    assert rates(design_points(POSITION_DESIGN), "rlPositionLearningRate") == [0.02, 0.05, 0.1]
+    assert all(POSITION_LEARNING_RATE[0] <= r <= POSITION_LEARNING_RATE[1] for r in rates(POSITION_DESIGN, "rlPositionLearningRate"))
+    defaults = {**RL_TICKET_DEFAULTS, **RL_POSITION_DEFAULTS}
+    assert all(FIXED_PARAMS[key] == defaults[key] for key in FIXED_PARAMS), "every fixed knob is fixed at what Predictor serves untuned"
+    assert set(HELD) <= set(FIXED_PARAMS) and all(HELD[key].has(FIXED_PARAMS[key]) and len(HELD[key]) == 1 for key in HELD)
+    # the run's history: fresh at this moment's stamp by default; kept with --continue-history, but never from before
+    # the design; a later stamp the run or the page asked for counts as it did
+    at = datetime(2027, 1, 9, 2, 0, 0, tzinfo=timezone.utc)
+    assert HISTORY is None and sarchive.STAMP.match(DESIGN_STAMP) and DESIGN_STAMP < sarchive.stamp_now(at)
+    assert run_history(None, now=at) == {"": "20270109T020000Z"} and run_history(None, True) == {"": DESIGN_STAMP}
+    assert run_history({"": "20270201T000000Z", "x": "20260101T000000Z"}, True, at) == {"": "20270201T000000Z", "x": "20260101T000000Z"}
+    assert run_history({"": "20260101T000000Z"}, True) == {"": DESIGN_STAMP}, "an older stamp of the run does not undo the design's"
+    spaces = search_spaces()[""]
+    knobs = {k["key"]: k for k in spaces["lotto"]}
+    assert (knobs["rlTicketLearningRate"]["low"], knobs["rlTicketLearningRate"]["high"], knobs["rlTicketLearningRate"]["log"]) == (0.005, 0.2, True)
+    assert knobs["rlTicketEpochs"]["low"] == knobs["rlTicketEpochs"]["high"] == 30 and knobs["rlTicketSamplesPerDay"]["choices"] == [32] \
+        and knobs["rlTicketTrainDays"]["choices"] == [120], knobs
+    knobs = {k["key"]: k for k in spaces["crypto"]}
+    assert (knobs["rlPositionLearningRate"]["low"], knobs["rlPositionLearningRate"]["high"]) == POSITION_LEARNING_RATE \
+        and knobs["rlPositionRiskAversion"]["low"] == knobs["rlPositionRiskAversion"]["high"] == 0.1 \
+        and knobs["rlPositionSamplesPerDay"]["choices"] == [16] and knobs["rlPositionTrainDays"]["choices"] == [120], knobs
+
+    # 2. seed_average
+    def day_se_of(values):
+        centre = sum(values) / len(values)
+        return math.sqrt(sum((v - centre) ** 2 for v in values) / (len(values) - 1)) / math.sqrt(len(values))
+    zigzag = [0.0, 2.0, 0.0, 2.0]
+    names = ["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"]
+
+    def seed(values=zigzag, keys=names, **fields):
+        return {"score": 1.0 - day_se_of(values), "score_se": day_se_of(values), "kind": "hits", "days": 4, "hits_mean": 1.0,
+                **day_series(keys, values, keys), **fields}
+    one = seed()
+    assert seed_average([one]) == one, "one seed: the record as it always was"
+    alike = seed_average([one, seed(), seed()])
+    assert alike["score"] == one["score"] and abs(alike["score_se"] - one["score_se"]) < 1e-12 and alike["seed_sd"] == 0.0 \
+        and alike["seeds"] == 3 and alike["day_values"] == zigzag and alike["day_keys"] == names == alike["day_dates"] \
+        and alike["se_basis"] == "seed-averaged days", alike
+    # seeds that disagree from day to day: the averaged days are flat (day part 0), the seeds' scores 0.9 / 1.2 / 1.5
+    # spread 0.3, and 0.3 / sqrt(3) is what is left of that in their mean
+    spread = seed_average([seed(score=0.9), seed(zigzag[::-1], score=1.2), seed([1.0] * 4, score=1.5, hits_mean=2.0)])
+    assert abs(spread["score"] - 1.2) < 1e-12 and spread["day_se"] == 0.0 and abs(spread["seed_sd"] - 0.3) < 1e-12 \
+        and abs(spread["score_se"] - 0.3 / math.sqrt(3)) < 1e-12 and spread["day_values"] == [1.0] * 4 \
+        and abs(spread["hits_mean"] - 4.0 / 3) < 1e-12 and spread["days"] == 4 and spread["kind"] == "hits", spread
+    assert spread["score_se"] < one["score_se"], "three seeds that disagree by day are surer than one of them"
+    # both parts: the same seed scores on days that agree - the day part is the one-seed standard error again
+    both = seed_average([seed(score=0.9), seed(score=1.2), seed(score=1.5)])
+    assert abs(both["score_se"] - math.sqrt(one["score_se"] ** 2 + 0.09 / 3)) < 1e-12 and both["score_se"] > one["score_se"], both
+    # seeds that scored other days: the mean of their standard errors stands in for the day part (an upper bound),
+    # and there is no series to pair
+    other = seed_average([seed(score_se=0.2), seed(keys=names[1:] + ["2026-03-05"], score_se=0.4)])
+    assert other["se_basis"] == "mean of the seeds' standard errors" and abs(other["day_se"] - 0.3) < 1e-12 \
+        and not any(key in other for key in SERIES_KEYS), other
+    unscored = seed_average([seed(), seed(score=float("-inf"))])
+    assert unscored["score"] == float("-inf") and unscored["score_se"] is None, "a seed without a score: the trial has none"
+    stuck = seed_average([seed(input_blind=False, same_ticket_mean=0.2, tickets=4, distinct_tickets=4),
+                          seed(input_blind=True, same_ticket_mean=1.0, tickets=4, distinct_tickets=1)])
+    assert stuck["input_blind"] is True and stuck["same_ticket_mean"] == 1.0 and stuck["distinct_tickets"] == 1, stuck
+
+    # 3. a ticket trial: the mean of its seeds' walks
+    perfect, wrong = [1, 2, 3, 4, 5, 6], [11, 12, 13, 14, 15, 16]
+    days = [(datetime(2026, 3, d), [{"name": "Markov Model", "predictions": [wrong]}], perfect + [40]) for d in range(1, 13)]
+
+    def stub_hits(rate, seed, day):
+        return (day * (seed % 7 + 2) + int(round(rate * 100)) * 3 + seed) % 5
+
+    class StubTicket:
+        """Hits by learning rate, seed and day; a perfect ticket at 64 samples per day, a value no trial is given."""
+        walks = []
+
+        def __init__(self):
+            self.knobs = {}
+            StubTicket.walks.append(self.knobs)
+
+        def __getattr__(self, name):
+            if name.startswith("set"):
+                return lambda value, name=name: self.knobs.__setitem__(name[3:], value)
+            raise AttributeError(name)
+
+        def run(self, dataset_name, rows, historyDir, gameConfig):
+            hits = 6 if self.knobs["SamplesPerDay"] == 64 else stub_hits(self.knobs["LearningRate"], self.knobs["Seed"], gameConfig["cutoffDate"].day)
+            return {"predictions": [perfect[:hits] + wrong[:6 - hits]]}
+
+    class StubPosition:
+        made = []
+
+        def __init__(self):
+            self.knobs = {}
+            StubPosition.made.append(self.knobs)
+
+        def __getattr__(self, name):
+            if name.startswith("set"):
+                return lambda value, name=name: self.knobs.__setitem__(name[3:], value)
+            raise AttributeError(name)
+
+    module = globals()
+    saved = module["RLTicketModel"], module["RLPositionModel"], module["HISTORY"]
+    module["RLTicketModel"], module["RLPositionModel"] = StubTicket, StubPosition
+    verbosity = optuna.logging.get_verbosity()
+    optuna.logging.set_verbosity(optuna.logging.ERROR)
+    served = {"rlTicketLearningRate": 0.004, "rlTicketEpochs": 60, "rlTicketSamplesPerDay": 64, "rlTicketTrainDays": 240}
+    try:
+        with tempfile.TemporaryDirectory() as policyDir, warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+
+            def score(params, **kwargs):
+                StubTicket.walks = []
+                trial = optuna.trial.FixedTrial(dict(params))
+                with contextlib.redirect_stdout(io.StringIO()):
+                    value = objective_rl_ticket(trial, "lotto", GAME_CONFIG["lotto"], days, policyDir, policyDir, (1, 45), [], 60, **kwargs)
+                return value, trial.user_attrs["tuning"], list(StubTicket.walks)
+
+            value, tuning, walks = score(RL_TICKET_DEFAULTS)
+            by_seed = [[float(stub_hits(0.05, seed, d)) for d in range(1, 13)] for seed in TICKET_SEEDS]
+            seed_scores = [score_bets_by_day([], hits, payout=False)["score"] for hits in by_seed]
+            by_day = [sum(hits[d] for hits in by_seed) / 3 for d in range(12)]
+            centre = sum(seed_scores) / 3
+            seed_sd = math.sqrt(sum((v - centre) ** 2 for v in seed_scores) / 2)
+            assert [w["Seed"] for w in walks] == list(TICKET_SEEDS) == [42, 43, 44] and len(walks) == 3, walks
+            assert tuning["seeds"] == 3 and tuning["seed_scores"] == seed_scores and len(set(seed_scores)) > 1, tuning
+            assert abs(value - centre) < 1e-12 and value == tuning["score"], tuning
+            assert max(abs(a - b) for a, b in zip(tuning["day_values"], by_day)) < 1e-6 and len(tuning["day_values"]) == 12 \
+                and tuning["day_keys"] == [d[0].strftime("%Y-%m-%d") for d in days] == tuning["day_dates"], tuning
+            assert abs(tuning["score_se"] - math.sqrt(day_se_of(by_day) ** 2 + seed_sd ** 2 / 3)) < 1e-6 and seed_sd > 0, tuning
+            # one seed: the record of before, nothing of the seeds in it
+            value, single, walks = score(RL_TICKET_DEFAULTS, seeds=(42,))
+            assert value == seed_scores[0] and "seeds" not in single and len(walks) == 1 \
+                and abs(single["score_se"] - day_se_of(by_seed[0])) < 1e-12 and single["score_se"] != tuning["score_se"], single
+
+            # 4. the gate's reference: what is served, outside the held lists and the one-value range, scored as it is
+            value, tuning, walks = score(served)
+            assert value == 6.0 and tuning["hits_mean"] == 6.0 and len(walks) == 3, tuning
+            assert all((w["LearningRate"], w["Epochs"], w["SamplesPerDay"], w["TrainDays"]) == (0.004, 60, 64, 240) for w in walks), walks
+            try:
+                optuna.trial.FixedTrial({"rlTicketSamplesPerDay": 64}).suggest_categorical("rlTicketSamplesPerDay", [32])
+                raise AssertionError("a list narrowed in the code scores a served value outside it?")
+            except ValueError:
+                pass   # why the lists keep their values in the suggest call and are held through the --choices path
+            # the position objective: the same, and a trial is given the fixed knobs around its design point
+            StubPosition.made = []
+            off = {"rlPositionLearningRate": 0.2, "rlPositionEpochs": 60, "rlPositionSamplesPerDay": 32,
+                   "rlPositionTrainDays": 240, "rlPositionRiskAversion": 0.4}
+            with contextlib.redirect_stdout(io.StringIO()):
+                objective_rl_position(optuna.trial.FixedTrial(dict(off)), "crypto", [], policyDir, policyDir, policyDir, {}, 60, {})
+                study = optuna.create_study(direction="maximize")
+                enqueue_design(study, design_points(POSITION_DESIGN, 1))
+
+                def knobs_only(t):
+                    objective_rl_position(t, "crypto", [], policyDir, policyDir, policyDir, {}, 60, {})   # no days: -inf
+                    return 0.0
+                study.optimize(knobs_only, n_trials=1)
+            assert (StubPosition.made[0]["LearningRate"], StubPosition.made[0]["RiskAversion"], StubPosition.made[0]["SamplesPerDay"]) == (0.2, 0.4, 32), StubPosition.made
+            assert study.trials[0].params == {"rlPositionLearningRate": 0.02, "rlPositionEpochs": 30, "rlPositionSamplesPerDay": 16,
+                                              "rlPositionTrainDays": 120, "rlPositionRiskAversion": 0.1}, study.trials[0].params
+
+        # 5. three runs on a scratch root
+        with tempfile.TemporaryDirectory() as root, warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            historyDir = os.path.join(root, "data", "database", "lotto")
+            os.makedirs(historyDir)
+            for when, rows, real in days:
+                with open(os.path.join(historyDir, f"{when.year}-{when.month}-{when.day}.json"), "w") as handle:
+                    json.dump({"currentPrediction": rows, "realResult": real}, handle)
+            with open(os.path.join(root, "bestParams_lotto.json"), "w") as handle:
+                json.dump(served, handle)
+            url = f"sqlite:///{os.path.join(root, 'db.sqlite3')}"
+            name = ticket_study_name("lotto")
+            # a study from before the design: its trials are on the old lists, and it refuses a list held to one value
+            before = open_study(name, url, quiet=True)
+            before.optimize(lambda t: float(t.suggest_categorical("rlTicketSamplesPerDay", [16, 32, 64])), n_trials=1)
+            try:
+                before.optimize(lambda t: float(t.suggest_categorical("rlTicketSamplesPerDay", [32])), n_trials=1)
+                raise AssertionError("a stored study takes a narrowed list?")
+            except ValueError:
+                pass
+            del before
+
+            def run(n_trials, resultName, history):
+                module["HISTORY"] = history
+                resultPath = os.path.join(root, "results", resultName)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    tune_ticket("lotto", GAME_CONFIG["lotto"], root, os.path.join(root, "policy"), None, n_trials, 4, url,
+                                result_file=resultPath)
+                with open(resultPath) as handle:
+                    entry = json.load(handle)["studies"][name]
+                study = open_study(name, url, quiet=True)
+                return entry, study, sorted(study.get_trials(deepcopy=False), key=lambda t: t.number)
+
+            archived = lambda: sorted(glob.glob(os.path.join(root, "data", "hyperoptArchive", f"{name}-*.json.gz")))
+            # the first run, asked to continue (--continue-history): the study is from before the design, so it is
+            # archived and started fresh all the same
+            entry, study, trials = run(None, "first.json", run_history(None, True))
+            assert len(archived()) == 1 and sarchive.read_archive(archived()[0])["trialCount"] == 2, archived()
+            assert study.user_attrs.get(sarchive.ATTR) == DESIGN_STAMP and entry["history"]["archivedTrials"] == 2, entry.get("history")
+            assert entry["status"] == "done" and entry["wanted"] == 4 and entry["days"] == 40, entry
+            assert [t.state.name for t in trials] == ["COMPLETE"] * 4, [t.state.name for t in trials]
+            first = [(t.params, t.value) for t in trials]
+            assert [p["rlTicketLearningRate"] for p, _ in first] == [0.01, 0.03, 0.08, 0.2], first
+            assert all((p["rlTicketEpochs"], p["rlTicketSamplesPerDay"], p["rlTicketTrainDays"]) == (30, 32, 120) for p, _ in first), first
+            assert all(t.user_attrs["tuning"]["seeds"] == 3 and len(t.user_attrs["tuning"]["day_values"]) == 12 for t in trials)
+            assert [t.user_attrs["design"] for t in trials] == [{"point": i, "of": 4} for i in range(4)]
+            # the gate scored what is served (64 samples a day: the stub's perfect ticket) on every seed, and it stays;
+            # the challenger is the best of the four points it counted, paired with the references day by day
+            record = entry["record"]
+            assert record["incumbent"] == 6.0 and record["incumbent_tuning"]["seeds"] == 3 and record["decision"] == "kept" \
+                and record["run_trials"] == 4 and record["default_tuning"]["seeds"] == 3, record
+            assert record["n_trials"] == 4 and record["margins"]["incumbent"]["basis"] == "paired" \
+                and record["margins"]["incumbent"]["days"] == 12 and "day_values" not in record["challenger_tuning"], record
+            with open(os.path.join(root, "bestParams_lotto.json")) as handle:
+                assert {k: v for k, v in json.load(handle).items() if k != "tuningGate"} == served
+
+            # the second run, the default: fresh again - the first run's four trials are archived, the same four
+            # points are scored, and on the same days they score the same
+            del study
+            later = run_history(None)
+            assert later[""] > DESIGN_STAMP
+            entry, study, trials = run(None, "second.json", later)
+            assert len(archived()) == 2 and entry["history"]["archivedTrials"] == 4 and study.user_attrs.get(sarchive.ATTR) == later[""], entry.get("history")
+            assert [(t.params, t.value) for t in trials] == first, "the same four points on every run, scored the same on the same days"
+
+            # the third run continues (--continue-history) behind a point a killed run left waiting, five trials asked for
+            study.enqueue_trial({"rlTicketLearningRate": 0.15})
+            del study
+            entry, study, trials = run(5, "third.json", run_history(None, True))
+            assert len(archived()) == 2 and "history" not in entry and study.user_attrs.get(sarchive.ATTR) == later[""], "a study from after the design continues"
+            assert len(trials) == 10 and trials[4].state.name == "FAIL" and trials[4].params == {}, "the waiting point of the earlier run is failed, not run"
+            assert [(t.params, t.value) for t in trials[5:9]] == first, "the design's points again"
+            extra = trials[9]
+            assert extra.state.name == "COMPLETE" and 0.005 <= extra.params["rlTicketLearningRate"] <= 0.2 \
+                and extra.params["rlTicketSamplesPerDay"] == 32 and "design" not in extra.user_attrs \
+                and entry["wanted"] == 5 and entry["record"]["run_trials"] == 5 and entry["record"]["n_trials"] == 5, extra.params
+
+        # 6. a design point the runner stopped under memory pressure is the run's next trial again (2026-12-23)
+        with tempfile.TemporaryDirectory() as root, warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            url = f"sqlite:///{os.path.join(root, 'db.sqlite3')}"
+            states = optuna.trial.TrialState
+            suggest = lambda t: t.suggest_float("rlTicketLearningRate", 0.005, 0.2, log=True)
+            study = open_study("requeue", url, quiet=True)
+            study.optimize(suggest, n_trials=1)                                 # a trial of an earlier run
+            known = {t.number for t in study.get_trials(deepcopy=False)}
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                enqueue_design(study, design_points(TICKET_DESIGN, 3))
+                asked = [study.ask() for _ in range(3)]
+                assert [suggest(t) for t in asked] == [0.01, 0.03, 0.08]
+                study.tell(asked[0], 1.0)                                       # scored
+                study.tell(asked[1], state=states.PRUNED)                       # stopped under memory pressure
+                study._storage.set_trial_user_attr(asked[2]._trial_id, "timeout", True)
+                study.tell(asked[2], state=states.PRUNED)                       # out of its time budget: evaluated
+                assert requeue_stopped("requeue", url, known) == 1 and requeue_stopped("requeue", url, known) == 0, "once, while it waits"
+                waiting = study.get_trials(deepcopy=False, states=(states.WAITING,))
+                assert len(waiting) == 1 and waiting[0].system_attrs["fixed_params"] == {"rlTicketLearningRate": 0.03} \
+                    and waiting[0].user_attrs["design"] == {"point": 1, "of": 3, "again": 1}, waiting
+                # stopped again and again: put back REQUEUE_LIMIT times, then left alone
+                study.tell(study.ask(), state=states.PRUNED)
+                assert requeue_stopped("requeue", url, known) == 1
+                study.tell(study.ask(), state=states.PRUNED)
+                assert requeue_stopped("requeue", url, known) == 0 and REQUEUE_LIMIT == 2
+                assert requeue_stopped("requeue", url, set(range(99))) == 0, "an earlier run's trials are not this run's"
+            assert "design point 1 (rlTicketLearningRate 0.03) was stopped under memory pressure" in said.getvalue(), said.getvalue()
+
+            # through the runner: two points side by side, the memory reading drops once while the second runs - it
+            # is stopped, put back and scored; the run ends on its two points, nothing sampled
+            import src.HyperoptRunner as runner
+            lowOnce, firstTry = os.path.join(root, "low"), os.path.join(root, "first")
+
+            def objective(trial):
+                rate = suggest(trial)
+                if rate == 0.03 and not os.path.exists(firstTry):
+                    open(firstTry, "w").close()
+                    open(lowOnce, "w").close()
+                    time.sleep(60)                                              # stopped long before
+                time.sleep(14 if rate == 0.01 else 0.2)
+                return rate
+
+            def reading():
+                if os.path.exists(lowOnce):
+                    os.remove(lowOnce)
+                    return 0.5
+                return 64.0
+
+            savedReading = runner.available_memory_gb
+            runner.available_memory_gb = reading
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    enqueue_design(open_study("pressure", url, quiet=True), design_points(TICKET_DESIGN, 2))
+                    run_study("pressure", url, objective, 2, 2, set(), None)
+            finally:
+                runner.available_memory_gb = savedReading
+            trials = sorted(open_study("pressure", url, quiet=True).get_trials(deepcopy=False), key=lambda t: t.number)
+            assert [(t.state.name, t.params.get("rlTicketLearningRate")) for t in trials] == \
+                [("COMPLETE", 0.01), ("PRUNED", 0.03), ("COMPLETE", 0.03)], [(t.state.name, t.params) for t in trials]
+            assert trials[2].user_attrs["design"] == {"point": 1, "of": 2, "again": 1}, trials[2].user_attrs
+    finally:
+        module["RLTicketModel"], module["RLPositionModel"], module["HISTORY"] = saved
+        optuna.logging.set_verbosity(verbosity)
 
 
 def _self_check_loader():
@@ -1220,11 +1855,16 @@ if __name__ == "__main__":
             epilog='Check it out'
         )
 
-        # 40 scoreable days: enough draws that one lucky jackpot-tier payout
-        # doesn't fully own the mean, while a full study still finishes in
-        # minutes (run() is wall-clock capped per day).
-        parser.add_argument('-d', '--days', type=int, default=40)
-        parser.add_argument('-t', '--trials', type=int, default=20)
+        # Days and trials per game come from the tables in code since 2026-12-22 (days_for: 80 walk-forward days
+        # on keno and pick3, 40 elsewhere; trials_for: the fixed design's points, 4 for a ticket study and 3 for a
+        # position study). Until then one number for every game: -d 40 -t 20.
+        parser.add_argument('-d', '--days', type=int, default=None,
+                            help='Walk-forward days for every game of this run. Default: per game in code - 80 on '
+                                 'keno and pick3, 40 elsewhere (the lockbox days among them are walked, not scored).')
+        parser.add_argument('-t', '--trials', type=int, default=None,
+                            help='Trials per study for this run. Default: the fixed design\'s points (4 learning '
+                                 'rates for RL Ticket, each the mean of 3 seeds; 3 for RL Position). More than the '
+                                 'design adds sampled trials behind it; fewer takes its first points.')
         parser.add_argument(
             '--parallel-trials', type=int, default=0,
             help='Upper bound on trials evaluated at the same time, each in its own process. 0 '
@@ -1247,7 +1887,8 @@ if __name__ == "__main__":
                  'the larger of this and --gate-se-margin standard errors applies.')
         parser.add_argument(
             '--gate-se-margin', type=float, default=GATE_SE_MARGIN,
-            help="Every study: the margin in standard errors of the challenger's own score (since 27 Oct 2026). "
+            help="Every study: the margin in standard errors of the day-by-day difference with what it is compared to, on top of "
+                 "the allowance for being the best of the run's trials (src/TuningGate.py, 22 Dec 2026). "
                  "0 = any gain replaces, the rule until then. The position row's sit-out floor is SIT_OUT_SE_MARGIN, not this.")
         parser.add_argument(
             '--gate-revert-margin', type=float, default=GATE_REVERT_MARGIN,
@@ -1278,6 +1919,11 @@ if __name__ == "__main__":
             help='Run the studies under their name with -<tag> added (letters and digits): studies of their own, so '
                  'the trials of another search box do not steer this one.')
         sarchive.add_arguments(parser)   # --fresh / --history-from (2026-12-22)
+        parser.add_argument(
+            '--continue-history', action='store_true',
+            help='Keep the studies\' earlier trials. Default (22 Dec 2026): every study of a run starts fresh - its '
+                 'trials are archived (data/hyperoptArchive/) and removed first; a run scores a fixed design, so '
+                 'nothing reads them. A study from before the 22 Dec 2026 search starts fresh even with this.')
         args = parser.parse_args()
         GATE_ENABLED = not args.no_gate
         GATE_MARGIN = float(args.gate_margin)
@@ -1290,7 +1936,12 @@ if __name__ == "__main__":
         print_intro()
         RANGES = sranges.parse(args.ranges, args.choices)
         STUDY_TAG = args.study_tag or None
-        HISTORY = sarchive.asked(args)
+        # every study of a run starts fresh unless --continue-history (run_history, 2026-12-22)
+        ASKED_HISTORY = sarchive.asked(args)
+        HISTORY = run_history(ASKED_HISTORY, args.continue_history)
+        print("History: the earlier trials are kept (--continue-history), except in a study from before the "
+              f"22 Dec 2026 search ({DESIGN_STAMP})" if args.continue_history
+              else "History: every study of this run starts fresh - its earlier trials are archived and removed first")
         sranges.study_name("check", STUDY_TAG)
         if RANGES:
             print(f"Search ranges of this run: {sranges.describe(RANGES)}")
@@ -1299,14 +1950,16 @@ if __name__ == "__main__":
         print(f"Variety line: {tres.line_text(VARIETY_LINE)} of the scored days on one ticket = input-blind "
               f"(ticket studies{'' if TICKET_VARIETY else ' - switched off: TICKET_VARIETY'})")
 
-        evaluationDayCount = int(args.days)
-        n_trials = int(args.trials)
+        # None: each game's own days and trials (days_for, trials_for)
+        evaluationDayCount = None if args.days is None else int(args.days)
+        n_trials = None if args.trials is None else int(args.trials)
         pushToGit = bool(args.save)
         cores = max(1, cpu_count() - 1)
         parallel = cores if int(args.parallel_trials) <= 0 else max(1, min(int(args.parallel_trials), cores))
 
         print("Push to git: ", pushToGit)
-        print("Running ", n_trials, "trials")
+        print("Running ", "the fixed design's" if n_trials is None else n_trials, "trials",
+              f"({len(TICKET_SEEDS)} seeds per ticket trial)")
 
         games = [g.strip() for g in args.games.split(',') if g.strip()]
         unknown_games = [g for g in games if g not in GAME_CONFIG]

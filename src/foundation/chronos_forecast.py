@@ -20,9 +20,20 @@ model load per day:
 `labels` is the game's value range. The reply gives, per position, a
 probability for every label.
 
-The mapping from a quantile curve to label probabilities lives in
-quantile_labels.py, shared with the TimesFM worker so both models are read
-exactly the same way.
+A second read, for the series that are categories and not ordered values
+(2026-12-22, see quantile_labels.py): the caller sends 0/1 indicator series
+and asks for each forecast's expected value.
+
+  ->  {"series": [[0.0, 1.0, ...], ...], "read": "mean", "quantiles": 199}
+  <-  {"ok": true, "means": [0.097, ...], "seconds": 0.35}
+
+`means[i]` is the mean of the forecast of series i, each forecast clipped to
+0..1. No labels are needed. A series that is constant is not shown to the
+model: its forecast is that constant at every level, read by the same rule.
+
+The mapping from a quantile curve to label probabilities, and to a mean,
+lives in quantile_labels.py, shared with the TimesFM worker so both models
+are read exactly the same way.
 
 WHERE THE WEIGHTS COME FROM (decision of 18 Dec 2026): the local Hugging Face
 cache only. Until that day the model was loaded by repository name, with no
@@ -69,7 +80,7 @@ LIBS = os.environ.get("FOUNDATION_LIBS", "/root/.foundation-libs")
 if os.path.isdir(LIBS) and LIBS not in sys.path:
     sys.path.insert(0, LIBS)
 
-from quantile_labels import label_probabilities, levels_within
+from quantile_labels import label_probabilities, levels_within, quantile_mean
 
 DEFAULT_MODEL = "amazon/chronos-2"
 # The snapshot in use on the main server on 18 Dec 2026 (its cache's refs/main
@@ -191,7 +202,10 @@ def forecast(request):
 
     series = request.get("series") or []
     labels = [int(v) for v in (request.get("labels") or [])]
-    if not series or not labels:
+    # "mean": the expected value of each forecast, for 0/1 indicator series
+    # (2026-12-22, see the header). Anything else is the label read.
+    mean_read = request.get("read") == "mean"
+    if not series or not (labels or mean_read):
         return {"ok": False, "error": "series and labels are required"}
 
     count = int(request.get("quantiles") or 199)
@@ -210,6 +224,30 @@ def forecast(request):
         contexts.append(torch.tensor(window, dtype=torch.float32))
 
     started = time.time()
+    if mean_read:
+        # A constant series is not shown to the model (no variation to scale
+        # by): its forecast is the constant at every level, read by the same
+        # rule as any other curve - so an indicator of a label that never
+        # came up in the window gets the small mean the anchored tail gives
+        # (0.005 here), never an exact zero. A row that puts zero on a label
+        # is not a probability forecast (MarketRows.py reads it that way).
+        means = [quantile_mean([float(context[0])] * len(levels), levels) if bool((context == context[0]).all()) else None
+                 for context in contexts]
+        asked = [index for index, value in enumerate(means) if value is None]
+        if asked:
+            # The second value the library returns is the median, not a mean
+            # (its own note says so): the mean is read off the curve.
+            quantiles, _ = pipeline().predict_quantiles([contexts[index] for index in asked], prediction_length=1,
+                                                        quantile_levels=levels)
+            for place, index in enumerate(asked):
+                means[index] = quantile_mean(quantiles[place][0, 0].numpy(), levels)
+        else:
+            pipeline()                   # the reply names the revision either way
+        if not all(value == value and 0.0 <= value <= 1.0 for value in means):
+            return {"ok": False, "error": "a forecast is not a number"}
+        return {"ok": True, "means": [round(value, 9) for value in means],
+                "seconds": round(time.time() - started, 3), "model": MODEL, "revision": _loaded.get("revision"),
+                "context": min(MAX_CONTEXT, max(len(s) for s in series))}
     quantiles, _ = pipeline().predict_quantiles(contexts, prediction_length=1, quantile_levels=levels)
     scores = [label_probabilities(quantiles[i][0, 0].numpy(), levels, labels) for i in range(len(contexts))]
     return {"ok": True, "scores": scores, "seconds": round(time.time() - started, 3),

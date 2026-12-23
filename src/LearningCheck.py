@@ -128,10 +128,11 @@ excessLoss, sameTicket) can pick up an in-sample number:
                    servedGap per position the draws by which the served value
                    trails the counts value in the training targets (0 when
                    equal). On the number games (lotto, euromillions,
-                   eurodreams, vikinglotto, keno) the ticket is these numbers
-                   in the row's score order (keno's subsets from the summed
-                   probability), so the ticket served there can differ from this
-                   per-position argmax: the page names it as such there
+                   eurodreams, vikinglotto, keno) this is not the ticket the
+                   row plays: that is the top numbers by inclusion probability,
+                   the probability summed over the main positions, most probable
+                   first (2026-12-22, src/DeepLearningDecode.decode_ticket). The
+                   page names this one as the per-position argmax there
   countsAgree      per position, the share of the windows whose argmax is
                    the counts ticket's value
   topGap           per position, the draws between the most frequent and

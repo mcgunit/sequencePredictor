@@ -158,6 +158,22 @@ function writeMarket() {
     days: [],
   };
   fs.writeFileSync(path.join(mdir, 'crypto.json'), JSON.stringify(record));
+  writeTrader();
+}
+// the paper trader's record of that market (src/MarketTrader.py), as Home's market card reads it since 22 Dec 2026:
+// two long positions sold, one held, a buy on the card's day; `long` lays other figures over the long positions' totals
+function writeTrader(long = {}) {
+  const now0 = (action, side = 0) => ({ action, reason: null, side, stop: null, day_call: 'up', week_call: 'up', month_call: 'up', up_days: 2, down_days: 0 });
+  const sold = (entry, exit, money) => ({ side: 1, entry, exit, entry_price: 100, exit_price: 100 + money, held: 3, reason: 'calls', money, move: money, live: true });
+  const trader = { market: 'crypto', schema: 2, from: '2026-09-01', first_day: '2026-09-01', last_day: '2026-10-14', days: 44, running: '2026-10-15', exec_hour: 9, stake: 100,
+    rules: { persist: 2, stop: 0.1, longest: 30, shorts: true, intraday: true, trail: true, take: null },
+    random_reference: { method: 'shift', min_days: 60, min_positions: 20, shifts: 43, of: 43 },
+    totals: { hold: -12.5, days_possible: 88, all: {}, long: { total: 6.3, positions: 3, wins: 1, live_positions: 3, random_mean: 1.25, random_beaten: 0.61, random_beaten_raw: 0.61,
+      random_runs: 43, random_method: 'shift', random_readable: true, ...long } },
+    symbols: { BTC: { positions: [sold('2026-09-05', '2026-09-09', 5), sold('2026-09-20', '2026-09-24', -6.5)], open: null, now: now0('buy', 1) },
+      ETH: { positions: [], open: { side: 1, entry: '2026-10-10', entry_price: 2400, best: 2450, held: 5, move: 0.08, money: 7.8, stop_price: 2205, live: true }, now: { ...now0('hold', 1), stop: 2205 } } },
+    series: [], decisions: [] };
+  fs.writeFileSync(path.join(repo, 'data', 'markets', 'crypto-trader.json'), JSON.stringify(trader));
 }
 
 async function partOne() {
@@ -347,12 +363,50 @@ async function partOne() {
   const olderControl = { games: { pick3: { ...sumReport.games.pick3, combinations: { ...sumReport.games.pick3.combinations, control: { p_value: 0.287 } } } } };
   ok(lottery.summaryOf(olderControl, 'pick3').combination.pValue === null && lottery.summaryOf(olderControl, 'pick3').combination.value === 1209,
     'Home summary: the combination\'s p-value only against fair draws');
-  const record = markets.loadMarket(path.join(repo, 'data', 'markets'), 'crypto');
-  const view = api.marketView('crypto', record, null, new Date());
-  ok(home.crypto.plan.total === view.status.liveTotal && home.crypto.plan.market === view.status.liveMarket && home.crypto.plan.ahead === view.status.ahead
-    && home.crypto.plan.since === view.status.since && home.crypto.plan.days === view.status.days && home.crypto.plan.through === '2026-10-14'
-    && home.crypto.today.toBuy === view.status.openToBuy && home.crypto.today.held === view.status.openHeld && home.crypto.unit === 'USDT',
-    `Home, crypto: the plan against buying everything with its window, today's positions - api.js marketView's own figures: ${JSON.stringify(home.crypto.plan)}`);
+  // The best model on a common window (22 Dec 2026): with the game's standing reader, the rows are compared
+  // over each one's newest N live draws (the ranking's minimum), not over records of unequal length - on the whole
+  // record A Model's 120 EUR over 50 draws beats C Model's -20 over 40, on the newest ten C Model's +30 beats A
+  // Model's -15. The value is the window's, the whole-record total and its draws ride beside it, and the standing is
+  // asked for the name the window gave. B Model (9 live draws) is under the minimum either way.
+  const asked = [];
+  const reader = { note: 'the count', windowOf: (name, k, n) => (n === 10 && k >= n ? { draws: n, profit: { 'A Model': -15, 'C Model': 30, 'B Model': 900 }[name], hits: 3 } : null),
+    best: (name) => { asked.push(name); return { state: 'tracked', streak: 2 }; }, combination: () => ({ state: 'none' }) };
+  const windowed = lottery.summaryOf(sumReport, 'pick3', null, reader).best;
+  ok(windowed.name === 'C Model' && windowed.value === 30 && windowed.window === 10 && windowed.total === -20 && windowed.draws === 40 && asked.join() === 'C Model'
+    && windowed.standing.streak === 2 && p3.best.window === null && p3.best.total === 120,
+    `Home summary: the best model over each row's newest N live draws, the whole record beside it: ${JSON.stringify(windowed)}`);
+  // a game whose rows have no window (no live record on disk): the whole record decides and the answer says so
+  ok(lottery.summaryOf(sumReport, 'pick3', null, { ...reader, windowOf: () => null }).best.name === 'A Model'
+    && lottery.summaryOf(sumReport, 'pick3', null, { ...reader, windowOf: () => null }).best.window === null, 'Home summary: without windows the whole record, marked as such');
+  ok(home.lottery.filter((g) => g.summary && g.summary.best).every((g) => 'window' in g.summary.best && 'total' in g.summary.best), 'Home: every best model says what it was compared on');
+  // Home's Crypto and Stocks cards are the paper trader's status, figure for figure the market page's own (22 Dec 2026;
+  // until then the day and week plan's record, which the market pages had dropped on 18 Nov)
+  const mdir = path.join(repo, 'data', 'markets');
+  const pageOf = () => api.marketView('crypto', markets.loadMarket(mdir, 'crypto'), markets.loadMarket(mdir, markets.WEEK_GAMES.crypto), new Date(), { trader: api.loadTrader(mdir, 'crypto') });   // as GET /api/markets/crypto
+  const sameAsPage = (card, page) => ['since', 'days', 'positions', 'total', 'hold', 'ahead', 'randomBeaten', 'randomRuns', 'open', 'toBuy', 'toSell'].every((k) => card[k] === page.trader.status[k])
+    && card.day === page.trader.day && card.past === page.trader.past && (card.randomNote || null) === (page.trader.status.randomNote || null);
+  const ht = home.crypto.trader;
+  ok(ht && sameAsPage(ht, pageOf()) && home.crypto.unit === 'USDT' && home.crypto.title === 'Crypto',
+    `Home, crypto: the trader's status, the market page's own figures: ${JSON.stringify(home.crypto)}`);
+  ok(ht && ht.total === 6.3 && ht.hold === -12.5 && ht.ahead === 18.8 && ht.positions === 3 && ht.since === '2026-09-01' && ht.randomBeaten === 0.61 && ht.randomRuns === 43
+    && ht.open === 1 && ht.toBuy === 1 && ht.toSell === 0 && ht.day === '2026-10-15',
+    `Home, crypto: the trader's total, against holding, against chance, open, to buy and to sell: ${JSON.stringify(ht)}`);
+  ok(home.crypto.plan === undefined && home.crypto.today === undefined && !/liveTotal|openHeld|Following the plan/.test(JSON.stringify(home)),
+    'Home, crypto: the day and week plan\'s record is not sent any more');
+  // a record too short to read against chance: no share on Home either, the note instead
+  writeTrader({ random_beaten: null, random_beaten_raw: 0.03, random_readable: false });
+  const shortCard = lottery.marketHeadline(dirs, 'crypto', new Date()).trader;
+  ok(shortCard.randomBeaten === null && shortCard.randomNote === 'too short to read against chance' && sameAsPage(shortCard, pageOf()) && !/0\.03/.test(JSON.stringify(shortCard)),
+    `Home, crypto: a short record is not read against chance: ${JSON.stringify(shortCard)}`);
+  // a record from before the shifted reference (the positions laid on random days): its share is not shown
+  writeTrader({ random_method: undefined, random_readable: undefined, random_beaten: 0.026, random_runs: 2000 });
+  const oldCard = lottery.marketHeadline(dirs, 'crypto', new Date()).trader;
+  ok(oldCard.randomBeaten === null && oldCard.randomRuns === 0 && oldCard.total === 6.3 && sameAsPage(oldCard, pageOf()), `Home, crypto: an older record's share against chance is not shown: ${JSON.stringify(oldCard)}`);
+  // no trader record yet: the card says so, nothing of the plan's record in its place
+  fs.rmSync(path.join(mdir, 'crypto-trader.json'));
+  const noTrader = lottery.marketHeadline(dirs, 'crypto', new Date());
+  ok(noTrader.trader === null && noTrader.empty === undefined && noTrader.plan === undefined && noTrader.title === 'Crypto', `Home, crypto: without a trader record there is no figure: ${JSON.stringify(noTrader)}`);
+  writeTrader();
   ok(home.shares.empty === 'no record yet' && JSON.stringify(home).length < 16 * 1024, `Home: a market without a record says so; the answer is small (${JSON.stringify(home).length} bytes)`);
 
   // --- the coming draw on its own day: today (the old pages' "for the draw of today, ..."), not past --------------------
@@ -746,6 +800,24 @@ async function partThree() {
     ok(c.api.profit === sum && c.api.stake === c.stake && c.api.tickets === c.n && c.line.profit === sum && c.line.stake === c.stake,
       `production ${c.game} ${c.date}: the five's money ${c.api.profit} over ${c.n} tickets, stake ${c.api.stake} = Helpers.py ${sum}, stake ${c.stake}`);
   });
+  // Home's Crypto and Stocks cards on production's records: the paper trader's status exactly as the market pages
+  // build it (22 Dec 2026), never the day and week plan's record
+  const prodHome = await get('/api/home');
+  const prodMarkets = path.join(root, 'data', 'markets');
+  for (const market of ['crypto', 'shares']) {
+    const rec = markets.loadMarket(prodMarkets, market);
+    if (!rec) continue;
+    const page = api.marketView(market, rec, markets.loadMarket(prodMarkets, markets.WEEK_GAMES[market]), new Date(), { trader: api.loadTrader(prodMarkets, market) });
+    const card = prodHome[market];
+    ok(card.plan === undefined && card.today === undefined && (page.trader ? card.trader !== null : card.trader === null), `production Home ${market}: the trader's card, not the plan's record`);
+    if (page.trader) {
+      const st = page.trader.status;
+      ok(['since', 'days', 'positions', 'total', 'hold', 'ahead', 'randomBeaten', 'randomRuns', 'open', 'toBuy', 'toSell'].every((k) => card.trader[k] === st[k]) && card.trader.day === page.trader.day,
+        `production Home ${market}: ${JSON.stringify(card.trader)} is the market page's status`);
+    }
+  }
+  const marketBytes = JSON.stringify([prodHome.crypto, prodHome.shares]).length;
+  ok(marketBytes < 1024, `production /api/home: the two market cards take ${marketBytes} bytes of ${JSON.stringify(prodHome).length}, under 1 KB`);
   console.log(`lottery on production: ${compared.length} money draws against Helpers.py; the largest answer ${sizes.sort((a, b) => b[1] - a[1])[0].join(' at ')} bytes`);
   return true;
 }

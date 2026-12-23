@@ -9,9 +9,17 @@ Three kinds of history, all with the real calendar:
   synthetic  draws generated under the game's own rules, uniformly at
              random. No structure of any kind - not a trend, not a bias, not
              a repeat beyond chance.
-  shuffled   the real draws, reordered. Every marginal is preserved exactly
-             (number frequencies, co-occurrence, how hot a number looks) and
-             only the time order is destroyed.
+  shuffled   the real draws, reordered as whole rows. Every marginal is
+             preserved exactly (number frequencies, co-occurrence, how hot a
+             number looks) and only the time order is destroyed. Where a
+             game's special columns changed rule while its main numbers did
+             not (Helpers.SPECIAL_ERA_START: the Euromillions stars on 27 Sep
+             2016, the VikingLotto viking on 9 Jun 2021) the rows are
+             reordered inside each rule era, never across the date (22 Dec
+             2026, era_blocks): until then stars drawn from 1-9 and 1-11
+             landed on today's dates and star 12 took 57% of its fair share
+             there, so "every marginal" did not hold for the special columns
+             inside the era a special-only fit reads.
 
 The synthetic rules come from HyperoptStatistics.GAME_CONFIG for the main
 numbers (the authoritative range and draw size), from today's special range
@@ -359,6 +367,37 @@ def _read_rows_from(folder):
     return header, rows
 
 
+def era_blocks(game, dates):
+    """
+    [(start, stop), ...]: the index ranges of `dates` (oldest first) inside which the game's special columns were
+    drawn under one rule (Helpers.SPECIAL_ERA_START) - one range for a game whose special rule never changed, and
+    for a window cut wholly on one side of the date.
+    """
+    since = Helpers.SPECIAL_ERA_START.get(game)
+    if not since:
+        return [(0, len(dates))]
+    first = parse_date(since)
+    split = sum(1 for date in dates if parse_date(date) < first)
+    return [(start, stop) for start, stop in ((0, split), (split, len(dates))) if stop > start]
+
+
+def shuffled_order(game, dates, rng):
+    """
+    The shuffled control's order: for each date, the index of the real row that lands on it. Whole rows are
+    permuted inside each special-rule era (era_blocks) and never across it, so the special columns of every era
+    keep their own frequencies on their own dates (22 Dec 2026). Until then one permutation ran over the whole
+    history: Euromillions stars drawn from 1-9 and 1-11 landed on dates after 27 Sep 2016, where star 12 then took
+    4.6-4.7% of the star slots against 8.7% in the real draws, and ten VikingLotto vikings above 5 landed after
+    9 Jun 2021. A game with one era draws the single permutation it always drew, so its shuffled histories are
+    unchanged seed for seed; Euromillions and VikingLotto get other orders than before for the same seed (a series
+    break for their shuffled control, in law nothing changes for the main numbers of a fair draw).
+    """
+    order = []
+    for start, stop in era_blocks(game, dates):
+        order.extend(start + int(index) for index in rng.permutation(stop - start))
+    return order
+
+
 def control_draws(game, mode, seed, recent=None):
     """
     (dates, draws) for one control history, in memory: every column, ints,
@@ -372,7 +411,9 @@ def control_draws(game, mode, seed, recent=None):
     a standard deviation of 13.5 against the real 9.1, chi-square p < 0.0001,
     i.e. a control that no longer shares the marginals it exists to preserve.
     Cutting first and shuffling inside the window keeps "same draws, same
-    frequencies, different order" true - for a lottery game; a market's
+    frequencies, different order" true - for a lottery game, whose rows are
+    reordered inside each special-rule era of the window (shuffled_order,
+    22 Dec 2026); a market's
     shuffled control reorders the window's returns and re-cuts their bins
     (control_market, 26 Oct 2026), so its bin frequencies move a little.
     """
@@ -391,7 +432,8 @@ def control_draws(game, mode, seed, recent=None):
     if mode == "synthetic":
         draws = [synthetic_row(rng, cfg, positional, trailing, special_count, skip_last) for _ in rows]
     elif mode == "shuffled":
-        draws = [[_as_int(v) for v in rows[index][1]] for index in rng.permutation(len(rows))]
+        # whole rows, reordered inside each special-rule era (22 Dec 2026, shuffled_order)
+        draws = [[_as_int(v) for v in rows[index][1]] for index in shuffled_order(game, [date for date, _ in rows], rng)]
     elif mode == "real":
         draws = [[_as_int(v) for v in columns] for _, columns in rows]
     else:
@@ -553,7 +595,74 @@ if __name__ == "__main__":
     assert control_seed("weekly", _d(2026, 10, 18)) + 1000 < control_seed("weekly", _d(2026, 10, 25)), "the +1000 offsets stay inside the week's block"
     assert control_seed("7") == 7 and control_seed(3) == 3
     assert repetitions_for("crypto", 3, 5) == 5 and repetitions_for("cryptoweek", 3, 5) == 5 and repetitions_for("lotto", 3, 5) == 3 and repetitions_for("crypto", 3) == 3
+    # the shuffled control keeps the special columns inside their own rule era (22 Dec 2026): whole rows are reordered
+    # on either side of the date, never across it. A small Euromillions history through control_draws: 60 draws with
+    # stars from 1-11 before 27 Sep 2016, 80 with stars from 1-12 since.
+    _real_training_path = training_path
+    with tempfile.TemporaryDirectory() as tmp:
+        def _write_history(game, header, rows):
+            folder = os.path.join(tmp, game)
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, f"{game}-gamedata-NL-2000.csv"), "w", encoding="utf-8") as handle:
+                handle.write(header + "\n")
+                for day, numbers in rows:
+                    handle.write(";".join([day] + [str(n) for n in numbers]) + "\n")
+
+        from datetime import date as _day, timedelta as _delta
+        star_rng = np.random.default_rng(21)
+        before = [((_day(2016, 9, 23) - _delta(days=7 * i)).isoformat(),
+                   sorted(int(v) for v in star_rng.choice(range(1, 51), 5, replace=False))
+                   + sorted(int(v) for v in star_rng.choice(range(1, 12), 2, replace=False))) for i in range(60)][::-1]
+        since = [((_day(2016, 9, 27) + _delta(days=7 * i)).isoformat(),
+                  sorted(int(v) for v in star_rng.choice(range(1, 51), 5, replace=False))
+                  + sorted(int(v) for v in star_rng.choice(range(1, 13), 2, replace=False))) for i in range(80)]
+        _write_history("euromillions", "Datum;Nummer 1;Nummer 2;Nummer 3;Nummer 4;Nummer 5;Ster 1;Ster 2", before + since)
+        lotto_rows = [((_day(2020, 1, 1) + _delta(days=3 * i)).isoformat(),
+                       sorted(int(v) for v in star_rng.choice(range(1, 46), 6, replace=False)) + [int(star_rng.integers(1, 46))])
+                      for i in range(50)]
+        _write_history("lotto", "Datum;Nummer 1;Nummer 2;Nummer 3;Nummer 4;Nummer 5;Nummer 6;Bonus", lotto_rows)
+        training_path = lambda game: os.path.join(tmp, game)     # noqa: E731 - the functions above read it by name
+        try:
+            em_dates, em_real = control_draws("euromillions", "real", 0)
+            assert em_dates == [d for d, _ in before + since] and em_real == [n for _, n in before + since]
+            assert era_blocks("euromillions", em_dates) == [(0, 60), (60, 140)], era_blocks("euromillions", em_dates)
+            assert era_blocks("lotto", em_dates) == [(0, 140)] and era_blocks("euromillions", em_dates[60:]) == [(0, 80)]
+            assert era_blocks("euromillions", em_dates[:60]) == [(0, 60)] and era_blocks("euromillions", []) == []
+            assert any(12 in row[5:] for row in em_real[60:]) and not any(12 in row[5:] for row in em_real[:60])
+            for seed in (3, 7, 8):
+                _, em_shuffled = control_draws("euromillions", "shuffled", seed)
+                # every era keeps its own rows: the same draws, hence the same star (and main) frequencies, on its dates
+                assert sorted(em_shuffled[:60]) == sorted(em_real[:60]) and sorted(em_shuffled[60:]) == sorted(em_real[60:]), seed
+                assert em_shuffled[:60] != em_real[:60] and em_shuffled[60:] != em_real[60:], "and another order inside each"
+                assert not any(12 in row[5:] for row in em_shuffled[:60])
+                assert sum(row[5:].count(12) for row in em_shuffled[60:]) == sum(row[5:].count(12) for row in em_real[60:])
+                # the construction until 22 Dec 2026 - one permutation over the whole history - carries pre-2016 rows
+                # onto today's dates and thins star 12 there
+                mixed = [em_real[i] for i in np.random.default_rng(seed).permutation(140)]
+                assert sorted(mixed[60:]) != sorted(em_real[60:]), seed
+                assert sum(row[5:].count(12) for row in mixed[60:]) < sum(row[5:].count(12) for row in em_real[60:]), seed
+            assert control_draws("euromillions", "shuffled", 3)[1] == control_draws("euromillions", "shuffled", 3)[1]
+            # a window inside one era, and a game whose special rule never changed, draw the one permutation they always
+            # drew: unchanged seed for seed
+            _, em_recent = control_draws("euromillions", "shuffled", 5, recent=70)
+            assert em_recent == [em_real[70:][i] for i in np.random.default_rng(5).permutation(70)]
+            _, lotto_shuffled = control_draws("lotto", "shuffled", 5)
+            assert lotto_shuffled == [lotto_rows[i][1] for i in np.random.default_rng(5).permutation(50)]
+            # through the control folder, as NullControls builds it: the dates stay, the rows on them are their era's
+            directory, count = build_control_dataset("euromillions", "shuffled", 3, root=os.path.join(tmp, "controls"))
+            _, written = _read_rows_from(directory)
+            assert count == 140 and [d for d, _ in written] == em_dates
+            assert sorted([int(v) for v in columns] for _, columns in written[60:]) == sorted(em_real[60:])
+        finally:
+            training_path = _real_training_path
+    # VikingLotto's vikings above 5 stay before 9 Jun 2021
+    viking_dates = ["2021-05-19", "2021-05-26", "2021-06-02", "2021-06-09", "2021-06-16", "2021-06-23", "2021-06-30"]
+    assert era_blocks("vikinglotto", viking_dates) == [(0, 3), (3, 7)]
+    for seed in range(20):
+        viking_order = shuffled_order("vikinglotto", viking_dates, np.random.default_rng(seed))
+        assert sorted(viking_order[:3]) == [0, 1, 2] and sorted(viking_order[3:]) == [3, 4, 5, 6], viking_order
     print("ControlHistories self-check OK: a market's synthetic control is a matched random walk with equiprobable bins and no "
           "volatility clustering, its shuffled control reorders whole days of returns and its bins are their causal re-cut, "
           "both carry their returns file; "
-          "lotto's controls start at the 6-of-45 game; synthetic specials follow today's rules (vikings 1-5)")
+          "lotto's controls start at the 6-of-45 game; synthetic specials follow today's rules (vikings 1-5); a shuffled "
+          "lottery control reorders whole rows inside each special-rule era (Euromillions stars, VikingLotto viking)")

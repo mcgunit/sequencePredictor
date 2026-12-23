@@ -96,9 +96,63 @@ LOG_SCORE_FLOOR = 1e-4
 
 NEG_INF = float("-inf")
 
+# The per-day series of the quantity a score bounds, carried in the diagnostics since 2026-12-22 (decision: the gate's
+# margin is taken on the paired day-by-day difference, src/TuningGate.py): "day_keys" names each scored day (the
+# Backtester row's "index"), "day_values" is that day's value (the capped profit per bet above a fair ticket, the slot
+# hits, the hits or the log-score - the series "score_se" is the standard error of), "day_dates" the draw's ISO day
+# where the caller knows it (score_rows(dates=...), or a row's own "date"). They travel on the trial (user attribute
+# "tuning") so the gate can pair a challenger with its references day by day; the gate leaves them out of the record
+# it writes to bestParams_<game>.json (without_series).
+SERIES_KEYS = ("day_keys", "day_values", "day_dates")
+# decimals a day value is stored with: the series is for differences and their spread, not for the score itself
+SERIES_DECIMALS = 6
+
 
 def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def iso_day(value):
+    """A date, datetime or "YYYY-MM-DD..." text as "YYYY-MM-DD"; None for anything that is not a day."""
+    if value is None:
+        return None
+    text = value.isoformat() if hasattr(value, "isoformat") else str(value)
+    text = text[:10]
+    if len(text) == 10 and text[4] == "-" and text[7] == "-" and (text[:4] + text[5:7] + text[8:]).isdigit():
+        return text
+    return None
+
+
+def day_series(keys, values, dates=None):
+    """
+    The series fields for a tuner that builds its own diagnostics (RL, quantum, ensemble, deep learning): `keys` name
+    the scored days (any stable id within one run - a row index, an ISO day), `values` are the per-day values of the
+    quantity the score bounds, `dates` the days' dates where known (a list parallel to keys, or {key: date}). Returns
+    {} when the two lists do not pair up, so `tuning.update(day_series(...))` is always safe.
+    """
+    # a numpy integer key becomes a plain int: the series is stored on the trial as JSON, which takes no numpy scalar
+    keys = [k.item() if hasattr(k, "item") and not isinstance(k, (str, bytes)) else k for k in (keys if keys is not None else [])]
+    values = list(values if values is not None else [])
+    if not keys or len(keys) != len(values) or any(k is None for k in keys) or not all(_number(v) for v in values):
+        return {}
+    out = {"day_keys": keys, "day_values": [round(float(v), SERIES_DECIMALS) for v in values]}
+    days = []
+    if dates is not None:
+        lookup = (lambda i, k: dates.get(k)) if isinstance(dates, dict) else (lambda i, k: dates[i] if i < len(dates) else None)
+        days = [iso_day(lookup(i, k)) for i, k in enumerate(keys)]
+    if not days or not all(days):
+        # keys that are the days themselves ("2026-12-19", a date): they date the series
+        days = [iso_day(k) if not isinstance(k, (int, float)) else None for k in keys]
+    if all(days):
+        out["day_dates"] = days
+    return out
+
+
+def without_series(tuning):
+    """The diagnostics without the per-day series (SERIES_KEYS): what a gate record and a log line carry."""
+    if not tuning:
+        return tuning
+    return {key: value for key, value in tuning.items() if key not in SERIES_KEYS}
 
 
 _FAIR_CAPPED = {}
@@ -236,7 +290,8 @@ def lower_bound(values, penalty=CONFIDENCE_PENALTY):
 
 
 def score_bets_by_day(bets_by_day, hits_by_day=None, payout=True, positional=False,
-                      penalty=CONFIDENCE_PENALTY, cap=LUCKY_STRIKE_CAP, logs_by_day=None, proper=False, bins=None):
+                      penalty=CONFIDENCE_PENALTY, cap=LUCKY_STRIKE_CAP, logs_by_day=None, proper=False, bins=None,
+                      keys=None, dates=None):
     """
     The objective from per-day material: `bets_by_day` is a list with, per
     day, the list of that day's bet profits (net EUR); `hits_by_day` the
@@ -245,14 +300,28 @@ def score_bets_by_day(bets_by_day, hits_by_day=None, payout=True, positional=Fal
     (its lower bound; `bins` names K for the uniform reference). Returns the
     dict documented on score_rows(). Days without bets (and without hits or
     log-scores) are not days.
+
+    `keys` (2026-12-22) names the days: {"bets": [...], "hits": [...], "logs": [...]}, each list parallel to its
+    input, or one list when a single input is given. With them the result carries the per-day series of the scored
+    quantity (SERIES_KEYS: day_keys, day_values and, with `dates` - {key: date} - day_dates), which the gate pairs
+    day by day (src/TuningGate.py). Without keys nothing changes.
     """
+    if keys is not None and not isinstance(keys, dict):
+        keys = {"bets": list(keys), "hits": list(keys), "logs": list(keys)}
+
+    def keys_for(name, material):
+        named = (keys or {}).get(name)
+        return list(named) if named is not None and len(named) == len(material or []) else None
+
+    bet_keys, hit_keys, log_keys = keys_for("bets", bets_by_day), keys_for("hits", hits_by_day), keys_for("logs", logs_by_day)
     profit_days = []
+    profit_keys = [] if bet_keys is not None else None
     bets = 0
     total = 0.0
     strikes = 0
     fair_total = 0.0
     fair_bets = 0
-    for profits in bets_by_day or []:
+    for position, profits in enumerate(bets_by_day or []):
         # a bet is a profit or a (profit, size) pair - the size names the keno
         # ticket whose fair capped value (fair_capped_ev) is subtracted, so a
         # day's number is "capped profit above a fair ticket" and sizes compare
@@ -274,8 +343,12 @@ def score_bets_by_day(bets_by_day, hits_by_day=None, payout=True, positional=Fal
                 fair_bets += 1
             adjusted.append(min(p, cap) - (fair or 0.0))
         profit_days.append(sum(adjusted) / len(adjusted))
+        if profit_keys is not None:
+            profit_keys.append(bet_keys[position])
     hits_days = [float(h) for h in (hits_by_day or []) if _number(h)]
     log_days = [float(v) for v in (logs_by_day or []) if _number(v)]
+    hits_keys = [k for k, h in zip(hit_keys, hits_by_day or []) if _number(h)] if hit_keys is not None else None
+    logs_keys = [k for k, v in zip(log_keys, logs_by_day or []) if _number(v)] if log_keys is not None else None
 
     capped_bound = lower_bound(profit_days, penalty)
     hits_bound = lower_bound(hits_days, penalty)
@@ -284,10 +357,12 @@ def score_bets_by_day(bets_by_day, hits_by_day=None, payout=True, positional=Fal
     def standard_error(values):
         return float(np.std(values, ddof=1)) / math.sqrt(len(values)) if len(values) > 1 else None
 
+    # `series`: the days and values of the quantity the score bounds - the one score_se is the standard error of
     if proper:
         kind = "log_score"
         score = log_bound if log_bound is not None else NEG_INF
         se = standard_error(log_days)
+        series = (logs_keys, log_days)
     elif positional:
         kind = "positional"
         if hits_bound is None:
@@ -295,14 +370,17 @@ def score_bets_by_day(bets_by_day, hits_by_day=None, payout=True, positional=Fal
         else:
             score = hits_bound + (POSITIONAL_PROFIT_WEIGHT * capped_bound if capped_bound is not None else 0.0)
         se = standard_error(hits_days)
+        series = (hits_keys, hits_days)
     elif payout:
         kind = "capped_profit"
         score = capped_bound if capped_bound is not None else NEG_INF
         se = standard_error(profit_days)
+        series = (profit_keys, profit_days)
     else:
         kind = "hits"
         score = hits_bound if hits_bound is not None else NEG_INF
         se = standard_error(hits_days)
+        series = (hits_keys, hits_days)
 
     out = {
         "score": float(score),
@@ -324,12 +402,14 @@ def score_bets_by_day(bets_by_day, hits_by_day=None, payout=True, positional=Fal
         out["log_score_mean"] = float(np.mean(log_days)) if log_days else None
         out["log_score_bound"] = log_bound
         out["uniform_log_score"] = math.log(1.0 / bins) if bins else None
+    if series[0] is not None:
+        out.update(day_series(series[0], series[1], dates))
     return out
 
 
 def score_rows(rows, model_name, payout=False, positional=False, game=None,
                penalty=CONFIDENCE_PENALTY, cap=LUCKY_STRIKE_CAP, proper=False, floor=LOG_SCORE_FLOOR,
-               variety_line=None):
+               variety_line=None, dates=None):
     """
     Score one model over the Backtester's per-day rows - Backtester.backtest()'s
     return value, or the rows finished so far when a trial is being considered
@@ -359,31 +439,52 @@ def score_rows(rows, model_name, payout=False, positional=False, game=None,
                            the share of the scored days that got this model's most common ticket
                            ("<model>_prediction"), which TuningGate.challenge(variety=True) reads. None (the
                            market rows, whose calls may well repeat) leaves them out.
+      day_keys, day_values, day_dates
+                           the per-day series of the scored quantity (SERIES_KEYS, 2026-12-22), keyed by the rows'
+                           "index"; day_dates only when every scored day has a date - `dates` is the loader's list
+                           in row "index" order (DataLoader.dates, as the lockbox split takes it) or {index: date},
+                           else a row's own "date". The gate pairs candidates on the keys and counts a served
+                           parameter set's out-of-sample days by the dates (by the keys without them).
     """
     bets_by_day = []
     tickets = []
     hits_by_day = []
     logs_by_day = []
+    keys = {"bets": [], "hits": [], "logs": []}
+    day_of = {}
     bins = 0
     by_slot = positional and counts_slots_itself(game)
     for row in rows or []:
+        key = row.get("index")
+        if key is not None:
+            when = row.get("date")
+            if when is None and dates is not None:
+                try:
+                    when = dates.get(key) if isinstance(dates, dict) else (dates[key] if 0 <= key < len(dates) else None)
+                except (TypeError, IndexError, KeyError):
+                    when = None
+            day_of[key] = when
         if variety_line is not None:
             tickets.append(row.get(f"{model_name}_prediction"))
         profits = bet_profits(row, model_name)
         if profits:
             bets_by_day.append(profits)
+            keys["bets"].append(key)
         hits = slot_hits(row, model_name) if by_slot else None
         if hits is None:
             hits = row.get(f"{model_name}_hits")
         if _number(hits):
             hits_by_day.append(float(hits))
+            keys["hits"].append(key)
         if proper:
             value, k = log_score(row, model_name, floor)
             if value is not None:
                 logs_by_day.append(value)
+                keys["logs"].append(key)
                 bins = max(bins, k or 0)
     out = score_bets_by_day(bets_by_day, hits_by_day, payout=payout, positional=positional,
-                            penalty=penalty, cap=cap, logs_by_day=logs_by_day, proper=proper, bins=bins or None)
+                            penalty=penalty, cap=cap, logs_by_day=logs_by_day, proper=proper, bins=bins or None,
+                            keys=keys, dates=day_of)
     if variety_line is not None:
         out.update(variety_of_tickets(tickets, variety_line))
     return out
@@ -599,6 +700,46 @@ if __name__ == "__main__":
     check(abs(se_case["score_se"] - se_expected) < 1e-12 and abs(se_case["score"] - (3.0 - CONFIDENCE_PENALTY * se_expected)) < 1e-12, se_case)
     check(score_bets_by_day([[1.0]], payout=True)["score_se"] is None, "one day has no standard error")
     check(abs(score_bets_by_day([], hits_by_day=[1, 2, 3], payout=False)["score_se"] - 1.0 / math.sqrt(3)) < 1e-12, "hits: the hits series")
+
+    # the per-day series (2026-12-22): the scored quantity day by day, keyed by the rows' "index" - what the gate pairs.
+    # No keys, no series (the callers that pass none get what they got); a day that is not scored is not in it
+    check(not any(k in se_case for k in SERIES_KEYS), "no keys given: no series")
+    dated = [{"index": 100 + i, "m_hits": h} for i, h in enumerate([1, 0, 2, 1, 0, 1, 3, 0, 1, 1])]
+    dated[3] = {"index": 103, "m_error": "boom"}                                    # an errored day: not scored
+    s_series = score_rows(dated, "m", payout=False, dates={100 + i: f"2026-11-{1 + i:02d}" for i in range(10)})
+    check(s_series["day_keys"] == [100, 101, 102, 104, 105, 106, 107, 108, 109]
+          and s_series["day_values"] == [1.0, 0.0, 2.0, 0.0, 1.0, 3.0, 0.0, 1.0, 1.0]
+          and s_series["day_dates"][3] == "2026-11-05" and s_series["days"] == 9, f"hits series: {s_series}")
+    check(abs(lower_bound(s_series["day_values"]) - s_series["score"]) < 1e-9, "the series is the one the score bounds")
+    # dates as the loader's list in row-index order; a row's own "date" wins; without a date for every day, no dates
+    as_list = score_rows([{"index": i, "m_hits": 1 + i % 2} for i in (1, 2)], "m", dates=["2026-01-01", "2026-01-03", "2026-01-06"])
+    check(as_list["day_dates"] == ["2026-01-03", "2026-01-06"], f"dates by row index: {as_list.get('day_dates')}")
+    own_date = score_rows([{"index": 1, "date": "2026-02-02T20:00:00", "m_hits": 1}, {"index": 2, "date": "2026-02-05", "m_hits": 2}], "m")
+    check(own_date["day_dates"] == ["2026-02-02", "2026-02-05"], f"a row's own date: {own_date.get('day_dates')}")
+    undated = score_rows([{"index": i, "m_hits": i} for i in (1, 2)], "m", dates={1: "2026-01-01"})
+    check(undated["day_keys"] == [1, 2] and "day_dates" not in undated, "a day without a date: keys only")
+    check("day_keys" not in score_rows([{"m_hits": 1}, {"m_hits": 2}], "m"), "rows without an index: no series")
+    # each kind carries its own series: keno the capped profit above a fair ticket, pick3 the slot hits, a market row the log-score
+    check(len(s_jackpot["day_values"]) == 31 and abs(lower_bound(s_jackpot["day_values"]) - s_jackpot["score"]) < 1e-5
+          and s_jackpot["day_keys"] == list(range(31)), "keno: the capped profit per bet above a fair ticket, per day")
+    check(s_pairs["day_values"][5] == 2.0 and sum(s_pairs["day_values"]) == 6.0, "pick3: the slot hits per day")
+    check(len(s_sharp_wrong["day_values"]) == 10 and abs(np.mean(s_sharp_wrong["day_values"]) - s_sharp_wrong["log_score_mean"]) < 1e-5, "market rows: the log-score per day")
+    # the gate record's form: the diagnostics without the series; JSON-safe with it
+    check(not any(k in without_series(s_series) for k in SERIES_KEYS) and without_series(s_series)["score"] == s_series["score"]
+          and without_series(None) is None, "without_series drops the three keys only")
+    json.dumps(attrs_for_trial(s_series))
+    check(day_series([1, 2], [0.5, 1.5], ["2026-03-01", "2026-03-02"]) == {"day_keys": [1, 2], "day_values": [0.5, 1.5], "day_dates": ["2026-03-01", "2026-03-02"]}
+          and day_series([1, 2], [0.5]) == {} and day_series([], []) == {} and day_series([1, None], [1, 2]) == {}, "day_series for a tuner's own diagnostics")
+    # keys that are days date the series themselves (a tuner that walks evaluation days): through score_bets_by_day too
+    by_day = score_bets_by_day([], hits_by_day=[1, 2, 0], payout=False, keys=["2026-12-01", "2026-12-02", "2026-12-03"])
+    check(by_day["day_dates"] == by_day["day_keys"] == ["2026-12-01", "2026-12-02", "2026-12-03"] and by_day["day_values"] == [1.0, 2.0, 0.0],
+          f"ISO-day keys: {by_day.get('day_dates')}")
+    check("day_dates" not in day_series([20261201, 20261202], [1.0, 2.0]), "numbers are not days")
+    # numpy keys and values (a tuner that walks an index array): stored as plain numbers, so the trial's JSON takes them
+    from_numpy = day_series(np.arange(3, 6), np.array([0.5, 1.5, 2.5]), {3: "2026-03-01", 4: "2026-03-02", 5: "2026-03-03"})
+    check(from_numpy["day_keys"] == [3, 4, 5] and all(type(k) is int for k in from_numpy["day_keys"]) and len(from_numpy["day_dates"]) == 3
+          and json.loads(json.dumps(from_numpy)) == from_numpy, f"numpy keys are stored as ints: {from_numpy}")
+    check(iso_day("2026-12-22T10:00:00+00:00") == "2026-12-22" and iso_day(None) is None and iso_day("yesterday") is None, "iso_day")
 
     for message in failures:
         print("FAIL:", message)

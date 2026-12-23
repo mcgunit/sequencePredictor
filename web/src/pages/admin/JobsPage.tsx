@@ -481,7 +481,7 @@ function ScheduleCard({ d, onOpenJob, onOpenRun }: { d: JobsView; onOpenJob: (ke
       help={
         <>
           The daily jobs run at their slot, the lottery games one job each, one after the other; the tuning chain starts when Saturday&apos;s last lottery
-          game is made, the controls when Sunday&apos;s is, each job after the one before. Took: the last run against the usual range of the runs of that job before it. A job&apos;s name opens what it runs, its usual
+          game is made, the controls when Sunday&apos;s is, each job after the one before. The tuners run every fourth Saturday, the retrain every Saturday. Took: the last run against the usual range of the runs of that job before it. A job&apos;s name opens what it runs, its usual
           duration and Run now. To stop the schedule without a restart, create config/scheduler.disabled on the server: nothing new starts while it is there,
           Run now included. Remove it to resume.
         </>

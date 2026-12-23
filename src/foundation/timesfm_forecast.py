@@ -10,6 +10,19 @@ pipeline's side and can be compared without a second code path:
   <-  {"ok": true, "scores": [{"1": 0.03, ...}, ...], "seconds": 0.21}
   <-  {"ok": false, "error": "..."}
 
+The second read of chronos_forecast.py is answered here too (2026-12-22, see
+quantile_labels.py): 0/1 indicator series in, the expected value of each
+forecast out - the read for the series that are categories.
+
+  ->  {"series": [[0.0, 1.0, ...], ...], "read": "mean"}
+  <-  {"ok": true, "means": [0.097, ...], "seconds": 0.75}
+
+The mean is read off the nine deciles (what the library calls its point
+forecast is the median, which is 0 for every label that comes up less than
+half the time). Measured with the pinned revision on 2026-12-22, see
+src/FoundationModel.py --worker-check: that read spreads over all ten digits
+on fair series and finds a planted digit.
+
 Two honest differences from the Chronos worker, both reported in the reply:
 
   * the checkpoint publishes a FIXED grid of nine quantiles (the deciles), so
@@ -51,7 +64,7 @@ LIBS = os.environ.get("FOUNDATION_LIBS", "/root/.foundation-libs")
 if os.path.isdir(LIBS) and LIBS not in sys.path:
     sys.path.insert(0, LIBS)
 
-from quantile_labels import label_probabilities
+from quantile_labels import label_probabilities, quantile_mean
 
 DEFAULT_MODEL = "google/timesfm-3.0-pytorch"
 # The snapshot in use on the main server on 18 Dec 2026 (its cache's refs/main
@@ -167,6 +180,11 @@ def error_text(exc):
     return str(exc) if isinstance(exc, WeightsMissing) else f"{type(exc).__name__}: {exc}"
 
 
+# What the pinned checkpoint publishes: the nine deciles. Only read when a
+# request held nothing but constant series, so no forecast gave the width.
+DECILES = 9
+
+
 def quantile_levels(count):
     """
     The levels behind the checkpoint's quantile outputs. TimesFM publishes
@@ -182,7 +200,10 @@ def forecast(request):
 
     series = request.get("series") or []
     labels = [int(v) for v in (request.get("labels") or [])]
-    if not series or not labels:
+    # "mean": the expected value of each forecast, for 0/1 indicator series
+    # (2026-12-22, see the header). Anything else is the label read.
+    mean_read = request.get("read") == "mean"
+    if not series or not (labels or mean_read):
         return {"ok": False, "error": "series and labels are required"}
 
     contexts = []
@@ -193,21 +214,46 @@ def forecast(request):
         contexts.append(np.asarray(window, dtype=np.float32))
 
     started = time.time()
-    outputs = list(forecaster().predict_batch(contexts, horizon=1, return_quantiles=True))
-    if len(outputs) != len(contexts):
-        return {"ok": False, "error": f"asked for {len(contexts)} series, got {len(outputs)} forecasts"}
+    # In the mean read a constant series is not shown to the model (no
+    # variation to scale by): its forecast is the constant at every level,
+    # read by the same rule as any other curve further down.
+    constant = [mean_read and bool((context == context[0]).all()) for context in contexts]
+    asked = [index for index, skip in enumerate(constant) if not skip]
+    outputs = list(forecaster().predict_batch([contexts[index] for index in asked], horizon=1,
+                                              return_quantiles=True)) if asked else []
+    if len(outputs) != len(asked):
+        return {"ok": False, "error": f"asked for {len(asked)} series, got {len(outputs)} forecasts"}
 
     scores = []
+    means = [None] * len(contexts)
     levels = None
-    for output in outputs:
+    for index, output in zip(asked, outputs):
         quantiles = np.asarray(output.quantiles, dtype=float)
         if quantiles.ndim != 2 or quantiles.shape[0] < 1:
             return {"ok": False, "error": f"unexpected quantile shape {quantiles.shape}"}
         row = np.sort(quantiles[0])          # the horizon-1 step, non-decreasing
         if levels is None:
             levels = quantile_levels(len(row))
-        scores.append(label_probabilities(row, levels, labels))
+        if mean_read:
+            means[index] = quantile_mean(row, levels)
+        else:
+            scores.append(label_probabilities(row, levels, labels))
 
+    if mean_read:
+        forecaster()                     # the reply names the revision either way
+        # An indicator of a label that never came up in the window gets the
+        # small mean the anchored tail gives (0.05 with nine deciles), never
+        # an exact zero: a row that puts zero on a label is not a probability
+        # forecast (MarketRows.py reads it that way).
+        levels = levels or quantile_levels(DECILES)
+        for index, skip in enumerate(constant):
+            if skip:
+                means[index] = quantile_mean([float(contexts[index][0])] * len(levels), levels)
+        if not all(value == value and 0.0 <= value <= 1.0 for value in means):
+            return {"ok": False, "error": "a forecast is not a number"}
+        return {"ok": True, "means": [round(value, 9) for value in means],
+                "seconds": round(time.time() - started, 3), "model": MODEL, "revision": _loaded.get("revision"),
+                "levels": len(levels), "context": min(MAX_CONTEXT, max(len(s) for s in series))}
     return {"ok": True, "scores": scores, "seconds": round(time.time() - started, 3),
             "model": MODEL, "revision": _loaded.get("revision"), "levels": len(levels or []),
             "context": min(MAX_CONTEXT, max(len(s) for s in series))}

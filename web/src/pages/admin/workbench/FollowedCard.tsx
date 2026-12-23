@@ -4,10 +4,12 @@ import { DASH, day, money, short } from '../../../format';
 import { useEChart, type ChartOption, type Tokens } from '../../../hooks/useEChart';
 import type { Followed, FollowedPoint, Workbench } from '../../../workbench';
 import { frame, lineSeries, running, tooltip } from './chart';
-import { ahead, spanText } from './PlanCards';
+import { matchedText, spanText } from './PlanCards';
 
-// Following the plan (C5-C7): what doing exactly what the plan cards said made, live days only, against buying
-// everything under the same rule; each day's row picked from the record as it stood before that day. The late days
+// Following the plan (C5-C7): what doing exactly what the plan cards said made, live days only; buying everything
+// under the same rule as a fact with its own position count, and the comparison on the same exposure (22 Dec 2026:
+// the plan minus as many positions at each day's average instrument, with its standard error). Each day's row is
+// picked from the record as it stood before that day; a day the plan followed no row reads "waits". The late days
 // (tickets too late to follow) and the back-built history sit apart, closed, with their totals on their summary line.
 
 const SHOWN = 31;
@@ -45,6 +47,7 @@ function RunningChart({ f, cur }: { f: Followed; cur: string }) {
 }
 
 function pickedBy(p: FollowedPoint) {
+  if (p[2] === 'wait') return 'no book ahead: waits';
   if (!p[1]) return 'no plan yet';
   return `${short(p[1])}${p[2] === 'exact' ? ' (by exact rate)' : ''}`;
 }
@@ -134,9 +137,9 @@ function Part({ f, w, title }: { f: Followed | null; w: Workbench; title: string
                   {span ? `, ${span}` : ''}, {f.positions ?? DASH} positions)
                 </>
               )}
-              : <b>{money(f.total)} {cur}</b> · buying every {w.noun} under the same rule {money(f.market)} (
-              {ahead(f.ahead)}). The row each {f.week ? 'week' : 'day'} is the plan&apos;s pick from the record before it: the best book with at least {f.minTrades} positions,
-              else the best exact rate.
+              : <b>{money(f.total)} {cur}</b>
+              {f.waited ? `, ${f.waited} of the ${unit} waiting` : ''}. Buying every {w.noun} under the same rule: {money(f.market)} {cur}
+              {f.marketPositions !== null ? ` from ${f.marketPositions} positions` : ''}. {matchedText(f.matched, cur, w.noun, f.week)}
             </>
           ) : (
             <>
@@ -177,7 +180,7 @@ export default function FollowedCard({ w }: { w: Workbench }) {
     <Card
       id="followed"
       title="Following the plan"
-      help={`The result a reader would have after doing exactly what the plan cards said: every ${w.market === 'crypto' ? 'UTC day' : 'trading day'} Today's plan, every week the week game. A day counts as live when its ticket was made before the plan's entry. ${w.costsText && w.feePerLeg === null ? `Positions in ${w.costsText}` : `${w.stake ?? 100} ${w.currency} per ${w.noun} bought and a fee on each leg`}; a sized row scaled by its size; down or flat calls buy nothing and shorts are not included. Paper money, no slippage; a handful of days says nothing about skill.`}
+      help={`The result a reader would have after doing exactly what the plan cards said: every ${w.market === 'crypto' ? 'UTC day' : 'trading day'} Today's plan, every week the week game. A day counts as live when its ticket was made before the plan's entry. The row each day is the plan's pick from the record before it: until ${day(w.followed.day?.ruleFrom ?? w.followed.week?.ruleFrom)} the highest total among the rows with enough positions, else the best exact rate; from then on the row whose positions made most above the market's on the same ${w.noun}s and days, and no row when none is above zero (the plan waits). Buying everything takes every ${w.noun} every day, so its total is a fact beside the plan's, not a comparison: the comparison holds as many positions as the plan, at each day's average ${w.noun}. ${w.costsText && w.feePerLeg === null ? `Positions in ${w.costsText}` : `${w.stake ?? 100} ${w.currency} per ${w.noun} bought and a fee on each leg`}; a sized row scaled by its size; down or flat calls buy nothing and shorts are not included. Paper money, no slippage; a handful of days says nothing about skill.`}
       meta={[w.followed.day ? `${w.followed.day.liveDays} live days` : '', w.followed.week ? `${w.followed.week.liveDays} live weeks` : '']}
       flush
     >

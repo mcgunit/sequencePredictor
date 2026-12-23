@@ -6,13 +6,36 @@ import type { Backtest, Standing } from '../../workbench';
 // played, months backtested, draws in a row) and a percentage or a strip beside them; each needed explaining.
 // Nothing here is a verdict: the tooltips carry what was counted and its limits.
 
-// "profit in 2 of 9 months" | "not done yet" | "too slow to run"
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const monthName = (m: string) => `${MONTHS[Number(m.slice(5, 7)) - 1] ?? m} ${m.slice(0, 4)}`;
+
+// "profit in 2 of 9 months" | "no month outside the tuning window yet (first: Jan 2027)" | "not done yet" | "too slow to run"
 export function backtestWords(b: Backtest | null): string {
   if (!b) return 'not done yet';
   if (b.inProfit !== null && b.months !== null) return `profit in ${b.inProfit} of ${b.months} month${b.months === 1 ? '' : 's'}${b.changed ? ' (settings changed since)' : ''}`;
+  // backtested, but its settings were chosen on every one of those months (23 Dec 2026): nothing to count yet
+  if (b.tested) return `no month outside the tuning window yet${b.firstClean ? ` (first: ${monthName(b.firstClean)})` : ''}`;
   return b.slow ? 'too slow to run' : 'not done yet';
 }
 export const backtestTip = (b: Backtest | null): string => (b ? `Backtest: ${b.text}. ${b.detail}` : '');
+// Every backtested month by its short name, bold when it ended in profit; a month the settings were chosen on is greyed
+// and does not count (23 Dec 2026). The hover says which month and why.
+export function MonthStrip({ b }: { b: Backtest | null }) {
+  if (!b || !b.leftOut || !b.strip.length) return null;
+  return (
+    <span className="btm">
+      {b.strip.map((m) => {
+        const result = m.profit ? 'profit' : 'no profit';
+        const why = m.counts ? 'counts' : `not counted, ${m.tuned ? 'the settings were tuned on it' : 'the settings may have been chosen on it'}`;
+        return (
+          <span key={m.month} className={`${m.profit ? 'up' : ''}${m.counts ? '' : ' off'}`} title={`${monthName(m.month)}: ${result} (${why})`}>
+            {MONTHS[Number(m.month.slice(5, 7)) - 1]}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
 // "9 draws in a row" | "1 draw (new)" | "not tracked yet"
 export function heldWords(s: Standing | null): string {
   if (!s || !s.tracked || s.streak === null) return 'not tracked yet';

@@ -98,6 +98,39 @@ const stampOf = (root, games) => games.map((g) => { try { const s = fs.statSync(
 
 // --- the numbers of one decision ---------------------------------------------------------
 const num = (x) => { const v = Number(x); return x === null || x === undefined || x === '' || typeof x === 'boolean' || !Number.isFinite(v) ? null : v; };
+// What a margin's standard error was taken in (TuningGate.comparison_se, since 2026-12-22): of the paired day-by-day
+// difference against the reference, of the two scores' own standard errors (no day series on one side), or the
+// challenger's own (a reference without one)
+const BASES = ['paired', 'unpaired', 'own'];
+// Scored draws dated after the install before a served set's out-of-sample score is given (TuningGate.OOS_MIN_DAYS)
+const OOS_MIN_DAYS = 20;
+// The margin against one reference, from a record's "margins" (since 2026-12-22); null when the record has none for it
+function referenceMargin(record, name) {
+  const all = record && record.margins && typeof record.margins === 'object' && !Array.isArray(record.margins) ? record.margins : null;
+  const m = all && all[name] && typeof all[name] === 'object' ? all[name] : null;
+  // factor: the standard errors the margin is ("se_factor") - the record's margin_total_se, widened on a short paired
+  // window to the Student-t value for the days both sides were scored (TuningGate.small_sample_se)
+  return m ? { margin: num(m.margin), se: num(m.se), basis: BASES.includes(m.basis) ? m.basis : null, days: num(m.days), meanDiff: num(m.mean_diff), factor: num(m.se_factor) } : null;
+}
+// A record's out-of-sample side (since 2026-12-22): the incumbent's score on the draws dated after the record that
+// installed it ("incumbent_oos"), and that install. null on an older record - its served parameters' install is not
+// known, so nothing can be counted from it: the figure is read forward from the first record that carries one.
+function outOfSample(record) {
+  const o = record && record.incumbent_oos && typeof record.incumbent_oos === 'object' ? record.incumbent_oos : null;
+  if (!o) return null;
+  const since = Date.parse(o.since);
+  return { score: num(o.score), mean: num(o.mean), se: num(o.se), days: num(o.days) === null ? 0 : num(o.days), needed: num(o.needed) === null ? OOS_MIN_DAYS : num(o.needed),
+    since: Number.isFinite(since) ? new Date(since).toISOString().replace(/\.\d{3}Z$/, 'Z') : null,
+    // 'installed': the gate wrote these parameters then; 'first seen': the first record that follows installs found them served
+    kind: o.kind === 'installed' || o.kind === 'first seen' ? o.kind : null,
+    basis: o.basis === 'dates' || o.basis === 'index' ? o.basis : null, reason: typeof o.reason === 'string' && o.reason ? o.reason : null };
+}
+function installOf(record) {
+  const i = record && record.installed && typeof record.installed === 'object' ? record.installed : null;
+  const at = i ? Date.parse(i.date) : NaN;
+  if (!i || !Number.isFinite(at)) return null;
+  return { date: new Date(at).toISOString().replace(/\.\d{3}Z$/, 'Z'), kind: i.kind === 'installed' ? 'installed' : 'first seen' };
+}
 // What a record says, as numbers: the three scores with their standard errors and the days each was scored on, the
 // margin and the bar the challenger had to clear (decide(): the better scored reference plus the margin), and the
 // challenger's gain in its own standard errors - over the incumbent, over the better reference, and over the bar
@@ -116,11 +149,26 @@ function describe(row, record) {
   const inc = side(r.incumbent, r.incumbent_tuning);
   const def = side(r.default, r.default_tuning);
   const margin = num(r.margin) === null ? 0 : num(r.margin);
-  const refs = [inc.score, def.score].filter((x) => x !== null);
+  // an input-blind reference blocks nothing (TuningGate variety), so it sets no bar either (2026-12-23)
+  const blind = r.variety && Array.isArray(r.variety.blind_references) ? r.variety.blind_references : [];
+  const refs = [blind.includes('incumbent') ? null : inc.score, blind.includes('default') ? null : def.score].filter((x) => x !== null);
   const best = refs.length ? Math.max(...refs) : null;
-  const bar = best === null ? null : best + margin;
+  // Since 2026-12-22 a record says how much choosing its margin allows for (the best of nTrials scored trials:
+  // selectionSe standard errors, on top of the k the tuner asks) and carries the margin against each reference, in
+  // standard errors of the paired day-by-day difference where both sides have a day series. The bar is then the
+  // highest of (reference + its own margin); on an older record the better reference + the one margin, as before.
+  const selectionAware = num(r.margin_total_se) !== null;
+  const margins = selectionAware ? { incumbent: referenceMargin(r, 'incumbent'), default: referenceMargin(r, 'default') } : null;
+  const barOf = (side, m) => (side.score === null || blind.includes(side === inc ? 'incumbent' : 'default') ? null : side.score + (m && m.margin !== null ? m.margin : margin));
+  const bars = margins ? [barOf(inc, margins.incumbent), barOf(def, margins.default)].filter((x) => x !== null) : [];
+  const bar = best === null ? null : (bars.length ? Math.max(...bars) : best + margin);
+  const used = margins ? [margins.incumbent, margins.default].filter(Boolean) : [];
+  const bases = [...new Set(used.map((m) => m.basis).filter(Boolean))];
+  const measured = used.some((m) => m.margin !== null) || (!used.length && Boolean(ch.se));
   const per = (gain) => (ch.score !== null && gain !== null && ch.se ? (ch.score - gain) / ch.se : null);
   const at = dateOf(r);
+  const oos = outOfSample(r);
+  const byHand = Boolean(r.applied && typeof r.applied === 'object' && r.applied.what === 'challenger');
   return {
     row, decision: DECISIONS.includes(r.decision) ? r.decision : null, date: at === null ? null : new Date(at).toISOString().replace(/\.\d{3}Z$/, 'Z'),
     weekend: at === null ? null : weekendOf(at), script: r.tuner ? String(r.tuner) : null,
@@ -132,8 +180,10 @@ function describe(row, record) {
     runTrials: num(r.run_trials), studyTrials: num(r.study_trials),
     challenger: ch, incumbent: inc, default: def, margin,
     // the margin in the challenger's own standard errors: 1 for the tuners that ask for one SE (2.5 the quantum tuner
-    // since 27 Oct 2026), 0 for "any gain"; null without a challenger SE
-    marginSe: ch.se ? margin / ch.se : null,
+    // since 27 Oct 2026), 0 for "any gain"; null without a challenger SE. On a record since 2026-12-22 that asked for
+    // k: the k itself - what sits on top of the selection term (the margin is no longer k x the challenger's own SE,
+    // see marginTotalSe and margins) - or null when nothing could measure the margin (kept for want of one)
+    marginSe: selectionAware && num(r.margin_se) > 0 ? (measured ? num(r.margin_se) : null) : (ch.se ? margin / ch.se : null),
     // what the tuner asked for (TuningGate "margin_se", since 27 Oct 2026; null before): k standard errors. A record
     // with k > 0 and no challenger SE was kept for that reason (the gate fails closed) - not a margin-0 decision
     marginK: num(r.margin_se),
@@ -141,6 +191,20 @@ function describe(row, record) {
     // statistical, RL and ensemble tuners (the default is not picked from trials), the challenger's margin for
     // boosting and quantum; null on an older record, whose revert took the challenger's margin
     revertMargin: num(r.revert_margin),
+    // since 2026-12-22 (null / false on an older record): the trials the challenger is the best of, what being chosen
+    // among them is worth in standard errors (the expected maximum of nTrials standard normals), that plus k, the
+    // margin against each reference with its standard error and basis, and the one basis when both agree ('mixed' else)
+    selectionAware, nTrials: selectionAware ? num(r.n_trials) : null, selectionSe: selectionAware ? num(r.selection_se) : null,
+    marginTotalSe: num(r.margin_total_se), margins, marginBasis: bases.length === 1 ? bases[0] : (bases.length ? 'mixed' : null),
+    // the two kinds of score. The challenger's, the incumbent's and the default's above are in-sample on every record,
+    // old or new: scored on the window the decision is taken on, which is all but the newest draws of the window the
+    // incumbent was picked on. servedScoreOos is the other kind: the served parameters' score on the draws dated after
+    // the record that installed them, null until OOS_MIN_DAYS of them were scored (oos: how far that is, and why not)
+    // A run's best applied by hand against the gate (hyperopts.js: applied.what 'challenger') serves other parameters
+    // than the ones this record scored out of sample: no figure then, until the row's next decision.
+    sample: 'in-sample', servedScoreOos: byHand ? null : num(r.servedScoreOos),
+    oos: oos && byHand ? { ...oos, score: null, mean: null, se: null, reason: 'the run\'s best was applied by hand after this decision: counted again from the row\'s next decision' } : oos,
+    installed: installOf(r),
     // the RL Position row: whether the served sizing sits out (HyperoptRLTicket.position_sit_out) and why; null on
     // every other row and on a record that has no sit-out
     sitOut: r.sit_out === true ? true : (r.sit_out === false ? false : null),
@@ -323,7 +387,7 @@ const gitError = (e, who = 'gates.js') => {
   return typeof (e && e.code) === 'number' ? `git exited with code ${e.code}` : 'git failed';
 };
 
-module.exports = { TUNERS, DECISIONS, WEEKENDS_SHOWN, familyOf, tunerOfScript, tunerOfSubject, tunerOfJob, weekendOf, readGates, stampOf,
+module.exports = { TUNERS, DECISIONS, WEEKENDS_SHOWN, OOS_MIN_DAYS, familyOf, tunerOfScript, tunerOfSubject, tunerOfJob, weekendOf, readGates, stampOf,
   describe, attribute, runOf, saveCommits, gatesAt, history,
   // shared with rankhistory.js: the same pooled, fixed-argument git (at most four at once), HEAD and failure phrase
   git, headOf, forgetHeads, gitError, NOT_IN_COMMIT, SHA };

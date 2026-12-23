@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
-import { getAdminRandomness, getAdminRandomnessGame, type RandomnessLine, type RandomnessView } from '../../api';
-import { DASH, day, fixed, short, signedFixed, stamp } from '../../format';
+import { getAdminRandomness, getAdminRandomnessGame, type AnomalyWatch, type RandomnessGameView, type RandomnessLine, type RandomnessView, type WatchKey, type WatchTest } from '../../api';
+import { DASH, count, day, dayYear, fixed, isNum, short, signedFixed, stamp } from '../../format';
 import { useLoad } from '../../hooks/useLoad';
 import { useDrawerParam, useScope } from '../../hooks/useUrlState';
 import { Card, Scroll } from '../../components/admin/Card';
@@ -10,11 +10,21 @@ import ScopeSwitch from '../../components/admin/ScopeSwitch';
 import { Failed, Loading, PageHead } from '../../components/admin/States';
 import { GameButton, GroupRow, units } from './bits';
 
-// /admin/randomness: the old Randomness watch. Per game the daily tripwires over the newest draws (entropy, KL
-// against the game's own history, the autoencoder's lowest z) and the weekly Q2 verdict next to them; the
-// status says which tripwire is up. A game's drawer (?game=lotto) holds the trend and the per-model KL rows,
-// which have no reference value and are information only.
-const REASON: Record<string, string> = { entropy: 'entropy', kl: 'KL', ae: 'autoencoder', q2: 'Q2' };
+// /admin/randomness: the Randomness watch. Per game what can ring on the newest draws and the weekly Q2 verdict next
+// to it. Since 22 Dec 2026 no fixed tripwire (entropy under 0.95 and KL above 0.1 could not ring on the set games, so
+// "normal" said nothing): a lottery game carries three fair-count tests, each with its p and ringing on a stated
+// share of fair looks, and the autoencoder judges the newest draw by its rank among the scored draws. The status
+// names what rings; when nothing does it says how many could, never a chip that cannot change. A game's drawer
+// (?game=lotto) holds each test's detail, the figures (entropy, KL), the dated rings of the autoencoder, the trend and
+// the per-model KL rows, which have no reference value and are information only.
+const REASON: Record<string, string> = { window: 'newest vs fair', history: 'all draws vs fair', change: 'newest vs before', ae: 'autoencoder', q2: 'Q2' };
+const TESTS: WatchKey[] = ['window', 'history', 'change'];
+
+// A p value: three decimals, "1e−17" under 0.001.
+const pv = (p: unknown): string => (isNum(p) ? (p >= 0.001 ? p.toFixed(3) : p.toExponential(0).replace('-', '−')) : DASH);
+// "1%" / "0.5%"
+const rate = (v: unknown): string => (isNum(v) ? `${Number((v * 100).toFixed(1))}%` : DASH);
+const times = (v: unknown): string => (isNum(v) ? `×${v.toFixed(2)}` : DASH);
 
 export default function RandomnessPage() {
   const load = useLoad(getAdminRandomness, []);
@@ -35,7 +45,7 @@ export default function RandomnessPage() {
   const d = load.data;
   return (
     <div className="admin">
-      <PageHead title="Randomness watch" sub="Daily tripwires · the weekly Q2 test next to them" meta={[`ranking ${stamp(d.generatedAt)}`, 'Brussels time']} />
+      <PageHead title="Randomness watch" sub="Daily fair-draw tests · the weekly Q2 test next to them" meta={[`ranking ${stamp(d.generatedAt)}`, 'Brussels time']} />
       <div className="stack">
         <WatchCard d={d} onOpen={drawer.open} />
       </div>
@@ -44,48 +54,68 @@ export default function RandomnessPage() {
   );
 }
 
-function tripwireText(m: RandomnessView['meta']) {
-  const t = m.tripwires;
-  return `entropy below ${fixed(t.entropyBelow, 2)} · KL vs history above ${fixed(t.klHistoryAbove, 2)} · autoencoder z below ${signedFixed(t.aeBelow, 0)}`;
+// What rings, by name; when nothing does, how many could - plain text, no chip that cannot change.
+function StatusCell({ g }: { g: RandomnessLine }) {
+  if (g.status === 'watch') {
+    return (
+      <span className="chips">
+        <Chip kind="hi">rings</Chip>
+        {g.reasons.map((r) => (
+          <Chip key={r}>{REASON[r] ?? r}</Chip>
+        ))}
+      </span>
+    );
+  }
+  return <span className="fnt">{g.status === 'untested' ? 'no test' : `0 of ${g.canRing.length}`}</span>;
 }
 
-function StatusCell({ g }: { g: RandomnessLine }) {
-  if (g.status === 'normal') return <Chip>normal</Chip>;
+// One test's cell: its p, and under it what the test counted.
+function TestCell({ t, sub }: { t: WatchTest | null; sub: (t: WatchTest) => string }) {
+  if (!t) return <span className="fnt">{DASH}</span>;
   return (
-    <span className="chips">
-      <Chip kind="hi">watch</Chip>
-      {g.reasons.map((r) => (
-        <Chip key={r}>{REASON[r] ?? r}</Chip>
-      ))}
-    </span>
+    <>
+      {pv(t.p)}
+      <span className="sub">{sub(t)}</span>
+    </>
   );
+}
+
+function aeLine(ae: AnomalyWatch): string {
+  if (ae.rule < 2) return `old rule: lowest z ${signedFixed(ae.minZ, 2)}`;
+  if (!ae.judged) return `not judged: ${ae.pool ?? DASH} of ${ae.poolMin ?? DASH} draws`;
+  return `rank ${ae.rank ?? DASH} of ${ae.pool ?? DASH}`;
+}
+function aeSub(ae: AnomalyWatch): string {
+  if (ae.rule < 2) return 'not counted';
+  return `${ae.crossingsTotal} ${ae.crossingsTotal === 1 ? 'ring' : 'rings'} in ${ae.looks} · ${fixed(ae.expected, 1)} by chance`;
 }
 
 function WatchCard({ d, onOpen }: { d: RandomnessView; onOpen: (g: string) => void }) {
   const groups = (['Lottery', 'Markets'] as const).map((name) => ({ name, games: d.games.filter((g) => g.group === name) })).filter((g) => g.games.length);
+  const alarm = d.games.map((g) => g.falseAlarm).find((x) => x !== null) ?? null;
   return (
     <Card
       title="Randomness watch"
       flush
       help={
         <>
-          Tripwires, deliberately loose: an alarm, not a verdict. Entropy: how evenly the newest draws spread over the numbers (1 = perfectly even), over{' '}
-          {d.meta.window}. KL vs history: how far the newest draws&apos; frequencies sit from the game&apos;s own history; KL vs uniform is shown with it, without a
-          tripwire. Autoencoder: {d.meta.ae}. Q2: {d.meta.q2}. Watch names the tripwires that are up. The market games and
-          vikinglotto carry the autoencoder only. Rule changes, data artefacts and small windows all move these figures: a tripwire that is up is a reason to
-          look, not proof of manipulation, and even a Q2 above the band has the boring causes in the README to rule out first.
+          Each figure is a p: the chance of counts this uneven on fair draws. A test rings when its p is under {rate(alarm)}; {d.meta.rate}. <b>Newest vs fair</b>:{' '}
+          {d.meta.tests.window}. <b>All draws vs fair</b>: {d.meta.tests.history}. <b>Newest vs before</b>: {d.meta.tests.change}. Over {d.meta.window}. <b>Sees</b>:{' '}
+          {d.meta.sees}. <b>Autoencoder</b>: {d.meta.ae}. <b>Q2</b>: {d.meta.q2}. A market game has no fair draw, so no test. A ring is a reason to look, not
+          proof of manipulation: rule changes and data artefacts ring too.
         </>
       }
-      meta={[`tripwires: ${tripwireText(d.meta)}`]}
+      meta={[alarm !== null ? `each test rings on ${rate(alarm)} of fair looks` : 'no test in this report yet']}
     >
       <Scroll>
         <table className="tbl">
           <thead>
             <tr>
               <th>Game</th>
-              <th>Status</th>
-              <th className="num hide-sm">Entropy</th>
-              <th className="num hide-sm">KL vs history</th>
+              <th>Rings</th>
+              <th className="num hide-sm">Newest vs fair</th>
+              <th className="num hide-sm">All draws vs fair</th>
+              <th className="num hide-sm">Newest vs before</th>
               <th className="num hide-sm">Autoencoder</th>
               <th className="num">Q2</th>
             </tr>
@@ -104,36 +134,38 @@ function WatchCard({ d, onOpen }: { d: RandomnessView; onOpen: (g: string) => vo
 function Lines({ name, games, onOpen }: { name: string; games: RandomnessLine[]; onOpen: (g: string) => void }) {
   return (
     <>
-      <GroupRow cols={6}>{name}</GroupRow>
+      <GroupRow cols={7}>{name}</GroupRow>
       {games.map((g) => (
         <tr key={g.game}>
           <td className="sym">
             <GameButton game={g.game} onOpen={onOpen} />
-            {/* the phone line keeps each figure's window, as the hidden columns do */}
+            {/* the phone line keeps each test's p, as the hidden columns do */}
             <span className="sub show-sm">
-              {g.entropy === null ? 'autoencoder only' : `entropy ${fixed(g.entropy)} · KL ${fixed(g.klHistory)} over the newest ${g.window ?? DASH} ${units(g.unit)}`}
-              {g.ae ? ` · AE ${signedFixed(g.ae.minZ, 2)}, last ${g.ae.window ?? DASH} ${units(g.unit)}` : ''}
+              {g.tests ? `p: newest ${pv(g.tests.window?.p)} · all ${pv(g.tests.history?.p)} · change ${pv(g.tests.change?.p)}` : 'no fair-draw test'}
+              {g.ae ? ` · AE ${aeLine(g.ae)}` : ''}
             </span>
           </td>
           <td>
             <StatusCell g={g} />
           </td>
           <td className="num hide-sm">
-            {g.entropy === null ? <span className="fnt">{DASH}</span> : fixed(g.entropy)}
-            <span className="sub">{g.window === null ? 'autoencoder only' : `newest ${g.window} of ${g.drawsTotal ?? DASH} ${units(g.unit)}`}</span>
+            <TestCell t={g.tests?.window ?? null} sub={(t) => `${count(t.draws, g.unit)} · sees ${times(t.sees)}`} />
           </td>
           <td className="num hide-sm">
-            {g.klHistory === null ? <span className="fnt">{DASH}</span> : fixed(g.klHistory)}
-            {g.klUniform !== null ? <span className="sub">vs uniform {fixed(g.klUniform)}</span> : null}
+            <TestCell t={g.tests?.history ?? null} sub={(t) => `${count(t.draws, g.unit)} · sees ${times(t.sees)}`} />
           </td>
           <td className="num hide-sm">
-            {g.ae ? signedFixed(g.ae.minZ, 2) : <span className="fnt">{DASH}</span>}
+            <TestCell t={g.tests?.change ?? null} sub={(t) => `${count(t.baseDraws, g.unit)} before`} />
+          </td>
+          <td className="num hide-sm">
             {g.ae ? (
-              <span className="sub">
-                lowest z, last {g.ae.window ?? DASH} {units(g.unit)}
-                {g.ae.alert ? ' · alert' : ''}
-              </span>
-            ) : null}
+              <>
+                {aeLine(g.ae)}
+                <span className="sub">{aeSub(g.ae)}</span>
+              </>
+            ) : (
+              <span className="fnt">{DASH}</span>
+            )}
           </td>
           <td className="num">
             {g.q2 ? (
@@ -154,40 +186,127 @@ function Lines({ name, games, onOpen }: { name: string; games: RandomnessLine[];
   );
 }
 
+const TEST_TITLE: Record<WatchKey, string> = { window: 'Newest vs fair', history: 'All draws vs fair', change: 'Newest vs before' };
+
+// One test in the drawer: p and whether it rings, what it counted, the number furthest from its expected count.
+function TestLine({ k, d }: { k: WatchKey; d: RandomnessGameView }) {
+  const t = d.tests ? d.tests[k] : null;
+  if (!t) {
+    return (
+      <p className="line">
+        {TEST_TITLE[k]}: {DASH} {d.window === null ? '(fewer stored draws than a window)' : k === 'change' ? '(too few draws before the window)' : ''}
+      </p>
+    );
+  }
+  const rings = d.falseAlarm !== null && t.p < d.falseAlarm;
+  const m = t.most;
+  return (
+    <p className="line">
+      {TEST_TITLE[k]}: p <b>{pv(t.p)}</b> {rings ? <Chip kind="hi">rings</Chip> : null} · {count(t.draws, d.unit)}
+      {t.from ? ` since ${dayYear(t.from)}${t.source === 'stored' ? ' (stored draws only)' : ''}` : ''}
+      {t.baseDraws !== null ? ` against ${count(t.baseDraws, d.unit)} before` : ''}
+      {t.position !== null ? ` · position ${t.position}` : ''}
+      {t.positions.length ? ` (per position ${t.positions.map(pv).join(', ')})` : ''}
+      {m ? ` · furthest: ${m.position !== null ? `position ${m.position}, ` : ''}number ${m.number ?? DASH} came ${m.count ?? DASH}×, ${fixed(m.expected, 1)} expected (z ${signedFixed(m.z, 2)})` : ''}
+      {t.sees !== null ? ` · sees a number from ${times(t.sees)} its fair chance` : ''}
+      {t.skipped ? ` · ${t.skipped} rows of another rule skipped` : ''}
+    </p>
+  );
+}
+
+function AnomalySection({ d, meta }: { d: RandomnessGameView; meta: RandomnessView['meta'] }) {
+  const ae = d.ae;
+  if (!ae) return null;
+  if (ae.rule < 2) {
+    return (
+      <Section title="Autoencoder" help={meta.aeOld}>
+        <p className="line">
+          Old rule: lowest z <b>{signedFixed(ae.minZ, 2)}</b> over the last {ae.window ?? DASH} {units(d.unit)}, latest z {signedFixed(ae.latestZ, 2)} on {day(ae.date)}
+          {ae.oldAlert ? ' · read “alert” then' : ''} · not counted as a ring. The rank rule starts with the next run.
+        </p>
+      </Section>
+    );
+  }
+  return (
+    <Section title="Autoencoder" aside={ae.alert ? <Chip kind="hi">rings</Chip> : null} help={meta.ae}>
+      {ae.judged ? (
+        <p className="line">
+          Newest draw ({day(ae.date)}): rank <b>{ae.rank ?? DASH}</b> of {ae.pool ?? DASH} (1 = the lowest NLL), z {signedFixed(ae.latestZ, 2)}
+          {ae.crossing ? ` · the ${ae.crossing === 'low' ? 'lowest' : 'highest'} of the pool` : ''} · rings on the lowest or the highest: {rate(ae.falseAlarm)} of fair
+          draws
+        </p>
+      ) : (
+        <p className="line">
+          Not judged: {ae.pool ?? DASH} scored {units(d.unit)}, {ae.poolMin ?? DASH} needed · latest z {signedFixed(ae.latestZ, 2)} on {day(ae.date)}
+        </p>
+      )}
+      <p className="line">
+        Since {day(ae.since)}: <b>{ae.crossingsTotal}</b> {ae.crossingsTotal === 1 ? 'ring' : 'rings'} in {ae.looks} judged {units(d.unit)}, about {fixed(ae.expected, 1)} by
+        chance
+        {ae.reset ? ` · count restarted on ${day(ae.reset)}: the history was re-cut` : ''}
+      </p>
+      {ae.crossings.length ? (
+        <Scroll>
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Rang on</th>
+                <th>Side</th>
+                <th className="num">z</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ae.crossings.map((c, i) => (
+                <tr key={`${c.date}-${i}`}>
+                  <td>{day(c.date)}</td>
+                  <td>{c.side === 'low' ? 'lowest NLL' : 'highest NLL'}</td>
+                  <td className="num">{signedFixed(c.z, 2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Scroll>
+      ) : null}
+    </Section>
+  );
+}
+
 function RandomnessDrawer({ game, meta, onClose }: { game: string; meta: RandomnessView['meta']; onClose: () => void }) {
   const [scope, setScope] = useScope();
   const load = useLoad(() => getAdminRandomnessGame(game, scope), [game, scope]);
   const d = load.kind === 'ok' ? load.data : null;
-  const t = meta.tripwires;
+  const tested = d ? d.trend.some((x) => x.pFair !== null) : false;
   return (
     <Drawer title={game} sub={d ? `${d.group} · randomness watch · ranking ${stamp(d.generatedAt)} · Brussels time` : 'Randomness watch'} onClose={onClose}>
       {load.kind === 'loading' ? <Loading /> : null}
       {load.kind === 'error' ? <Failed error={load.error} retry={load.retry} bare /> : null}
       {d ? (
         <>
-          <Section title="Tripwires" aside={<StatusCell g={d} />}>
-            {d.entropy !== null ? (
-              <p className="line">
-                Entropy <b>{fixed(d.entropy, 4)}</b> (1 = even; tripwire below {fixed(t.entropyBelow, 2)}) over the newest {d.window ?? DASH} of {d.drawsTotal ?? DASH}{' '}
-                {units(d.unit)}
-              </p>
+          <Section title="Fair-draw tests" aside={<StatusCell g={d} />} help={`${meta.rate}. Sees: ${meta.sees}.`}>
+            {d.tests ? (
+              <>
+                <p className="line">
+                  Each rings under p {fixed(d.falseAlarm, 2)}: on {rate(d.falseAlarm)} of fair looks.
+                  {d.window !== null ? ` Newest: the last ${d.window} of ${d.drawsTotal ?? DASH} stored ${units(d.unit)}.` : ''}
+                </p>
+                {TESTS.map((k) => (
+                  <TestLine key={k} k={k} d={d} />
+                ))}
+              </>
             ) : (
-              <p className="line">No entropy or KL record: this game carries the autoencoder only.</p>
+              <p className="line">{d.noTest ? `No fair-draw test: ${d.noTest}.` : 'No fair-draw test: this game carries the autoencoder only.'}</p>
             )}
-            {d.klHistory !== null ? (
-              <p className="line">
-                KL vs history <b>{fixed(d.klHistory, 4)}</b> (tripwire above {fixed(t.klHistoryAbove, 2)}) · vs uniform {fixed(d.klUniform, 4)}, no tripwire · same{' '}
-                {d.window ?? DASH} {units(d.unit)}
-              </p>
-            ) : null}
-            {d.ae ? (
-              <p className="line">
-                Autoencoder lowest z <b>{signedFixed(d.ae.minZ, 2)}</b> over the last {d.ae.window ?? DASH} {units(d.unit)} (tripwire below {signedFixed(t.aeBelow, 0)}) ·
-                latest z {signedFixed(d.ae.latestZ, 2)} on {day(d.ae.date)}
-                {d.ae.alert ? ' · alert' : ''}
-              </p>
-            ) : null}
           </Section>
+          {d.entropy !== null ? (
+            <Section title="Figures" help={meta.figures}>
+              <p className="line">
+                Entropy <b>{fixed(d.entropy, 4)}</b> (1 = even) · KL vs uniform {fixed(d.klUniform, 4)} · KL vs the draws before{' '}
+                {d.klHistory !== null ? <b>{fixed(d.klHistory, 4)}</b> : DASH}
+                {d.base ? ` (${d.baseDraws ?? DASH} ${d.base === 'stored' ? 'stored ' : ''}${units(d.unit)})` : ''} · no tripwire
+              </p>
+            </Section>
+          ) : null}
+          <AnomalySection d={d} meta={meta} />
           {d.trend.length ? (
             <Section title="Trend">
               <p className="line">Each line: the newest {d.window ?? DASH} {units(d.unit)} up to that day.</p>
@@ -196,8 +315,9 @@ function RandomnessDrawer({ game, meta, onClose }: { game: string; meta: Randomn
                   <thead>
                     <tr>
                       <th>Up to</th>
+                      {tested ? <th className="num">p vs fair</th> : null}
                       <th className="num">Entropy</th>
-                      <th className="num">KL vs history</th>
+                      <th className="num">KL vs before</th>
                       <th className="num">KL vs uniform</th>
                     </tr>
                   </thead>
@@ -205,6 +325,7 @@ function RandomnessDrawer({ game, meta, onClose }: { game: string; meta: Randomn
                     {d.trend.map((x, i) => (
                       <tr key={`${x.end}-${i}`}>
                         <td>{day(x.end)}</td>
+                        {tested ? <td className="num">{pv(x.pFair)}</td> : null}
                         <td className="num">{fixed(x.entropy)}</td>
                         <td className="num">{fixed(x.klHistory, 4)}</td>
                         <td className="num">{fixed(x.klUniform, 4)}</td>

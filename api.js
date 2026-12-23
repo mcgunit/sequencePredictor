@@ -5,8 +5,8 @@
 //   GET /api/me               who is signed in, and the session's form token
 //                             (csrf) the app's JSON POSTs send back (system.js)
 //   GET /api/markets/:market  the user view of a market (crypto, shares): the
-//                             followed plan as positions, open and closed, with
-//                             the day-by-day and per-instrument results
+//                             paper trader's card and record (pagePayload; the
+//                             day and week games' part of marketView stays here)
 //   GET /api/quotes/:market   live prices for the open positions (Binance for
 //                             crypto, Nasdaq's delayed quote for shares), cached
 //                             a minute; {at: null, quotes: {}} when unavailable
@@ -22,8 +22,8 @@ const fs = require('fs');
 const markets = require('./markets');
 const shell = require('./shell');   // the few server-rendered pages' look (the app-not-built answer)
 
-const { MARKETS, WEEK_GAMES, loadMarket, describeMarket, nextGameDay, closeMoment, openMoment, weekEnd, dayStatus, dayStatusWeek,
-        pickPlan, pickWeek, GUARD_SHOWN_FROM, ORDERS_SHOWN_FROM } = markets;
+const { MARKETS, WEEK_GAMES, loadMarket, describeMarket, nextGameDay, closeMoment, openMoment, entrySellMoment, weekEnd, dayStatus, dayStatusWeek,
+        pickPlan, pickWeek, matchedExposure, followedItems, GUARD_SHOWN_FROM, ORDERS_SHOWN_FROM } = markets;
 
 const BRUSSELS = 'Europe/Brussels';
 const DAY_MS = 86400000;
@@ -113,8 +113,12 @@ function guardedPositions(market, guarded, stake, fee) {
       if (pnl === null) return;
       const closeAt = closeMoment(market, exitDay);
       const bought = entryDay ? ` · bought ${dayText(entryDay)}` : '';
+      // the week's sell rule (p[10], 2026-12-22): 'entry' - sold at the start of the day called flat or down (a share's
+      // open, 09:00 for a coin); a record without it, and every week before the break, sold at that day's close
+      const startAt = p[10] === 'entry' ? entrySellMoment(market, exitDay) : null;
       const exit = reason === 'guard'
-        ? `guard: ${dayText(exitDay)}, close ${closeAt ? clock(closeAt) : ''}${market === 'crypto' ? ' next day' : ''}${bought}`
+        ? (startAt ? `guard: ${dayText(exitDay)}, ${market === 'crypto' ? '' : 'open '}${clock(startAt)}${bought}`
+          : `guard: ${dayText(exitDay)}, close ${closeAt ? clock(closeAt) : ''}${market === 'crypto' ? ' next day' : ''}${bought}`)
         : `week end${bought}`;
       const movePct = movePctOf(move, pnl, p[1], stake, fee);
       out.push({ closed: p[0], symbol: String(symbol), game: 'week', model: p[1] || null, movePct, pnl: round2(pnl), exit, raw: pnl, sold: exitDay });
@@ -137,6 +141,12 @@ function guardedRow(market, inst, call, gs, gNow, w, wClose, now, daily, unit, {
   const rOpen = openMoment(market, running);
   const closed = lag || Boolean(rClose && now >= rClose);
   const sessionOpen = Boolean(rOpen && now >= rOpen);
+  // the week's sell rule (gNow.sell_at, 2026-12-22): 'entry' - a guard sale is at the START of the day called flat or
+  // down (a share's open, 09:00 Belgian time for a coin), not at its close; a record without the field sells at the close
+  const entrySell = gNow.sell_at === 'entry';
+  const sellMoment = entrySell ? entrySellMoment(market, running) : rClose;
+  const sellWhere = entrySell ? (crypto ? 'at 09:00' : 'at the open') : 'at the close';
+  const sellDone = entrySell ? (lag || Boolean(sellMoment && now >= sellMoment)) : closed;
   const trades = Array.isArray(gs.trades) ? gs.trades : [];
   const lastTrade = trades.length ? trades[trades.length - 1] : null;
   const held = gs.action === 'hold' || gs.action === 'sell';
@@ -150,7 +160,7 @@ function guardedRow(market, inst, call, gs, gNow, w, wClose, now, daily, unit, {
     .forEach((cs) => cs.forEach((c) => { if (Array.isArray(c) && num(c[1]) !== null) byDay.set(c[0], c); }));
   const allCloses = [...byDay.values()].sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
   let b = num(gs.entry_price);
-  let bNote = crypto ? 'bought at the close before the entry day (the paper book)' : 'bought at the entry day\'s open';
+  let bNote = crypto ? (entrySell ? 'bought at 09:00 Belgian time on the entry day (the paper book)' : 'bought at the close before the entry day (the paper book)') : 'bought at the entry day\'s open';
   if (gs.action === 'out') { b = null; bNote = 'no position held'; }
   else if (b === null && gs.action === 'buy') {
     // the newest close before the running day, from whichever record is newer (the daily record's base otherwise)
@@ -211,23 +221,28 @@ function guardedRow(market, inst, call, gs, gNow, w, wClose, now, daily, unit, {
       latest();
       if (closed) waiting();
     } else if (gs.reason === 'week end') {
-      row.sellText = when(rClose, now);
-      row.sellAt = rClose ? rClose.toISOString() : null;
+      // a coin under the entry-sell rule is sold the morning after the week's last day, at the reader's hour
+      const after = entrySell && crypto ? entrySellMoment(market, nextGameDay(market, running)) : null;
+      const endAt = after || rClose;
+      row.sellText = when(endAt, now);
+      row.sellAt = endAt ? endAt.toISOString() : null;
       row.guard = { state: 'weekend', text: callText, booked: true,
-                    reason: `the week ends at this close: sold ${when(rClose, now)} whatever ${todays} daily call (${gs.call || 'none'})` };
+                    reason: after ? `the week ends at ${when(rClose, now)}: sold the morning after (${when(after, now)}) whatever ${todays} daily call (${gs.call || 'none'})`
+                      : `the week ends at this close: sold ${when(rClose, now)} whatever ${todays} daily call (${gs.call || 'none'})` };
     } else {
-      row.sellAt = rClose ? rClose.toISOString() : null;
+      row.sellAt = sellMoment ? sellMoment.toISOString() : null;
       row.guard = { state: 'sell', text: callText, booked: true,
-                    reason: `${todays} daily call for ${sym} is ${gs.call || 'missing'}, so the position is sold at the close (${when(rClose, now)})` };
-      if (closed) {
+                    reason: `${todays} daily call for ${sym} is ${gs.call || 'missing'}, so the position is sold ${sellWhere} (${when(sellMoment, now)})` };
+      if (sellDone) {
         // the game day, as the closed positions name it, once the close is not today's ("Thu 15 Oct, close 02:00 next day")
-        const soldAt = rClose && dayKey(rClose) !== dayKey(now) ? `${dayText(running)}${crypto ? `, close ${clock(rClose)} next day` : ''}` : when(rClose, now);
+        const soldAt = entrySell ? when(sellMoment, now)
+          : (rClose && dayKey(rClose) !== dayKey(now) ? `${dayText(running)}${crypto ? `, close ${clock(rClose)} next day` : ''}` : when(rClose, now));
         row.status = 'sold'; row.sellText = '—';
-        row.statusText = lag ? `sold at the close by the guard (${soldAt}); its money is booked when the week closes`
-          : `sold at the close by the guard (${soldAt}); its move shows after ${markets.runName(market)}, its money when the week closes`;
+        row.statusText = lag ? `sold ${sellWhere} by the guard (${soldAt}); its money is booked when the week closes`
+          : `sold ${sellWhere} by the guard (${soldAt}); its move shows after ${markets.runName(market)}, its money when the week closes`;
       } else {
-        row.sellText = when(rClose, now);
-        row.statusText += `; the guard sells it at the close (${when(rClose, now)})`;
+        row.sellText = when(sellMoment, now);
+        row.statusText += `; the guard sells it ${sellWhere} (${when(sellMoment, now)})`;
       }
     }
   } else if (gs.action === 'buy') {
@@ -317,6 +332,14 @@ function traderView(market, trader, now, unit) {
   const stopPct = num(rules.stop) === null ? null : Math.round(rules.stop * 1000) / 10;
   const standing = rules.intraday === true && stopPct !== null;   // a stop order that stands at the exchange (crypto)
   const persist = num(rules.persist) || 1;
+  // the predictions without a followed model on the card's day (trader.waits, MarketTrader.py inputs; 2026-12-23): no
+  // model is ahead of the market by the plan's three standard errors, so there is nothing to buy whatever the tickets
+  // say - the usual state of a day. A position still open is not sold by it: the stop and the longest hold are left
+  const waits = ['day', 'week', 'month'].filter((k) => trader.waits && trader.waits[k] === true);
+  const waitWords = waits.length > 1 ? `${waits.slice(0, -1).join(', ')} or ${waits[waits.length - 1]}` : waits[0] || '';
+  const heldDays = market === 'crypto' ? 'days' : 'trading days';
+  const longest = num(rules.longest);
+  const callsWait = waits.includes('week') || waits.includes('month');   // both must turn against a position to sell it
   const rows = Object.keys(trader.symbols).map((symbol) => {
     const s = trader.symbols[symbol] || {}, n = s.now || {};
     const pos = s.open && s.open.side > 0 ? s.open : null;
@@ -332,6 +355,7 @@ function traderView(market, trader, now, unit) {
     } else if (pos) {
       state = 'hold';
       held = { chip: 'Hold', tone: 'up', subs: level === null ? [] : [standing ? `stop-market sell at ${priceText(level)}: move your stop there` : `sold the morning after a close under ${priceText(level)}`] };
+      if (callsWait && longest !== null) held.subs.push(`also sold after ${longest} ${heldDays}${num(pos.held) !== null ? ` (${pos.held} so far)` : ''}`);
       without = { chip: "Don't buy", tone: 'flat', subs: [`the trader bought ${dayText(pos.entry)}; a later buy is not in its record`] };
     } else if (n.action === 'buy') {
       state = 'buy';
@@ -344,13 +368,13 @@ function traderView(market, trader, now, unit) {
       else if ((num(n.up_days) || 0) < persist) missing.push(`day prediction up ${persist} mornings running (now ${num(n.up_days) || 0})`);
       if (calls.week !== 'up') missing.push('week prediction up');
       if (calls.month !== 'up') missing.push('month prediction up');
-      without = { chip: "Don't buy", tone: 'flat', subs: missing.length ? [`waits for: ${missing.join(', ')}`] : [] };
+      without = { chip: "Don't buy", tone: 'flat', subs: waits.length ? [`no ${waitWords} model is ahead of the market`] : missing.length ? [`waits for: ${missing.join(', ')}`] : [] };
       // a long the trader closed on the last booked day: a standing stop sold it for the reader too
       const last = (s.positions || []).filter((q) => q.side > 0).slice(-1)[0];
       if (last && last.exit && last.exit === trader.last_day) held = { chip: null, tone: null, subs: [`sold ${dayText(last.exit)}: ${TRADER_REASON[last.reason] || last.reason_text || 'closed'}`] };
     }
     const text = state === 'buy' ? `If you do not have ${symbol}: buy at market around ${at} Belgian time${standing ? `, then place a stop-market sell ${stopPct}% under your buy price` : ''}.`
-      : state === 'hold' ? `If you have ${symbol}: hold${held.subs[0] ? ` (${held.subs[0]})` : ''}. If you do not: do not buy now.`
+      : state === 'hold' ? `If you have ${symbol}: hold${held.subs.length ? ` (${held.subs.join('; ')})` : ''}. If you do not: do not buy now.`
         : state === 'sell' ? `If you have ${symbol}: sell at market around ${at} Belgian time (${TRADER_REASON[n.reason] || 'the rules say so'}). If you do not: do not buy.`
           : `If you do not have ${symbol}: do not buy${without.subs[0] ? ` (${without.subs[0]})` : ''}.`;
     return { symbol, state, calls, without, held, text,
@@ -362,6 +386,23 @@ function traderView(market, trader, now, unit) {
   const openCount = rows.filter((r) => r.entry).length;
   const since = trader.from ? dayText(trader.from) : null;
   const lines = { record: '', hold: '', random: '' };
+  if (waits.length) {
+    lines.wait = `Nothing to buy: no ${waitWords} model is ahead of the market, and the trader buys only on all three predictions. Most days are like this. `
+      + (rows.some((r) => r.state === 'hold') ? `A position still open stays: ${stopPct === null ? '' : 'its stop'}${stopPct !== null && longest !== null ? ' or ' : ''}${longest === null ? '' : `${longest} ${heldDays} held`} ends it${callsWait ? '' : ', or the week and month predictions both against it'}, and this card says when to sell.`
+        : rows.some((r) => r.state === 'sell') ? 'A sale on the card still has to be done.' : 'There is no open position to look after.');
+  }
+  // Against chance (decided 22 Dec 2026): the record's own predictions moved to other days - one shift for every
+  // instrument - and traded again by the same rules (MarketTrader.py shift_reference); the share of those shifts the
+  // trader beat is shown only where the record says it can be read (about 60 game days and 20 positions), else "too
+  // short to read against chance". A record without random_method was written before that day: its figure is the
+  // positions laid on random days, which read a trader without skill as worse than chance about four times too
+  // often - never shown, the next run replaces it.
+  const ref = trader.random_reference || {};
+  const chance = { shifted: long.random_method === 'shift', runs: 0, readable: false, note: null,
+    min: { days: num(ref.min_days) || 60, positions: num(ref.min_positions) || 20 } };
+  chance.runs = chance.shifted ? num(long.random_runs) || 0 : 0;
+  chance.readable = Boolean(positions) && chance.shifted && long.random_readable === true && num(long.random_beaten) !== null && num(long.random_mean) !== null;
+  chance.note = !positions || chance.readable ? null : chance.shifted ? 'too short to read against chance' : 'comes with the next run';
   if (!positions) {
     lines.record = `No position yet${since ? `: the trader started on ${since}, without positions` : ''}.`;
   } else {
@@ -369,8 +410,10 @@ function traderView(market, trader, now, unit) {
       + ` (${num(long.wins) || 0} of ${positions - openCount} closed won, ${openCount} still open and counted at the last close), costs included.`
       + (num(long.live_positions) !== null && long.live_positions < positions ? ` ${long.live_positions} of them were decided before ${at} of their day; the others were filled in afterwards.` : '');
     if (trader.totals && num(trader.totals.hold) !== null) lines.hold = `Buying every one on the first day and holding: ${signed(trader.totals.hold)} ${unit}.`;
-    if (num(long.random_beaten) !== null && num(long.random_mean) !== null) {
-      lines.random = `The same positions on random days: ${signed(long.random_mean)} ${unit} on average; the trader did better than ${Math.round(long.random_beaten * 100)}% of ${Number(long.random_runs).toLocaleString('en-US')} such draws.`;
+    if (chance.readable) {
+      lines.random = `The same predictions moved to other days and traded by the same rules: ${signed(long.random_mean)} ${unit} on average; the trader did better than ${Math.round(long.random_beaten * 100)}% of the ${plural(chance.runs, 'shift', 'shifts')}.`;
+    } else if (chance.shifted) {
+      lines.random = `Too short to read against chance: ${plural(num(trader.days) || 0, 'game day', 'game days')} and ${plural(positions, 'position', 'positions')} so far; it takes about ${chance.min.days} and ${chance.min.positions}.`;
     }
   }
   // the figures under the card (decision 18 Nov 2026): the long positions' record as tiles, charts and tables, in place
@@ -397,8 +440,8 @@ function traderView(market, trader, now, unit) {
     positions, closed: closed.length, won, lost: closed.length - won, winRate: closed.length ? won / closed.length : null,
     open: openCount, toBuy: rows.filter((r) => r.state === 'buy').length, toSell: rows.filter((r) => r.state === 'sell').length,
     bestCoin: ranked.length ? ranked[0] : null, worstCoin: ranked.length > 1 ? ranked[ranked.length - 1] : null,
-    randomBeaten: positions && num(long.random_beaten) !== null ? long.random_beaten : null, randomMean: positions && num(long.random_mean) !== null ? round2(long.random_mean) : null,
-    randomRuns: num(long.random_runs) || 0, stake: num(trader.stake),
+    randomBeaten: chance.readable ? long.random_beaten : null, randomMean: chance.readable ? round2(long.random_mean) : null,
+    randomRuns: chance.runs, randomNote: chance.note, randomMin: chance.min, stake: num(trader.stake),
   };
   const stopHelp = stopPct === null ? 'There is no stop.'
     : standing ? `The stop is a stop-market sell order ${stopPct}% under ${rules.trail ? 'the best close since the buy; it only moves up, once a morning' : 'the buy price; it does not move'}. It stands at the exchange and can sell during the day.`
@@ -411,8 +454,10 @@ function traderView(market, trader, now, unit) {
       `One decision a morning for each ${market === 'crypto' ? 'coin' : 'share'}, to be carried out around ${at} Belgian time; the record books it at that hour's price.`,
       `Buy: the day prediction is up ${persist} mornings running and the week and month predictions are up too.`,
       'Hold: as long as the week and month predictions are not both against it, whatever the day prediction says.',
-      `Sell: the week and month predictions are both against it, the stop${num(rules.longest) !== null ? `, or ${rules.longest} days held` : ''}.`,
+      `Sell: the week and month predictions are both against it, the stop${num(rules.longest) !== null ? `, or ${rules.longest} ${heldDays} held` : ''}.`,
+      ...(waits.length ? [`A prediction is followed only from a model whose positions made more than the market's on the same days: on average, over its last 60 settled days, weeks or months, by more than three standard errors. That is a lead luck alone rarely gives. Without such a model the prediction shows as a dash and nothing is bought on it.`] : []),
       stopHelp,
+      ...(trader.dividends && trader.dividends.from ? [`A share held into its ex-dividend day (from ${dayText(trader.dividends.from)} on) counts the dividend after ${Math.round((num(trader.dividends.withholding) || 0) * 100)}% tax in its money, and its stop is lowered with the dividend. The move shown is the price's.`] : []),   // 2026-12-23
       `Paper money: ${num(trader.stake) === null ? '' : `${trader.stake} ${unit} a position, `}long positions only. The record is what these rules made on paper since ${since || 'the start'}, not what a reader made.`,
     ],
   };
@@ -458,7 +503,8 @@ function orderPositions(o, game, keep) {
     if (q.kind !== 'main' || q.status !== 'closed' || !q.live || q.money === null || !keep(q.interval) || shownVariant(o, q.interval) !== variant) return;
     const movePct = q.move !== null ? round2((Math.exp(q.move) - 1) * 100) : null;
     out.push({ closed: game === 'day' ? q.days[q.days.length - 1] : q.interval, symbol: q.symbol, game, model: q.model, movePct, pnl: round2(q.money), exit: orderExitText(q),
-      raw: q.money, rule: 'orders', exitKind: q.exitKind, estimated: q.estimated, entryAt: q.entryAt, entryPrice: q.entryPrice, exitPrice: q.exitPrice, rolls: q.rolls,
+      raw: q.money, card: q.interval, scale: q.scale,   // the card that placed it and a sized row's size: internal (orderItems), stripped with raw
+      rule: 'orders', exitKind: q.exitKind, estimated: q.estimated, entryAt: q.entryAt, entryPrice: q.entryPrice, exitPrice: q.exitPrice, rolls: q.rolls,
       sold: q.exitAt ? dayKey(new Date(q.exitAt)) : undefined });
   }));
   return out;
@@ -469,24 +515,55 @@ const orderBench = (o, keep) => (o && keep ? o.benchmark.points.filter((p) => ke
 const prevDayOf = (day) => { const d = new Date(`${day}T12:00:00Z`); return Number.isNaN(d.getTime()) ? '' : new Date(d.getTime() - DAY_MS).toISOString().slice(0, 10); };
 const weekFirst = (sunday) => { const d = new Date(`${sunday}T12:00:00Z`); return Number.isNaN(d.getTime()) ? '' : new Date(d.getTime() - 6 * DAY_MS).toISOString().slice(0, 10); };
 
-// "Following this card so far" for one game: the counts of the order positions (the closed table's rows), their money
-// against the benchmark, and the old record's positions before `from`.
+// The order positions and the benchmark as matchedExposure's days: one item per card - the orders it placed (a sized
+// row's sizes added up) and their money, against buying every coin at that card. An order whose card has no benchmark
+// point is left out of the comparison (unmatched), never held against nothing.
+function orderItems(positions, bench) {
+  const byCard = {};
+  bench.forEach((p) => { byCard[p.interval] = { pnl: 0, exposure: 0, market: p.money, marketPositions: p.coins }; });
+  positions.forEach((q) => {
+    const e = byCard[q.card] || (byCard[q.card] = { pnl: 0, exposure: 0, market: null, marketPositions: 0 });
+    e.pnl += q.raw; e.exposure += num(q.scale) !== null && q.scale > 0 ? q.scale : 1;
+  });
+  return Object.values(byCard);
+}
+// a matched comparison as the lines print it: the plan minus the same exposure, its standard error, and the verdict
+// in words - 'ahead' / 'behind' only outside one standard error (markets.matchedExposure, decision 2026-12-22)
+// (short: the order lines repeat it per game in the user payload; `unmatched` and `approximate` only when they say something)
+function matchedOut(m, approximate = false) {
+  return { days: m.days, matched: round2(m.matched), diff: m.days ? round2(m.diff) : null, se: round2(m.se), verdict: m.verdict,
+    exposure: Math.round(m.exposure * 100) / 100, marketPositions: m.marketPositions,
+    ...(m.unmatched ? { unmatched: m.unmatched } : {}), ...(approximate ? { approximate: true } : {}) };
+}
+const matchedText = (m, unit, what) => (m.diff === null ? '' : `${what}: ${signed(m.matched)} ${unit}; the difference ${signed(m.diff)}${m.se !== null ? ` ± ${Math.abs(m.se).toFixed(2)}` : ''} ${unit}`
+  + `${m.verdict === 'no difference' ? ' - no difference' : m.verdict ? ` - ${m.verdict}` : ' - one card, too few to read'}.`);
+
+// "Following this card so far" for one game: the counts of the order positions (the closed table's rows) and their
+// money; buying every coin at every card as a labelled fact with its own position count; the comparison on the same
+// number of positions (orderItems, 2026-12-22: the bare difference was mostly the positions not taken); and the old
+// record's positions before `from`.
 function orderSoFar(positions, bench, game, from, old, cons, unit, { newcomer = false } = {}) {
   const count = (kind) => positions.filter((q) => q.exitKind === kind).length;
   const days = new Set(positions.map((q) => q.closed)).size;
   const total = positions.reduce((s, q) => s + q.raw, 0);
   const market = bench.reduce((s, p) => s + p.money, 0);
+  const marketPositions = bench.reduce((s, p) => s + (p.coins || 0), 0);
   const estimated = positions.filter((q) => q.estimated).length;
+  const all = matchedOut(matchedExposure(orderItems(positions, bench)));
+  // the line's own fields say the rest (orders, total, marketPositions, cards)
+  const matched = { matched: all.matched, diff: all.diff, se: all.se, verdict: all.verdict, exposure: all.exposure, ...(all.unmatched ? { unmatched: all.unmatched } : {}) };
   const s = { from, orders: positions.length, days, filled: count('limit'), nextCard: count('next card'), fallback: count('fallback'), early: count('early'),
-    total: round2(total), market: bench.length ? round2(market) : null, estimated, before: old };
+    total: round2(total), market: bench.length ? round2(market) : null, marketPositions, cards: bench.length, matched, estimated, before: old };
   const lag = cons && cons.publishLagFallbackMin !== null ? cons.publishLagFallbackMin : 15;
   const parts = [`${s.filled} filled at the limit`];
   if (game === 'week') parts.push(`${s.early} sold on a flat or down daily call`, `${s.nextCard + s.fallback} sold at the week's end`);
   else parts.push(`${s.nextCard} sold at market when the next card appeared`);
   if (game === 'day' && s.fallback) parts.push(`${s.fallback} sold at the fallback time (no next card)`);
   const what = game === 'week' ? `${plural(s.orders, 'order', 'orders')} over ${plural(days, 'week', 'weeks')}` : `${plural(s.orders, 'order', 'orders')} on ${plural(days, 'day', 'days')}`;
+  const cardWord = game === 'week' ? 'week card' : 'card';
   const head = s.orders
-    ? `${what}: ${parts.join(', ')}; ${signed(total)} ${unit} against ${s.market !== null ? signed(market) : '—'} buying every coin at the ${game === 'week' ? "week card's" : "card's"} time.`
+    ? `${what}: ${parts.join(', ')}; ${signed(total)} ${unit}. Buying every coin at every ${cardWord}: ${s.market !== null ? `${signed(market)} ${unit} over ${plural(marketPositions, 'position', 'positions')} on ${plural(bench.length, cardWord, `${cardWord}s`)}` : '—'}.`
+      + ` ${matchedText(matched, unit, `As many positions as the orders, at each card's average coin`)}`
     : `no order closed yet since ${dayText(from)}.`;
   const caveat = s.orders
     ? ` Paper money, bought at the price when each card appeared${estimated ? ` (${estimated === s.orders ? (estimated === 1 ? 'its card time' : 'every card time') : `${estimated} of them with a card time`} estimated at ${lag} min after the ticket: publication was not recorded before 30 Oct)` : ''}; 0.1% fee per leg.`
@@ -891,8 +968,12 @@ function marketView(market, record, weekRecord, now = new Date(), { guardFrom = 
   let week = null;
   let weekOrders = null;    // this week's rows are the order book's (weekOrderRows)
   let guardShown = false;   // this week's rows follow the guard
+  let weekState = null;     // the week pick's state (markets.pickWeek): null without a week ticket
+  let weekPick = null;
   if (w && w.madeOn && nextGameDay(market, w.madeOn)) {
     const pick = pickWeek(w, market);
+    weekState = pick.state;
+    weekPick = pick;
     const firstSession = nextGameDay(market, w.madeOn);
     const endDay = weekEnd(market, w.madeOn);
     const wClose = endDay ? closeMoment(market, endDay) : null;
@@ -907,7 +988,7 @@ function marketView(market, record, weekRecord, now = new Date(), { guardFrom = 
       week = { endDay, startText: when(wOpen, now), stateText: `week ${fmtDayMonth.format(wOpen)} → ${fmtDayMonth.format(new Date(`${endDay}T12:00:00Z`))}`,
                stateTitle: dayStatusWeek(now, wOpen, wClose) || '', closeText: when(wClose, now),
                model: pick.model.name, modelCount: ticketModels(w.instruments) || w.models.length, ruleName: pick.ruleName, byBook: pick.byBook,
-               minTrades: markets.MIN_WEEK_TRADES };
+               state: pick.state, edgeRule: pick.edgeRule, minTrades: markets.MIN_WEEK_TRADES };
       // the guard's state applies only when it is for this week and for the day the daily rows are for: a week
       // record that lags the daily one (its export failed or was skipped) would apply yesterday's guard to today
       const useGuard = Boolean(guarded) && firstSession >= guardFrom;
@@ -1014,6 +1095,13 @@ function marketView(market, record, weekRecord, now = new Date(), { guardFrom = 
           size: null,
         });
       });
+    } else if (pick.state === 'wait' && endDay && wClose && wOpen) {
+      // no weekly book is ahead of the market (the edge rule, decision 2026-12-22): the week has no followed row -
+      // model null, no week row, nothing to buy; the card's clocks stay
+      week = { endDay, startText: when(wOpen, now), stateText: `week ${fmtDayMonth.format(wOpen)} → ${fmtDayMonth.format(new Date(`${endDay}T12:00:00Z`))}`,
+               stateTitle: dayStatusWeek(now, wOpen, wClose) || '', closeText: when(wClose, now),
+               model: null, modelCount: ticketModels(w.instruments) || w.models.length, ruleName: pick.ruleName, byBook: false,
+               state: 'wait', edgeRule: true, minTrades: markets.MIN_WEEK_TRADES, guarded: false, guardOrders: false };
     }
   }
 
@@ -1081,7 +1169,7 @@ function marketView(market, record, weekRecord, now = new Date(), { guardFrom = 
     e.pnl += q.raw; e.positions += 1; e.won += q.raw > 0 ? 1 : 0;
   });
   const perCoin = Object.values(perCoinMap).map((e) => ({ ...e, pnl: round2(e.pnl) })).sort((a, b) => b.pnl - a.pnl);
-  const strip = (rows) => rows.map(({ raw, ...q }) => q);
+  const strip = (rows) => rows.map(({ raw, card, scale, ...q }) => q);
   const won = allPositions.filter((q) => q.raw > 0).length;
   // a day counts towards won/lost only when something was bought: a day whose calls were all down or flat
   // took no position and is neither (17 Oct 2026)
@@ -1108,8 +1196,21 @@ function marketView(market, record, weekRecord, now = new Date(), { guardFrom = 
   const liveTotal = sum(dailyTotal, weeklyTotal);
   const liveMarket = sum(dailyMarket, weeklyMarket);
   const since = [daySince, weekSince].filter(Boolean).sort()[0] || null;
+  // the same record against the SAME exposure (markets.matchedExposure, decision 2026-12-22): per day, week and
+  // card, as many positions as the plan took at that day's mean market position. liveMarket above - buying every
+  // instrument every day - stays a labelled fact with its own position count; `ahead` (liveTotal - liveMarket) is
+  // the two facts' difference, mostly the positions not taken, and no reading of the plan's calls.
+  const active = view.instruments.filter((i) => i.active).length;
+  const dayItems = followedItems(oldDayPts, active);
+  const weekItems = followedItems(plainPts, w ? w.instruments.filter((i) => i.active).length : active);
+  const weekMarketPositions = Object.fromEntries((wf ? wf.points : []).map((p) => [p.date, p.marketPositions]));
+  // a guarded week: its positions (their sizes are not in the record: one each) against the week's market
+  const guardItems = guardPts.map((p) => ({ pnl: num(p[3]) || 0, exposure: num(p[2]) || 0, market: num(p[6]),
+    marketPositions: weekMarketPositions[p[0]] === null || weekMarketPositions[p[0]] === undefined ? active : weekMarketPositions[p[0]] }));
+  const matchedAll = matchedExposure([...dayItems.items, ...weekItems.items, ...guardItems, ...orderItems(dayOrderPositions, dayBench), ...orderItems(weekOrderPositions, weekBench)]);
+  const matched = matchedAll.days ? matchedOut(matchedAll, dayItems.approximate || weekItems.approximate || guardItems.some((x) => x.exposure > 0)) : null;
   const bestCoin = perCoin.length ? perCoin[0] : null, worstCoin = perCoin.length ? perCoin[perCoin.length - 1] : null;
-  const orders = dayBook || weekBook ? ordersView({ dayBook, weekBook, dayOrders, weekOrders, week, view, w, plan, ordersFrom, now, unit: meta.unit,
+  const orders = dayBook || weekBook ? ordersView({ dayBook, weekBook, dayOrders, weekOrders, week, view, w, plan, weekPick, ordersFrom, now, unit: meta.unit,
     dayPositions, weekPositions, dayOrderPositions, weekOrderPositions, dayBench, weekBench, orderDay, orderWeek, nextDay }) : null;
 
   return {
@@ -1118,7 +1219,12 @@ function marketView(market, record, weekRecord, now = new Date(), { guardFrom = 
     generatedAt: view.generatedAt || null, now: now.toISOString(),
     status: {
       since, days: days.length, liveTotal: round2(liveTotal), liveMarket: round2(liveMarket),
+      // the two totals' difference: exposure, not skill (2026-12-22) - `matched` is the comparison; kept under its
+      // name for its readers (lottery.js marketHeadline)
       ahead: liveTotal !== null && liveMarket !== null ? round2(liveTotal - liveMarket) : null,
+      matched,
+      // which state each card's pick is in: 'book', 'exact' (the rule before markets.PLAN_RULE_FROM), 'wait' (no book ahead) or 'none'
+      plan: { day: plan.state, week: weekState, ruleFrom: plan.ruleFrom },
       // the two horizons the headline adds up; crypto's entry caveat
       dailyTotal: round2(dailyTotal), weeklyTotal: round2(weeklyTotal),
       entryNote: market === 'crypto'
@@ -1151,6 +1257,8 @@ function marketView(market, record, weekRecord, now = new Date(), { guardFrom = 
     day: nextDay ? { date: nextDay, stateText: dayState, stateTitle: dayStatus(market, nextDay, now) || '', closeText: closeAt ? when(closeAt, now) : '—',
                      model: plan.model ? plan.model.name : null, modelCount: ticketModels(view.instruments) || view.models.length,
                      ruleName: plan.ruleName, byBook: plan.byBook, madeAt: view.madeAt || null,
+                     // 'wait' (2026-12-22): no book is ahead of the market, so the plan follows no row and buys nothing
+                     state: plan.state, edgeRule: plan.edgeRule,
                      // the positions a book needs before the plan follows it (the best exact rate until then); the paper
                      // stake, which a sized row's position is a multiple of
                      minTrades: markets.MIN_PLAN_TRADES, stake: t && t.stake !== null ? t.stake : null,
@@ -1175,6 +1283,7 @@ function marketView(market, record, weekRecord, now = new Date(), { guardFrom = 
       guardText: guarded
         ? 'The guard: a coin the weekly model calls up is bought on the first day of the week whose daily call for it is up - not on a day whose daily call is flat or down, nor on a day without a daily call - and held until a daily call turns flat or down; it is then sold at that day\'s close, bought again on the next up call, and sold at the week\'s close at the latest. Each week position is booked when its week closes, dated the week\'s close; until then a position the guard sold shows as Out with its move and money.'
           + ` The weekly results on this page count the guard from the week of ${dayText(guardFrom)}, the first full week the page showed it; earlier weeks count the plain week (held to the week's end), which is what the page said then. The guard's own book for the earlier weeks is on the Admin market page, the weeks before the week of ${dayText((w && w.trading && w.trading.guarded && w.trading.guarded.forwardFrom) || '2026-10-19')} booked there after the fact.`
+          + (guarded.sell_from ? ` From the week of ${dayText(guarded.sell_from)} the guard sells at the start of the day whose daily call is flat or down - ${market === 'crypto' ? 'at 09:00 Belgian time, where its buy is booked too' : 'at that day\'s open'} - not at its close; earlier weeks keep the close.` : '')
           + (!guardShown ? ' This week the guard is shown as information: the sell stays at the week\'s end.'
             : (week && !week.guarded ? ' Today\'s guard state is not in the week record yet: the week rows show the daily call as information until the next run.' : ''))
         : 'The guard rule - sell a week position at the close of the first day whose daily call is flat or down, re-enter on the next up call - is shown as information next to each week position until its paper book exists; until then the sell of a week position stays at the week\'s end, as the record books it.',
@@ -1190,13 +1299,21 @@ function marketView(market, record, weekRecord, now = new Date(), { guardFrom = 
 function ordersView(a) {
   const { dayBook, weekBook, dayOrders, weekOrders, week, view, w, plan, ordersFrom, now, unit } = a;
   const oldOf = (rows) => { const old = rows.filter((q) => q.rule !== 'orders'); return { positions: old.length, total: round2(old.reduce((s, q) => s + q.raw, 0)) }; };
-  const modelLine = (name, v, models, minTrades, weekly) => {
+  // `pick`: the card's pick (markets.pickPlan / pickWeek) - under the edge rule the line says what the row is followed
+  // for, or that the plan waits; before markets.PLAN_RULE_FROM the old rule's words stay
+  const modelLine = (name, v, models, minTrades, weekly, pick) => {
     const m = v ? v.models.find((x) => x.name === name) : null;
     const key = 'pnlCash', trades = 'trades';
+    const book = weekly ? 'weekly' : 'daily';
+    if (pick && pick.edgeRule) {
+      if (!name) return `No model: no ${book} book is ahead of the market, so the plan waits and places no order.`;
+      const edge = m && m.planEdge !== null ? ` (${signed(m.planEdge)} ± ${m.planEdgeSe !== null ? Math.abs(m.planEdgeSe).toFixed(2) : '—'} ${unit} a position over ${m.planPositions} positions; its own record, not what a reader made)` : ' (its own record, not what a reader made)';
+      return `${name}, one of the ${models} models on ${weekly ? 'the week ticket' : 'this ticket'}, followed because its positions made more than the market's on the same ${weekly ? 'weeks' : 'days'}${edge}.`;
+    }
     const byBook = m && m[key] !== null && m[trades] !== null && m[trades] >= minTrades;
     return `${name || 'No model'}, one of the ${models} models on ${weekly ? 'the week ticket' : 'this ticket'}, `
-      + (byBook ? `followed because its ${weekly ? 'weekly' : 'daily'} book is the best of those with ${minTrades}+ positions (its own record, not what a reader made: ${signed(m[key])} ${unit} over ${m[trades]} positions).`
-        : `followed for its exact rate while no ${weekly ? 'weekly' : 'daily'} book has ${minTrades} positions (its own record, not what a reader made).`);
+      + (byBook ? `followed because its ${book} book is the best of those with ${minTrades}+ positions (its own record, not what a reader made: ${signed(m[key])} ${unit} over ${m[trades]} positions).`
+        : `followed for its exact rate while no ${book} book has ${minTrades} positions (its own record, not what a reader made).`);
   };
   const out = { from: ordersFrom, day: null, week: null };
   if (dayBook) {
@@ -1209,7 +1326,8 @@ function ordersView(a) {
       soFar, variant: n ? n.variant || dayBook.primary : dayBook.primary, card: Boolean(n), interval: n ? n.interval : null, publishedAt: n ? n.publishedAt : null, estimated: n ? n.estimated : false,
       newcomerRecord: newcomerRecord ? { shown: newcomerRecord.shown, closed: newcomerRecord.closed, open: newcomerRecord.open, total: newcomerRecord.total, notPlaced: newcomerRecord.notPlaced } : undefined,
       lines: {
-        model: n ? modelLine(n.model, view, ticketModels(view.instruments) || view.models.length, markets.MIN_PLAN_TRADES, false) : (plan.model ? modelLine(plan.model.name, view, ticketModels(view.instruments) || view.models.length, markets.MIN_PLAN_TRADES, false) : ''),
+        model: n ? modelLine(n.model, view, ticketModels(view.instruments) || view.models.length, markets.MIN_PLAN_TRADES, false, plan)
+          : (plan.model || plan.state === 'wait' ? modelLine(plan.model ? plan.model.name : null, view, ticketModels(view.instruments) || view.models.length, markets.MIN_PLAN_TRADES, false, plan) : ''),
         soFar: soFar.text,
         today: n ? `${dayKey(now) === n.interval ? 'Today' : 'The card for'}, ${dayText(n.interval)} (UTC day; the card appeared ${pub ? `${clock(pub)} Brussels` : 'at a time not recorded'}${n.estimated ? ', estimated at 15 min after the ticket' : ''}):` : '',
         sell: `At the limit, or at market when tomorrow's card appears, whichever comes first${fallback ? ` (${when(fallback, now)} at the latest)` : ''}. Cancel the limit before you sell at market. If tomorrow's card calls the same coin up again, keep it and only replace the limit; the card will say so, and says when the new limit is below your entry price. A reader who did not buy before such a card gets its own buy line (a newcomer entry). ${EUR_NOTE}`,
@@ -1234,7 +1352,7 @@ function ordersView(a) {
       soFar, variant: n ? n.variant || weekBook.primary : weekBook.primary, card: Boolean(n), interval: n ? n.interval : null, publishedAt: n ? n.publishedAt : null, estimated: n ? n.estimated : false,
       late: weekOrders ? weekOrders.late : [], lateRecord,
       lines: {
-        model: w ? modelLine(n ? n.model : (week ? week.model : null), w, ticketModels(w.instruments) || w.models.length, markets.MIN_WEEK_TRADES, true) : '',
+        model: w ? modelLine(n ? n.model : (week ? week.model : null), w, ticketModels(w.instruments) || w.models.length, markets.MIN_WEEK_TRADES, true, a.weekPick) : '',
         soFar: soFar.text,
         today: n && n.firstDay ? `Week ${dayText(n.firstDay)} - ${endText}${pub ? ` (the week card appeared ${stampText(pub)} Brussels${n.estimated ? ', estimated' : ''}` : ' ('}`
           + `${week && week.closeText ? `; the week's close is ${when(closeMoment('crypto', n.interval), now)}` : ''}; the orders end when next Monday's card appears):` : '',
@@ -1307,6 +1425,15 @@ async function quotesFor(market, symbols, listings) {
 }
 
 // --- routes --------------------------------------------------------------------
+// What GET /api/markets/:market sends of the view (2026-12-23): the user page (web/src/pages/MarketPage.tsx) shows the
+// paper trader's record only since 18 Nov 2026, and the day and week games' status, positions, order lines, charts and
+// notes - 30 of crypto's 37 KB, growing with every closed position - are read by no user page. marketView still makes
+// them for its other readers (lottery.js, the tests); the workbench builds its own view.
+const PAGE_FIELDS = ['market', 'title', 'unit', 'noun', 'instruments', 'generatedAt', 'now', 'trader'];
+function pagePayload(view) {
+  if (!view) return view;
+  return { ...Object.fromEntries(PAGE_FIELDS.map((k) => [k, view[k]])), status: { paperNote: view.status.paperNote } };
+}
 function install(app, { dataDir }) {
   const json = (res, body, status = 200) => { res.set('Cache-Control', 'no-store'); res.status(status).json(body); };
   // open: open access (no login configured) - there is nobody to sign out, and the app says so. csrf: the session's
@@ -1321,7 +1448,7 @@ function install(app, { dataDir }) {
     if (!MARKETS[market]) return json(res, { error: 'unknown market' }, 404);
     const record = loadMarket(dataDir, market);
     if (!record) return json(res, { error: 'no record yet' }, 404);
-    json(res, marketView(market, record, loadMarket(dataDir, WEEK_GAMES[market]), new Date(), { trader: loadTrader(dataDir, market) }));
+    json(res, pagePayload(marketView(market, record, loadMarket(dataDir, WEEK_GAMES[market]), new Date(), { trader: loadTrader(dataDir, market) })));
   });
   app.get('/api/quotes/:market', async (req, res) => {
     const market = req.params.market;
@@ -1347,6 +1474,6 @@ function installApp(app) {
   });
 }
 
-module.exports = { marketView, traderView, loadTrader, positionsOf, when, fetchQuotes, quotesFor, install, installApp, ticketModels,
+module.exports = { marketView, pagePayload, PAGE_FIELDS, traderView, loadTrader, positionsOf, when, fetchQuotes, quotesFor, install, installApp, ticketModels,
   // the order book's pieces, for the Admin shadow (workbench.js ordersOf: what the user card would say)
   dayOrderRows, weekOrderRows, orderPositions, orderBench, orderSoFar, newcomerRecordOf, orderExitText, weekFirst, priceText };

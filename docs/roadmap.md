@@ -7,9 +7,9 @@ This page lists what is open or partly open in the project: for each item, what 
 | Area | Open items |
 |---|---|
 | Lottery | best-combination search on profit; tuners and meta-learners on profit; lotto multi-pick (item 10); positional soft vote (item 7); Council rows on the market games (item 12); the backtest record for the rows it does not cover yet (item 13) |
-| Markets | item 11: instructions from a paper trader instead of fixed intervals, with the month game; item 4: Bolero tiers, the order-book review, sentiment feeds, the first shares tuning reading |
+| Markets | item 11: the paper trader's record, a tuner for its rules, the month games in the tuning and the controls; item 4: Bolero tiers, the order-book review, sentiment feeds, the first shares tuning reading, the RL Position Model's objective |
 | Users' side | a beginners' page |
-| Research | item 6: Q2 extensions, Q3, Q4; dead deep-learning settings; the deep-learning tuner's lockbox; the control readings; an experiment: tuning the Council's row models (item 14); two newer foundation rows, Chronos-3 and Timestral (item 18) |
+| Research | the next research build: exact randomness tests and a forward ledger; item 6: Q2 extensions, Q3, Q4; dead deep-learning settings; the deep-learning tuner's lockbox; a planted control for the set games; the control readings; an experiment: tuning the Council's row models (item 14); two newer foundation rows, Chronos-3 and Timestral (item 18) |
 | Platform | item 8: notifications to a chat app (Telegram or similar), low priority; item 9: day files to SQLite; cleanup |
 
 ## Research-first execution order (22 December 2026)
@@ -111,10 +111,11 @@ This priority overlay **does not renumber, remove or replace any existing roadma
 
 ### 13. A backtest record beside the best model, the best combination and the top 5
 
-**Built.** Home and the Lottery page show, beside the best model, the best combination and each of the top 5, in how many of ten past calendar months the row's ticket ended in profit, with the same count for random tickets; a row without a record reads "not tested yet". The statistical and boosting rows of the seven lottery games are covered; Lotto, EuroMillions, EuroDreams and Vikinglotto are counted in euro from each draw's prize table. See [tuning](tuning.md), *The backtest record*.
+**Built.** Home and the Lottery page show, beside the best model, the best combination and each of the top 5, in how many of ten past calendar months the row's ticket ended in profit, with the same count for random tickets; a row without a record reads "not tested yet". Only months outside the draws a row's settings were chosen on count; the Lottery page shows the others greyed. The statistical and boosting rows of the seven lottery games are covered; Lotto, EuroMillions, EuroDreams and Vikinglotto are counted in euro from each draw's prize table. See [tuning](tuning.md), *The backtest record*.
 
 **Remains.**
 
+- The first months that count. In the rehearsal of 23 December 2026 no covered row had a month outside its tuning window; the first is January 2027, which enters the record on 1 February 2027. A row whose settings are replaced at every tuning may never have one: counting days instead of whole months is the alternative.
 - The deep-learning rows: a retrain for every backtested draw, up to four minutes each, so ten months of a daily game is days of GPU time per row. They are to run on the workers, a few months at a time.
 - The quantum rows, the ensembles, the meta-learners, the RL rows and the Council rows: no backtest replays them yet.
 - The market games.
@@ -127,26 +128,25 @@ This priority overlay **does not renumber, remove or replace any existing roadma
 
 **Remains.**
 
-- **First shares tuning reading.** Read the first weekend tuning of the five Euronext shares: which rows the gates replaced, and whether the tuned rows differ from their defaults.
+- **First shares tuning reading.** Read the tuning of the five Euronext shares under the fixed designs (from 26 December 2026, every four weeks): which rows the gates replaced, and whether the tuned rows differ from their defaults.
+- **The RL Position Model's objective.** Its score rises when the model bets less, whatever the seed. The narrower search does not change that; the objective needs another form, for example money against the same exposure.
 - **Bolero costs above 1,000 EUR a trade.** `BOLERO_TIERS` in `src/MarketSettle.py` holds tiers up to 2,500 EUR and a rate per started 10,000 EUR above that, but the tiers above 1,000 EUR are not checked against Bolero's tariff sheet. They only matter for a sale after a large rise.
-- **Order-book review.** One review of the crypto order-book variant after 60 live day orders or on 31 Jan 2027, whichever is later (`REVIEW_RULE` in `src/MarketOrders.py`).
+- **Order-book review.** One review of the crypto order-book variant after 60 live day orders or on 31 Jan 2027, whichever is later (`REVIEW_RULE` in `src/MarketOrders.py`). A day on which the plan waits has no order, so the count may grow slowly.
 - **Sentiment feeds.** Sentiment signals (CryptoPanic, LunarCrush, QuantMuse) as meta-learner features, not as predictors. Not built.
 
 ### 11. Instructions from a paper trader, not from fixed intervals
 
-**Built.** Day and week games per instrument, each with a plan card whose instructions end at the game's close: buy at the open of the interval, sell at its end. The paper trader's rules on the day, week and month calls (buy when all three are up, sell when the week and month calls are both down, a stop that follows the price, a take limit that is off), booked at 09:00 (crypto) and 10:00 (shares) Brussels time, its money, the two comparisons, a read-only replay, and its decisions stored by every daily run (`src/MarketTrader.py`). The trader's card on the Crypto and Stocks pages: one row per instrument with "if you do not have it" and "if you have it", the morning's stop, and the long positions' record with both comparisons; the tiles, charts and tables under it count that record too. The month games `cryptomonth` and `sharesmonth`, one draw per calendar month, predicted in the daily runs ([markets](markets.md)).
+**Built.** Day, week and month games per instrument. The day and week plan cards, whose instructions end at the game's close, are on the admin workbench; the user pages show the trader's card only. The paper trader's rules on the day, week and month calls (buy when all three are up, sell when the week and month calls are both down, a stop that follows the price, a take limit that is off), booked at 09:00 (crypto) and 10:00 (shares) Brussels time, its money, the two comparisons, a read-only replay, and its decisions stored by every daily run (`src/MarketTrader.py`). From 28 December 2026 a day, week or month plan follows a row only when its money per position is ahead of the market's by three standard errors; otherwise the plan waits and the trader opens nothing. The trader's card on the Crypto and Stocks pages: one row per instrument with "if you do not have it" and "if you have it", the morning's stop, and the long positions' record with both comparisons; the tiles, charts and tables under it count that record too, and `GET /api/markets/:market` sends nothing else. The month games `cryptomonth` and `sharesmonth`, one draw per calendar month, predicted in the daily runs ([markets](markets.md)).
 
 **Decided (15 November 2026).** Tying the holding period to the prediction interval was the wrong choice. The models keep predicting a day, a week and a month ahead; the instructions come from a paper trader that holds a position for as long as its rules say, and the card translates that trader's state and results into the same plain wording as today ("if you have it", "if you do not have it").
 
 **Remains.**
 
-- **The day and week figures in the answer.** The user pages show the trader's record only; `GET /api/markets/:market` still computes the day and week games' status, charts and tables, which no page reads.
+- **A record long enough to read.** The trader buys only when all three plans follow a row that calls up, and at three standard errors the plans mostly wait. Its record against chance is shown from 60 game days and 20 positions, which may take long. Skill is read in the rows' own books, rates and log-scores meanwhile.
 - **A tuner for the trader.** The rules can be replayed under other values and served by hand from the market workbench ([markets](markets.md), *Changing the rules*). A hyperopt over them waits until the record is long enough to choose from; a sell limit waits for an instruction on the users' card.
-- **The month games elsewhere.** They are backtested and tuned by hand only (the statistics tuner); they are in no control, no weekly tuning and no other tuner.
+- **The month games elsewhere.** They are backtested and tuned by hand only (the statistics tuner); they are in no control, no scheduled tuning and no other tuner.
 - **Shares: long term, long only.** No shorts (the costs), and never a buy and a sale of the same position on one day. The month prediction weighs most, and later the sentiment feeds (item 4).
 - **Crypto: both directions.** Shorts are allowed, and in an extreme case a buy and a sale on the same day.
-- **The card.** The instruction follows from the trader's state: hold or sell for a reader who has the position, buy or wait for one who has not. Beside it the trader's own result since its first day, with two comparisons: holding the instrument throughout, and entries at random with the same time in the market. Without those a good result cannot be told from a rising market or from holding less.
-- **The day and week cards.** The day, week and month games stay as scored predictions and become inputs only: the reader gets one card per instrument, the trader's, and no instruction that ends at a day's or a week's close.
 - **The crypto follower's book** (a book that buys on an up ticket and sells at 00:00 UTC, once listed under item 4) is not built: this item replaces it.
 
 ## Users' side
@@ -159,22 +159,66 @@ This priority overlay **does not renumber, remove or replace any existing roadma
 
 ## Research
 
+### Next research build: exact randomness tests and a forward ledger
+
+**Built.** What it starts from: the daily fair-count tests, the exact null of the row test, the synthetic and shuffled histories, and a planted control that says what Q2 can see ([research](research.md)). The weekly Q2 record has an empty place for the results (`RandomnessDiscrimination.direct_tests`).
+
+**Why.** Q2 is a broad check with little power: a Lotto draw in ten that keeps two numbers of the draw before reads *within*, while counting those repeats gives z = 6.5. Exact tests use every stored draw against a known law, so they give the most evidence a draw can give. The answer wanted is not *random* or *not random*, but **how perfect the draw is: an upper bound on any bias**.
+
+**Part 1, the battery.** Tests on the draws themselves, with exact or simulated nulls (synthetic histories):
+
+- set games: number counts, pair counts, gaps between a number's appearances, repeats from the draws 1 to k back, and differences between years and weekdays;
+- Pick3 and Joker+: counts per position, joint counts, doubles and triples, exact repeats, and tables of a position against earlier draws.
+
+Each test reports three figures: its p, the smallest effect it finds in 80% of planted histories, and the 95% upper bound on the effect. A prototype on the draws up to 22 December 2026 gave, for the spread of the numbers' probabilities (relative standard deviation, 5% level):
+
+| | Lotto | EuroMillions | Vikinglotto | EuroDreams | Keno |
+|---|---|---|---|---|---|
+| Found with 80% power | 5.2% | 5.2% | 11.8% | 11.0% | 1.4% |
+| 95% upper bound today | 5.9% | 5.6% | 7.9% | 10.8% | 0.74% |
+
+**Part 2, the forward ledger.** An e-value is the capital of a bettor who starts with 1 and, before each draw, stakes part of it at fair odds against the claim that the draw is fair. On fair draws it ever reaches 20 with a chance of at most 5%, however often it is read. The ledger keeps:
+
+- one per row, on the hits of its live tickets; a new setting of the row does not break it, because every ticket is made before its draw;
+- one for the mean over the rows, which stays valid although the rows share their draws, and replaces a correction for their number;
+- one per pre-registered hypothesis. An entry states the statistic, the direction, the staking rule, the level, the code commit and the first draw that counts. It is never re-tuned: a change is a new entry that starts at 1, and a failed one stays in the ledger.
+
+The first two hypotheses come from the prototype, the smallest p values of about 75 tests and no findings after correction: Lotto's repeats from the draw three back (0.853 against 0.800, p 0.008), and Pick3's first position against its second within a draw (p 0.012). Only draws after registration count.
+
+**What it serves.** R001: the accepted challenger against the retained settings on the draws after the decision. R002: a row's stored probabilities per position against the uniform draw, once they are stored. R003: the planted histories and the detection limits. R004: the entry every new method needs, with its planted control, its null and its criterion.
+
+**Order.** The battery with its planted failures (weighted balls, extra repeats, a digit that never comes, no repeated digit, a sequence that returns, a change halfway); then the bounds on the pages; then the ledger with the two hypotheses; then detection limits for the controls that have none. Later: a comparison of the rows' full probabilities with a set of rows not told apart from uniform, selection-corrected tests for the market rows and trader rules, and an online test for change points.
+
+**Done when.**
+
+- On 1,000 synthetic histories per game every test's p values are uniform, and at most 5% of them ever take a ledger to 20.
+- Every planted failure is found in 80% of histories at the strength the page states.
+- Every *within* on the pages stands beside a bound, and the hypotheses are registered in a tracked file before their first draw.
+
+**What it cannot show.**
+
+- That a draw is perfectly random. A bias under the bound stays possible, and the bound shrinks only with the square root of the number of draws.
+- Where a bias comes from. The histories name no machine or ball set, and the set games are stored sorted, so the order of drawing is lost.
+- Skill quickly. Confirming 10% more hits for one row (5% level, 80% power) takes about 5 months on Keno, 5 to 6 years on EuroDreams and Lotto, and 10 to 12 on EuroMillions and Vikinglotto; the ledger allows a look at any time, not a shorter wait.
+- Profit, or anything about the markets, which have no fair draw to test against.
+
 ### 6. Quantum research: what phases Q0 to Q4 still need
 
-The design of the track, the controls and how to read them are in [research](research.md). Suggested order: Q2's extensions, then Q3, with Q4 only if the earlier phases leave a reason.
+The design of the track, the controls and how to read them are in [research](research.md). Suggested order: the exact tests above, Q2's extensions, then Q3, with Q4 only if the earlier phases leave a reason.
 
 | Phase | State | Remains |
 |---|---|---|
-| Q0 classical controls | built | the dead LSTM layer-count setting (below) |
+| Q0 classical controls | built | the dead LSTM settings (below) |
 | Q1 quantum meta-learning | built | nothing in code; the comparison of the quantum rows with their classical control is read from the ranking over time |
-| Q2 randomness discrimination | built, runs weekly | other window lengths and feature families; a rule-change map |
+| Q2 randomness discrimination | built with a planted control, runs weekly | other window lengths and feature families; a rule-change map; the planted control for the designs not measured |
 | Q3 direct quantum scoring | not built | all of it |
 | Q4 candidate search | not built | all of it |
 | Negative-control suite | built | reading the results |
 
 **Q2: randomness discrimination, extensions.** `RandomnessDiscrimination.py` compares windows of real draws with synthetic fair histories. Open:
 
-- Other window lengths (the `-w` flag exists; the scheduled run uses 10 draws) and other feature families than the multi-hot counts.
+- Other window lengths (the `-w` flag exists; the scheduled run uses 10 draws) and other feature families than the counts and the repeats from the last three draws.
+- The planted control for other windows, and for a history near the line of 250 test windows (25 that share no draw), where nothing is measured. For Keno a serial plant that scales with its 20 numbers.
 - A rule-change map: synthetic histories with the exact rules of each period. A synthetic history reproduces today's rules over the whole calendar, so a longer window over a rule change differs for that reason alone. Only the era start per game (`Helpers.GAME_ERA_START`) is applied.
 - Repeating the experiment across several chronological splits, next to the several synthetic seeds it already uses.
 
@@ -195,20 +239,29 @@ The design of the track, the controls and how to read them are in [research](res
 
 ### Dead deep-learning settings
 
-- `num_lstm_layers` in `src/LSTM.py` is stored and written to the model's metadata but not used when the network is built; the deep-learning tuner offers only the value 1. Wire it or remove it.
+- Six settings of the LSTM rows are not read when the network is built: `num_lstm_layers`, `num_bidirectional_layers`, `bidirectional_lstm_units`, `useFinalLSTMLayer`, `optimizer_type` and `l2Regularization`. The tuner offers one value for each, the Parameters page lists them as stored but not read, and they no longer count in the check that decides whether stored weights still fit. Wire them or remove them.
 - `SelfAttentionBlock` in `src/LSTM.py` is defined and never instantiated (the classes of the same name in `src/TCN.py`, `src/UnifiedLstmTcn.py` and `src/UnifiedLstmGruTcn.py` are used). Wire it or remove it.
 
 ### The deep-learning tuner's score outside the lockbox
 
-**Built.** `HyperoptDeepLearning.py` runs behind a gate with resume, pruning and the production training budget. See [tuning](tuning.md).
+**Built.** `HyperoptDeepLearning.py` runs a fixed design behind a gate, with resume, pruning, the production training budget and a planted control on the result. See [tuning](tuning.md).
 
 **Remains.** Its validation split is the last 20% of each retrain's history, which contains the lockbox period; the gate records say so. Open: score on validation windows that leave the lockbox out, like the other tuners.
+
+### A planted control for the set games
+
+**Built.** `src/PlantedControl.py` trains a deep-learning row on a history with a known dependency and says whether the row can see it at its settings ([models](models.md)). It covers the shapes of Pick3 and Joker+; the other games are checked on the Pick3 shape.
+
+**Remains.** On a Lotto-shaped history (1,040 draws) no row passes: the learning check's margin on about 200 validation windows is wider than what the rows gain. A *counts-only* reading on a set game is therefore weak evidence at any setting. Open: a Keno shape (3,600 draws, 20 numbers) or a check with more power.
 
 ### Control readings
 
 **Built.** The Sunday control jobs and the reading the scheduler writes to `data/readings` when the last of them finishes. See [research](research.md) and [operations](operations.md).
 
-**Remains.** Reading them, week after week: with many rows tested against a two-sigma band, one clears it by chance in many weeks, so only a result that stays counts.
+**Remains.** Reading them, week after week: with many rows tested against a two-sigma band, one clears it by chance in many weeks, so only a result that stays counts. Two decisions wait for them:
+
+- Which market test counts, the block shuffle or the forward difference, after both have run side by side ([research](research.md)).
+- Whether a tuner's replacement of a boosting row's settings should restart its follow-up. It does now, so a row that is replaced often may never reach a verdict.
 
 ### 14. Experiment: tuning the Council's row models
 
@@ -226,7 +279,7 @@ The design of the track, the controls and how to read them are in [research](res
 
 **Built.** Nothing of the two new rows. `Chronos Model` (Chronos-2) and `TimesFM Model`, and the class they share, are on [models](models.md), *Foundation models*.
 
-**What.** Two more zero-shot rows beside those two: a subclass of `src/FoundationModel.py` and a worker script in `src/foundation/` each, on the same input (one series per drawn position, the last `foundationContext` draws, one step ahead). Local open weights only, no outside API: Chronos-3's steering by text is documented only through a paid cloud service, so only its numeric forecasts are in scope.
+**What.** Two more zero-shot rows beside those two: a subclass of `src/FoundationModel.py` and a worker script in `src/foundation/` each, on the same input (the last `foundationContext` draws, one step ahead): one series per drawn position on the sorted set games, and one 0/1 series per label where the numbers are categories (Pick3, Joker+, the market games, a single special number). Local open weights only, no outside API: Chronos-3's steering by text is documented only through a paid cloud service, so only its numeric forecasts are in scope.
 
 | Fact | Amazon Chronos-3 | Mistral Timestral |
 |---|---|---|
@@ -239,7 +292,7 @@ The design of the track, the controls and how to read them are in [research](res
 | On a CPU | the publisher names tiny, mini and small for CPUs and says base and large require a GPU; no timings published | the publisher reports CPU operation (17 to 113 ms a forecast on 8 threads, its own measurement on another task) |
 
 - The library directory on the main server meets every minimum (Python 3.10.12, torch 2.14, transformers 5.17, numpy 2.2.6, pandas 2.3.3, accelerate 1.15). The installed `chronos-forecasting` is 2.3.2. Installing 3.0 replaces it, and the Chronos-2 row loads through the same package.
-- `src/foundation/quantile_labels.py` needs no new mapping: `label_probabilities` reads any increasing list of levels. `levels_within` gives evenly spaced levels only, so the Timestral worker passes its 21 levels as published and the Chronos-3 worker asks within 0.001 to 0.999.
+- `src/foundation/quantile_labels.py` needs no new mapping: `label_probabilities` and `quantile_mean` read any increasing list of levels. A worker answers both requests, the label read and the mean read (`"read": "mean"`). `levels_within` gives evenly spaced levels only, so the Timestral worker passes its 21 levels as published and the Chronos-3 worker asks within 0.001 to 0.999.
 
 **Decided (18 December 2026).**
 
@@ -248,7 +301,7 @@ The design of the track, the controls and how to read them are in [research](res
 - Weights and wheels are fetched beforehand under the 1 MB/s limit of the line ([tuning](tuning.md)), on the main server and on the CPU worker, never by a nightly run: a worker process loads from the local cache only ([models](models.md), *Fetching the weights*), so a model whose weights are not there gives no row.
 - Revisions are pinned as for the two existing rows: the checkpoint revisions, and the Timestral commit.
 
-**Why the expectation is modest.** The benchmark figures of both models are the publishers' own; no independent replication is found. Published tests of earlier models of this kind (the Chronos family, TimesFM, Moirai) on financial returns do not find them reliably better than no-change: none of 160 tested cases beat it on intraday index futures ([arXiv:2611.12141](https://arxiv.org/abs/2611.12141)), gains over a random walk on daily share returns are "small and sparse" ([arXiv:2606.27100](https://arxiv.org/abs/2606.27100)), and off-the-shelf models "generally perform poorly" on daily excess returns ([arXiv:2511.18578](https://arxiv.org/abs/2511.18578)); neither new model is in those tests. This project's record since September 2026 has two readings of the existing rows:
+**Why the expectation is modest.** The benchmark figures of both models are the publishers' own; no independent replication is found. Published tests of earlier models of this kind (the Chronos family, TimesFM, Moirai) on financial returns do not find them reliably better than no-change: none of 160 tested cases beat it on intraday index futures ([arXiv:2611.12141](https://arxiv.org/abs/2611.12141)), gains over a random walk on daily share returns are "small and sparse" ([arXiv:2606.27100](https://arxiv.org/abs/2606.27100)), and off-the-shelf models "generally perform poorly" on daily excess returns ([arXiv:2511.18578](https://arxiv.org/abs/2511.18578)); neither new model is in those tests. This project's record since September 2026 has two readings of the existing rows. Both were made with the earlier way of reading a forecast, which distorted the tickets and probabilities on Pick3, Joker+ and the market games; on those games the new rows are to be compared with later readings only:
 
 - **Performance report** (hits, 18 December 2026): the Chronos-2 and TimesFM rows are not told apart from chance on any game (smallest one-sided p 0.17 before correction), and neither is in a top 5.
 - **Sunday market report** (proper score, eight readings from 18 October to 13 December 2026): Chronos-2 is above uniform on crypto every week (+0.065 to +0.076 nats), no different from the column frequency and below GARCH: it follows how often each bin comes up, not when. On shares and the crypto week game it is no different from uniform; on the shares week game it is below uniform since 8 November. TimesFM has no proper-score reading: its feature column is off.
@@ -320,6 +373,8 @@ They are read by:
 - **10, step 1.** Three extra lotto numbers per row, scored against chance ([scoring](scoring.md)).
 - **Gates for every tuner**, the deep-learning tuner included ([tuning](tuning.md)).
 - **Prize-table scoring** for Lotto, EuroMillions, EuroDreams and Vikinglotto ([scoring](scoring.md)).
+- **Fixed designs in the tuners**, run every four weeks: the same points per row on every run, and a gate margin that allows for the number of trials ([tuning](tuning.md)).
+- **Watches with a stated false-alarm rate**, and a planted control behind Q2's *within* ([research](research.md)).
 - **Worker machines.** A GPU lane and a CPU lane, with the Sunday controls on the CPU worker ([operations](operations.md)).
 - **Hyperopts, backtests and parameter overrides from the admin pages**, and variant rows per model ([tuning](tuning.md), [models](models.md)).
 - **16. How long a place is held.** Beside the best model, the best combination and each of the top 5: the draws in a row and a score, with a table of who held the top ([scoring](scoring.md)).

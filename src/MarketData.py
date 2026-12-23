@@ -41,6 +41,9 @@ a uniform rescale of the overlapping bars is detected, logged and, on an
 as-traded source, escalated to a full refetch; after a rescale the bars older
 than the source's window are put on the new basis with the same factor, so a
 uniform factor never moves a log return, a bin or the store's first bar.
+"Adjusted" means splits and capital events, not ordinary dividends: a share's
+bars are price-only, and its dividends are stored next to them (since
+2026-12-23, table dividends, update_dividends).
 A source is operational, not identity: set_source() changes where an
 instrument's bars come from without touching the frozen universe - and
 clears the stored bars, because the bases differ (Alpha Vantage is
@@ -235,6 +238,19 @@ CREATE TABLE IF NOT EXISTS ticket_published (
     made_at      TEXT,
     published_at TEXT NOT NULL,
     PRIMARY KEY (market, made_on)
+);
+-- the shares' cash dividends (2026-12-23, update_dividends): the bars are price-only, so a book held over an ex-date
+-- needs the amount. amount is gross per share in the bars' currency; in_prices 1 marks one the share's source has
+-- already taken out of its older prices (Euronext does that for a special payment), which must not be credited again
+CREATE TABLE IF NOT EXISTS dividends (
+    instrument_id INTEGER NOT NULL REFERENCES instruments(id) ON DELETE CASCADE,
+    ex_date       TEXT    NOT NULL,
+    amount        REAL    NOT NULL,
+    currency      TEXT,
+    source        TEXT    NOT NULL,
+    in_prices     INTEGER NOT NULL DEFAULT 0,
+    fetched_at    TEXT    NOT NULL,
+    PRIMARY KEY (instrument_id, ex_date)
 );
 """
 
@@ -1038,7 +1054,175 @@ def update_all(conn, market=None, env=None, log=print, full=False):
                         + (f", {summary['rescaled_older']} older bar(s) put on the new basis" if summary["rescaled_older"] else ""))
             log(f"{instrument['symbol']} ({instrument['source']}): {summary['fetched']} bar(s) fetched, {scope}, "
                 f"{summary['inserted']} new, {summary['updated']} revised; stored {summary['first']} .. {summary['last']} ({summary['seconds']}s){note}")
+    if market in (None, "shares"):
+        update_dividends(conn, log=log)      # after the bars, which say what is already in the prices; a failure is logged, never counted
     return summaries
+
+
+# ---------------------------------------------------------------------------
+# Dividends (the shares; decided 2026-12-23)
+# ---------------------------------------------------------------------------
+
+# The share bars are price-only: neither Yahoo's close nor Euronext's "adjusted" download takes an ordinary dividend out
+# of the older prices, so the drop on the ex-date is in every return. The dividends are stored next to the bars; the
+# paper books credit them (MarketSettle.Costs.dividend) and the paper trader's stop is read without the drop
+# (MarketTrader.trade). The game's returns and bins stay cut from the prices. Euronext's download has no dividends; the
+# daily chart of the share's Yahoo listing (history_symbol, already read for the hourly prices) carries them.
+# A dated break: only an ex-date from DIVIDENDS_FROM on counts in a book or a stop. The books before it, and the rows the
+# plan picked from them, stay as they were shown; the older dividends are stored but not credited.
+DIVIDENDS_FROM = "2026-12-28"
+DIVIDEND_LOOKBACK_DAYS = 400     # a daily update reads this far back, and always every ex-date that counts (DIVIDENDS_FROM)
+# Yahoo turns Shell's dollar dividend into euro at the rate of the day it is asked, so every answer differs a little. The
+# first reading, on the ex-date's evening, is nearest what a holder is paid: a stored amount is replaced only by one more
+# than this share away from it (a split, a correction).
+DIVIDEND_REVISION = 0.10
+DIVIDEND_MOVED_DAYS = 10         # a stored ex-date the source no longer lists, this close to one it does list, was moved there
+
+
+def fetch_dividends(listing, since, now=None, http=None):
+    """
+    A Yahoo listing's dividends since a date: ([{ex_date, amount}], {date:
+    close}, currency), oldest first. The closes of the same answer say
+    whether the stored bars hold the drop (dividend_in_prices).
+    """
+    now = now or utc_now()
+    http = http or functools.partial(http_json, headers={"User-Agent": "Mozilla/5.0"}, timeout=10, retries=2)
+    query = urllib.parse.urlencode({"interval": "1d", "events": "div", "period2": int(now.timestamp()),
+                                    "period1": int(datetime.fromisoformat(since).replace(tzinfo=timezone.utc).timestamp())})
+    payload = http(YAHOO_CHART.format(symbol=urllib.parse.quote(listing)) + "?" + query)
+    prices = {b["date"]: b["close"] for b in parse_yahoo_chart(payload)}
+    result = payload["chart"]["result"][0]
+    from zoneinfo import ZoneInfo
+    zone = ZoneInfo((result.get("meta") or {}).get("exchangeTimezoneName") or EURONEXT_ZONE)
+    found = {}
+    for event in ((result.get("events") or {}).get("dividends") or {}).values():
+        amount = float(event["amount"])
+        if math.isfinite(amount) and amount > 0:
+            found[datetime.fromtimestamp(int(event["date"]), tz=zone).date().isoformat()] = amount
+    return [{"ex_date": d, "amount": found[d]} for d in sorted(found)], prices, (result.get("meta") or {}).get("currency")
+
+
+def dividend_in_prices(stored, listed, ex_date, amount):
+    """
+    Whether the stored closes already have the dividend taken out of the days
+    before its ex-date: the ratio stored / listed close (Yahoo's keeps the
+    drop) then changes across the ex-date by the dividend's share of the
+    price. None when a side of the ex-date has no day in both.
+    """
+    common = sorted(d for d in stored if listed.get(d) and stored[d] > 0)
+    before, after = [d for d in common if d < ex_date], [d for d in common if d >= ex_date]
+    if not before or not after:
+        return None
+    b, a = before[-1], after[0]
+    step = (stored[b] / listed[b]) / (stored[a] / listed[a])
+    return abs(step - (1.0 - amount / listed[b])) < abs(step - 1.0)
+
+
+def upsert_dividends(conn, instrument_id, rows, currency, source, fetched_at=None):
+    """
+    Writes dividends ({ex_date, amount, in_prices}); one with the same values is left alone, in_prices None keeps the stored
+    flag, an amount within DIVIDEND_REVISION of the stored one keeps the stored one. Returns (inserted, updated).
+    """
+    stamp = fetched_at or iso(utc_now())
+    inserted = updated = 0
+    for row in rows:
+        old = conn.execute("SELECT amount, currency, source, in_prices FROM dividends WHERE instrument_id = ? AND ex_date = ?",
+                           (instrument_id, row["ex_date"])).fetchone()
+        flag = row.get("in_prices")
+        amount = float(row["amount"])
+        if old is not None and abs(amount / old["amount"] - 1.0) <= DIVIDEND_REVISION:
+            amount = old["amount"]
+        values = (amount, currency, source, int(flag) if flag is not None else (old["in_prices"] if old else 0))
+        if old is None:
+            conn.execute("INSERT INTO dividends (amount, currency, source, in_prices, fetched_at, instrument_id, ex_date) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                         (*values, stamp, instrument_id, row["ex_date"]))
+            inserted += 1
+        elif tuple(old) != values:
+            conn.execute("UPDATE dividends SET amount = ?, currency = ?, source = ?, in_prices = ?, fetched_at = ? WHERE instrument_id = ? AND ex_date = ?",
+                         (*values, stamp, instrument_id, row["ex_date"]))
+            updated += 1
+    conn.commit()
+    return inserted, updated
+
+
+def update_dividends(conn, now=None, http=None, log=print):
+    """
+    Brings the shares' dividends up to date: the whole history the first
+    time, then the last DIVIDEND_LOOKBACK_DAYS (never less than back to
+    DIVIDENDS_FROM, so a split re-bases every amount that counts). Never
+    raises: a share whose dividends cannot be read keeps the stored ones and
+    the log says so. Returns {symbol: {listed, inserted, updated, error}}.
+    """
+    now = now or utc_now()
+    out, unreachable = {}, None
+    for member in instruments(conn, "shares"):
+        listing = history_symbol("shares", member["symbol"])
+        if not listing:
+            continue
+        summary = out[member["symbol"]] = {"listed": 0, "inserted": 0, "updated": 0, "error": None}
+        try:
+            stored = [r[0] for r in conn.execute("SELECT ex_date FROM dividends WHERE instrument_id = ? ORDER BY ex_date", (member["id"],))]
+            if unreachable:
+                raise SourceError(f"skipped, the source was unreachable for {unreachable}")
+            since = min((now.date() - timedelta(days=DIVIDEND_LOOKBACK_DAYS)).isoformat(), DIVIDENDS_FROM) if stored else HISTORY_FROM
+            rows, listed, currency = fetch_dividends(listing, since, now=now, http=http)
+            if currency != member["quote"]:
+                raise SourceError(f"{listing} answers in {currency}, the bars are in {member['quote']}")
+            bars = dict(zip(*closes(conn, member["id"])))
+            for row in rows:
+                row["in_prices"] = dividend_in_prices(bars, listed, row["ex_date"], row["amount"])
+            summary["inserted"], summary["updated"] = upsert_dividends(conn, member["id"], rows, currency, "yahoo", fetched_at=iso(now))
+            summary["listed"] = len(rows)
+            days = [date.fromisoformat(r["ex_date"]) for r in rows]
+            for gone in [d for d in stored if d >= since and d not in {r["ex_date"] for r in rows}]:
+                moved = any(abs((d - date.fromisoformat(gone)).days) <= DIVIDEND_MOVED_DAYS for d in days)
+                if moved:
+                    conn.execute("DELETE FROM dividends WHERE instrument_id = ? AND ex_date = ?", (member["id"], gone))
+                    conn.commit()
+                log(f"{member['symbol']}: the dividend of {gone} is no longer listed - {'its ex-date was moved' if moved else 'kept as stored'}")
+        except Exception as exc:       # never fatal for the run: the books use what is stored
+            summary["error"] = str(exc) if isinstance(exc, SourceError) else f"{type(exc).__name__}: {exc}"
+            if isinstance(exc, SourceError) and not unreachable and "HTTP 4" not in str(exc) and "answers in" not in str(exc):
+                unreachable = member["symbol"]
+            kept = conn.execute("SELECT COUNT(*) FROM dividends WHERE instrument_id = ?", (member["id"],)).fetchone()[0]
+            log(f"{member['symbol']}: dividends not read - {summary['error']}; the {kept} stored one(s) are kept")
+    read = [s for s in out.values() if not s["error"]]
+    if out:
+        log(f"shares: dividends read for {len(read)} of {len(out)}, {sum(s['inserted'] for s in read)} new, {sum(s['updated'] for s in read)} revised")
+    return out
+
+
+def dividends(conn, instrument_id, since=None):
+    """
+    {ex-date: gross amount per share} of the instrument's stored dividends
+    that count: from DIVIDENDS_FROM (`since`) on and not yet in the prices.
+    {} for a store from before the table (a read-only replay of one).
+    """
+    try:
+        rows = conn.execute("SELECT ex_date, amount FROM dividends WHERE instrument_id = ? AND ex_date >= ? AND in_prices = 0 ORDER BY ex_date",
+                            (instrument_id, DIVIDENDS_FROM if since is None else since)).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    return {r[0]: float(r[1]) for r in rows}
+
+
+def payments_in_prices(conn, instrument_id):
+    """
+    {ex-date: gross amount per share} of the stored special payments the
+    share's source has taken out of its older daily bars (in_prices 1),
+    whatever their date: what puts another source's as-traded prices from
+    before them on the bars' basis (MarketTrader.Prices).
+    """
+    try:
+        rows = conn.execute("SELECT ex_date, amount FROM dividends WHERE instrument_id = ? AND in_prices = 1 ORDER BY ex_date", (instrument_id,)).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    return {r[0]: float(r[1]) for r in rows}
+
+
+def dividend_between(table, after, upto):
+    """The gross dividend per share of a position held from `after` over to `upto`: every ex-date later than `after`, up to and including `upto`."""
+    return sum(amount for ex_date, amount in table.items() if after < ex_date <= upto) if table else 0.0
 
 
 HISTORY_FROM = "2016-01-01"     # the back-build's start: the Yahoo history of the five Euronext shares begins 2016-01-04
@@ -1573,7 +1757,73 @@ def _self_check():
     assert all(v["error"].startswith("HTTP 400") for v in own.values()) and len(calls) == len(own), (own, len(calls))
     print("intraday: ISO starts, open kline skipped, paging, upserts idempotent, a stored window is not fetched again, a failure is reported, not raised, "
           "a source failure skips the other instruments, a 4xx does not")
+    _dividend_check()
     print("MarketData self-check OK")
+
+
+def _dividend_check():
+    """The dividends (2026-12-23): read, stored once, one already in the prices left out, a failure keeping what is stored."""
+    conn = connect(":memory:")
+    install_universe(conn)
+    kbc = next(i for i in instruments(conn, "shares") if i["symbol"] == "KBC")
+    days = [(date(2027, 1, 4) + timedelta(days=j)).isoformat() for j in range(12)]
+    # the listed closes keep both drops; the stored bars keep the first (4 on 100) and have the second (2 on 96) taken out before it
+    listed = {d: 100.0 if d < days[4] else (96.0 if d < days[8] else 94.0) for d in days}
+    stored = {d: v * (1 - 2.0 / 96.0) if d < days[8] else v for d, v in listed.items()}
+    upsert_bars(conn, kbc["id"], [{"date": d, "open": v, "high": v, "low": v, "close": v, "volume": 1} for d, v in stored.items()], fetched_at="t")
+    stamp = lambda d: int(datetime.fromisoformat(d).replace(hour=8, tzinfo=timezone.utc).timestamp())
+    events, asked, currency = {days[4]: 4.0, days[8]: 2.0}, [], "EUR"
+
+    def yahoo(url):
+        asked.append(url)
+        if "KBC.BR" not in url:
+            raise SourceError("HTTP 404 from the chart")
+        quote = [listed[d] for d in days]
+        return {"chart": {"result": [{"meta": {"currency": currency, "exchangeTimezoneName": "Europe/Brussels"}, "timestamp": [stamp(d) for d in days],
+                                      "events": {"dividends": {str(stamp(d)): {"amount": a, "date": stamp(d)} for d, a in events.items()}},
+                                      "indicators": {"quote": [{"open": quote, "high": quote, "low": quote, "close": quote, "volume": [1] * len(days)}]}}]}}
+    now, lines = datetime(2027, 1, 16, tzinfo=timezone.utc), []
+    first = update_dividends(conn, now=now, http=yahoo, log=lines.append)
+    assert first["KBC"] == {"listed": 2, "inserted": 2, "updated": 0, "error": None}, first
+    assert len(asked) == 5 and all(first[s]["error"].startswith("HTTP 404") for s in ("SHELL", "INGA", "ABI", "UCB")), "one share's own failure stops no other"
+    assert update_dividends(conn, now=now, http=yahoo, log=lines.append)["KBC"] == {"listed": 2, "inserted": 0, "updated": 0, "error": None}, "read twice: nothing new"
+    assert [tuple(r) for r in conn.execute("SELECT ex_date, amount, currency, source, in_prices FROM dividends ORDER BY ex_date")] == [
+        (days[4], 4.0, "EUR", "yahoo", 0), (days[8], 2.0, "EUR", "yahoo", 1)], "the second is in the stored prices already"
+    assert payments_in_prices(conn, kbc["id"]) == {days[8]: 2.0}
+    # an amount converted at another day's rate is not a revision, a halved one (a 2:1 split) is
+    assert upsert_dividends(conn, kbc["id"], [{"ex_date": days[4], "amount": 4.1}], "EUR", "yahoo") == (0, 0)
+    assert upsert_dividends(conn, kbc["id"], [{"ex_date": days[4], "amount": 2.0}], "EUR", "yahoo") == (0, 1) and dividends(conn, kbc["id"]) == {days[4]: 2.0}
+    upsert_dividends(conn, kbc["id"], [{"ex_date": days[4], "amount": 4.0}], "EUR", "yahoo")
+    table = dividends(conn, kbc["id"])
+    assert table == {days[4]: 4.0} and dividends(conn, kbc["id"], since=days[5]) == {}, table
+    # bought on the ex-date: not entitled; sold on the ex-date: still paid
+    assert dividend_between(table, days[3], days[4]) == 4.0 and dividend_between(table, days[4], days[9]) == 0.0 and dividend_between({}, days[0], days[9]) == 0.0
+    # a dated break: an ex-date before DIVIDENDS_FROM is stored and does not count
+    upsert_dividends(conn, kbc["id"], [{"ex_date": "2026-11-04", "amount": 1.0}], "EUR", "yahoo")
+    assert dividends(conn, kbc["id"]) == table and len(dividends(conn, kbc["id"], since="2000-01-01")) == 2
+    # the source is down, answers in another currency, or no longer lists one: the stored ones stay and the log says so
+    def down(url):
+        asked.append(url)
+        raise SourceError("the chart: timed out")
+    asked.clear()
+    lines.clear()
+    failed = update_dividends(conn, now=now, http=down, log=lines.append)
+    assert len(asked) == 1 and all(s["error"] for s in failed.values()) and dividends(conn, kbc["id"]) == table, (asked, failed)
+    assert any(line.startswith("KBC: dividends not read") and "3 stored one(s) are kept" in line for line in lines), lines
+    currency = "USD"
+    assert "answers in USD" in update_dividends(conn, now=now, http=yahoo, log=lines.append)["KBC"]["error"] and dividends(conn, kbc["id"]) == table
+    currency = "EUR"
+    del events[days[4]]
+    events[days[5]] = 4.0
+    update_dividends(conn, now=now, http=yahoo, log=lines.append)
+    assert dividends(conn, kbc["id"]) == {days[5]: 4.0}, "a moved ex-date is not counted twice"
+    # a store from before the table reads as no dividends
+    bare = sqlite3.connect(":memory:")
+    assert dividends(bare, 1) == {} and payments_in_prices(bare, 1) == {}
+    conn.execute("DELETE FROM bars WHERE instrument_id = ?", (kbc["id"],))
+    conn.execute("DELETE FROM instruments WHERE id = ?", (kbc["id"],))
+    assert conn.execute("SELECT COUNT(*) FROM dividends").fetchone()[0] == 0, "an instrument taken out takes its dividends with it"
+    print("dividends: stored once per ex-date, one already in the prices not counted, none from before the break, a failed read keeps the stored ones")
 
 
 if __name__ == "__main__":

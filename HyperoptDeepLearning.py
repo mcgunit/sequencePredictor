@@ -35,7 +35,8 @@ from src.XGBoost import XGBoostKenoPredictor
 from src.Command import Command
 from src.Helpers import Helpers
 from src.DataFetcher import DataFetcher, tuner_fetch
-from src.HyperoptRunner import fail_stale_running_trials
+from src.HyperoptRunner import (fail_stale_running_trials, fail_waiting_trials, design_points, design_signature,
+                                stored_trials_fit)
 from src.TuningGate import challenge, make_defaults
 from src.TuningScore import attrs_for_trial
 from src import TuningResult as tres
@@ -44,6 +45,7 @@ from src import BacktestBook as backtestBook
 from src import SearchRanges as sranges
 from src import StudyArchive as sarchive
 from src import DeepLearningDecode as dlDecode
+from src import PlantedControl as planted
 
 
 
@@ -163,15 +165,14 @@ def configure_lstm(model, modelParams):
     model.setNumberOfLSTMLayers(modelParams["num_lstm_layers"])
     model.setNumberOfLstmUnits(modelParams["lstm_units"])
     model.setNumberOfBidrectionalLayers(modelParams["num_bidirectional_layers"])
-    model.setNumberOfBidirectionalLstmUnits(modelParams["bidirectional_lstm_units"])
+    # bidirectional_lstm_units, l2Regularization and optimizer_type are not set (2026-12-22): src/LSTM.py reads none
+    # of them, and the search space lists each with one value only (suggest_lstm_params)
     model.setDropout(modelParams["dropout"])
-    model.setL2Regularization(modelParams["l2Regularization"])
     model.setEarlyStopPatience(modelParams["earlyStopPatience"])
     model.setReduceLearningRatePAience(modelParams["reduceLearningRatePatience"])
     model.setReducedLearningRateFactor(modelParams["reduceLearningRateFactor"])
     model.setUseFinalLSTMLayer(modelParams["useFinalLSTMLayer"])
     model.setOutpuActivation(modelParams["outputActivation"])
-    model.setOptimizer(modelParams["optimizer_type"])
     model.setLearningRate(modelParams["learningRate"])
     model.setWindowSize(modelParams["windowSize"])
     model.setPredictionWindowSize(modelParams["windowSize"])
@@ -296,203 +297,218 @@ MODEL_REGISTRY = {
 }
 
 
-def suggest_tcn_params(trial, prefix):
-    """
-    Dedicated (not suggest_fused_params) Optuna param space for the
-    standalone TCN model - suggest_fused_params always includes an
-    "lstmUnits" knob for the Unified models' LSTM branch, which TCN doesn't
-    have (configure_tcn never reads it), so reusing it here would tune a
-    meaningless hyperparameter and log a dead key into bestParams_<game>.json.
-    """
-    return {
-        "batchSize": trial.suggest_categorical(f"{prefix}_batchSize", [4, 8, 16]),
-        "epochs": trial.suggest_categorical(f"{prefix}_epochs", [1000]),
-        "tcnUnits": trial.suggest_categorical(f"{prefix}_tcnUnits", [16, 32, 64, 128]),
-        "numTcnLayers": trial.suggest_int(f"{prefix}_numTcnLayers", 1, 3),
-        "dropout": trial.suggest_float(f"{prefix}_dropout", 0.1, 0.5, step=0.1),
-        "l2Regularization": trial.suggest_float(f"{prefix}_l2Regularization", 0.0001, 0.01, step=0.0001),
-        "learningRate": trial.suggest_float(f"{prefix}_learningRate", 0.00001, 0.001, step=0.00001),
-        "earlyStopPatience": trial.suggest_int(f"{prefix}_earlyStopPatience", 10, 100, step=10),
-        "reduceLearningRatePatience": trial.suggest_int(f"{prefix}_reduceLearningRatePatience", 10, 100, step=10),
-        "reduceLearningRateFactor": trial.suggest_float(f"{prefix}_reduceLearningRateFactor", 0.1, 0.9, step=0.1),
-        "windowSize": trial.suggest_int(f"{prefix}_windowSize", 2, 20, step=2),
-        "labelSmoothing": trial.suggest_float(f"{prefix}_labelSmoothing", 0.01, 0.1, step=0.01),
-        "numHeads": trial.suggest_categorical(f"{prefix}_numHeads", [2, 4, 8]),
-        "keyDim": trial.suggest_categorical(f"{prefix}_keyDim", [16, 32, 64]),
-        "yearsOfHistory": trial.suggest_categorical(f"{prefix}_yearsOfHistory", [10]),
-    }
+# --- The search space (the default search of 2026-12-22; src/DeepLearningTuning.py holds the numbers and why) ---
+# Each row searches the training knobs every row has (suggest_shared_params) and ONE size knob, on three values; its
+# other size knobs are fixed (FIXED_SIZES) at values the planted control (src/PlantedControl.py) passes with on the
+# pick3 shape. A fixed knob is still a suggest call - a one-value range or a one-value list - so its key is written
+# with the study's result and the gate scores the served value of it, never a code default the predictor does not
+# serve. FIXED_PARAMS lists them under their bestParams names for the one-time reset tool (src/ResetServedParams.py).
+SIZE_KNOB = {
+    "lstm_model": "lstm_units", "tcn_model": "tcnUnits", "unified_lstm_tcn_model": "lstmUnits",
+    "unified_lstm_gru_tcn_model": "lstmUnits", "transformer_model": "dModel", "gnn_model": "gcnUnits",
+    "autoencoder_model": "encoderUnits",
+}
+SIZE_CHOICES = {
+    "lstm_units": [16, 32, 64], "tcnUnits": [16, 32, 64], "lstmUnits": [16, 32, 64], "dModel": [32, 64, 128],
+    "gcnUnits": [16, 32, 64], "encoderUnits": [16, 32, 64],
+}
+FIXED_SIZES = {
+    "tcn_model": {"numTcnLayers": 2, "numHeads": 2, "keyDim": 16},
+    "unified_lstm_tcn_model": {"tcnUnits": 32, "numTcnLayers": 2, "numHeads": 2, "keyDim": 16},
+    "unified_lstm_gru_tcn_model": {"tcnUnits": 32, "gruUnits": 32, "numTcnLayers": 2, "numHeads": 2, "keyDim": 16},
+    "transformer_model": {"numLayers": 2, "numHeads": 4, "keyDim": 32, "ffnFactor": 4},
+    # one graph layer (2026-12-23): with two the planted control read the GNN as blind at every setting tried - the
+    # near-uniform co-occurrence graph of a dense game averages the numbers' embeddings into one vector
+    "gnn_model": {"numGcnLayers": 1, "embeddingDim": 16},
+    "autoencoder_model": {"latentDim": 16, "numEncoderLayers": 2},
+}
+# knobs suggested as a whole number (a one-value range); the other fixed sizes are one-value lists, as they were lists
+_INT_SIZES = ("numTcnLayers", "numLayers", "numGcnLayers", "numEncoderLayers")
 
 
-def suggest_fused_params(trial, prefix, include_gru):
+def _fixed_params():
+    """{bestParams key: value} of the settings this change fixes, for src/ResetServedParams.py (2026-12-22)."""
+    out = {"reduceLearningRateFactor": dlt.REDUCE_FACTOR, "labelSmoothing": dlt.predictor_defaults(None, {})["labelSmoothing"]}
+    for model_type, prefix in MODEL_PARAM_PREFIX.items():
+        out[f"{prefix}_reduceLearningRateFactor"] = dlt.REDUCE_FACTOR
+        for name, value in FIXED_SIZES.get(model_type, {}).items():
+            out[f"{prefix}_{name}"] = value
+    return out
+
+
+FIXED_PARAMS = _fixed_params()
+
+
+def suggest_shared_params(trial, key, game, aim, smoothing, window=dlt.WINDOW, lstm=False):
     """
-    Shared Optuna param space for UnifiedLstmTcn/UnifiedLstmGruTcn - every
-    suggest name is prefixed (see MODEL_PARAM_PREFIX) so each model type's
-    tuned values land under their own bestParams_<game>.json keys instead of
-    clobbering LSTM's (or each other's).
+    The knobs every row has, searched the same way on every row. key(name) gives the bestParams name ("<prefix>_<name>",
+    bare for the LSTM rows). smoothing: the row's own label smoothing, fixed under the skill aim (a one-value range)
+    and searched under the variety aim; None for a row that pins it itself (the Autoencoder). The LSTM rows read no
+    L2 penalty (src/LSTM.py builds no regulariser), so they are not given one to search.
     """
     params = {
-        "batchSize": trial.suggest_categorical(f"{prefix}_batchSize", [4, 8, 16]),
-        "epochs": trial.suggest_categorical(f"{prefix}_epochs", [1000]),
-        "lstmUnits": trial.suggest_categorical(f"{prefix}_lstmUnits", [16, 32, 64, 128]),
-        "tcnUnits": trial.suggest_categorical(f"{prefix}_tcnUnits", [16, 32, 64, 128]),
-        "numTcnLayers": trial.suggest_int(f"{prefix}_numTcnLayers", 1, 3),
-        "dropout": trial.suggest_float(f"{prefix}_dropout", 0.1, 0.5, step=0.1),
-        "l2Regularization": trial.suggest_float(f"{prefix}_l2Regularization", 0.0001, 0.01, step=0.0001),
-        "learningRate": trial.suggest_float(f"{prefix}_learningRate", 0.00001, 0.001, step=0.00001),
-        "earlyStopPatience": trial.suggest_int(f"{prefix}_earlyStopPatience", 10, 100, step=10),
-        "reduceLearningRatePatience": trial.suggest_int(f"{prefix}_reduceLearningRatePatience", 10, 100, step=10),
-        "reduceLearningRateFactor": trial.suggest_float(f"{prefix}_reduceLearningRateFactor", 0.1, 0.9, step=0.1),
-        "windowSize": trial.suggest_int(f"{prefix}_windowSize", 2, 20, step=2),
-        "labelSmoothing": trial.suggest_float(f"{prefix}_labelSmoothing", 0.01, 0.1, step=0.01),
-        "numHeads": trial.suggest_categorical(f"{prefix}_numHeads", [2, 4, 8]),
-        "keyDim": trial.suggest_categorical(f"{prefix}_keyDim", [16, 32, 64]),
-        "yearsOfHistory": trial.suggest_categorical(f"{prefix}_yearsOfHistory", [10]),
+        "batchSize": trial.suggest_categorical(key("batchSize"), dlt.batch_sizes(game, lstm)),
+        "epochs": trial.suggest_categorical(key("epochs"), [1000]),
+        "dropout": trial.suggest_float(key("dropout"), 0.1, 0.5, step=0.2),
+        "learningRate": trial.suggest_float(key("learningRate"), *dlt.LEARNING_RATE, log=True),
+        "earlyStopPatience": trial.suggest_int(key("earlyStopPatience"), 10, 40, step=10),
+        "reduceLearningRatePatience": trial.suggest_int(key("reduceLearningRatePatience"), 5, 20, step=5),
+        "reduceLearningRateFactor": trial.suggest_float(key("reduceLearningRateFactor"), dlt.REDUCE_FACTOR, dlt.REDUCE_FACTOR),
+        "windowSize": trial.suggest_int(key("windowSize"), window[0], window[1], step=window[2]),
+        "yearsOfHistory": trial.suggest_categorical(key("yearsOfHistory"), [10]),
     }
-    if include_gru:
-        params["gruUnits"] = trial.suggest_categorical(f"{prefix}_gruUnits", [16, 32, 64, 128])
+    if not lstm:
+        params["l2Regularization"] = trial.suggest_float(key("l2Regularization"), *dlt.L2, log=True)
+    if smoothing is not None:
+        params["labelSmoothing"] = (trial.suggest_float(key("labelSmoothing"), 0.01, 0.1, step=0.01) if aim == "variety"
+                                    else trial.suggest_float(key("labelSmoothing"), smoothing, smoothing))
     return params
 
 
-def suggest_transformer_params(trial, prefix):
-    """
-    Optuna param space for the Transformer model - every suggest name is
-    prefixed (see MODEL_PARAM_PREFIX) so the tuned values land under the
-    transformer_* keys Predictor.py's runUnifiedDeepLearningModels reads.
-    """
-    return {
-        "batchSize": trial.suggest_categorical(f"{prefix}_batchSize", [4, 8, 16]),
-        "epochs": trial.suggest_categorical(f"{prefix}_epochs", [1000]),
-        "dModel": trial.suggest_categorical(f"{prefix}_dModel", [32, 64, 128]),
-        "numLayers": trial.suggest_int(f"{prefix}_numLayers", 1, 3),
-        "numHeads": trial.suggest_categorical(f"{prefix}_numHeads", [2, 4, 8]),
-        "keyDim": trial.suggest_categorical(f"{prefix}_keyDim", [16, 32, 64]),
-        "ffnFactor": trial.suggest_categorical(f"{prefix}_ffnFactor", [2, 4]),
-        "dropout": trial.suggest_float(f"{prefix}_dropout", 0.1, 0.5, step=0.1),
-        "l2Regularization": trial.suggest_float(f"{prefix}_l2Regularization", 0.0001, 0.01, step=0.0001),
-        "learningRate": trial.suggest_float(f"{prefix}_learningRate", 0.00001, 0.001, step=0.00001),
-        "earlyStopPatience": trial.suggest_int(f"{prefix}_earlyStopPatience", 10, 100, step=10),
-        "reduceLearningRatePatience": trial.suggest_int(f"{prefix}_reduceLearningRatePatience", 10, 100, step=10),
-        "reduceLearningRateFactor": trial.suggest_float(f"{prefix}_reduceLearningRateFactor", 0.1, 0.9, step=0.1),
-        # Deliberately longer windows than the other DL models' 2-20 range:
-        # self-attention can weight ANY draw in the window equally easily, so
-        # long-range context is this model's whole point (see
-        # TransformerModel.py's class comment) - a short window would reduce
-        # it to an expensive TCN.
-        "windowSize": trial.suggest_int(f"{prefix}_windowSize", 10, 40, step=5),
-        "labelSmoothing": trial.suggest_float(f"{prefix}_labelSmoothing", 0.01, 0.1, step=0.01),
-        "yearsOfHistory": trial.suggest_categorical(f"{prefix}_yearsOfHistory", [10]),
-    }
+def suggest_size_params(trial, key, model_type):
+    """The row's one searched size (SIZE_KNOB on SIZE_CHOICES) and its fixed sizes (FIXED_SIZES)."""
+    knob = SIZE_KNOB[model_type]
+    params = {knob: trial.suggest_categorical(key(knob), SIZE_CHOICES[knob])}
+    for name, value in FIXED_SIZES.get(model_type, {}).items():
+        params[name] = (trial.suggest_int(key(name), value, value) if name in _INT_SIZES
+                        else trial.suggest_categorical(key(name), [value]))
+    return params
 
 
-def suggest_gnn_params(trial, prefix):
+def suggest_prefixed_params(trial, model_type, game=None, aim=None):
     """
-    Optuna param space for the GNN model - prefixed gnn_* names to match
-    Predictor.py's reads. No numHeads/keyDim: the model has no attention
-    block (see configure_gnn).
+    The search space of a row with prefixed keys (every row but the LSTM): every suggest name is prefixed (see
+    MODEL_PARAM_PREFIX) so each model type's tuned values land under their own bestParams_<game>.json keys - the keys
+    Predictor.py's runUnifiedDeepLearningModels reads - instead of clobbering the LSTM's or each other's.
     """
-    return {
-        "batchSize": trial.suggest_categorical(f"{prefix}_batchSize", [4, 8, 16]),
-        "epochs": trial.suggest_categorical(f"{prefix}_epochs", [1000]),
-        "gcnUnits": trial.suggest_categorical(f"{prefix}_gcnUnits", [16, 32, 64]),
-        "numGcnLayers": trial.suggest_int(f"{prefix}_numGcnLayers", 1, 3),
-        "embeddingDim": trial.suggest_categorical(f"{prefix}_embeddingDim", [8, 16, 32]),
-        # Recency weight of the co-occurrence adjacency (a pair seen `age`
-        # draws ago contributes decay^age): 0.99 keeps roughly the last ~70
-        # draws relevant (half-life), 0.9999 makes the graph near-static over
-        # years of history - the interesting regimes live between those.
-        "decay": trial.suggest_float(f"{prefix}_decay", 0.99, 0.9999),
-        "dropout": trial.suggest_float(f"{prefix}_dropout", 0.1, 0.5, step=0.1),
-        "l2Regularization": trial.suggest_float(f"{prefix}_l2Regularization", 0.0001, 0.01, step=0.0001),
-        "learningRate": trial.suggest_float(f"{prefix}_learningRate", 0.00001, 0.001, step=0.00001),
-        "earlyStopPatience": trial.suggest_int(f"{prefix}_earlyStopPatience", 10, 100, step=10),
-        "reduceLearningRatePatience": trial.suggest_int(f"{prefix}_reduceLearningRatePatience", 10, 100, step=10),
-        "reduceLearningRateFactor": trial.suggest_float(f"{prefix}_reduceLearningRateFactor", 0.1, 0.9, step=0.1),
-        "windowSize": trial.suggest_int(f"{prefix}_windowSize", 2, 20, step=2),
-        "labelSmoothing": trial.suggest_float(f"{prefix}_labelSmoothing", 0.01, 0.1, step=0.01),
-        "yearsOfHistory": trial.suggest_categorical(f"{prefix}_yearsOfHistory", [10]),
-    }
+    prefix = MODEL_PARAM_PREFIX[model_type]
+    key = lambda name: f"{prefix}_{name}"
+    defaults = dlt.predictor_defaults(prefix, {})
+    autoencoder = model_type == "autoencoder_model"
+    # The Transformer searches longer windows than the other rows: self-attention can weight any draw in the window
+    # equally easily, so long-range context is its whole point (TransformerModel.py's class comment). The TCN
+    # searches shorter ones (2026-12-23): it is blind to a dependency on the newest draw at window 12
+    # (src/DeepLearningTuning.WINDOW_TCN).
+    window = dlt.window_for(prefix)
+    params = suggest_shared_params(trial, key, game, aim, None if autoencoder else defaults[key("labelSmoothing")], window)
+    params.update(suggest_size_params(trial, key, model_type))
+    if model_type == "gnn_model":
+        # Recency weight of the co-occurrence adjacency (a pair seen `age` draws ago contributes decay^age): 0.99
+        # keeps roughly the last ~70 draws relevant (half-life), 0.9999 makes the graph near-static over years of
+        # history - the interesting regimes live between those. Not part of the 2026-12-22 review: searched as before.
+        params["decay"] = trial.suggest_float(key("decay"), 0.99, 0.9999)
+    if autoencoder:
+        # Pinned to 0.0, NOT searched: the autoencoder's reconstruction NLL doubles as the anomaly signal (see
+        # AutoencoderAnomaly.py's computeAnomalyScores) and label smoothing puts a floor under every class
+        # probability, which would bias that NLL floor and mask predictability spikes. Kept as a suggest so the key
+        # still lands in bestParams_<game>.json for Predictor.py to read.
+        params["labelSmoothing"] = trial.suggest_categorical(key("labelSmoothing"), [0.0])
+    return params
 
 
-def suggest_autoencoder_params(trial, prefix):
-    """
-    Optuna param space for the Autoencoder model - prefixed autoencoder_*
-    names to match Predictor.py's reads. No numHeads/keyDim: pure Conv1D
-    encoder / Dense decoder around the latent bottleneck.
-    """
-    return {
-        "batchSize": trial.suggest_categorical(f"{prefix}_batchSize", [4, 8, 16]),
-        "epochs": trial.suggest_categorical(f"{prefix}_epochs", [1000]),
-        "latentDim": trial.suggest_categorical(f"{prefix}_latentDim", [4, 8, 16, 32]),
-        "encoderUnits": trial.suggest_categorical(f"{prefix}_encoderUnits", [16, 32, 64, 128]),
-        "numEncoderLayers": trial.suggest_int(f"{prefix}_numEncoderLayers", 1, 3),
-        "dropout": trial.suggest_float(f"{prefix}_dropout", 0.1, 0.5, step=0.1),
-        "l2Regularization": trial.suggest_float(f"{prefix}_l2Regularization", 0.0001, 0.01, step=0.0001),
-        "learningRate": trial.suggest_float(f"{prefix}_learningRate", 0.00001, 0.001, step=0.00001),
-        "earlyStopPatience": trial.suggest_int(f"{prefix}_earlyStopPatience", 10, 100, step=10),
-        "reduceLearningRatePatience": trial.suggest_int(f"{prefix}_reduceLearningRatePatience", 10, 100, step=10),
-        "reduceLearningRateFactor": trial.suggest_float(f"{prefix}_reduceLearningRateFactor", 0.1, 0.9, step=0.1),
-        "windowSize": trial.suggest_int(f"{prefix}_windowSize", 2, 20, step=2),
-        # Pinned to 0.0, NOT searched: the autoencoder's reconstruction NLL
-        # doubles as the anomaly signal (see AutoencoderAnomaly.py's
-        # computeAnomalyScores) and label smoothing puts a floor under every
-        # class probability, which would bias that NLL floor and mask
-        # predictability spikes. Kept as a suggest so the key still lands in
-        # bestParams_<game>.json for Predictor.py to read.
-        "labelSmoothing": trial.suggest_categorical(f"{prefix}_labelSmoothing", [0.0]),
-        "yearsOfHistory": trial.suggest_categorical(f"{prefix}_yearsOfHistory", [10]),
-    }
+# The one value each of the three settings the LSTM rows never read is listed with (suggest_lstm_params): what the
+# network does anyway (Adam, no L2 penalty to speak of, the layer sized by lstm_units)
+UNREAD_LSTM = {"optimizer_type": "adam", "l2Regularization": 0.0001, "bidirectional_lstm_units": 16}
 
 
-def suggest_lstm_params(trial):
-    """The LSTM's search space. Unprefixed - matches Predictor.py's existing LSTM setter block, which reads these same
-    bare keys. Don't add a prefix here, it would break that."""
-    return {
-        "yearsOfHistory": trial.suggest_categorical("yearsOfHistory", [10]),
-        "epochs": trial.suggest_categorical("epochs", [1000]),
-        "batchSize": trial.suggest_categorical("batchSize", [4]),
+def suggest_lstm_params(trial, game=None, aim=None):
+    """
+    The LSTM's search space. Unprefixed - matches Predictor.py's existing LSTM setter block, which reads these same
+    bare keys. Don't add a prefix here, it would break that.
+
+    optimizer_type, l2Regularization and bidirectional_lstm_units are not searched since 2026-12-22 (audit finding
+    dl-core-and-fixes-5): src/LSTM.py always builds one Bidirectional(LSTM(lstm_units)) trained with Adam and no
+    regulariser, so the three were searched (4 x 5 x 100 values) without any of them changing the network. They are
+    one-value lists now (2026-12-23), like num_lstm_layers, num_bidirectional_layers, useFinalLSTMLayer,
+    outputActivation and useTopPrediction, which the row does not read either: still asked for, so the gate's
+    references and a backtest's "Run again" of a run from before (RunBacktest.replay_mismatch compares the settings a
+    trial was asked for) keep naming them, and never set on the model (configure_lstm). Admin > Parameters lists
+    them as stored but not read.
+    """
+    key = lambda name: name
+    params = suggest_shared_params(trial, key, game, aim, None, lstm=True)
+    params.update(suggest_size_params(trial, key, "lstm_model"))
+    # labelSmoothing is fixed under both aims: the row this study trains (LSTM Base) has no smoothing in its loss, so
+    # the knob cannot move its score; the value written is what LSTM Smoothed serves, and that is its code default.
+    smoothing = dlt.predictor_defaults(None, {})["labelSmoothing"]
+    params.update({
+        "labelSmoothing": trial.suggest_float("labelSmoothing", smoothing, smoothing),
         "num_lstm_layers": trial.suggest_categorical("num_lstm_layers", [1]),
         "num_bidirectional_layers": trial.suggest_categorical("num_bidirectional_layers", [1]),
-        "lstm_units": trial.suggest_categorical("lstm_units", [16, 32, 64, 128, 256]),
-        "bidirectional_lstm_units": trial.suggest_categorical("bidirectional_lstm_units", [16, 32, 64, 128, 256]),
-        "dropout": trial.suggest_float("dropout", 0.1, 0.5, step=0.1),
-        "l2Regularization": trial.suggest_float("l2Regularization", 0.0001, 0.01, step=0.0001),
-        "earlyStopPatience": trial.suggest_int("earlyStopPatience", 10, 100, step=10),
-        "reduceLearningRatePatience": trial.suggest_int("reduceLearningRatePatience", 10, 100, step=10),
-        "reduceLearningRateFactor": trial.suggest_float("reduceLearningRateFactor", 0.1, 0.9, step=0.1),
+        "bidirectional_lstm_units": trial.suggest_categorical("bidirectional_lstm_units", [UNREAD_LSTM["bidirectional_lstm_units"]]),
+        "l2Regularization": trial.suggest_categorical("l2Regularization", [UNREAD_LSTM["l2Regularization"]]),
+        "optimizer_type": trial.suggest_categorical("optimizer_type", [UNREAD_LSTM["optimizer_type"]]),
         "useFinalLSTMLayer": trial.suggest_categorical("useFinalLSTMLayer", [False]),
         "outputActivation": trial.suggest_categorical("outputActivation", ["softmax"]),  # keep fixed unless needed
-        "optimizer_type": trial.suggest_categorical("optimizer_type", ["adam", "rmsprop", "adagrad", "nadam"]), # "sgd", does not work with categorical crossentropy
-        "learningRate": trial.suggest_float("learningRate", 0.00001, 0.001, step=0.00001),
-        "windowSize": trial.suggest_int("windowSize", 2, 20, step=2),
         "useTopPrediction": trial.suggest_categorical("useTopPrediction", [False]),
-        "labelSmoothing": trial.suggest_float("labelSmoothing", 0.01, 0.1, step=0.01)
-    }
+    })
+    return params
+
+
+SPACE_GAMES = ("euromillions", "lotto", "eurodreams", "jokerplus", "keno", "pick3", "vikinglotto")
+
+
+def row_space(model_type, game, aim=None, ranges=None):
+    """The knobs a row searches on a game (src/SearchRanges.probe), under the run's own --ranges / --choices if any."""
+    aim = aim or dlt.AIM
+    return sranges.probe(lambda trial: suggest_model_params(
+        sranges.RangedTrial(trial, ranges) if ranges else trial, model_type, game, aim))
 
 
 def search_spaces():
-    """{model type: {game: [knob]}}: each model's search space, the same on every game (src/SearchRanges.probe)."""
-    games = ("euromillions", "lotto", "eurodreams", "jokerplus", "keno", "pick3", "vikinglotto")
-    return {model_type: {game: knobs for game in games}
-            for model_type in MODEL_DISPLAY_NAMES
-            for knobs in [sranges.probe(lambda trial: suggest_model_params(trial, model_type))]}
+    """{model type: {game: [knob]}}: each model's search space under the default aim (src/SearchRanges.probe). The
+    batch sizes differ by game since 2026-12-22; under the skill aim the label smoothing is one value."""
+    return {model_type: {game: row_space(model_type, game) for game in SPACE_GAMES} for model_type in MODEL_DISPLAY_NAMES}
 
 
-def suggest_model_params(trial, model_type):
+def suggest_model_params(trial, model_type, game=None, aim=None):
     """
     The settings one trial trains `model_type` with (moved out of the objective on 10 Nov 2026, so RunBacktest.py's
-    deep-learning backtests ask for exactly the tuner's settings, answered with the served values).
+    deep-learning backtests ask for exactly the tuner's settings, answered with the served values). game and aim
+    (2026-12-22): the batch sizes depend on the game and the label smoothing is searched under the variety aim only;
+    a caller that names neither (a backtest, whose trial answers with the served values whatever the range) gets the
+    skill aim's space.
     """
     if model_type == "lstm_model":
-        return suggest_lstm_params(trial)
-    if model_type == "tcn_model":
-        return suggest_tcn_params(trial, MODEL_PARAM_PREFIX[model_type])
-    if model_type == "transformer_model":
-        return suggest_transformer_params(trial, MODEL_PARAM_PREFIX[model_type])
-    if model_type == "gnn_model":
-        return suggest_gnn_params(trial, MODEL_PARAM_PREFIX[model_type])
-    if model_type == "autoencoder_model":
-        return suggest_autoencoder_params(trial, MODEL_PARAM_PREFIX[model_type])
-    return suggest_fused_params(trial, MODEL_PARAM_PREFIX[model_type], include_gru=(model_type == "unified_lstm_gru_tcn_model"))
+        return suggest_lstm_params(trial, game, aim)
+    return suggest_prefixed_params(trial, model_type, game, aim)
+
+
+def design_for(model_type, game, count, aim=None, ranges=None):
+    """
+    (points, distributions) of the row's fixed design on a game (src/HyperoptRunner.design_points): `count` points
+    over what the row's search asks a trial for - under the run's own --ranges / --choices if any - the same on every
+    call. The design is named by the row's study without a tag, so a run with changed ranges moves the points inside
+    the new ranges rather than drawing other ones.
+    """
+    aim = aim or dlt.AIM
+    return design_points(lambda trial: suggest_model_params(sranges.RangedTrial(trial, ranges) if ranges else trial,
+                                                            model_type, game, aim),
+                         count, key=dlt.study_name(game, model_type, aim), with_distributions=True)
+
+
+def enqueue_design(study, points, key, known=()):
+    """
+    Queues the design's points as the study's next trials (Optuna hands a waiting trial out before it samples one),
+    each marked with its place in the design (the user attribute src/HyperoptRunner.enqueue_design writes). Points a
+    stopped run left waiting are cleared first, and a point this run already finished (complete or pruned; `known`
+    are the trial numbers from before the run) is not queued again - so the same command after a stop runs only the
+    points it still lacks. Returns how many were queued.
+    """
+    signature = design_signature(points)
+    done = set()
+    for t in study.get_trials(deepcopy=False):
+        mark = t.user_attrs.get("design") or {}
+        if t.number not in set(known or ()) and t.state.name in ("COMPLETE", "PRUNED") and mark.get("signature") == signature:
+            done.add(mark.get("point"))
+    fail_waiting_trials(study)
+    queued = 0
+    for index, point in enumerate(points):
+        if index in done:
+            continue
+        study.enqueue_trial(dict(point), user_attrs={"design": {"key": key, "point": index, "of": len(points), "signature": signature}})
+        queued += 1
+    return queued
 
 
 def is_running():
@@ -679,6 +695,83 @@ def process_single_history_entry(args):
 
 
 
+# --- The planted positive control of a study's result (2026-12-22, src/PlantedControl.py) ---
+# The decision (audit findings dl-core-and-fixes-1 and -2): a tuner that minimises the validation loss on a draw
+# without signal picks the most regularised settings, and those can be blind - pick3's UnifiedLstmTcn at its tuned
+# settings could not learn a planted dependency of 0.63 nats per position. So every study's result is trained on
+# planted histories before it is recorded: the settings the gate would write, or - when the gate keeps what is
+# served - this run's best trial (what "Apply this run's best" would write). The gate's record carries the verdict
+# ("planted_control": passed / blind, the weakest strength seen, the settings it ran at - of the gate's write; a
+# best trial the gate did not write is "planted_challenger", see planted_fields); nothing is blocked on it.
+# Cost: the ladder is 3 seeds x 2 warm-started days per strength, each run capped at 60 epochs and the run's
+# --train-seconds - at most 6 trainings when the strongest plant fails, 18 when all three strengths pass (on this
+# server's CPU, 22 Dec 2026: about 6 minutes a strength for UnifiedLstmTcn with the three seeds side by side).
+PLANTED_MODE = "ladder"
+# runs side by side on the CPU (one per seed); on a GPU the runs go one after the other
+PLANTED_JOBS = 3
+
+
+def planted_target(outcome, challenger_params):
+    """(params, of) the control trains: the gate's write when there is one ("gate"), else this run's best trial
+    ("challenger"), else (None, None) - a study without a scored trial has nothing to check."""
+    if outcome.get("params"):
+        return dict(outcome["params"]), "gate"
+    if challenger_params:
+        return dict(challenger_params), "challenger"
+    return None, None
+
+
+def planted_control_of(model_type, game, served, target, of, mode, train_seconds=None, log=print, run=None):
+    """
+    The control's record for the gate's record (src/PlantedControl.brief, with "of" and "game"), or None when it is
+    off or there is nothing to check. `served` is the game's bestParams and `target` the values laid over it: the
+    control trains the row as it would be served with them. A run with a smaller --train-seconds than production's gives
+    the control production's (2026-12-23): under a few seconds every row reads blind, whatever its settings. It never
+    raises: a control that could not be run is a record that says so ("status": "error"), and the study's result
+    stands either way.
+    """
+    if mode == "off" or not target:
+        return None
+    try:
+        merged = dict(served or {})
+        merged.update(target)
+        params, defaulted = planted.row_params(model_type, merged)
+        device = "cpu" if os.environ.get("CUDA_VISIBLE_DEVICES") == "-1" else "gpu"
+        record = (run or planted.run_control)(
+            model_type, params, shape=planted.shape_for(game), mode=mode,
+            train_seconds=max(int(train_seconds), dlt.TRAIN_SECONDS) if train_seconds else None,
+            device=device, jobs=PLANTED_JOBS if device == "cpu" else 1, at_default=defaulted, log=log)
+        out = planted.brief(record)
+    except Exception as e:
+        log(f"Planted control of {model_type} on {game} could not be run: {e}")
+        out = {"version": planted.VERSION, "model": model_type, "status": "error", "passed": None, "blind": None,
+               "weakest": None, "label": None, "error": str(e)[:300]}
+    out["of"] = of
+    out["game"] = game
+    return out
+
+
+def planted_fields(record, of, previous, served):
+    """
+    What the gate's record keeps of the controls (2026-12-23). "planted_control" is always of what the row is served
+    with once this record is written: the control of the gate's write, or - when the gate keeps what is served - the
+    control the row's record already carried, as long as it still describes the served settings
+    (src/PlantedControl.is_current; one that does not is dropped, never shown for other settings). The control of
+    this run's best trial, which the gate did not write, is kept beside it as "planted_challenger": Apply on the
+    Hyperopts page makes it the record's control when that trial is applied by hand.
+    """
+    out = {}
+    if record is not None and of == "gate":
+        out["planted_control"] = record
+        return out
+    carried = previous.get("planted_control") if isinstance(previous, dict) else None
+    if isinstance(carried, dict) and carried.get("status") in ("passed", "blind") and planted.is_current(carried, served):
+        out["planted_control"] = carried
+    if record is not None:
+        out["planted_challenger"] = record
+    return out
+
+
 # Wall-clock budget per trial (CLI --trial-timeout; module level so the
 # spawned children, which re-import this file, see a value too).
 TRIAL_TIMEOUT_SECONDS = 7200
@@ -837,12 +930,25 @@ STORAGE = "sqlite:///db.sqlite3"
 
 def history_stamps(history, root, games, models, aim, tag, name_of):
     """{study key: stamp} for the studies of this run that are started fresh unless they already carry the stamp:
-    the run's own --fresh / --history-from and the row's mark of the Hyperopts page (config/hyperoptFresh.json)."""
+    the run's own --fresh / --history-from, the row's mark of the Hyperopts page (config/hyperoptFresh.json) and the
+    search space's own stamp (space_history)."""
     history = history or {}
-    stamps = {name_of(game, model): sarchive.latest(history.get(""), history.get(model),
+    stamps = {name_of(game, model): sarchive.latest(history.get(""), history.get(model), dlt.SPACE_STAMP,
                                                     sarchive.mark_for(root, "deeplearning", model, game, aim, tag))
               for game in games for model in models}
     return {key: stamp for key, stamp in stamps.items() if stamp}
+
+
+def space_history(history):
+    """
+    The run's fresh start for src/StudyArchive.ensure with the search space's own stamp in it (2026-12-22): a study
+    whose trials were made before src/DeepLearningTuning.SPACE_STAMP holds the learning rate and the L2 penalty on
+    linear scales and size lists with other choices, which Optuna refuses beside the new ones - so it is archived and
+    started fresh once, whatever the run asked for. A study started fresh at or after the stamp continues.
+    """
+    history = dict(history or {})
+    history[""] = sarchive.latest(history.get(""), dlt.SPACE_STAMP)
+    return history
 
 
 def with_history(settings, stamps):
@@ -1145,15 +1251,21 @@ def _self_check():
     root = tempfile.mkdtemp(prefix="dl-tuner-history-")
     try:
         nameOf = lambda game, model: f"{game}-{model}-variety"
-        assert history_stamps(None, root, ["pick3"], ["lstm_model"], "variety", None, nameOf) == {}
-        asked = {"": "20261222T101500Z", "gnn_model": "20261223T000000Z"}
+        # the search space's own stamp (2026-12-23) is every study's fresh start until a later one is asked for
+        assert history_stamps(None, root, ["pick3"], ["lstm_model"], "variety", None, nameOf) == {"pick3-lstm_model-variety": dlt.SPACE_STAMP}
+        assert history_stamps({"": "20261201T000000Z"}, root, ["pick3"], ["lstm_model"], "variety", None, nameOf) == {"pick3-lstm_model-variety": dlt.SPACE_STAMP}, \
+            "a fresh start asked for before the space changed does not undo the space's own"
+        asked = {"": "20270102T101500Z", "gnn_model": "20270103T000000Z"}
         stamps = history_stamps(asked, root, ["pick3"], ["lstm_model", "gnn_model"], "variety", None, nameOf)
-        assert stamps == {"pick3-lstm_model-variety": "20261222T101500Z", "pick3-gnn_model-variety": "20261223T000000Z"}, stamps
+        assert stamps == {"pick3-lstm_model-variety": "20270102T101500Z", "pick3-gnn_model-variety": "20270103T000000Z"}, stamps
         os.makedirs(os.path.join(root, "config"))
         with open(os.path.join(root, sarchive.MARKS_FILE), "w") as f:
-            json.dump({sarchive.mark_key("deeplearning", "lstm_model", "pick3", "variety"): {"at": "20261224T000000Z"},
-                       sarchive.mark_key("deeplearning", "lstm_model", "pick3", "skill"): {"at": "20261225T000000Z"}}, f)
-        assert history_stamps(None, root, ["pick3"], ["lstm_model", "gnn_model"], "variety", None, nameOf) == {"pick3-lstm_model-variety": "20261224T000000Z"}
+            json.dump({sarchive.mark_key("deeplearning", "lstm_model", "pick3", "variety"): {"at": "20270104T000000Z"},
+                       sarchive.mark_key("deeplearning", "lstm_model", "pick3", "skill"): {"at": "20270105T000000Z"}}, f)
+        assert history_stamps(None, root, ["pick3"], ["lstm_model", "gnn_model"], "variety", None, nameOf) == {
+            "pick3-lstm_model-variety": "20270104T000000Z", "pick3-gnn_model-variety": dlt.SPACE_STAMP}
+        assert space_history(None) == {"": dlt.SPACE_STAMP} and space_history({"": "20270102T101500Z", "gnn_model": "20261201T000000Z"}) == {
+            "": "20270102T101500Z", "gnn_model": "20261201T000000Z"}
         settings = dlt.run_settings(["pick3"], ["lstm_model"], 15, 3, 240, True, "variety", 0.025)
         assert with_history(settings, {}) == settings and "historyFrom" not in settings
         fresh = with_history(settings, {"pick3-lstm_model-variety": "20261222T101500Z"})
@@ -1178,6 +1290,256 @@ def _self_check():
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print("HyperoptDeepLearning self-check passed")
+
+
+def _self_check_search():
+    """
+    python3 -c "import HyperoptDeepLearning; HyperoptDeepLearning._self_check_search()" (2026-12-23): the default
+    search of 22 Dec 2026 - the scales, steps, fixed settings and batch sizes each row searches, the fixed design
+    (the same points every run, queued, a resumed run only the ones it lacks), the fresh start of a study from before
+    the space changed, the gate's references on values the new lists do not hold, and the planted control's place
+    in the record. Trains nothing; the studies are in memory.
+    """
+    games = ("pick3", "lotto")
+    knobs = lambda model, game, aim="skill", ranges=None: {k["key"]: k for k in row_space(model, game, aim, ranges)}
+    for model_type in MODEL_DISPLAY_NAMES:
+        prefix = MODEL_PARAM_PREFIX.get(model_type)
+        key = (lambda name, prefix=prefix: f"{prefix}_{name}" if prefix else name)
+        for game in games:
+            space = knobs(model_type, game)
+            rate = space[key("learningRate")]
+            assert rate["log"] is True and (rate["low"], rate["high"]) == dlt.LEARNING_RATE and not rate.get("step"), rate
+            patience, reduce = space[key("earlyStopPatience")], space[key("reduceLearningRatePatience")]
+            assert (patience["low"], patience["high"], patience["step"]) == (10, 40, 10), patience
+            assert (reduce["low"], reduce["high"], reduce["step"]) == (5, 20, 5), reduce
+            factor = space[key("reduceLearningRateFactor")]
+            assert factor["low"] == factor["high"] == dlt.REDUCE_FACTOR, "a fixed setting is a one-value range, still asked for"
+            window = space[key("windowSize")]
+            wanted = {"transformer_model": (10, 40, 10), "tcn_model": (2, 8, 2)}.get(model_type, (4, 20, 8))
+            assert (window["low"], window["high"], window["step"]) == wanted == dlt.window_for(prefix), (model_type, window)
+            dropout = space[key("dropout")]
+            assert (dropout["low"], dropout["high"], dropout["step"]) == (0.1, 0.5, 0.2), dropout
+            batch = space[key("batchSize")]["choices"]
+            assert batch == ([16, 32, 64] if game == "pick3" else [4] if model_type == "lstm_model" else [4, 8, 16]), (model_type, game, batch)
+            if model_type == "lstm_model":
+                # audit finding dl-core-and-fixes-5: the three settings src/LSTM.py never reads are not searched -
+                # each is one value, still asked for (a run from before can be run again, the references name them)
+                for name, value in UNREAD_LSTM.items():
+                    assert space[name].get("choices") == [value], (name, space[name])
+            else:
+                penalty = space[key("l2Regularization")]
+                assert penalty["log"] is True and (penalty["low"], penalty["high"]) == dlt.L2 and not penalty.get("step"), penalty
+            # one size is searched, on three values; every other size is one value
+            size = space[key(SIZE_KNOB[model_type])]
+            assert size["choices"] == SIZE_CHOICES[SIZE_KNOB[model_type]] and len(size["choices"]) == 3, size
+            for name, value in FIXED_SIZES.get(model_type, {}).items():
+                knob = space[key(name)]
+                assert knob.get("choices") == [value] or knob.get("low") == knob.get("high") == value, (model_type, name, knob)
+                assert FIXED_PARAMS[key(name)] == value
+                assert dlt.predictor_defaults(prefix, {})[key(name)] == value, f"{key(name)} is fixed at the value the predictor serves without it"
+            # the label smoothing: one value under the skill aim, searched under the variety aim (the Autoencoder pins
+            # 0.0, and the LSTM study trains the row that has no smoothing in its loss)
+            smooth, varied = space[key("labelSmoothing")], knobs(model_type, game, "variety")[key("labelSmoothing")]
+            if model_type == "autoencoder_model":
+                assert smooth.get("choices") == [0.0] and varied.get("choices") == [0.0]
+            else:
+                default = dlt.predictor_defaults(prefix, {})[key("labelSmoothing")]
+                assert smooth["low"] == smooth["high"] == default, smooth
+                if model_type == "lstm_model":
+                    assert varied["low"] == varied["high"] == default
+                else:
+                    assert (varied["low"], varied["high"], varied["step"]) == (0.01, 0.1, 0.01), varied
+            free = [k for k in space.values() if (len(k["choices"]) > 1 if k.get("choices") else k["low"] != k["high"])]
+            # the review's column: seven training settings and one size (the LSTM no L2; the GNN its decay besides)
+            assert len(free) <= (9 if model_type == "gnn_model" else 8), f"{model_type} on {game}: {len(free)} free settings"
+    assert FIXED_PARAMS["reduceLearningRateFactor"] == FIXED_PARAMS["gnn_reduceLearningRateFactor"] == dlt.REDUCE_FACTOR
+    assert FIXED_PARAMS["gnn_numGcnLayers"] == 1, "two graph layers wash a number's identity out (the planted control, 23 Dec 2026)"
+    assert search_spaces()["tcn_model"]["pick3"] == row_space("tcn_model", "pick3", dlt.AIM)
+
+    # the run's own --ranges / --choices still lay over the space, and the design moves inside them
+    held = sranges.parse("tcn_learningRate,0.001,0.002", "tcn_tcnUnits,2,16,32")
+    narrowed = knobs("tcn_model", "pick3", "skill", held)
+    assert (narrowed["tcn_learningRate"]["low"], narrowed["tcn_learningRate"]["high"]) == (0.001, 0.002) and narrowed["tcn_tcnUnits"]["choices"] == [16, 32]
+    points, _ = design_for("tcn_model", "pick3", 12, "skill", held)
+    assert all(0.001 <= p["tcn_learningRate"] <= 0.002 and p["tcn_tcnUnits"] in (16, 32) for p in points), points
+
+    # the fixed design: the same points on every call, inside the ranges, another row another design
+    for model_type in MODEL_DISPLAY_NAMES:
+        points, distributions = design_for(model_type, "pick3", dlt.TRIALS, "skill")
+        again, _ = design_for(model_type, "pick3", dlt.TRIALS, "skill")
+        assert points == again and len(points) == dlt.TRIALS, (model_type, len(points))
+        space = knobs(model_type, "pick3")
+        assert set(points[0]) == set(space) == set(distributions), set(points[0]) ^ set(space)
+        for point in points:
+            for name, value in point.items():
+                knob = space[name]
+                assert (value in knob["choices"]) if knob.get("choices") else (knob["low"] - 1e-12 <= value <= knob["high"] + 1e-12), (name, value)
+        rates = sorted({p[(MODEL_PARAM_PREFIX[model_type] + "_" if model_type in MODEL_PARAM_PREFIX else "") + "learningRate"] for p in points})
+        assert len(rates) >= dlt.TRIALS - 1 and rates[0] < 3e-4 and rates[-1] > 1e-3, f"the learning rates are spread over the log scale: {rates}"
+    assert design_for("tcn_model", "pick3", 12, "skill")[0] != [
+        {k.replace("unifiedLstmTcn_", "tcn_"): v for k, v in p.items()} for p in design_for("unified_lstm_tcn_model", "pick3", 12, "skill")[0]]
+    assert len(design_for("tcn_model", "pick3", 5, "skill")[0]) == 5, "-t names another number of points"
+
+    # queued, not sampled: the study's trials are the design's points, in order; a resumed run queues what it lacks
+    verbosity = optuna.logging.get_verbosity()
+    optuna.logging.set_verbosity(optuna.logging.ERROR)
+
+    class Stopped(Exception):
+        """The run is stopped in its fifth trial."""
+    points, distributions = design_for("gnn_model", "pick3", 6, "skill")
+    study = optuna.create_study(direction="maximize")
+    seen = []
+
+    def objective(trial, stop_after=None):
+        params = suggest_model_params(trial, "gnn_model", "pick3", "skill")
+        seen.append({f"gnn_{k}": v for k, v in params.items()})
+        if stop_after is not None and len(seen) > stop_after:
+            raise Stopped()
+        return -params["learningRate"]
+    assert stored_trials_fit(study, distributions) is None
+    assert enqueue_design(study, points, "pick3-gnn_model-skill", known=()) == 6
+    try:
+        study.optimize(lambda trial: objective(trial, 4), n_trials=6)
+    except Stopped:
+        pass
+    assert seen[:4] == points[:4], "the trials are the design's points, in the design's order"
+    assert [t.state.name for t in study.trials][:4] == ["COMPLETE"] * 4
+    fail_stale_running_trials(study)
+    assert enqueue_design(study, points, "pick3-gnn_model-skill", known=()) == 2, "the same run after a stop queues only the points it lacks"
+    del seen[:]
+    study.optimize(objective, n_trials=2)
+    assert seen == points[4:], seen
+    marks = [t.user_attrs["design"] for t in study.trials if t.state.name == "COMPLETE"]
+    assert sorted(m["point"] for m in marks) == list(range(6)) and {m["of"] for m in marks} == {6} and len({m["signature"] for m in marks}) == 1
+    # the next run (its trials of before are `known`) runs every point again: the same configurations on new draws
+    known = [t.number for t in study.trials]
+    assert enqueue_design(study, points, "pick3-gnn_model-skill", known=known) == 6
+
+    # a study from before the space changed (a linear learning rate, another size list) cannot sit beside it
+    old = optuna.create_study(direction="maximize")
+    old.optimize(lambda trial: trial.suggest_float("gnn_learningRate", 0.00001, 0.001, step=0.00001), n_trials=1)
+    assert "gnn_learningRate" in (stored_trials_fit(old, distributions) or ""), "linear to log: the study is started fresh"
+    lists = optuna.create_study(direction="maximize")
+    lists.optimize(lambda trial: float(trial.suggest_categorical("gnn_gcnUnits", [16, 32, 64, 128])), n_trials=1)
+    assert "gnn_gcnUnits" in (stored_trials_fit(lists, distributions) or "")
+
+    # the gate's references: what is served may lie outside the new lists and ranges and is scored as it is
+    served = {"tcn_batchSize": 8, "tcn_keyDim": 64, "tcn_numTcnLayers": 3, "tcn_learningRate": 0.00001, "tcn_l2Regularization": 0.0093,
+              "tcn_reduceLearningRateFactor": 0.9, "tcn_labelSmoothing": 0.09, "tcn_earlyStopPatience": 90, "tcn_windowSize": 10}
+    reference = {**design_for("tcn_model", "pick3", 1, "skill")[0][0], **served}
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        got = suggest_model_params(ReferenceTrial(reference), "tcn_model", "pick3", "skill")
+    assert all(got[name[4:]] == value for name, value in served.items()), got
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        lstm_served = {**design_for("lstm_model", "lotto", 1, "skill")[0][0], "batchSize": 8, "useFinalLSTMLayer": True, "optimizer_type": "adagrad"}
+        lstm_got = suggest_model_params(ReferenceTrial(lstm_served), "lstm_model", "lotto", "skill")
+    assert lstm_got["batchSize"] == 8 and lstm_got["useFinalLSTMLayer"] is True and lstm_got["optimizer_type"] == "adagrad"
+    # ... and the three unread settings are never set on the model, whatever a trial holds
+    class Lstm:
+        def __init__(self):
+            self.calls = []
+
+        def __getattr__(self, name):
+            if not name.startswith("set"):
+                raise AttributeError(name)
+            return lambda *args: self.calls.append(name)
+    row = Lstm()
+    configure_lstm(row, dict(lstm_got, optimizer_type="rmsprop", l2Regularization=0.01, bidirectional_lstm_units=256))
+    assert not {"setOptimizer", "setL2Regularization", "setNumberOfBidirectionalLstmUnits"} & set(row.calls), row.calls
+    assert {"setNumberOfLstmUnits", "setWindowSize", "setLearningRate", "setDropout", "setBatchSize"} <= set(row.calls), row.calls
+
+    # the code defaults (2026-12-23): what Predictor.py configures a row with on an empty file is what the gate scores
+    # as "the defaults" (src/DeepLearningTuning.predictor_defaults) - the two tables are one
+    import Predictor
+
+    class Stub:
+        def __init__(self):
+            self.got = {}
+            self.window_size = None
+
+        def __getattr__(self, name):
+            if not name.startswith("set"):
+                raise AttributeError(name)
+
+            def setter(value, name=name):
+                self.got[name] = value
+                if name == "setWindowSize":
+                    self.window_size = value
+            return setter
+    setters = dict(planted.SETTERS, windowSize=("setWindowSize",), epochs=("setEpochs",))
+    seen_prefixes = []
+    for _, prefix, displayName, model_folder, modelDefaults in Predictor.UNIFIED_DL_MODELS:
+        seen_prefixes.append(prefix)
+        assert MODEL_PARAM_PREFIX[model_folder] == prefix and MODEL_DISPLAY_NAMES[model_folder] == displayName
+        table = dict(Predictor.UNIFIED_DL_DEFAULTS, **{k: v for k, v in modelDefaults.items() if k != "requiresFullAi"})
+        mirror = dlt.predictor_defaults(prefix, {})
+        assert {f"{prefix}_{k}": v for k, v in table.items()} == {k: v for k, v in mirror.items() if k != f"{prefix}_yearsOfHistory"}, \
+            f"{displayName}: src/DeepLearningTuning's defaults are not Predictor.py's"
+        stub = Stub()
+        Predictor.configureUnifiedModel(stub, prefix, modelDefaults, {})
+        for name, value in table.items():
+            assert stub.got[setters[name][0]] == value, f"{displayName}: {name} is configured as {stub.got[setters[name][0]]}, the table says {value}"
+        tuned = Stub()
+        Predictor.configureUnifiedModel(tuned, prefix, modelDefaults, {f"{prefix}_windowSize": 7, f"{prefix}_learningRate": 0.002})
+        assert tuned.got["setWindowSize"] == 7 and tuned.got["setLearningRate"] == 0.002, "a served key wins over the default"
+    assert sorted(seen_prefixes) == sorted(MODEL_PARAM_PREFIX.values())
+    # the blind settings of before are no default any more: the shared window 20 / learning rate 0.001 / 64 units,
+    # the GNN's two graph layers
+    assert Predictor.UNIFIED_DL_DEFAULTS["windowSize"] == 12 and Predictor.UNIFIED_DL_DEFAULTS["learningRate"] == 0.0003
+    assert Predictor.UNIFIED_DL_DEFAULTS["lstmUnits"] == Predictor.UNIFIED_DL_DEFAULTS["tcnUnits"] == 32 and Predictor.UNIFIED_DL_DEFAULTS["numGcnLayers"] == 1
+
+    # trials and days: the run's -t / -d, else the code's own
+    assert dlt.trials_for("gnn_model", "pick3") == dlt.TRIALS == 12 and dlt.trials_for("gnn_model", "pick3", 4) == 4
+    assert dlt.days_for("skill", "pick3") == 3 and dlt.days_for("variety", "pick3") == 5 and dlt.days_for("variety", "pick3", 2) == 2
+
+    # the planted control of a study's result: of the gate's write, else of this run's best trial; never raises
+    assert planted_target({"params": {"gnn_windowSize": 4}}, {"gnn_windowSize": 12}) == ({"gnn_windowSize": 4}, "gate")
+    assert planted_target({"params": None}, {"gnn_windowSize": 12}) == ({"gnn_windowSize": 12}, "challenger")
+    assert planted_target({"params": None}, None) == (None, None)
+    calls = []
+
+    def control(model_type, params, **kwargs):
+        calls.append((model_type, dict(params), kwargs))
+        return {"version": planted.VERSION, "model": model_type, "status": "blind", "passed": False, "blind": True, "weakest": None,
+                "strongest": 0.5, "label": planted.BLIND_LABEL, "settings": planted.served_keys(model_type, params),
+                "settingsKey": planted.settings_key(model_type, params), "atDefault": kwargs.get("at_default"), "cells": [], "mode": kwargs["mode"]}
+    quiet = lambda message: None
+    record = planted_control_of("gnn_model", "pick3", {"gnn_windowSize": 20, "gnn_dropout": 0.5, "markovAlpha": 1}, {"gnn_windowSize": 4},
+                                "gate", "ladder", 240, log=quiet, run=control)
+    assert record["blind"] is True and record["of"] == "gate" and record["game"] == "pick3" and record["label"] == planted.BLIND_LABEL
+    model_type, params, kwargs = calls[0]
+    assert params["windowSize"] == 4 and params["dropout"] == 0.5, "the target laid over what is served"
+    assert params["learningRate"] == dlt.predictor_defaults("gnn", {})["gnn_learningRate"] and "learningRate" in kwargs["at_default"]
+    assert kwargs["mode"] == "ladder" and kwargs["train_seconds"] == 240 and kwargs["shape"] == "pick3"
+    assert record["settings"]["gnn_windowSize"] == 4 and "markovAlpha" not in record["settings"]
+    for asked, capped in ((10, dlt.TRAIN_SECONDS), (600, 600), (0, None), (None, None)):
+        planted_control_of("gnn_model", "pick3", {}, {"gnn_windowSize": 4}, "gate", "ladder", asked, log=quiet, run=control)
+        assert calls.pop()[2]["train_seconds"] == capped, "a quick try's budget would make any row read blind"
+    assert planted_control_of("gnn_model", "pick3", {}, {"gnn_windowSize": 4}, "gate", "off", run=control) is None
+    assert planted_control_of("gnn_model", "pick3", {}, None, None, "ladder", run=control) is None and len(calls) == 1
+
+    # on the gate's record: the control of what is served once the record is written
+    of_gate = dict(record, of="gate")
+    assert planted_fields(of_gate, "gate", {"planted_control": {"status": "passed"}}, {}) == {"planted_control": of_gate}
+    served_now = {"gnn_windowSize": 4, "gnn_dropout": 0.5}
+    earlier = dict(record)                       # ran at window 4, dropout 0.5, the rest at the code defaults
+    of_best = dict(record, of="challenger", settings=dict(record["settings"], gnn_windowSize=12))
+    kept = planted_fields(of_best, "challenger", {"planted_control": earlier, "decision": "replaced"}, served_now)
+    assert kept == {"planted_control": earlier, "planted_challenger": of_best}, "kept: the served settings' own control stays, the best trial's beside it"
+    moved = planted_fields(of_best, "challenger", {"planted_control": earlier}, dict(served_now, gnn_windowSize=20))
+    assert moved == {"planted_challenger": of_best}, "a control of other settings than the served ones is dropped"
+    assert planted_fields(None, None, {"planted_control": earlier}, served_now) == {"planted_control": earlier}, "--planted-control off keeps what is there"
+    assert planted_fields(None, None, None, served_now) == {} and planted_fields(of_best, "challenger", {"planted_control": {"status": "error"}}, served_now) == {"planted_challenger": of_best}
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("no TensorFlow here")
+    failed = planted_control_of("gnn_model", "pick3", {}, {"gnn_windowSize": 4}, "challenger", "ladder", log=quiet, run=broken)
+    assert failed["status"] == "error" and failed["blind"] is None and failed["of"] == "challenger" and "no TensorFlow" in failed["error"]
+    optuna.logging.set_verbosity(verbosity)
+    print("HyperoptDeepLearning search self-check passed")
 
 
 def _self_check_top_prediction():
@@ -1218,11 +1580,22 @@ if __name__ == "__main__":
     )
 
     parser.add_argument('-r', '--rebuild_history', type=helpers.str2bool, default=False)
-    parser.add_argument('-d', '--days', type=int, default=dlt.DAYS,
-                        help='Rebuilt days per trial (default %(default)s since 7 Nov 2026, 8 until then: the '
-                             'warm-started days barely differ, so more days mostly cost time)')
-    parser.add_argument('-t', '--trials', type=int, default=15,
-                        help='Trials per study in this run; a resumed run runs only the ones a study still lacks')
+    parser.add_argument('-d', '--days', type=int, default=None,
+                        help='Rebuilt days per trial. Default (2026-12-22): %d under the skill aim, %d under the '
+                             'variety aim (src/DeepLearningTuning.days_for; the warm-started days barely differ, so '
+                             'more days mostly cost time)' % (dlt.DAYS_BY_AIM["skill"], dlt.DAYS_BY_AIM["variety"]))
+    parser.add_argument('-t', '--trials', type=int, default=None,
+                        help='Trials per study in this run; a resumed run runs only the ones a study still lacks. '
+                             'Default (2026-12-22): %d, the points of the row\'s fixed design '
+                             '(src/DeepLearningTuning.trials_for, design_points)' % dlt.TRIALS)
+    parser.add_argument(
+        '--planted-control', type=str, default=PLANTED_MODE, choices=("off",) + planted.MODES,
+        help='The planted positive control of each study\'s result (2026-12-22, src/PlantedControl.py): the settings '
+             'the gate would write - or, when it keeps what is served, this run\'s best trial - are trained on '
+             'histories with a known dependency, and the record says whether they can see it. strongest: the strong '
+             'plant only (%d seeds x %d days); ladder: on to the weaker strengths while it passes; full: the '
+             'cross-position plant and a fair history as well; off: no control. Default %%(default)s.'
+             % (len(planted.SEEDS), planted.DAYS))
     parser.add_argument(
         '--trial-timeout', type=int, default=7200,
         help='Wall-clock budget in seconds per trial (the spawned training child is killed and the '
@@ -1308,9 +1681,11 @@ if __name__ == "__main__":
     current_year = datetime.now().year
     print("Current Year:", current_year)
 
-    daysToRebuild = int(args.days)
+    # -d / -t named: every study of the run; else each study its own (src/DeepLearningTuning.days_for / trials_for)
+    askedDays = None if args.days is None else int(args.days)
+    askedTrials = None if args.trials is None else int(args.trials)
     rebuildHistory = bool(args.rebuild_history)
-    n_trials = int(args.trials)
+    plantedMode = args.planted_control
     TRIAL_TIMEOUT_SECONDS = int(args.trial_timeout)
     pushToGit = bool(args.save)
     trainSeconds = max(0, int(args.train_seconds))
@@ -1336,7 +1711,9 @@ if __name__ == "__main__":
                      if scoreAim == "variety" else "skill - minus the excess loss over the counts"))
 
     print("Push to git: ", pushToGit)
-    print("Running ", n_trials, "trials")
+    print("Running", askedTrials if askedTrials is not None else f"{dlt.TRIALS} (the fixed design's points)", "trials a study,",
+          askedDays if askedDays is not None else dlt.days_for(scoreAim, None), "rebuilt days a trial")
+    print(f"Planted control of each study's result: {plantedMode}")
     print(f"Training budget: {trainSeconds or 'unlimited'} s per training run, pruning "
           f"{f'after day {pruneAfterDays}' if pruneAfterDays else 'off'}, gate "
           f"{f'on ({gateSeMargin:g} SE)' if gateEnabled else 'OFF'}")
@@ -1390,9 +1767,11 @@ if __name__ == "__main__":
 
     # The run's marker (src/DeepLearningTuning.py A): the same command after a kill resumes it
     runFolder = os.path.join(path, "data", "hyperOptCache")
+    # a study from before the search space's stamp starts fresh once, whatever the run asked for (2026-12-23)
+    history = space_history(history)
     historyStamps = history_stamps(history, path, games, dl_model_types, scoreAim, studyTag, studyNameOf)
     runMarker, resumed = dlt.open_run(runFolder, with_history(dlt.run_settings(
-        games, dl_model_types, n_trials, daysToRebuild,
+        games, dl_model_types, askedTrials, askedDays,
         trainSeconds, gateEnabled, scoreAim, lossTolerance, searchRanges, studyTag), historyStamps), fresh=args.fresh)
     studyKeys = [studyNameOf(d[0], d[1]) for d in datasets if d[0] in games]
     signal.signal(signal.SIGINT, onInterrupt)
@@ -1408,6 +1787,9 @@ if __name__ == "__main__":
                 if studyKey in runMarker["done"]:
                     print(f"{studyKey}: finished earlier in this run - skipped")
                     continue
+                # this study's trials and rebuilt days: the run's -t / -d, else the code's own (2026-12-22)
+                n_trials = dlt.trials_for(model_type, dataset_name, askedTrials)
+                daysToRebuild = dlt.days_for(scoreAim, dataset_name, askedDays)
                 progressPath = os.path.join(runFolder, f"progress-{studyKey}.json")
                 dlt.write_result(resultFile, studyKey, game=dataset_name, model=model_type,
                                  row=MODEL_DISPLAY_NAMES[model_type], status="running", wanted=n_trials,
@@ -1463,7 +1845,8 @@ if __name__ == "__main__":
                     results = [] # Intermediate results
 
                     # the run's own search ranges (--ranges) over the model's suggest calls
-                    modelParams = suggest_model_params(sranges.RangedTrial(trial, searchRanges) if searchRanges else trial, model_type)
+                    modelParams = suggest_model_params(sranges.RangedTrial(trial, searchRanges) if searchRanges else trial, model_type,
+                                                       dataset_name, scoreAim)
 
                     # Optuna only logs when a trial FINISHES, and a healthy
                     # trial can be silent for minutes at a stretch (XLA
@@ -1499,7 +1882,7 @@ if __name__ == "__main__":
                     tuning = dlt.day_score(dayExcess, hits=profit, val_losses=dayLosses, verdicts=verdicts,
                                            same_tickets=dayVariety["sameTickets"], tickets=dayVariety["tickets"],
                                            line=varietyLine, aim=scoreAim, tolerance=lossTolerance,
-                                           windows=dayVariety.get("windows"))
+                                           windows=dayVariety.get("windows"), dates=dayVariety.get("dates"))
                     if tuning.get("reason"):
                         # no day scored, every check under 20 validation windows (21 Dec 2026): said, not a silent -inf
                         print(f"{dataset_name}-{model_type} trial {getattr(trial, 'number', 'reference')}: {tuning['reason']} - scored -inf")
@@ -1518,6 +1901,7 @@ if __name__ == "__main__":
                 # the study: every run sets it.
                 # History (2026-12-22): a run asked to start fresh - or a row marked so on the Hyperopts page
                 # since this study's trials - has the study archived and removed before it is opened
+                # - and a study from before the search space's stamp always is (space_history, in `history` above)
                 sarchive.ensure(studyKey, STORAGE, history, tuner="deeplearning", game=dataset_name, row=model_type,
                                 aim=scoreAim, tag=studyTag, result_file=resultFile)
                 study = optuna.create_study(
@@ -1529,6 +1913,18 @@ if __name__ == "__main__":
                                                         n_warmup_steps=pruneAfterDays - 1)
                             if pruneAfterDays else optuna.pruners.NopPruner())
                 )
+                # The row's fixed design on this game, and whether the study's stored trials can sit beside it: a
+                # setting whose scale or list changed since they were made (a study the stamp above did not catch -
+                # one with a tag, or a later change of the space) would fail every trial, so the study is archived
+                # and started fresh here as well (2026-12-22, src/HyperoptRunner.stored_trials_fit).
+                designPoints, designDistributions = design_for(model_type, dataset_name, n_trials, scoreAim, searchRanges)
+                misfit = stored_trials_fit(study, designDistributions)
+                if misfit:
+                    print(f"{studyKey}: its stored trials cannot take this search ({misfit}) - starting the study fresh")
+                    sarchive.ensure(studyKey, STORAGE, {"": sarchive.stamp_now()}, tuner="deeplearning", game=dataset_name,
+                                    row=model_type, aim=scoreAim, tag=studyTag, result_file=resultFile)
+                    study = optuna.create_study(direction='maximize', storage=STORAGE, study_name=studyKey,
+                                                load_if_exists=True, pruner=study.pruner)
                 # Trials left RUNNING by a killed run (Ctrl+C, OOM, reboot).
                 fail_stale_running_trials(study)
 
@@ -1558,8 +1954,14 @@ if __name__ == "__main__":
                 if resultFile:
                     reportTrial(study, None)
                 if remaining:
-                    study.optimize(objective, n_trials=remaining, catch=(Exception,),
-                                   callbacks=[reportTrial] if resultFile else None)
+                    # The fixed design (2026-12-22): this run's trials are the same points every run, queued instead
+                    # of sampled - a configuration is scored on new draws run after run. A resumed run queues only
+                    # the points it has not finished.
+                    queued = enqueue_design(study, designPoints, dlt.study_name(dataset_name, model_type, scoreAim), known)
+                    print(f"{studyKey}: {queued} of the fixed design's {len(designPoints)} points queued")
+                    if queued:
+                        study.optimize(objective, n_trials=queued, catch=(Exception,),
+                                       callbacks=[reportTrial] if resultFile else None)
                 if resultFile:
                     dlt.write_result(resultFile, studyKey, status="gate" if gateEnabled else "writing", current=None)
 
@@ -1592,7 +1994,10 @@ if __name__ == "__main__":
                     timeout_seconds=TRIAL_TIMEOUT_SECONDS, label=studyKey, enabled=gateEnabled,
                     window_days=daysToRebuild, evaluate=evaluateReference, se_margin=gateSeMargin,
                     revert_margin=dlt.GATE_REVERT_MARGIN, variety=True,
-                    variety_rule=tres.variety_rule(varietyLine, "windows"))
+                    variety_rule=tres.variety_rule(varietyLine, "windows"),
+                    # 2026-12-23: the margin's selection term counts the fixed design's points - what this run's
+                    # best trial was picked from - and the record is found under the row's own name
+                    n_trials=len(designPoints), row=displayName)
                 # every trial this run unscored for too few validation windows (21 Dec 2026): the gate's 'kept'
                 # says why (src/DeepLearningTuning.study_few_windows_reason)
                 fewWindows = dlt.study_few_windows_reason(study.get_trials(deepcopy=False), known)
@@ -1604,18 +2009,32 @@ if __name__ == "__main__":
                 outcome["record"]["train_seconds"] = trainSeconds or None
                 outcome["record"]["aim"] = scoreAim
                 outcome["record"]["loss_tolerance"] = lossTolerance if scoreAim == "variety" else None
+                challengerParams = None
+                if outcome.get("trial") is not None:
+                    try:
+                        challengerParams = dict(study.trials[outcome["trial"]].params)
+                    except Exception:
+                        challengerParams = None
+                # The planted positive control (2026-12-22): can the settings this study would write see a planted
+                # signal at all? On the record, and on the result file for the Hyperopts page; it blocks nothing.
+                plantedTarget, plantedOf = planted_target(outcome, challengerParams)
+                if plantedMode != "off" and plantedTarget:
+                    currentRun["role"] = "planted control"
+                    plantedWhat = "the gate's result" if plantedOf == "gate" else "this run's best trial"
+                    print(f"{studyKey}: the planted control of {plantedWhat} ({plantedMode})")
+                plantedRecord = planted_control_of(model_type, dataset_name, existingData, plantedTarget, plantedOf,
+                                                   plantedMode, trainSeconds)
+                outcome["record"].update(planted_fields(
+                    plantedRecord, plantedOf, (existingData.get("tuningGate") or {}).get(displayName), existingData))
+                if plantedRecord is not None:
+                    print(f"  {studyKey}: planted control - {plantedRecord.get('label') or plantedRecord.get('status')}")
                 existingData.setdefault("tuningGate", {})[displayName] = outcome["record"]
                 if outcome["params"] is not None:
                     existingData.update(outcome["params"])
                 if resultFile:
-                    challengerParams = None
-                    if outcome.get("trial") is not None:
-                        try:
-                            challengerParams = dict(study.trials[outcome["trial"]].params)
-                        except Exception:
-                            challengerParams = None
                     dlt.write_result(resultFile, studyKey, status="done", current=None, decision=outcome["decision"],
                                      reason=outcome["reason"], params=outcome["params"], challengerParams=challengerParams,
+                                     planted=plantedRecord,
                                      record=outcome["record"], summary=outcome["summary"],
                                      progress=dlt.trial_progress(study.get_trials(deepcopy=False), known),
                                      finishedAt=datetime.now(timezone.utc).isoformat(timespec="seconds"))

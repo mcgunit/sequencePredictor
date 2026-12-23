@@ -440,7 +440,14 @@ BASE_PARAM_PREFIXES = ("markov", "poisson", "laplace", "xgBoost", "foundation", 
 # 4 (22 Dec 2026): the Markov, MarkovMonteCarlo and PoissonMarkov columns changed again on the set games - their
 # score_numbers is a per-number mass (the sorted-column tilt was removed), no longer votes out of sampled tickets -
 # so a format-3 table written between the two changes holds the old scale.
-META_TABLE_FORMAT = 4
+# 5 (23 Dec 2026): columns changed again under format 4, without a parameter the cache compares changing - the
+# foundation rows' score_positions and score_numbers (the forecast is read per label, no longer as the ordinal
+# median: src/FoundationModel.py), PoissonMonteCarlo's (window shares in place of simulated counts, and the window of
+# poissonMonteCarloNumberOfRecentDraws in place of 100) and PoissonMarkov's (the normalised blend), and what a key the
+# file does not hold falls back to (src/ModelFactory.STATISTICAL_DEFAULTS). Production's code was at format 3 and its
+# tables at 2 on 23 Dec, but format 4 is in a commit of 22 Dec from before these changes: a checkout that ran it has
+# format-4 tables with the old columns.
+META_TABLE_FORMAT = 5
 
 # The label ranges a table's columns were collected under (2026-12-22). The base models take the game's label range
 # from Helpers - get_unique_labels for the main numbers (the support of the Bayesian rows' Dirichlet prior, the keys

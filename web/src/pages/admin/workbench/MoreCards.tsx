@@ -18,7 +18,7 @@ export function DaysCard({ w }: { w: Workbench }) {
       id="days"
       title="Day by day"
       help="Per instrument the close-to-close move and the bin it fell in. A day opens its draw: every row's bins with the position the books take, exact, direction and P&L."
-      meta={[`newest ${w.days.length} settled days`, 'chance 1 in 10 per slot']}
+      meta={[`newest ${w.days.length} settled days`, `by design 1 in ${w.k} per slot`]}
       flush
     >
       {w.days.length ? (
@@ -86,8 +86,8 @@ export function GuardCard({ w }: { w: Workbench }) {
     <Card
       id="guard"
       title="The guard on the week positions"
-      help={`The rule: ${g.rule}.`}
-      meta={[`runs forward from ${day(g.forwardFrom)}`, `the user pages count it from the week of ${day(g.shownFrom)}`]}
+      help={`The rule: ${g.rule}.${g.ruleEntry ? ` Changed ${g.ruleEntry}. The weeks before keep the close and their money; a week sold at the entry also shows what the close rule would have made, so the old series reads on as its own column.` : ''}`}
+      meta={[`runs forward from ${day(g.forwardFrom)}`, `the user pages count it from the week of ${day(g.shownFrom)}`, g.sellFrom ? `sold at the entry from the week of ${day(g.sellFrom)}` : '']}
       flush
     >
       <div className="card-b">
@@ -95,6 +95,7 @@ export function GuardCard({ w }: { w: Workbench }) {
           Over the {g.live.weeks} live weeks: the guard <b>{money(g.live.guard)}</b>, the plain week {money(g.live.plain)}, buying everything {money(g.live.market)} {cur}
           {g.live.afterTheFact ? ` · ${g.live.afterTheFact} of them booked after the fact (before the guard ran forward on ${day(g.forwardFrom)})` : ''}. The user pages
           counted the plain week before the week of {day(g.shownFrom)}: those weeks are here only.
+          {g.entryWeeks ? ` ${g.entryWeeks} ${g.entryWeeks === 1 ? 'week is' : 'weeks are'} sold at the entry of the day called flat or down; under the close rule the live weeks made ${money(g.live.closeRule)} ${cur}.` : ''}
         </p>
       </div>
       <Scroll>
@@ -105,6 +106,7 @@ export function GuardCard({ w }: { w: Workbench }) {
               <th>Week row</th>
               <th className="num hide-sm">Positions</th>
               <th className="num">Guard {cur}</th>
+              {g.entryWeeks ? <th className="num hide-sm">Close rule</th> : null}
               <th className="num">Plain week</th>
               <th className="num hide-sm">Buying everything</th>
               <th className="hide-sm">Note</th>
@@ -112,7 +114,7 @@ export function GuardCard({ w }: { w: Workbench }) {
           </thead>
           <tbody>
             {g.weeks.map((x) => {
-              const note = [`user pages: ${x.userPages}${x.live ? '' : ' (not live)'}`, x.afterTheFact ? 'booked after the fact' : ''].filter(Boolean).join(' · ');
+              const note = [`user pages: ${x.userPages}${x.live ? '' : ' (not live)'}`, x.afterTheFact ? 'booked after the fact' : '', x.sell === 'entry' ? 'sold at the entry' : ''].filter(Boolean).join(' · ');
               return (
                 <tr key={x.date} className={x.live ? undefined : 'grey'}>
                   <td>{day(x.date)}</td>
@@ -124,6 +126,7 @@ export function GuardCard({ w }: { w: Workbench }) {
                   </td>
                   <td className="num hide-sm">{x.positions ?? DASH}</td>
                   <td className="num strong">{money(x.guard)}</td>
+                  {g.entryWeeks ? <td className="num hide-sm">{money(x.closeRule)}</td> : null}
                   <td className="num">{money(x.plain)}</td>
                   <td className="num hide-sm">{money(x.market)}</td>
                   <td className="hide-sm">{note}</td>
@@ -232,7 +235,7 @@ export function BackgroundCard({ w }: { w: Workbench }) {
   const range = ex ? priceRangeOf(ex) : null;
   const half = w.k / 2;
   return (
-    <Card id="background" title="Background: how a day becomes a draw" meta={[w.calendar, `chance: exact ${share(w.chance.exact)}, within one bin ${share(w.chance.adjacent)}, direction ${share(w.chance.direction)}`]}>
+    <Card id="background" title="Background: how a day becomes a draw" meta={[w.calendar, `by design: exact ${share(w.chance.exact)}, within one bin ${share(w.chance.adjacent)}, direction ${share(w.chance.direction)}`]}>
       <details className="fold">
         <summary>
           Two closes, one number, one of {w.k} bins <span className="mut">· the newest settled day as the example</span>
@@ -244,7 +247,8 @@ export function BackgroundCard({ w }: { w: Workbench }) {
           </p>
           <p>
             <span className="lbl">2. The move goes into one of {w.k} bins.</span> Each {w.noun}&apos;s past daily moves, sorted and cut into {w.k} equal piles, from the days before
-            only: bin 0 its worst tenth, bin {w.k - 1} its best. A blind pick is right 1 time in {w.k}, the bar every model has to beat.
+            only: bin 0 its worst tenth, bin {w.k - 1} its best. By design a blind pick is right 1 time in {w.k}; over a stretch of days the bins are not equally full, so a row is read
+            against always naming each {w.noun}&apos;s most frequent bin so far (its line in Models).
           </p>
           <p>
             <span className="lbl">3. The bins side by side are the draw.</span> One slot per {w.noun}; a model&apos;s ticket is one bin per slot, made by {crypto ? 'the night run' : 'the evening run'} after the

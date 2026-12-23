@@ -70,6 +70,8 @@ export function sinceValue(g: { metric: string; measure: Measure }, value: numbe
 export function topWhose(g: { game: string; follows: Follows | null }): string {
   if (!isMarketGame(g.game)) return "the rows users see today";
   const f = g.follows;
+  // 2026-12-23: a plan that waits follows no row
+  if (f?.waits) return `History top 5, not the users' rows; the ${f.book} plan behind the ${f.page} page waits: no ${f.book} book is ahead of the market`;
   const follows = f ? `; users' ${f.page} page follows ${short(f.row)} (${f.byBook ? `best ${f.book} book: ${f.rule}` : `no ${f.book} book long enough yet`})` : '';
   return `History top 5, not the users' rows${follows}`;
 }
@@ -119,10 +121,16 @@ export function chanceLine(r: Q0Line, unit: string, method: string | null | unde
   ]);
 }
 
-// A followed row's fresh record in one line: running ("followed since Sun 11 Oct · 4 of 28 new draws · so far 1.500 vs
-// fair 0.800, not a verdict"), stopped (no new live draw for four weeks), or its verdict ("confirmed on 28 new draws ·
-// 1.214 vs fair 0.800 · p 0.006 (needs < 0.01) · draw of 13 Feb"). A running row shows no p: read week after week, a
-// p would be a verdict taken whenever it dips.
+// A followed row's fresh record in one line: running ("followed since Sun 11 Oct · attempt 1 of 3 · 4 of 104 new draws ·
+// so far 1.500 vs fair 0.800, not a verdict"), stopped (no new live draw for four weeks), or its verdict ("not confirmed
+// on 104 new draws · 0.830 vs fair 0.800 · p 0.310 (needs < 0.01) · power 37% at +0.16 · attempt 1 of 3 · draw of
+// 13 Feb"). A running row shows no p: read week after week, a p would be a verdict taken whenever it dips.
+// 22 Dec 2026: a verdict is no longer for good. "not confirmed" stands with the power that verdict had at the stated
+// edge - without it, it reads as "random" - and with its attempt: the row can be flagged again on later draws, at a
+// stricter level. "reopened": its first verdict was taken on too few draws. "started again": the row's method changed,
+// the draws before that day are set aside. A report from before has none of these and reads as it did.
+export const powerText = (f: Q0Fresh) => (isNum(f.power) && isNum(f.edge) ? `power ${Math.round(f.power * 100)}% at +${fixed(f.edge, 2)}` : '');
+export const attemptText = (f: Q0Fresh) => (isNum(f.attempt) ? `attempt ${f.attempt} of ${f.attempts ?? f.attempt}` : '');
 export function freshText(f: Q0Fresh, unit: string, method: string | null | undefined, verdictAlpha = 0.01): string {
   const vs = `vs ${nullWord(method)}`;
   const length = f.verdictLength ?? 0;
@@ -130,13 +138,18 @@ export function freshText(f: Q0Fresh, unit: string, method: string | null | unde
     return joinParts([
       `${f.state} on ${count(length, unit).replace(/^(\d+) /, '$1 new ')}`,
       `${fixed(f.mean)} ${vs} ${fixed(f.null)}`,
-      `p ${pText(f.p)} (needs < ${verdictAlpha})`,
+      `p ${pText(f.p)} (needs < ${f.alpha ?? verdictAlpha})`,
+      f.state === 'not confirmed' ? powerText(f) : '',
+      attemptText(f),
       f.verdictAt ? `${perUnit(unit)} of ${day(f.verdictAt)}` : '',
     ]);
   }
   const so = Math.min(f.draws, length);
   return joinParts([
     `followed since ${weekday(f.since)}`,
+    attemptText(f),
+    f.reopened ? 'reopened' : '',
+    f.freshFrom ? `started again ${day(f.freshFrom)}: method changed, ${f.setAside} set aside` : '',
     f.state === 'stopped' ? `stopped: no new live ${perUnit(unit)} for four weeks${f.last ? ` (last ${day(f.last)})` : ''}` : '',
     `${so} of ${length} new ${length === 1 ? perUnit(unit) : units(unit)}`,
     so ? `so far ${fixed(f.mean)} ${vs} ${fixed(f.null)}, not a verdict` : 'no new one yet',

@@ -34,23 +34,93 @@ const MIN_WEEK_TRADES = 5;   // positions a weekly book needs before the week ca
 const MIN_PLAN_TRADES = 10;  // positions a daily book needs before Today's plan follows it
 const MIN_RANK_DAYS = 10;    // MarketSettle.MIN_RANK_DAYS: a row with fewer settled days ranks after the others and cannot head a book
 
-// Which book the plan follows (Today's plan, and the user page's positions, api.js): the best book under the rule a
-// reader can follow - open to close for shares, the daily round trip for crypto - among the rows with MIN_PLAN_TRADES
-// positions, else the best exact rate. {model, byBook, key, tradesKey, ruleName}.
-function pickPlan(view, market) {
-  const key = market === 'crypto' ? 'pnlCash' : 'openTotal';
-  const tradesKey = market === 'crypto' ? 'trades' : 'openTrades';
-  const ranked = view.models.filter((m) => m[key] !== null && m[tradesKey] !== null && m[tradesKey] >= MIN_PLAN_TRADES).sort((a, b) => b[key] - a[key]);
-  return { model: ranked[0] || view.models.find((m) => m.name === view.best) || null, byBook: ranked.length > 0, key, tradesKey,
-           ruleName: market === 'crypto' ? 'daily round trip' : 'open to close' };
+// Which book the plan follows (Today's plan and the week card; api.js, workbench.js, admin.js), by one of two rules
+// (decision 2026-12-22, src/MarketSettle.py PLAN_RULE_FROM - a series break of the followed record):
+//   the card's day before PLAN_RULE_FROM  the old rule: the highest total under the rule a reader can follow (open to
+//       close for shares, the daily round trip for crypto) among the rows with the minimum positions, else the best
+//       exact rate. Every position pays costs, so that total belonged to the row that traded least.
+//   from PLAN_RULE_FROM on                the edge rule (pickByEdge, MarketSettle.plan_pick): the row whose positions
+//       made most above the market's on the same instruments and days, mean minus three standard errors over the last
+//       settled days (the record's planBound), among the rows with MIN_RANK_DAYS scored days and the minimum positions
+//       in that window - followed only when the bound is above zero. Otherwise no book is ahead: model null, state
+//       'wait', nothing to buy.
+// The record says since when its picks follow the edge rule (trading.followed.rule_from); one written before the
+// change has no such field and no figures, and gets the date below. state: 'book', 'exact' (old rule only), 'wait'
+// (edge rule only) or 'none' (no row at all). {model, byBook, state, edgeRule, ruleFrom, key, tradesKey, ruleName}.
+const PLAN_RULE_FROM = '2026-12-28';
+function pickByEdge(models, minTrades) {
+  // a stable sort: equal bounds keep the record's model order, as MarketSettle.plan_pick's tie-break
+  const ranked = models.filter((m) => m.planBound !== null && m.planDays !== null && m.planDays >= MIN_RANK_DAYS && m.planPositions !== null && m.planPositions >= minTrades)
+    .sort((a, b) => b.planBound - a.planBound);
+  return ranked.length && ranked[0].planBound > 0 ? ranked[0] : null;
 }
-// The same for the week game's card: its best weekly book from MIN_WEEK_TRADES positions on.
-function pickWeek(w, market) {
+function pickBook(v, market, minTrades, fallback, ruleName) {
   const key = market === 'crypto' ? 'pnlCash' : 'openTotal';
   const tradesKey = market === 'crypto' ? 'trades' : 'openTrades';
-  const ranked = w.models.filter((m) => m[key] !== null && m[tradesKey] !== null && m[tradesKey] >= MIN_WEEK_TRADES).sort((a, b) => b[key] - a[key]);
-  return { model: ranked[0] || w.models.find((m) => m.name === w.best) || w.models[0] || null, byBook: ranked.length > 0, key, tradesKey,
-           ruleName: market === 'crypto' ? 'weekly round trip' : 'Monday open to Friday close' };
+  const f = v.trading ? v.trading.followed : null;
+  const ruleFrom = f && f.ruleFrom ? f.ruleFrom : PLAN_RULE_FROM;
+  const day = nextGameDay(market, v.madeOn);           // the card's day; a week's first day
+  const out = { key, tradesKey, ruleName, ruleFrom, edgeRule: Boolean(day && day >= ruleFrom) };
+  if (out.edgeRule) {
+    const model = pickByEdge(v.models, minTrades);
+    return { ...out, model, byBook: Boolean(model), state: model ? 'book' : 'wait' };
+  }
+  const ranked = v.models.filter((m) => m[key] !== null && m[tradesKey] !== null && m[tradesKey] >= minTrades).sort((a, b) => b[key] - a[key]);
+  const model = ranked[0] || fallback(v) || null;
+  return { ...out, model, byBook: ranked.length > 0, state: ranked.length ? 'book' : (model ? 'exact' : 'none') };
+}
+function pickPlan(view, market) {
+  return pickBook(view, market, MIN_PLAN_TRADES, (v) => v.models.find((m) => m.name === v.best), market === 'crypto' ? 'daily round trip' : 'open to close');
+}
+// The same for the week game's card: its weekly book from MIN_WEEK_TRADES positions on.
+function pickWeek(w, market) {
+  return pickBook(w, market, MIN_WEEK_TRADES, (v) => v.models.find((m) => m.name === v.best) || v.models[0], market === 'crypto' ? 'weekly round trip' : 'Monday open to Friday close');
+}
+
+// A plan against the SAME exposure (decision 2026-12-22). "Buying everything" takes every instrument every day; a
+// plan that took a fifth of those positions is ahead of it by the costs and moves of the positions it did not take,
+// which says nothing about its calls (production, 22 Dec 2026: shares shown 2,069 EUR "better" while per position the
+// plan did worse). The yardstick here holds as much as the plan did: per day (a week, a card), the plan's exposure -
+// its positions, a sized row's sizes added up - times that day's mean market position. `items` are {pnl, exposure,
+// market, marketPositions} per day; a day the plan held something but the market's figures are missing is left out
+// (unmatched). Returns the plan's money on the matched days, the yardstick, their difference with its standard error
+// over the days (a day is one observation), and the verdict: 'ahead' or 'behind' only outside one standard error,
+// 'no difference' inside it, null without two days. market / marketPositions: buying everything, as a labelled fact.
+function matchedExposure(items) {
+  let plan = 0, matched = 0, exposure = 0, market = 0, marketPositions = 0, unmatched = 0;
+  const diffs = [];
+  (items || []).forEach((x) => {
+    const pnl = num(x.pnl);
+    if (pnl === null) return;
+    const e = num(x.exposure) || 0;
+    const mk = num(x.market);
+    const mp = num(x.marketPositions) || 0;
+    if (mk !== null) { market += mk; marketPositions += mp; }
+    if (e > 0 && (mk === null || mp <= 0)) { unmatched += 1; return; }
+    const yard = e > 0 ? e * mk / mp : 0;
+    plan += pnl; matched += yard; exposure += e;
+    diffs.push(pnl - yard);
+  });
+  const n = diffs.length;
+  const diff = plan - matched;
+  let se = null;
+  if (n >= 2) {
+    const mean = diff / n;
+    se = Math.sqrt((n / (n - 1)) * diffs.reduce((s, d) => s + (d - mean) * (d - mean), 0));
+  }
+  const verdict = se === null ? null : (Math.abs(diff) <= se ? 'no difference' : (diff > 0 ? 'ahead' : 'behind'));
+  return { days: n, plan, matched, diff, se, verdict, exposure, market, marketPositions, unmatched };
+}
+// a followed record's days as matchedExposure reads them; a record from before 2026-12-22 has neither the market's
+// positions nor the exposure: `instruments` (the active ones) and the position count stand in, and the result says so
+function followedItems(points, instruments) {
+  let approximate = false;
+  const items = (points || []).map((p) => {
+    if (p.marketPositions === null || p.marketPositions === undefined || p.exposure === null || p.exposure === undefined) approximate = true;
+    return { pnl: p.pnl, market: p.market, exposure: p.exposure === null || p.exposure === undefined ? p.positions : p.exposure,
+      marketPositions: p.marketPositions === null || p.marketPositions === undefined ? instruments : p.marketPositions };
+  });
+  return { items, approximate };
 }
 
 function readJson(file) {
@@ -187,16 +257,34 @@ function describeRegimes(record, symbols) {
 // One view model per market: models with their rates read against chance,
 // instruments with what the charts need, the next-day table, the series.
 // `extras` = { rows, regimes }: the weekly report and the regime log.
+// A rate is "above" (decision 2026-12-22) only against the row's own line - the frequency baseline's hit rate on the
+// row's scored slots, which the record carries per row - by a one-sided binomial margin (CHANCE_Z standard errors of
+// the line over those slots) and with MIN_RANK_DAYS scored days. Until then a bare rate > 10% / 28% / 50% marked
+// nearly every row: the stored bins are not uniform, so always naming a crowded bin clears those levels. A record
+// from before the change has no line: nothing is marked. The slots of a day move together: the margin is a floor.
+const CHANCE_Z = 1.6449;
+function aboveLine(rate, line, positions, days, z = CHANCE_Z) {
+  if (rate === null || line === null || line === undefined || !positions || days === null || days < MIN_RANK_DAYS) return false;
+  return rate > line + z * Math.sqrt((line * (1 - line)) / positions);
+}
 function describeMarket(record, extras) {
   const chance = record.chance || { exact: 0.1, adjacent: 0.28, direction: 0.5 };
+  const z = record.chance_line && num(record.chance_line.z) !== null ? num(record.chance_line.z) : CHANCE_Z;
   const models = (record.models || []).map((m) => {
     const exact = num(m.exact_rate); const adjacent = num(m.adjacent_rate); const direction = num(m.direction_rate);
+    const days = num(m.days);
+    // the row's own line (MarketSettle.frequency_calls): the frequency baseline's hit rates on the row's scored slots
+    const line = { exact: num(m.chance_exact), adjacent: num(m.chance_adjacent), direction: num(m.chance_direction), positions: num(m.chance_positions) };
     return {
-      name: String(m.name), days: num(m.days), positions: num(m.positions), trades: num(m.trades),
+      name: String(m.name), days, positions: num(m.positions), trades: num(m.trades),
       exact, adjacent, direction,
-      aboveExact: exact !== null && exact > chance.exact,
-      aboveAdjacent: adjacent !== null && adjacent > chance.adjacent,
-      aboveDirection: direction !== null && direction > chance.direction,
+      line,
+      aboveExact: aboveLine(exact, line.exact, line.positions, days, z),
+      aboveAdjacent: aboveLine(adjacent, line.adjacent, line.positions, days, z),
+      aboveDirection: aboveLine(direction, line.direction, line.positions, days, z),
+      // the plan's ranking figures (MarketSettle.book_edge): scored days and positions in the window, the edge a
+      // position, its standard error and the bound the plan picks on; null on a record from before 2026-12-22
+      planDays: num(m.plan_days), planPositions: num(m.plan_positions), planEdge: num(m.plan_edge), planEdgeSe: num(m.plan_edge_se), planBound: num(m.plan_bound),
       pnlTotal: num(m.pnl_total), pnlPerTrade: num(m.pnl_per_trade),
       pnlCash: num(m.pnl_cash_total), pnlCashPerTrade: num(m.pnl_cash_per_trade), wins: num(m.wins), winRate: num(m.win_rate),
       holdTotal: num(m.hold_total), holdTrades: num(m.hold_trades), holdWinRate: num(m.hold_win_rate), holdPerTrade: num(m.hold_per_trade),
@@ -238,6 +326,9 @@ function describeMarket(record, extras) {
   return {
     market: record.market, generatedAt: record.generated_at || null, k: num(record.k) || 10, fee: num(record.fee),
     chance, newestGameDay: record.newest_game_day || null,
+    // what the rows' lines are (null on a record without them): the baseline's kind and words, the margin's z, the minimum days
+    chanceLine: record.chance_line && typeof record.chance_line === 'object'
+      ? { kind: String(record.chance_line.kind || ''), text: String(record.chance_line.text || ''), z, minDays: num(record.chance_line.min_days) || MIN_RANK_DAYS } : null,
     madeOn: next ? next.made_on || null : null,
     madeAt: next ? next.made_at || null : null,      // the ticket's write time (MarketSettle.next_day_predictions)
     models, drawn: Array.isArray(record.drawn_models) ? record.drawn_models.map(String) : [],
@@ -269,6 +360,8 @@ function describeTrading(t) {
     openRule: t.open_rule ? String(t.open_rule) : '',
     shortRule: t.short_rule ? String(t.short_rule) : '',
     dates: Array.isArray(t.dates) ? t.dates.map(String) : [], models: seriesMap(t.models), benchmark: series(t.benchmark),
+    // the positions the market lines are made of, per rule (MarketSettle.ledger, 2026-12-22); null on older records
+    marketPositions: t.market_positions && typeof t.market_positions === 'object' ? { daily: num(t.market_positions.daily), open: num(t.market_positions.open) } : null,
     hold: { models: seriesMap(hold.models), benchmark: series(hold.benchmark) },
     open: open ? { models: seriesMap(open.models), benchmark: series(open.benchmark) } : null,
     // what following the page's own plan made (MarketSettle.followed_plan): per settled day the row the plan followed, picked from the
@@ -292,13 +385,19 @@ const GUARD_FORWARD_FROM = '2026-10-19';
 
 // The guarded week book (MarketSettle.guarded_week). Points are [week close, week row, positions, money, total, live,
 // market, by_symbol, trades, guarded]; guarded false is a week from before the daily record (the plain week).
+// sell (2026-12-22, MarketSettle.GUARD_ENTRY_SELL_FROM): 'close' - a guard sale at the close of the day called flat or
+// down, the rule until the break - or 'entry' - at that day's entry (a share's open, 09:00 Brussels for a coin);
+// closePnl is the week's money under the old rule, so the old series stays its own line. A record from before the
+// change has neither: every week is 'close' and closePnl is its money.
 function describeGuarded(g) {
   if (!g || typeof g !== 'object' || !Array.isArray(g.points)) return null;
   const points = g.points.filter((p) => Array.isArray(p) && p.length >= 8 && typeof p[0] === 'string').map((p) => ({
     date: p[0], model: p[1] === null || p[1] === undefined ? null : String(p[1]), positions: num(p[2]) || 0, pnl: num(p[3]) || 0,
     live: p[5] === true, market: num(p[6]), guarded: p[9] !== false,
+    sell: p[10] === 'entry' ? 'entry' : 'close', closePnl: p.length >= 12 && num(p[11]) !== null ? num(p[11]) : (num(p[3]) || 0),
   }));
-  return { rule: g.rule ? String(g.rule) : '', forwardFrom: typeof g.forward_from === 'string' ? g.forward_from : GUARD_FORWARD_FROM, points };
+  return { rule: g.rule ? String(g.rule) : '', forwardFrom: typeof g.forward_from === 'string' ? g.forward_from : GUARD_FORWARD_FROM, points,
+    sellFrom: typeof g.sell_from === 'string' ? g.sell_from : null, ruleEntry: g.rule_entry ? String(g.rule_entry) : '' };
 }
 
 // The first day (a day card's UTC day; a week by its first day, the Monday) the user pages show the ORDER BOOK's card
@@ -410,8 +509,10 @@ function describeOrders(o) {
 }
 
 // The followed-plan record (MarketSettle.followed_plan). Points are
-// [date, model, picked_by, positions, pnl, total, live, market_pnl, by_symbol, moves]; a
-// malformed point is dropped, never thrown.
+// [date, model, picked_by, positions, pnl, total, live, market_pnl, by_symbol, moves, market_positions, exposure]; a
+// malformed point is dropped, never thrown. picked_by is 'book', 'exact' (the old rule's fallback) or 'wait' (the
+// edge rule, 2026-12-22: no book ahead, model null). marketPositions and exposure are null on a record from before
+// that date, as ruleFrom and the next pick's fields.
 function describeFollowed(f) {
   if (!f || typeof f !== 'object' || !Array.isArray(f.points)) return null;
   const points = f.points.filter((p) => Array.isArray(p) && p.length >= 8 && typeof p[0] === 'string').map((p) => ({
@@ -421,9 +522,14 @@ function describeFollowed(f) {
     bySymbol: p.length >= 9 && p[8] && typeof p[8] === 'object' ? Object.fromEntries(Object.entries(p[8]).map(([k, v]) => [String(k), num(v)])) : {},
     // the same positions' moves in percent (31 Oct 2026); {} on older records, where the move is read back from the money
     moveBySymbol: p.length >= 10 && p[9] && typeof p[9] === 'object' ? Object.fromEntries(Object.entries(p[9]).map(([k, v]) => [String(k), num(v)])) : {},
+    marketPositions: p.length >= 11 ? num(p[10]) : null, exposure: p.length >= 12 ? num(p[11]) : null,
   }));
   return {
     rule: f.rule === 'open' ? 'open' : 'daily', minTrades: num(f.min_trades), firstLive: typeof f.first_live === 'string' ? f.first_live : null,
+    ruleFrom: typeof f.rule_from === 'string' && ISO_DAY.test(f.rule_from) ? f.rule_from : null, pickRule: f.pick_rule ? String(f.pick_rule) : '',
+    nextPick: f.next_pick === null || f.next_pick === undefined ? null : String(f.next_pick), nextPickedBy: f.next_picked_by ? String(f.next_picked_by) : null,
+    nextRule: f.next_rule === 'edge' ? 'edge' : (f.next_rule === 'total' ? 'total' : null),
+    minDays: num(f.min_days), window: num(f.window), marginSe: num(f.margin_se),
     total: num(f.total), marketTotal: num(f.market_total), liveTotal: num(f.live_total), liveMarket: num(f.live_market),
     liveDays: num(f.live_days) || 0, livePositions: num(f.live_positions) || 0, points,
   };
@@ -541,6 +647,15 @@ function openMoment(market, day) {
   if (market === 'crypto') return new Date(start);
   return brusselsAt(start, EURONEXT_OPEN);
 }
+// When a guarded position is sold under the entry-sell rule (MarketSettle.GUARD_ENTRY_SELL_FROM, 2026-12-22) on the
+// day its daily call is flat or down: a share at that day's open, a coin at the reader's hour, 09:00 Belgian time
+// (src/MarketTrader.py EXEC_HOURS), where its buy is booked too.
+const READER_HOUR = [9, 0];
+function entrySellMoment(market, day) {
+  const start = parseDay(day);
+  if (start === null) return null;
+  return market === 'crypto' ? brusselsAt(start, READER_HOUR) : brusselsAt(start, EURONEXT_OPEN);
+}
 function brusselsText(date, withDate = false) {
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) return null;
   const b = zoneParts(date, BRUSSELS);
@@ -596,6 +711,7 @@ function dayStatus(market, day, now) {
 }
 
 module.exports = { MARKETS, runName, loadMarket, loadRows, loadRegimes, describeMarket, describeRows, baselinesVerdict, describeRegimes, describeDays, describeTrading,
-  pickPlan, pickWeek, MIN_PLAN_TRADES, MIN_WEEK_TRADES, dayStatusWeek, describeFollowed, describeGuarded, GUARD_SHOWN_FROM,
+  pickPlan, pickWeek, pickByEdge, PLAN_RULE_FROM, matchedExposure, followedItems, aboveLine, CHANCE_Z,
+  MIN_PLAN_TRADES, MIN_WEEK_TRADES, dayStatusWeek, describeFollowed, describeGuarded, GUARD_SHOWN_FROM,
   describeOrders, ORDERS_SHOWN_FROM, ORDER_VARIANT_PRIMARY,
-  nextGameDay, closeMoment, openMoment, brusselsText, dayStatus, EURONEXT_CLOSED, EURONEXT_HALF_DAYS, EURONEXT_PUBLISHED_YEARS, WEEK_GAMES, weekEnd, MIN_RANK_DAYS };
+  nextGameDay, closeMoment, openMoment, entrySellMoment, brusselsText, dayStatus, EURONEXT_CLOSED, EURONEXT_HALF_DAYS, EURONEXT_PUBLISHED_YEARS, WEEK_GAMES, weekEnd, MIN_RANK_DAYS };

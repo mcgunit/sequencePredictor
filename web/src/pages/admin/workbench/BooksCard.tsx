@@ -103,14 +103,16 @@ export default function BooksCard({ w }: { w: Workbench }) {
   const best = headlineOf(w, b, base, shortsOn, s);
   const pick = picked && s?.series[picked] ? picked : best;
   const bases = (['daily', 'hold', 'open'] as Base[]).filter((x) => has(x));
-  const heads: { label: string; best: { model: string; total: number | null } | null; market: string }[] = [];
+  // each total with the positions it is made of (22 Dec 2026): the row that trades least pays least, so a total beside
+  // the market's reads only with both counts
+  const heads: { label: string; best: { model: string; total: number | null; positions: number | null } | null; market: string; marketPositions: number | null }[] = [];
   bases.forEach((x) => {
     const h = b.headline[x];
-    if (h) heads.push({ label: BASE_TEXT[x], best: h.best, market: `${MARKET_TEXT[x]} ${money(h.market)}` });
+    if (h) heads.push({ label: BASE_TEXT[x], best: h.best, market: `${MARKET_TEXT[x]} ${money(h.market)}`, marketPositions: h.marketPositions });
   });
   if (b.headline.longShort) {
     const l = b.headline.longShort;
-    heads.push({ label: 'Long & short, daily', best: l.best, market: `buying everything ${money(l.bought)} · selling everything ${money(l.sold)}` });
+    heads.push({ label: 'Long & short, daily', best: l.best, market: `buying everything ${money(l.bought)} · selling everything ${money(l.sold)}`, marketPositions: null });
   }
   return (
     <Card
@@ -119,7 +121,8 @@ export default function BooksCard({ w }: { w: Workbench }) {
       help={
         <>
           {BASE_TEXT.daily}: {b.ruleText.daily}. {BASE_TEXT.hold}: {b.ruleText.hold}.{b.ruleText.open ? ` ${BASE_TEXT.open}: ${b.ruleText.open}.` : ''} Long and short: {b.ruleText.short}. The
-          dashed line is the market under the same rule, which a book has to beat before it means anything. Paper money: no slippage, fills at the open or the close.
+          dashed line is the market under the same rule. A row&apos;s total is not a score against it: every position pays costs, so the row that trades least loses least. Read each
+          total with its positions; a row&apos;s edge a position is in the Models table. Paper money: no slippage, fills at the open or the close.
         </>
       }
       meta={[`${b.stake ?? DASH} ${cur} a position`, isNum(b.feePerLeg) ? `${(b.feePerLeg * 100).toFixed(2)}% a leg` : '', `${b.days} settled days, ${day(b.first)} – ${day(b.last)}`]}
@@ -130,7 +133,7 @@ export default function BooksCard({ w }: { w: Workbench }) {
           <thead>
             <tr>
               <th>Book</th>
-              <th>Best book, rows with ≥ {b.minDays} settled days</th>
+              <th>Highest total, rows with ≥ {b.minDays} settled days</th>
               <th>The market, same rule</th>
             </tr>
           </thead>
@@ -145,6 +148,7 @@ export default function BooksCard({ w }: { w: Workbench }) {
                         {money(h.best.total)} {cur}
                       </b>{' '}
                       {short(h.best.model)}
+                      {isNum(h.best.positions) ? <span className="sub">{h.best.positions} positions</span> : null}
                     </>
                   ) : (
                     <span className="mut">no row with {b.minDays} days</span>
@@ -152,6 +156,7 @@ export default function BooksCard({ w }: { w: Workbench }) {
                 </td>
                 <td>
                   {h.market} {cur}
+                  {isNum(h.marketPositions) ? <span className="sub">{h.marketPositions} positions</span> : null}
                 </td>
               </tr>
             ))}

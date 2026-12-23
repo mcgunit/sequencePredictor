@@ -1,0 +1,1021 @@
+"""
+The planted positive control of the deep-learning rows (2026-12-22, audit findings dl-core-and-fixes-1 and -2).
+
+Why. Every deep-learning row reads 'counts-only' on the real draws, and that label cannot tell 'nothing to learn'
+from 'cannot learn at these settings': pick3's UnifiedLstmTcn at its served settings (window 60) and the TCN and the
+two unified rows at the code defaults (window 20) read a history with a strong planted dependency - each position's
+next digit is the previous one plus 1 with probability 0.5 - exactly as they read the real draws: counts-only, one
+ticket on every validation window. The same row at window 10 learns it in under 30 epochs. A tuner that minimises
+the validation loss on a draw without signal picks the most regularised, most input-blind settings, and nothing
+checked that the chosen row could still see a signal.
+
+What this is. A reusable instrument:
+
+  planted_history()  seeded histories with a KNOWN dependency, in the shape of a game:
+      lag1   next value at a position = the previous value at that position + 1 (wrapping), with probability rho,
+             else uniform (set shapes: each number of the previous draw is carried as number + 1 with probability rho)
+      cross  next value at position p = the previous value at position p + 1 (the neighbouring column), with
+             probability rho, else uniform (positional shapes only)
+      null   fair: independent uniform draws - the row must NOT read 'learns' on it
+  run_control()      trains a row class at one configuration on those histories the way the daily run does - a fresh
+      start, then warm-started days with a fresh optimiser, each run capped at the schedule's epochs (and seconds) -
+      through the row's own run(), and reads the row's own learning check (src/LearningCheck.py) on the last day.
+      Each (plant, strength, seed) is one child process, so nothing of TensorFlow stays in the caller.
+  summary() / label()  pass or fail per strength, the weakest strength seen, and the words the pages show:
+      'blind at these settings' when the strongest plant fails.
+
+The rule (decided 2026-12-22). A cell - one plant at one strength - passes when the learning check reads 'learns' on
+the last day in at least two thirds of the seeds (2 of 3). The ladder runs the lag-1 plant at rho 0.5, then 0.2,
+then 0.1, and stops at the first strength that fails: the weakest strength seen is the last one that passed. A
+configuration that fails the strongest plant is blind: its 'counts-only' on the real draws is no evidence about the
+draws. A configuration that passes says only that it can see a dependency of that kind and size; the real draws may
+hold another kind, and a pass at rho 0.1 (0.037 nats per position on ten classes) is still far above anything a
+lottery draw could hold.
+
+The schedule, and what stands in for the 240 s budget. Production trains every row for 240 s on its GPU, which is a
+median 51 epochs on pick3 and 67 on Joker+ (the predictor logs, 22 Dec 2026). The control runs on the CPU here, where
+240 s buys a different number of epochs, so its verdict would depend on the machine. It caps each run at EPOCHS (60)
+epochs instead - the same on every machine - and takes the seconds as a second, optional cap (the tuner on the GPU
+worker passes its own --train-seconds, since it trains there as its trials do). What ended each run is on the record
+(epochs per day).
+
+The validation share. The control always holds back 20% of the planted draws: the learning check can only say
+'learns' on held-out windows. A row served with validation share 0 is therefore checked at 0.2, and the record says so.
+
+    python3 -m src.PlantedControl                 self-check (no TensorFlow, in npm test)
+    python3 -m src.PlantedControl --train-check   trains two small rows on a planted and a fair history (CPU, ~2 min)
+    python3 -m src.PlantedControl --game pick3 --model unified_lstm_tcn_model [--set windowSize=10 ...]
+                                                  the control on the served settings of a row (bestParams with the
+                                                  manual overrides in place), printed; --out writes the record to a file;
+                                                  --record keeps the verdict for the pages (config/plantedControls.json)
+"""
+import argparse
+import datetime
+import hashlib
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+VERSION = 1
+# the lag-1 plant's strengths, strongest first (the ladder's order)
+STRENGTHS = (0.5, 0.2, 0.1)
+SEEDS = (1, 2, 3)
+# a cell passes when this share of its seeds reads 'learns' on the last day (2 of 3)
+PASS_SHARE = 2.0 / 3.0
+# the schedule: a fresh day and one warm-started day, each capped at EPOCHS epochs (see the module text)
+DAYS = 2
+EPOCHS = 60
+VALIDATION_SHARE = 0.2
+MODES = ("strongest", "ladder", "full")
+BLIND_LABEL = "blind at these settings"
+
+# The shapes a history is planted in. positional: `positions` columns, each drawn from `classes` values starting at
+# `first` (pick3; joker6 is Joker+'s six digits without its sign column). set: `positions` distinct numbers of
+# `classes`, stored ascending as the lottery's year files are (lotto without its bonus). draws: ten years of the game.
+SHAPES = {
+    "pick3": {"kind": "positional", "positions": 3, "classes": 10, "first": 0, "draws": 3607, "every": 1, "name": "pick3"},
+    "joker6": {"kind": "positional", "positions": 6, "classes": 10, "first": 0, "draws": 3607, "every": 1, "name": "pick3"},
+    "lotto6": {"kind": "set", "positions": 6, "classes": 45, "first": 1, "draws": 1040, "every": 3.5, "name": "lotto"},
+}
+
+# model type -> (module, class, display name, bestParams prefix or None for the LSTM's bare keys, smoothed twin)
+ROWS = {
+    "lstm_model": ("LSTM", "LSTMModel", "LSTM Base Model", None, False),
+    "lstm_smoothed_model": ("LSTM", "LSTMModel", "LSTM Smoothed Model", None, True),
+    "tcn_model": ("TCN", "TCNModel", "TCN Base Model", "tcn", False),
+    "unified_lstm_tcn_model": ("UnifiedLstmTcn", "UnifiedLstmTcnModel", "UnifiedLstmTcn Model", "unifiedLstmTcn", False),
+    "unified_lstm_gru_tcn_model": ("UnifiedLstmGruTcn", "UnifiedLstmGruTcnModel", "UnifiedLstmGruTcn Model", "unifiedLstmGruTcn", False),
+    "transformer_model": ("TransformerModel", "TransformerModel", "Transformer Model", "transformer", False),
+    "gnn_model": ("GNN", "GNNModel", "GNN Model", "gnn", False),
+    "autoencoder_model": ("AutoencoderAnomaly", "AutoencoderAnomaly", "Autoencoder Model", "autoencoder", False),
+}
+DISPLAY = {model_type: row[2] for model_type, row in ROWS.items()}
+
+# The shape a game's rows are checked on (shape_for). Only shapes on which row classes were shown to learn the strong
+# plant are listed - a 'blind' on a shape no row can pass would say nothing. pick3: all eight rows pass at some
+# settings. joker6 (2026-12-23): all seven classes pass there at a setting that passes on pick3 (3 of 3 seeds each;
+# the Autoencoder at window 4, it is blind there at window 12). lotto6 is not listed: ten years are 1,040 draws, about
+# 200 validation windows, and the learning check's margin on them (0.09 to 0.16 nats) is wider than what the rows
+# gained on the plant (0.07 at most), so nothing run on it read 'learns'. A game without a shape of its own is checked on the pick3 shape: that
+# still says whether these settings (learning rate, regularisation, window, sizes) can see a positional dependency.
+GAME_SHAPES = {"pick3": "pick3", "jokerplus": "joker6"}
+
+
+def shape_for(game):
+    return GAME_SHAPES.get(game, "pick3")
+
+# tuner parameter name (the unprefixed names of HyperoptDeepLearning's suggest_*_params) -> the row classes' setters;
+# a setter a class does not have is passed over, as Predictor.configureUnifiedModel does
+SETTERS = {
+    "batchSize": ("setBatchSize",), "dropout": ("setDropout",), "l2Regularization": ("setL2Regularization",),
+    "earlyStopPatience": ("setEarlyStopPatience",),
+    "reduceLearningRatePatience": ("setReduceLearningRatePatience", "setReduceLearningRatePAience"),
+    "reduceLearningRateFactor": ("setReducedLearningRateFactor",), "learningRate": ("setLearningRate",),
+    "labelSmoothing": ("setLabelSmoothing",), "lstmUnits": ("setLstmUnits",), "tcnUnits": ("setTcnUnits",),
+    "numTcnLayers": ("setNumTcnLayers",), "gruUnits": ("setGruUnits",), "dModel": ("setDModel",),
+    "numLayers": ("setNumLayers",), "ffnFactor": ("setFfnFactor",), "gcnUnits": ("setGcnUnits",),
+    "numGcnLayers": ("setNumGcnLayers",), "embeddingDim": ("setEmbeddingDim",), "decay": ("setDecay",),
+    "latentDim": ("setLatentDim",), "encoderUnits": ("setEncoderUnits",), "numEncoderLayers": ("setNumEncoderLayers",),
+    "numHeads": ("setNumHeads",), "keyDim": ("setKeyDim",), "lstm_units": ("setNumberOfLstmUnits",),
+}
+# what the control sets itself, whatever the configuration says
+_OWN = ("epochs", "yearsOfHistory", "validationShare", "windowSize")
+
+
+# --- the planted histories ---------------------------------------------------------------------------------------
+
+def achievable_gain(classes, rho):
+    """Nats per position by which the true conditional distribution of the lag-1 (or cross) plant beats the uniform
+    counts on a positional shape: log K minus the entropy of {successor: rho + (1 - rho) / K, the others
+    (1 - rho) / K}. 0.626 at rho 0.5, 0.128 at 0.2 and 0.037 at 0.1 on ten classes."""
+    k = int(classes)
+    rho = float(rho)
+    if rho <= 0:
+        return 0.0
+    top = rho + (1.0 - rho) / k
+    rest = (1.0 - rho) / k
+    entropy = -top * math.log(top) - ((k - 1) * rest * math.log(rest) if rest > 0 else 0.0)
+    return math.log(k) - entropy
+
+
+def planted_history(shape, plant="lag1", rho=0.5, seed=1, draws=None):
+    """
+    The draws of one planted history, oldest first: an int array (draws, positions). `shape` is a SHAPES name or a
+    dict of its fields. The same (shape, plant, rho, seed) always gives the same history.
+    """
+    import numpy as np
+    s = dict(SHAPES[shape]) if isinstance(shape, str) else dict(shape)
+    n = int(draws or s["draws"])
+    positions, classes, first = int(s["positions"]), int(s["classes"]), int(s["first"])
+    if plant not in ("lag1", "cross", "null"):
+        raise ValueError(f"unknown plant {plant!r}")
+    rho = 0.0 if plant == "null" else float(rho)
+    rng = np.random.default_rng([int(seed), {"lag1": 1, "cross": 2, "null": 3}[plant], int(round(rho * 1000)), positions, classes])
+    out = np.zeros((n, positions), dtype=int)
+    if s["kind"] == "set":
+        if plant == "cross":
+            raise ValueError("the cross-position plant is defined on positional shapes only")
+        previous = np.sort(rng.choice(classes, size=positions, replace=False))
+        out[0] = previous
+        for t in range(1, n):
+            carried = {int((v + 1) % classes) for v in previous if rng.random() < rho}
+            free = [v for v in rng.permutation(classes) if int(v) not in carried]
+            draw = sorted(list(carried) + [int(v) for v in free[:positions - len(carried)]])
+            previous = np.array(draw)
+            out[t] = previous
+        return out + first
+    out[0] = rng.integers(0, classes, size=positions)
+    for t in range(1, n):
+        follow = rng.random(positions) < rho
+        fair = rng.integers(0, classes, size=positions)
+        if plant == "cross":
+            planted = np.roll(out[t - 1], -1)          # position p reads the previous draw's position p + 1
+        else:
+            planted = (out[t - 1] + 1) % classes
+        out[t] = np.where(follow, planted, fair)
+    return out + first
+
+
+def successor(shape, plant, last):
+    """The planted successor of the draw `last` per position (positional shapes; None for a set shape or the null)."""
+    s = dict(SHAPES[shape]) if isinstance(shape, str) else dict(shape)
+    if s["kind"] != "positional" or plant not in ("lag1", "cross"):
+        return None
+    values = [int(v) - int(s["first"]) for v in last]
+    if plant == "cross":
+        return [values[(p + 1) % len(values)] + int(s["first"]) for p in range(len(values))]
+    return [(v + 1) % int(s["classes"]) + int(s["first"]) for v in values]
+
+
+def write_history(folder, draws, shape, end=None):
+    """The history as the game's year files (Datum;Nummer 1;..., newest first), the last draw dated `end`."""
+    s = dict(SHAPES[shape]) if isinstance(shape, str) else dict(shape)
+    os.makedirs(folder, exist_ok=True)
+    end = end or datetime.date(2026, 12, 21)
+    n = len(draws)
+    rows = {}
+    for t in range(n):
+        day = end - datetime.timedelta(days=int(round((n - 1 - t) * float(s.get("every", 1)))))
+        rows.setdefault(day.year, []).append((day, draws[t]))
+    header = "Datum;" + ";".join(f"Nummer {i + 1}" for i in range(len(draws[0])))
+    for year, entries in rows.items():
+        with open(os.path.join(folder, f"{s.get('name', 'pick3')}-gamedata-NL-{year}.csv"), "w") as handle:
+            handle.write(header + "\n")
+            for day, values in reversed(entries):
+                handle.write(f"{day.isoformat()};" + ";".join(str(int(v)) for v in values) + "\n")
+    return folder
+
+
+# --- the configuration ----------------------------------------------------------------------------------------------
+
+def row_params(model_type, served, defaults=None):
+    """
+    The settings a row trains with, in the tuner's unprefixed names, from the served parameters (bestParams with the
+    manual overrides in place): the row's own keys ("<prefix>_<name>", the LSTM rows' bare keys), the code default
+    (src/DeepLearningTuning.predictor_defaults) for a key the file does not hold. Returns (params, the names that came
+    from the code defaults).
+    """
+    try:
+        from src import DeepLearningTuning as dlt
+    except ImportError:  # run from src/
+        import DeepLearningTuning as dlt
+    served = served if isinstance(served, dict) else {}
+    prefix = ROWS[model_type][3]
+    table = defaults if defaults is not None else dlt.predictor_defaults(prefix, served)
+    params, defaulted = {}, []
+    for key, default in table.items():
+        name = key[len(prefix) + 1:] if prefix else key
+        if key in served:
+            params[name] = served[key]
+        else:
+            params[name] = default
+            if name in ROW_PARAMS[model_type]:      # only what the row reads: the shared table names every row's sizes
+                defaulted.append(name)
+    return params, sorted(defaulted)
+
+
+# the settings each row class reads (its create_model / train_model), in the tuner's unprefixed names: what the control
+# trains with, what its record keeps and what settings_key stamps. The LSTM rows read no l2Regularization, optimizer_type
+# or bidirectional_lstm_units (src/LSTM.py, audit finding dl-core-and-fixes-5), and labelSmoothing only on LSTM Smoothed.
+# epochs (2026-12-23): the control's own cap is EPOCHS, but a row served with fewer epochs (a manual value) is checked at
+# those, and a control made before such a change goes stale.
+_COMMON = ("epochs", "batchSize", "dropout", "l2Regularization", "earlyStopPatience", "reduceLearningRatePatience",
+           "reduceLearningRateFactor", "learningRate", "windowSize", "labelSmoothing")
+_LSTM_READ = ("epochs", "batchSize", "dropout", "earlyStopPatience", "reduceLearningRatePatience", "reduceLearningRateFactor",
+              "learningRate", "windowSize", "lstm_units")
+ROW_PARAMS = {
+    "lstm_model": _LSTM_READ,
+    "lstm_smoothed_model": _LSTM_READ + ("labelSmoothing",),
+    "tcn_model": _COMMON + ("tcnUnits", "numTcnLayers", "numHeads", "keyDim"),
+    "unified_lstm_tcn_model": _COMMON + ("lstmUnits", "tcnUnits", "numTcnLayers", "numHeads", "keyDim"),
+    "unified_lstm_gru_tcn_model": _COMMON + ("lstmUnits", "gruUnits", "tcnUnits", "numTcnLayers", "numHeads", "keyDim"),
+    "transformer_model": _COMMON + ("dModel", "numLayers", "numHeads", "keyDim", "ffnFactor"),
+    "gnn_model": _COMMON + ("gcnUnits", "numGcnLayers", "embeddingDim", "decay"),
+    "autoencoder_model": _COMMON + ("latentDim", "encoderUnits", "numEncoderLayers"),
+}
+
+
+def trained_settings(model_type, params):
+    """The settings the control trains the row with: the ones the row class reads (ROW_PARAMS), nothing of the
+    control's own (history, validation share). This is what the record keeps and what settings_key hashes."""
+    return {name: params[name] for name in sorted(ROW_PARAMS[model_type]) if name in (params or {})}
+
+
+def settings_key(model_type, params):
+    """A short stamp of (row, trained settings): two controls of the same row at the same settings share it."""
+    text = json.dumps([model_type, trained_settings(model_type, params)], sort_keys=True, default=str)
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
+
+
+def served_keys(model_type, params):
+    """The trained settings under their bestParams names ("<prefix>_<name>", bare for the LSTM rows): what a page
+    compares with the served file to know whether the control still describes what is served."""
+    prefix = ROWS[model_type][3]
+    return {(f"{prefix}_{name}" if prefix else name): value for name, value in trained_settings(model_type, params).items()}
+
+
+def configure(model, model_type, params):
+    """Sets the row's own settings on a row object; a parameter no setter exists for on this class is passed over."""
+    for name, value in (params or {}).items():
+        if name in _OWN and name != "windowSize":
+            continue
+        if name == "windowSize":
+            model.setWindowSize(int(value))
+            model.setPredictionWindowSize(int(value))
+            continue
+        for setter in SETTERS.get(name, ()):
+            if hasattr(model, setter):
+                getattr(model, setter)(value)
+                break
+    if ROWS[model_type][4]:
+        model.setApplyLabelSmoothing(True)
+
+
+# --- one run (the child) --------------------------------------------------------------------------------------------
+
+def _child(spec_path):
+    """Trains one (row, configuration, plant, strength, seed) over the schedule's days and writes the result file."""
+    with open(spec_path) as handle:
+        spec = json.load(handle)
+    started = time.time()
+    result = {"plant": spec["plant"], "rho": spec["rho"], "seed": spec["seed"], "days": [], "error": None}
+    try:
+        import importlib
+        import numpy as np
+        import tensorflow as tf
+        threads = int(spec.get("threads") or 0)
+        if threads > 0:
+            tf.config.threading.set_inter_op_parallelism_threads(1)
+            tf.config.threading.set_intra_op_parallelism_threads(threads)
+        tf.keras.utils.set_random_seed(int(spec["seed"]))
+        megabytes = os.environ.get("SP_GPU_MEMORY_MB")
+        if megabytes and os.environ.get("CUDA_VISIBLE_DEVICES") != "-1":
+            # the GPU worker's cap, as HyperoptDeepLearning.cap_gpu_memory sets it for its training children
+            try:
+                for gpu in tf.config.list_physical_devices("GPU"):
+                    tf.config.set_logical_device_configuration(gpu, [tf.config.LogicalDeviceConfiguration(memory_limit=int(megabytes))])
+            except RuntimeError:
+                pass
+        module_name, class_name = ROWS[spec["model"]][0], ROWS[spec["model"]][1]
+        try:
+            module = importlib.import_module(f"src.{module_name}")
+        except ImportError:
+            module = importlib.import_module(module_name)
+        model = getattr(module, class_name)()
+        shape = spec["shape"]
+        s = dict(SHAPES[shape]) if isinstance(shape, str) else dict(shape)
+        draws = planted_history(s, spec["plant"], spec["rho"], spec["seed"], spec.get("draws"))
+        # the folder carries the game's name: the loader reads the label range by it (Helpers.get_unique_labels)
+        data = write_history(os.path.join(spec["work"], s.get("name", "pick3")), draws, s)
+        weights = os.path.join(spec["work"], "weights")
+        os.makedirs(weights, exist_ok=True)
+        model.setDataPath(data)
+        model.setModelPath(weights)
+        model.setLoadModelWeights(True)        # an empty folder on day 1, yesterday's weights after it: the daily run
+        configure(model, spec["model"], trained_settings(spec["model"], spec["params"]))
+        model.setEpochs(int(spec["epochs"]))
+        model.setValidationShare(VALIDATION_SHARE)
+        if hasattr(model, "setTrainSeconds"):
+            model.setTrainSeconds(spec.get("trainSeconds") or None)
+        epochs = []
+        fit = model.train_model
+
+        def counted(*args, **kwargs):
+            history = fit(*args, **kwargs)
+            epochs.append(len(history.history.get("loss", [])))
+            return history
+        model.train_model = counted
+        days = int(spec["days"])
+        raw = None
+        for day in range(days):
+            day_started = time.time()
+            model.last_learning_check = None
+            tf.keras.backend.clear_session()
+            raw, _labels = model.run(s.get("name", "pick3"), 0, skipRows=days - 1 - day)
+            check = getattr(model, "last_learning_check", None) or {}
+            result["days"].append({
+                "verdict": check.get("verdict"), "excessLoss": check.get("excessLoss"), "valLoss": check.get("valLoss"),
+                "baselineLoss": check.get("baselineLoss"), "margin": check.get("margin"),
+                "sameTicket": check.get("sameTicket"), "windows": check.get("windows"),
+                "epochs": epochs[-1] if len(epochs) > day else None, "seconds": round(time.time() - day_started, 1)})
+        target = successor(s, spec["plant"], draws[-1])
+        if target is not None and raw is not None:
+            raw = np.asarray(raw)
+            first = int(s["first"])
+            result["pSuccessor"] = round(float(np.mean([raw[p, target[p] - first] for p in range(len(target))])), 4)
+            result["servedSuccessor"] = bool([int(v) + first for v in np.argmax(raw, axis=-1)] == target)
+    except Exception as e:   # the control must never cost its caller: a failed run is a result that says so
+        result["error"] = f"{type(e).__name__}: {e}"[:400]
+    result["seconds"] = round(time.time() - started, 1)
+    tmp = spec["result"] + ".tmp"
+    with open(tmp, "w") as handle:
+        json.dump(result, handle)
+    os.replace(tmp, spec["result"])
+
+
+def _spawn(spec, device, root, timeout):
+    """One child process for one run; returns (Popen, spec). CPU: the child never sees a GPU."""
+    os.makedirs(spec["work"], exist_ok=True)
+    spec_path = os.path.join(spec["work"], "spec.json")
+    with open(spec_path, "w") as handle:
+        json.dump(spec, handle)
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", TF_CPP_MIN_LOG_LEVEL="3", MPLBACKEND="Agg")
+    if device == "cpu":
+        env["CUDA_VISIBLE_DEVICES"] = "-1"
+    else:
+        env.setdefault("TF_FORCE_GPU_ALLOW_GROWTH", "true")
+    log = open(os.path.join(spec["work"], "run.log"), "w")
+    process = subprocess.Popen([sys.executable, "-m", "src.PlantedControl", "--child", spec_path], cwd=root, env=env,
+                               stdout=log, stderr=subprocess.STDOUT)
+    process._log = log
+    process._deadline = time.time() + timeout
+    return process
+
+
+def run_cell(specs, device="cpu", jobs=1, root=None, timeout=3600):
+    """Runs the specs (one per seed) `jobs` at a time and returns their results, in the specs' order."""
+    root = root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    results = [None] * len(specs)
+    waiting = list(enumerate(specs))
+    running = []
+    while waiting or running:
+        while waiting and len(running) < max(1, int(jobs)):
+            index, spec = waiting.pop(0)
+            running.append((index, spec, _spawn(spec, device, root, timeout)))
+        time.sleep(0.5)
+        still = []
+        for index, spec, process in running:
+            code = process.poll()
+            if code is None and time.time() > process._deadline:
+                process.kill()
+                process.wait()
+                code = -9
+            if code is None:
+                still.append((index, spec, process))
+                continue
+            process._log.close()
+            try:
+                with open(spec["result"]) as handle:
+                    results[index] = json.load(handle)
+            except (OSError, ValueError):
+                results[index] = {"plant": spec["plant"], "rho": spec["rho"], "seed": spec["seed"], "days": [],
+                                  "error": f"the run ended without a result (exit {code}; {os.path.join(spec['work'], 'run.log')})"}
+        running = still
+    return results
+
+
+# --- the verdicts ----------------------------------------------------------------------------------------------------
+
+def _finite(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def needed(seeds):
+    """How many of `seeds` seeds must read 'learns' for a cell to pass (2 of 3, 4 of 5, 1 of 1)."""
+    return max(1, int(math.ceil(PASS_SHARE * int(seeds) - 1e-9)))
+
+
+def cell_verdict(plant, rho, runs, classes=None, positional=True):
+    """
+    One cell from its runs (one per seed): how many seeds read 'learns' on the last day, whether that passes, and the
+    learning check's numbers. recovered: the share of the plant's achievable gain the row got on its validation
+    windows (minus the mean excess loss over the achievable nats; positional shapes), None when it cannot be said.
+    """
+    runs = [r for r in (runs or []) if isinstance(r, dict)]
+    last = [(r.get("days") or [{}])[-1] if not r.get("error") and r.get("days") else {} for r in runs]
+    learns = sum(1 for d in last if d.get("verdict") == "learns")
+    excess = [d.get("excessLoss") for d in last]
+    finite = [float(v) for v in excess if _finite(v)]
+    gain = achievable_gain(classes, rho) if (classes and positional and plant in ("lag1", "cross")) else None
+    out = {
+        "plant": plant, "rho": float(rho), "seeds": len(runs), "learns": learns,
+        "passed": bool(runs) and learns >= needed(len(runs)),
+        "excessLoss": [round(float(v), 5) if _finite(v) else None for v in excess],
+        "sameTicket": [d.get("sameTicket") for d in last],
+        "epochs": [[d.get("epochs") for d in (r.get("days") or [])] for r in runs],
+        "pSuccessor": [r.get("pSuccessor") for r in runs],
+        "errors": [r.get("error") for r in runs if r.get("error")],
+        "seconds": round(sum(float(r.get("seconds") or 0) for r in runs), 1),
+    }
+    if gain:
+        out["achievable"] = round(gain, 4)
+        out["recovered"] = round(-sum(finite) / len(finite) / gain, 3) if finite else None
+    if plant == "null":
+        # on a fair history the row must not learn: a seed that does is a false alarm of the instrument; a seed that
+        # could not be run is none (2026-12-23) - no reading then
+        out["passed"] = False if learns else True if runs and not out["errors"] else None
+    return out
+
+
+def undecided(cell):
+    """
+    Whether the runs that failed to run could have changed a cell's verdict (2026-12-23): it did not pass, and with
+    those seeds counted as learning it would have. An out-of-memory or timed-out child is no evidence that the row
+    cannot see a signal, so such a cell is 'error', never 'blind'.
+    """
+    return bool(cell["errors"]) and not cell["passed"] and cell["learns"] + len(cell["errors"]) >= needed(cell["seeds"])
+
+
+def summary(cells, mode="ladder"):
+    """
+    The control's verdict from its cells. passed: the strongest lag-1 plant passed; blind: it was run and failed;
+    weakest: the smallest lag-1 strength that passed with every stronger one (None when blind or not run);
+    cross / null: those cells' pass (None when not run or not decided). status 'error' when so many seeds of the
+    strongest cell could not be run that they would decide it (undecided) - no verdict then, never 'blind'.
+    """
+    lag = sorted((c for c in cells if c["plant"] == "lag1"), key=lambda c: -c["rho"])
+    out = {"mode": mode, "passed": None, "blind": None, "weakest": None, "strongest": lag[0]["rho"] if lag else None,
+           "cross": None, "null": None, "status": "not run"}
+    if lag:
+        top = lag[0]
+        if undecided(top):
+            out["status"] = "error"
+            return out
+        out["passed"] = bool(top["passed"])
+        out["blind"] = not top["passed"]
+        out["status"] = "passed" if top["passed"] else "blind"
+        for cell in lag:
+            if not cell["passed"]:
+                break
+            out["weakest"] = cell["rho"]
+    for plant in ("cross", "null"):
+        cell = next((c for c in cells if c["plant"] == plant), None)
+        if cell is not None:
+            out[plant] = None if cell["passed"] is None or (plant == "cross" and undecided(cell)) else bool(cell["passed"])
+    return out
+
+
+def label(record):
+    """The words a page shows for a control record (None without a verdict)."""
+    if not isinstance(record, dict):
+        return None
+    if record.get("blind") is True:
+        return BLIND_LABEL
+    if record.get("passed") is True:
+        weakest = record.get("weakest")
+        text = f"sees a planted signal down to rho {weakest:g}" if _finite(weakest) else "sees a planted signal"
+        if record.get("null") is False:
+            text += " (but also read 'learns' on a fair history)"
+        return text
+    return None
+
+
+def brief(record):
+    """What the gate's record and the pages keep of a control: the verdict, what it was run on, and per cell the
+    seeds that learned - without the per-seed numbers."""
+    if not isinstance(record, dict):
+        return None
+    keep = ("version", "at", "model", "row", "shape", "mode", "status", "passed", "blind", "weakest", "strongest", "cross",
+            "null", "seedCount", "days", "epochs", "trainSeconds", "device", "seconds", "settingsKey", "settings", "atDefault",
+            "of", "label", "validationShare", "note")
+    out = {k: record[k] for k in keep if k in record}
+    out["cells"] = [{k: c.get(k) for k in ("plant", "rho", "learns", "seeds", "passed", "recovered", "achievable") if k in c}
+                    for c in record.get("cells") or []]
+    return out
+
+
+def run_control(model_type, params, shape="pick3", mode="ladder", seeds=SEEDS, days=DAYS, epochs=EPOCHS,
+                train_seconds=None, device="cpu", jobs=1, threads=4, work=None, draws=None, strengths=STRENGTHS,
+                cross_rho=None, root=None, log=print, runner=None, at_default=None, timeout=None):
+    """
+    The planted control of one row at one configuration (the tuner's unprefixed parameter names). mode:
+      strongest  the lag-1 plant at the strongest strength only: the 'blind' test (seeds x days runs)
+      ladder     the lag-1 plant down the strengths, stopping at the first that fails
+      full       the ladder, then - when the strongest passed - the cross-position plant at the strongest strength
+                 (positional shapes) and the fair null
+    Returns the record: summary()'s fields, the cells, the schedule and the settings it ran at. runner(specs) may
+    stand in for the child processes (the self-check). Never raises for a failed run: the cell carries the errors.
+    """
+    if model_type not in ROWS:
+        raise ValueError(f"{model_type} is not a deep-learning row the control knows")
+    if mode not in MODES:
+        raise ValueError(f"mode is one of {', '.join(MODES)}")
+    s = dict(SHAPES[shape]) if isinstance(shape, str) else dict(shape)
+    seeds = [int(v) for v in seeds]
+    strengths = sorted((float(v) for v in strengths), reverse=True)
+    own_work = work is None
+    work = work or tempfile.mkdtemp(prefix="planted-control-")
+    started = time.time()
+    timeout = timeout or max(1800, int(days) * (int(train_seconds or 0) + 1200))
+    run = runner or (lambda specs: run_cell(specs, device=device, jobs=jobs, root=root, timeout=timeout))
+    positional = s["kind"] == "positional"
+    served_epochs = (params or {}).get("epochs")
+    epochs = min(int(epochs), max(1, int(served_epochs))) if _finite(served_epochs) else int(epochs)
+    cells = []
+
+    def cell(plant, rho):
+        specs = []
+        for seed in seeds:
+            folder = os.path.join(work, f"{plant}-{int(round(rho * 100)):03d}-s{seed}")
+            specs.append({"model": model_type, "params": dict(params or {}), "shape": s, "plant": plant, "rho": float(rho),
+                          "seed": seed, "days": int(days), "epochs": int(epochs), "trainSeconds": train_seconds or None,
+                          "threads": int(threads or 0), "draws": draws, "work": folder,
+                          "result": os.path.join(folder, "result.json")})
+        verdict = cell_verdict(plant, rho, run(specs), s["classes"], positional)
+        cells.append(verdict)
+        said = "passed" if verdict["passed"] else "failed"
+        if plant == "null":
+            said = "clean" if verdict["passed"] else "no reading" if verdict["passed"] is None else "FALSE ALARM"
+        log(f"Planted control ({DISPLAY[model_type]}, {plant} rho {rho:g}): 'learns' in {verdict['learns']} of "
+            f"{verdict['seeds']} seeds - {said}"
+            + (f", {verdict['recovered']:.0%} of the achievable {verdict['achievable']:.3f} nats" if verdict.get("recovered") is not None else "")
+            + (f" [{'; '.join(verdict['errors'][:2])}]" if verdict["errors"] else "")
+            + f" ({verdict['seconds']:.0f} s of training)")
+        return verdict
+
+    try:
+        top = cell("lag1", strengths[0])
+        if top["passed"] and mode in ("ladder", "full"):
+            for rho in strengths[1:]:
+                if not cell("lag1", rho)["passed"]:
+                    break
+        if top["passed"] and mode == "full":
+            if positional:
+                cell("cross", cross_rho if cross_rho is not None else strengths[0])
+            cell("null", 0.0)
+    finally:
+        if own_work:
+            shutil.rmtree(work, ignore_errors=True)
+    record = {"version": VERSION, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+              "model": model_type, "row": DISPLAY[model_type],
+              "shape": shape if isinstance(shape, str) else "custom", "draws": int(draws or s["draws"]),
+              "seedCount": len(seeds), "seedList": seeds, "days": int(days), "epochs": int(epochs),
+              "trainSeconds": train_seconds or None, "device": device, "validationShare": VALIDATION_SHARE,
+              "settings": served_keys(model_type, params), "settingsKey": settings_key(model_type, params),
+              "atDefault": sorted(at_default or []), "cells": cells, "seconds": round(time.time() - started, 1)}
+    record.update(summary(cells, mode))
+    record["label"] = label(record)
+    return record
+
+
+def is_current(record, served, defaults=None):
+    """
+    Whether a control record still describes what is served: every setting it ran at equals the served value, or -
+    for a key the file does not hold - the code default of today (src/DeepLearningTuning.predictor_defaults; `defaults`
+    stands in for it in the self-check). So a control made at the code defaults of before goes stale when a default
+    changes; "atDefault" on the record is information only. The pages make the same comparison (hyperopts.js
+    plantedCurrent).
+    """
+    if not isinstance(record, dict) or not isinstance(record.get("settings"), dict) or record.get("model") not in ROWS:
+        return False
+    served = served if isinstance(served, dict) else {}
+    if defaults is None:
+        try:
+            from src import DeepLearningTuning as dlt
+        except ImportError:  # run from src/
+            import DeepLearningTuning as dlt
+        defaults = dlt.predictor_defaults(ROWS[record["model"]][3], served)
+
+    def same(a, b):
+        if isinstance(a, bool) or isinstance(b, bool) or not isinstance(a, (int, float)) or not isinstance(b, (int, float)):
+            return json.dumps(a) == json.dumps(b)
+        return abs(float(a) - float(b)) <= 1e-12 * max(1.0, abs(float(a)), abs(float(b)))
+    for key, value in record["settings"].items():
+        if key not in served and key not in defaults:
+            return False
+        if not same(served[key] if key in served else defaults[key], value):
+            return False
+    return True
+
+
+# --- the controls run by hand ------------------------------------------------------------------------------------
+# A tuner's study carries its control on the gate's record (bestParams_<game>.json, "tuningGate" > row >
+# "planted_control"). A manual override on Admin > Parameters changes what is served without a study, so a control of
+# the served settings can also be run by hand (--game ... --model ... --record) and is kept here, gitignored like
+# every file under config/: {"version", "controls": {"<game>/<model type>": brief record}}. The pages read both and
+# show the newest one that still describes what is served (hyperopts.js plantedRows). Decided 2026-12-23.
+STORE = os.path.join("config", "plantedControls.json")
+
+
+def store_key(game, model_type):
+    return f"{game}/{model_type}"
+
+
+def load_records(root):
+    """{"<game>/<model type>": record} of the controls run by hand; {} without a readable file."""
+    try:
+        with open(os.path.join(root, STORE)) as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    controls = data.get("controls") if isinstance(data, dict) else None
+    return controls if isinstance(controls, dict) else {}
+
+
+def save_record(root, game, record):
+    """Keeps a control's brief record as the game's hand-run control of its row; returns the file's path."""
+    path = os.path.join(root, STORE)
+    controls = load_records(root)
+    kept = brief(record)
+    kept["of"] = "served"
+    kept["game"] = game
+    controls[store_key(game, record["model"])] = kept
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w") as handle:
+        json.dump({"version": VERSION, "controls": controls}, handle, indent=1, sort_keys=True)
+    os.replace(path + ".tmp", path)
+    return path
+
+
+def served_settings(root, game):
+    """bestParams_<game>.json with the manual overrides in place; a game no tuner has written for yet (the month
+    games) has no file and is served the code defaults, as Predictor.py does (2026-12-23)."""
+    try:
+        from src import ParamOverrides as overrides
+    except ImportError:
+        import ParamOverrides as overrides
+    path = os.path.join(root, f"bestParams_{game}.json")
+    stored = {}
+    if os.path.exists(path):
+        with open(path) as handle:
+            stored = json.load(handle)
+    return overrides.apply_for_game(root, game, stored)[0]
+
+
+def short_schedule(game, shape, seeds, days, epochs, train_seconds):
+    """
+    Why a hand run is less than the control the pages' words stand for, or None (2026-12-23). A row trained for a few
+    epochs or seconds, or checked on a shape no row passes, reads blind whatever its settings are, and the pages would
+    show 'blind at these settings' for it.
+    """
+    try:
+        from src import DeepLearningTuning as dlt
+    except ImportError:  # run from src/
+        import DeepLearningTuning as dlt
+    if shape != shape_for(game):
+        return f"{game} is checked on the {shape_for(game)} shape"
+    if len(set(seeds)) < len(SEEDS) or days < DAYS or epochs < EPOCHS:
+        return f"at least {len(SEEDS)} seeds, {DAYS} days and {EPOCHS} epochs"
+    if train_seconds and train_seconds < dlt.TRAIN_SECONDS:
+        return f"no seconds cap under the served {dlt.TRAIN_SECONDS} s"
+    return None
+
+
+# --- the self-checks ---------------------------------------------------------------------------------------------
+
+def _self_check():
+    import numpy as np
+    # the plants are what they say, and seeded
+    for rho in STRENGTHS:
+        a = planted_history("pick3", "lag1", rho, seed=4)
+        assert a.shape == (3607, 3) and a.min() == 0 and a.max() == 9
+        assert np.array_equal(a, planted_history("pick3", "lag1", rho, seed=4)), "the same seed gives the same history"
+        assert not np.array_equal(a, planted_history("pick3", "lag1", rho, seed=5))
+        follows = float(np.mean(a[1:] == (a[:-1] + 1) % 10))
+        assert abs(follows - (rho + (1 - rho) / 10)) < 0.02, (rho, follows)
+        c = planted_history("pick3", "cross", rho, seed=4)
+        assert abs(float(np.mean(c[1:] == np.roll(c[:-1], -1, axis=1))) - (rho + (1 - rho) / 10)) < 0.02
+        assert abs(float(np.mean(c[1:] == (c[:-1] + 1) % 10)) - 0.1) < 0.02, "the cross plant carries no lag-1 successor"
+    fair = planted_history("pick3", "null", 0.5, seed=4)
+    assert abs(float(np.mean(fair[1:] == (fair[:-1] + 1) % 10)) - 0.1) < 0.02
+    assert np.array_equal(fair, planted_history("pick3", "null", 0.1, seed=4)), "the null does not depend on rho"
+    six = planted_history("joker6", "lag1", 0.5, seed=1, draws=500)
+    assert six.shape == (500, 6)
+    lotto = planted_history("lotto6", "lag1", 0.5, seed=1)
+    assert lotto.shape == (1040, 6) and lotto.min() >= 1 and lotto.max() <= 45
+    assert all(len(set(row)) == 6 and list(row) == sorted(row) for row in lotto), "a set shape: six distinct numbers, ascending"
+    carried = float(np.mean([len({(v % 45) + 1 for v in lotto[t - 1]} & set(lotto[t])) for t in range(1, len(lotto))])) / 6
+    fair_set = planted_history("lotto6", "null", 0, seed=1)
+    carried_fair = float(np.mean([len({(v % 45) + 1 for v in fair_set[t - 1]} & set(fair_set[t])) for t in range(1, len(fair_set))])) / 6
+    assert carried > 0.5 and carried_fair < 0.2, (carried, carried_fair)
+    try:
+        planted_history("lotto6", "cross", 0.5)
+        raise AssertionError("the cross plant on a set shape must be refused")
+    except ValueError:
+        pass
+    assert successor("pick3", "lag1", [9, 0, 4]) == [0, 1, 5] and successor("pick3", "cross", [9, 0, 4]) == [0, 4, 9]
+    assert successor("lotto6", "lag1", [1, 2, 3, 4, 5, 6]) is None and successor("pick3", "null", [1, 2, 3]) is None
+    assert abs(achievable_gain(10, 0.5) - 0.626) < 0.001 and abs(achievable_gain(10, 0.2) - 0.128) < 0.001
+    assert abs(achievable_gain(10, 0.1) - 0.0365) < 0.001 and achievable_gain(10, 0) == 0.0
+
+    # the year files read back as the draws, through the pipeline's own loader
+    with tempfile.TemporaryDirectory() as folder:
+        short = planted_history("pick3", "lag1", 0.5, seed=2, draws=800)
+        write_history(os.path.join(folder, "data"), short, "pick3")
+        names = sorted(os.listdir(os.path.join(folder, "data")))
+        assert names[-1] == "pick3-gamedata-NL-2026.csv" and len(names) == 3, names
+        with open(os.path.join(folder, "data", names[-1])) as handle:
+            lines = handle.read().splitlines()
+        assert lines[0] == "Datum;Nummer 1;Nummer 2;Nummer 3" and lines[1] == "2026-12-21;" + ";".join(str(v) for v in short[-1])
+
+    # the settings: served keys with the code default for what the file lacks; the stamp follows what is trained
+    served = {"unifiedLstmTcn_windowSize": 60, "unifiedLstmTcn_learningRate": 0.0003, "windowSize": 12, "lstm_units": 32,
+              "optimizer_type": "adagrad", "yearsOfHistory": 10}
+    try:
+        from src import DeepLearningTuning as dlt
+    except ImportError:  # run from src/
+        import DeepLearningTuning as dlt
+    row_defaults = dlt.predictor_defaults("unifiedLstmTcn", served)
+    params, defaulted = row_params("unified_lstm_tcn_model", served)
+    assert params["windowSize"] == 60 and params["learningRate"] == 0.0003 and "windowSize" not in defaulted
+    assert "dropout" in defaulted and params["dropout"] == row_defaults["unifiedLstmTcn_dropout"]
+    assert params["batchSize"] == row_defaults["unifiedLstmTcn_batchSize"] and "batchSize" in defaulted
+    assert "gcnUnits" not in defaulted and "dModel" not in defaulted, "only the settings the row reads are named as defaulted"
+    keys = served_keys("unified_lstm_tcn_model", params)
+    assert keys["unifiedLstmTcn_windowSize"] == 60 and keys["unifiedLstmTcn_epochs"] == 1000 and "unifiedLstmTcn_yearsOfHistory" not in keys
+    lstm, lstm_default = row_params("lstm_model", served)
+    assert lstm["windowSize"] == 12 and lstm["lstm_units"] == 32 and "learningRate" in lstm_default
+    lstm_keys = served_keys("lstm_model", lstm)
+    assert "optimizer_type" not in lstm_keys and "l2Regularization" not in lstm_keys and "bidirectional_lstm_units" not in lstm_keys, \
+        "the keys the LSTM rows do not read are no part of what the control ran at"
+    assert "labelSmoothing" not in lstm_keys and "labelSmoothing" in served_keys("lstm_smoothed_model", lstm)
+    assert settings_key("lstm_model", lstm) == settings_key("lstm_model", dict(lstm, optimizer_type="nadam", l2Regularization=0.5))
+    assert settings_key("lstm_model", lstm) != settings_key("lstm_model", dict(lstm, windowSize=4))
+    assert settings_key("lstm_model", lstm) != settings_key("lstm_smoothed_model", lstm)
+
+    class Row:
+        def __init__(self):
+            self.calls = {}
+
+        def __getattr__(self, name):
+            if name.startswith("set") and name in ("setWindowSize", "setPredictionWindowSize", "setLearningRate", "setBatchSize",
+                                                   "setLstmUnits", "setApplyLabelSmoothing", "setReduceLearningRatePAience"):
+                return lambda value: self.calls.__setitem__(name, value)
+            raise AttributeError(name)
+    row = Row()
+    configure(row, "lstm_smoothed_model", {"windowSize": 10, "learningRate": 0.001, "batchSize": 32, "lstmUnits": 8,
+                                           "reduceLearningRatePatience": 5, "gcnUnits": 3, "epochs": 1000, "validationShare": 0})
+    assert row.calls == {"setWindowSize": 10, "setPredictionWindowSize": 10, "setLearningRate": 0.001, "setBatchSize": 32,
+                         "setLstmUnits": 8, "setReduceLearningRatePAience": 5, "setApplyLabelSmoothing": True}, row.calls
+
+    # the verdicts, with the child processes replaced by given results
+    def day(verdict, excess, same=0.1, epochs=40):
+        return {"verdict": verdict, "excessLoss": excess, "sameTicket": same, "epochs": epochs, "seconds": 1.0}
+
+    def runner(learns_at):
+        calls = []
+
+        def run(specs):
+            calls.append((specs[0]["plant"], specs[0]["rho"], [s["seed"] for s in specs]))
+            out = []
+            for spec in specs:
+                ok = (spec["plant"], spec["rho"], spec["seed"]) in learns_at or (spec["plant"], spec["rho"]) in learns_at
+                out.append({"plant": spec["plant"], "rho": spec["rho"], "seed": spec["seed"], "seconds": 2.0, "error": None,
+                            "days": [day("counts-only", 0.001, 1.0), day("learns" if ok else "counts-only", -0.3 if ok else 0.002, 0.05 if ok else 1.0)],
+                            "pSuccessor": 0.5 if ok else 0.1})
+            return out
+        return run, calls
+    quiet = lambda message: None
+    with tempfile.TemporaryDirectory() as work:
+        # blind: the strongest plant fails (1 of 3 seeds) - the ladder stops there, nothing weaker is run
+        run, calls = runner({("lag1", 0.5, 1)})
+        blind = run_control("unified_lstm_tcn_model", params, work=work, runner=run, log=quiet, at_default=defaulted)
+        assert blind["blind"] is True and blind["passed"] is False and blind["weakest"] is None and blind["status"] == "blind"
+        assert blind["label"] == BLIND_LABEL and len(calls) == 1 and calls[0] == ("lag1", 0.5, [1, 2, 3]), calls
+        assert blind["cells"][0]["learns"] == 1 and blind["cells"][0]["seeds"] == 3 and blind["settingsKey"] == settings_key("unified_lstm_tcn_model", params)
+        assert blind["settings"]["unifiedLstmTcn_windowSize"] == 60 and "dropout" in blind["atDefault"]
+        # 2 of 3 seeds pass a cell; the ladder goes on until a strength fails: the weakest seen is the last that passed
+        run, calls = runner({("lag1", 0.5, 1), ("lag1", 0.5, 3), ("lag1", 0.2)})
+        seen = run_control("unified_lstm_tcn_model", params, work=work, runner=run, log=quiet)
+        assert seen["passed"] is True and seen["blind"] is False and seen["weakest"] == 0.2 and [c[1] for c in calls] == [0.5, 0.2, 0.1]
+        assert seen["label"] == "sees a planted signal down to rho 0.2" and seen["cross"] is None and seen["null"] is None
+        assert seen["cells"][0]["recovered"] == round(0.3 * 2 / 3 / achievable_gain(10, 0.5) - 0.002 / 3 / achievable_gain(10, 0.5), 3)
+        # strongest only: one cell whatever it says
+        run, calls = runner({("lag1", 0.5), ("lag1", 0.2), ("lag1", 0.1)})
+        only = run_control("tcn_model", params, mode="strongest", work=work, runner=run, log=quiet)
+        assert only["passed"] is True and only["weakest"] == 0.5 and len(calls) == 1
+        # full: the ladder, the cross plant and the null; a row that 'learns' a fair history is a false alarm
+        run, calls = runner({("lag1", 0.5), ("lag1", 0.2), ("lag1", 0.1), ("cross", 0.5)})
+        full = run_control("tcn_model", params, mode="full", work=work, runner=run, log=quiet)
+        assert [c[0] for c in calls] == ["lag1", "lag1", "lag1", "cross", "null"] and full["weakest"] == 0.1
+        assert full["cross"] is True and full["null"] is True and full["label"] == "sees a planted signal down to rho 0.1"
+        run, calls = runner({("lag1", 0.5), ("null", 0.0, 2)})
+        alarm = run_control("tcn_model", params, mode="full", work=work, runner=run, log=quiet)
+        assert alarm["null"] is False and alarm["cross"] is False and "fair history" in alarm["label"]
+        # a set shape has no cross plant
+        run, calls = runner({("lag1", 0.5)})
+        set_game = run_control("gnn_model", params, shape="lotto6", mode="full", work=work, runner=run, log=quiet)
+        assert [c[0] for c in calls] == ["lag1", "lag1", "null"] and set_game["cross"] is None and "achievable" not in set_game["cells"][0]
+        # every run of the strongest cell failed to run: no verdict, never 'blind'
+        broken = run_control("tcn_model", params, work=work, log=quiet,
+                             runner=lambda specs: [{"plant": s["plant"], "rho": s["rho"], "seed": s["seed"], "days": [], "error": "boom"} for s in specs])
+        assert broken["status"] == "error" and broken["blind"] is None and broken["passed"] is None and broken["label"] is None
+
+        # some seeds failed to run (2026-12-23: out of memory, a timeout): 'blind' only when they could not have changed it
+        def partly(learning, failing, plant="lag1"):
+            run, _ = runner({("lag1", 0.5), ("cross", 0.5)} if plant != "lag1" else {("lag1", 0.5, seed) for seed in learning})
+
+            def some(specs):
+                return [{"plant": s["plant"], "rho": s["rho"], "seed": s["seed"], "days": [], "error": "killed"}
+                        if s["plant"] == plant and s["seed"] in failing else result for s, result in zip(specs, run(specs))]
+            return run_control("tcn_model", params, mode="full" if plant != "lag1" else "strongest", work=work, log=quiet, runner=some)
+        for learning, failing, status in (((1,), (2,), "error"), ((), (1, 2), "error"), ((), (3,), "blind"), ((1, 2), (3,), "passed")):
+            assert partly(learning, failing)["status"] == status, (learning, failing, status, partly(learning, failing))
+        assert partly((1,), (2,))["label"] is None and partly((1,), (2,))["blind"] is None
+        fair = partly((), (2,), "null")
+        assert fair["null"] is None and fair["passed"] is True and "fair history" not in fair["label"], \
+            "a fair run that could not be run is no false alarm of the row"
+        assert partly((), (1, 2), "cross")["cross"] is None and partly((), (1,), "cross")["cross"] is True
+    assert needed(3) == 2 and needed(5) == 4 and needed(1) == 1 and needed(2) == 2
+    # the shape a game is checked on: its own where rows were shown to pass on it, else pick3's (2026-12-23)
+    assert (shape_for("pick3"), shape_for("jokerplus"), shape_for("lotto"), shape_for(None)) == ("pick3", "joker6", "pick3", "pick3")
+    assert all(shape in SHAPES for shape in GAME_SHAPES.values())
+    short = brief(seen)
+    assert short["weakest"] == 0.2 and short["cells"][0] == {"plant": "lag1", "rho": 0.5, "learns": 2, "seeds": 3, "passed": True,
+                                                              "recovered": seen["cells"][0]["recovered"], "achievable": 0.6257}
+    assert "excessLoss" not in short["cells"][0] and brief(None) is None and label(None) is None
+    # a row served with fewer epochs than the schedule's is trained for those, and its control is of those (2026-12-23)
+    with tempfile.TemporaryDirectory() as work:
+        asked = []
+
+        def spy(specs):
+            asked.extend(spec["epochs"] for spec in specs)
+            return [{"seed": spec["seed"], "error": None, "days": [day("counts-only", 0.0)]} for spec in specs]
+        few = run_control("unified_lstm_tcn_model", dict(params, epochs=5), mode="strongest", work=work, runner=spy, log=quiet)
+        run_control("unified_lstm_tcn_model", params, mode="strongest", work=work, runner=spy, log=quiet)
+    assert asked == [5] * 3 + [EPOCHS] * 3 and few["epochs"] == 5, asked
+    assert not is_current(few, served) and is_current(few, dict(served, unifiedLstmTcn_epochs=5))
+    assert not is_current(blind, dict(served, unifiedLstmTcn_epochs=5)), "a manual epochs value makes the control stale"
+    # whether a record still describes what is served
+    assert is_current(blind, served), "the settings it ran at are the served ones (the rest at the code default)"
+    assert not is_current(blind, dict(served, unifiedLstmTcn_windowSize=10)), "another served window: the control is stale"
+    assert not is_current(blind, dict(served, unifiedLstmTcn_dropout=0.5)), "a key now in the file with another value"
+    assert is_current(blind, dict(served, unifiedLstmTcn_dropout=0.3)), "... or with the value the control ran at"
+    assert is_current(dict(blind, atDefault=[]), served), "atDefault is information only: the code default of today decides"
+    moved = dict(row_defaults, unifiedLstmTcn_dropout=0.1)
+    assert not is_current(blind, served, moved), "a code default that changed since the control: stale"
+    assert is_current(blind, dict(served, unifiedLstmTcn_dropout=blind["settings"]["unifiedLstmTcn_dropout"]), moved)
+    assert is_current(dict(blind, settings=dict(blind["settings"], unifiedLstmTcn_windowSize=60.0)), served), "60 and 60.0 are one value"
+    assert not is_current(None, served) and not is_current({"settings": None}, served) and not is_current(dict(blind, model="x"), served)
+    # a control run by hand is kept per game and row, the newest in place of the one before (2026-12-23)
+    with tempfile.TemporaryDirectory() as root:
+        assert load_records(root) == {}
+        path = save_record(root, "pick3", blind)
+        assert path == os.path.join(root, STORE) and load_records(root)["pick3/unified_lstm_tcn_model"]["blind"] is True
+        save_record(root, "pick3", dict(seen, model="unified_lstm_tcn_model"))
+        save_record(root, "lotto", only)
+        kept = load_records(root)
+        assert sorted(kept) == ["lotto/tcn_model", "pick3/unified_lstm_tcn_model"], sorted(kept)
+        assert kept["pick3/unified_lstm_tcn_model"]["weakest"] == 0.2 and kept["pick3/unified_lstm_tcn_model"]["of"] == "served"
+        assert kept["lotto/tcn_model"]["game"] == "lotto" and "excessLoss" not in kept["lotto/tcn_model"]["cells"][0]
+        with open(path, "w") as handle:
+            handle.write("{not json")
+        assert load_records(root) == {}, "an unreadable file holds no control"
+    # by hand: a game without a parameter file is checked at the code defaults; a shortened run is never recorded
+    with tempfile.TemporaryDirectory() as root:
+        assert served_settings(root, "cryptomonth") == {}
+        with open(os.path.join(root, "bestParams_lotto.json"), "w") as handle:
+            json.dump({"gnn_windowSize": 6}, handle)
+        assert served_settings(root, "lotto") == {"gnn_windowSize": 6}
+    assert short_schedule("lotto", "pick3", list(SEEDS), DAYS, EPOCHS, 0) is None
+    assert short_schedule("lotto", "pick3", list(SEEDS), DAYS, EPOCHS, dlt.TRAIN_SECONDS) is None
+    for case in (("lotto", "lotto6", list(SEEDS), DAYS, EPOCHS, 0), ("pick3", "pick3", [1], DAYS, EPOCHS, 0), ("pick3", "pick3", [1, 1, 1], DAYS, EPOCHS, 0),
+                 ("pick3", "pick3", list(SEEDS), 1, EPOCHS, 0), ("pick3", "pick3", list(SEEDS), DAYS, 5, 0), ("pick3", "pick3", list(SEEDS), DAYS, EPOCHS, 10)):
+        assert short_schedule(*case), case
+    print("PlantedControl self-check OK")
+
+
+def _train_check():
+    """
+    Trains the Transformer and the LSTM at small settings on a short pick3-shaped history (CPU): each must read
+    'learns' on the strong lag-1 plant and must not on the fair one. Proves the instrument end to end - the child
+    process, the row's own run() and learning check - in about two minutes.
+    """
+    started = time.time()
+    settings = {
+        "transformer_model": {"windowSize": 10, "learningRate": 0.001, "dropout": 0.1, "l2Regularization": 0.0001,
+                              "batchSize": 32, "dModel": 32, "numLayers": 1, "numHeads": 2, "keyDim": 16, "ffnFactor": 2,
+                              "earlyStopPatience": 10, "reduceLearningRatePatience": 5, "reduceLearningRateFactor": 0.5,
+                              "labelSmoothing": 0.0},
+        "lstm_model": {"windowSize": 4, "learningRate": 0.003, "dropout": 0.1, "batchSize": 32, "lstm_units": 32,
+                       "earlyStopPatience": 10, "reduceLearningRatePatience": 5, "reduceLearningRateFactor": 0.5},
+    }
+    for model_type, params in settings.items():
+        record = run_control(model_type, params, mode="full", seeds=(1,), days=2, epochs=25, draws=1500, jobs=1,
+                             strengths=(0.5,), threads=4)
+        assert record["passed"] is True and record["blind"] is False and record["weakest"] == 0.5, record
+        assert record["null"] is True, f"{model_type} read 'learns' on a fair history: {record['cells']}"
+        assert record["cells"][0]["recovered"] > 0.2, record["cells"][0]
+    print(f"PlantedControl train check OK ({time.time() - started:.0f} s)")
+
+
+def _main(argv=None):
+    parser = argparse.ArgumentParser(description="The planted positive control of a deep-learning row")
+    parser.add_argument("--child", help=argparse.SUPPRESS)
+    parser.add_argument("--train-check", action="store_true", help="train two small rows on a planted and a fair history")
+    parser.add_argument("--game", help="read the served settings of this game (bestParams_<game>.json with the manual overrides)")
+    parser.add_argument("--model", choices=sorted(ROWS), help="the row")
+    parser.add_argument("--shape", default=None, choices=sorted(SHAPES), help="the planted shape (default: the game's, shape_for)")
+    parser.add_argument("--mode", default="ladder", choices=MODES)
+    parser.add_argument("--seeds", default=",".join(str(s) for s in SEEDS))
+    parser.add_argument("--days", type=int, default=DAYS)
+    parser.add_argument("--epochs", type=int, default=EPOCHS)
+    parser.add_argument("--train-seconds", type=int, default=0, help="a second cap per training run, in seconds (0: none)")
+    parser.add_argument("--device", default="cpu", choices=("cpu", "gpu"))
+    parser.add_argument("--jobs", type=int, default=1, help="runs at a time (one per seed)")
+    parser.add_argument("--threads", type=int, default=4, help="TensorFlow threads per run")
+    parser.add_argument("--set", action="append", default=[], metavar="name=value",
+                        help="a setting to run at instead of the served one (the tuner's unprefixed name), e.g. windowSize=10")
+    parser.add_argument("--out", help="write the full record to this file")
+    parser.add_argument("--record", action="store_true",
+                        help="keep the verdict as this game's hand-run control of the row (config/plantedControls.json): "
+                             "the pages show it while the served settings are the ones it ran at. Needs --game, no --set")
+    args = parser.parse_args(argv)
+    if args.child:
+        return _child(args.child)
+    if args.train_check:
+        return _train_check()
+    if not args.model:
+        return _self_check()
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if args.record and (not args.game or args.set):
+        parser.error("--record keeps a control of the SERVED settings: name --game and leave --set out")
+    shape = args.shape or shape_for(args.game)
+    seeds = [int(s) for s in args.seeds.split(",") if s.strip()]
+    short = short_schedule(args.game, shape, seeds, args.days, args.epochs, args.train_seconds)
+    if args.record and short:
+        parser.error(f"--record keeps a verdict of the full schedule only ({short})")
+    served = served_settings(root, args.game) if args.game else {}
+    params, defaulted = row_params(args.model, served)
+    for item in args.set:
+        name, _, text = item.partition("=")
+        try:
+            params[name] = json.loads(text)
+        except ValueError:
+            params[name] = text
+        defaulted = [d for d in defaulted if d != name]
+    print(f"Planted control of {DISPLAY[args.model]} on the {shape} shape at {json.dumps(trained_settings(args.model, params), sort_keys=True)}")
+    record = run_control(args.model, params, shape=shape, mode=args.mode, seeds=seeds,
+                         days=args.days, epochs=args.epochs, train_seconds=args.train_seconds or None, device=args.device,
+                         jobs=args.jobs, threads=args.threads, at_default=defaulted)
+    print(f"Verdict: {record['label'] or record['status']} ({record['seconds']:.0f} s)")
+    if args.out:
+        with open(args.out, "w") as handle:
+            json.dump(record, handle, indent=1)
+    else:
+        print(json.dumps(brief(record), indent=1))
+    if args.record:
+        if record["status"] in ("passed", "blind"):
+            print(f"Recorded as the control of {args.game}'s {DISPLAY[args.model]}: {save_record(root, args.game, record)}")
+        else:
+            print(f"Not recorded: the control gave no verdict ({record['status']})")
+    return 0
+
+
+if __name__ == "__main__":
+    _main()

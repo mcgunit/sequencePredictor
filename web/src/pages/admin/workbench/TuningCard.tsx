@@ -19,8 +19,8 @@ export default function TuningCard({ w }: { w: Workbench }) {
     <Card
       id="tuning"
       title="Settings and tuning"
-      help="Each model's settings are tuned in Saturday's weekly tuning, after the morning run: a tuner only replaces a model's settings when the new ones clearly beat the ones in use (the gate). A manual value wins over the tuners until it is released. To steer by hand: open Parameters to see or set a value, or to try other values in a backtest first; open Hyperopts to start a tuner run yourself."
-      meta={['tuned weekly, on Saturday', 'the same Parameters, Backtests and Hyperopts pages as the lottery games']}
+      help="Each model's settings are tuned every fourth Saturday, after the morning run: a tuner only replaces a model's settings when the new ones clearly beat the ones in use (the gate). A manual value wins over the tuners until it is released. To steer by hand: open Parameters to see or set a value, or to try other values in a backtest first; open Hyperopts to start a tuner run yourself."
+      meta={['tuned every fourth Saturday', 'the same Parameters, Backtests and Hyperopts pages as the lottery games']}
       flush
     >
       <p className="statusline mut">
@@ -37,7 +37,7 @@ export default function TuningCard({ w }: { w: Workbench }) {
       </p>
       {load.kind === 'loading' ? <p className="note">Loading the settings…</p> : null}
       {load.kind === 'error' ? <p className="note">The settings could not be read: {load.error.message}</p> : null}
-      {load.kind === 'ok' && !views.length ? <p className="note">No settings file for this market yet: every model runs on its code defaults until the first weekly tuning.</p> : null}
+      {load.kind === 'ok' && !views.length ? <p className="note">No settings file for this market yet: every model runs on its code defaults until the first tuning.</p> : null}
       {views.length ? (
         <Scroll>
           <table className="tbl">

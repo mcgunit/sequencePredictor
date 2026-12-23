@@ -1245,7 +1245,17 @@ function DrawerBody({ b, group, groupBusy, groupError, groupRetry, served, gpu, 
               {share === 0 ? <Chip kind="chg">no validation</Chip> : null}
             </>
           }
-          help={DL_HELP}
+          help={
+            <>
+              {DL_HELP}
+              {/* the record's own words (RunBacktest.weights_note, 2026-12-23); a record from before has none */}
+              {typeof t.weights === 'string' && t.weights ? (
+                <p>
+                  <b>Weights</b>: {t.weights}.
+                </p>
+              ) : null}
+            </>
+          }
           helpMore={{ to: `${WIKI}#the-deep-learning-rows`, label: 'The deep-learning rows in the wiki' }}
         >
           <dl className="figs">

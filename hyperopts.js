@@ -27,7 +27,10 @@
 // fresh start is a stamp on the row: config/hyperoptFresh.json {"<tuner>/<row>/<game>/<aim>/<tag>": {at, by}}. The run
 // gets it as --history-from, every later run of the row gets it again, and the weekly chain's tuners read the file
 // themselves: the row's study is started fresh once on each machine, the first time it is opened there after the
-// stamp. This one switch replaces the deep-learning form's "Fresh" (a new run counter on the same study) and the
+// stamp. Since 23 Dec 2026 the choice a form opens on is what the row's tuner does by itself (historyOwn): the boosting,
+// quantum, RL and ensemble tuners and the lottery rows of the statistics tuner start their studies fresh on every run
+// (they score a fixed design; no earlier trial is read), so "continue" reaches them as --continue-history; deep
+// learning, GARCH and the Regime HMM continue. This one switch replaces the deep-learning form's "Fresh" (a new run counter on the same study) and the
 // "new, empty study" of the search ranges (a study beside the old one, named n<time>).
 //
 // Files (all gitignored, under config/hyperopts/): <id>.json the request and its status (the server writes it,
@@ -67,9 +70,12 @@ const common = (trials, days, trialTimeout, se, maxDays = 1000) => ({
 });
 // the deep-learning form's fields: {default, min, max} - the defaults are the tuner's own (HyperoptDeepLearning.py,
 // src/DeepLearningTuning.py)
+// trials 12 since 2026-12-23 (15 until then): the points of the row's fixed design (src/DeepLearningTuning.TRIALS). days: 3 under
+// the skill aim, 5 under the variety aim when the form names none (DAYS_BY_AIM; parse) - the field's own default is the skill aim's.
+const DAYS_BY_AIM = { skill: 3, variety: 5 };
 const FIELDS = {
-  trials: { default: 15, min: 1, max: 100, integer: true },
-  days: { default: 3, min: 1, max: 30, integer: true },
+  trials: { default: 12, min: 1, max: 100, integer: true },
+  days: { default: DAYS_BY_AIM.skill, min: 1, max: 30, integer: true },
   trainSeconds: { default: 240, min: 30, max: 3600, integer: true },
   pruneAfterDays: { default: 2, min: 0, max: 30, integer: true },
   trialTimeout: { default: 7200, min: 600, max: 6 * 3600, integer: true },
@@ -83,6 +89,22 @@ const AIM_DEFAULT = 'variety';
 const TOLERANCE = { default: 0.025, min: 0.001, max: 1, integer: false };
 const aimOf = (p) => (p && p.tuner && p.tuner !== 'deeplearning' ? null : p && p.aim === 'variety' ? 'variety' : 'skill');
 const num = (v) => String(v);
+// Trials and draws left to the tuner (2026-12-23). The tuners hold their own tables since the default search of 22 Dec
+// 2026 - points of the fixed design per row, scored draws per game - and a run that passes no -t / -d gets them. The form
+// shows those numbers (each tuner's `own`, held against the Python tables by test/hyperopts.test.js); a field left at them, or
+// not named at all, is recorded in `defaulted` and its argument is not passed. A record from before has no such list:
+// its numbers are passed as they were.
+const DESIGN_FIELDS = ['trials', 'days'];
+const asked = (p, k, flag) => ((p.defaulted || []).includes(k) ? [] : [flag, num(p[k])]);
+const STAT_TRIALS = {   // HyperoptStatistics.ROW_TRIALS
+  Markov: 8, MarkovMonteCarlo: 8, MarkovBayesian: 6, MarkovBayesianEnhanced: 6, PoissonMarkov: 2, PoissonMonteCarlo: 1, LaPlaceMonteCarlo: 1, HybridStatistical: 1,
+  KenoSubsetTuning: 8, Garch: 4, RegimeHmm: 10,
+};
+const STAT_HAND_TRIALS = 4;   // HyperoptStatistics.HAND_TRIALS: a row of one point whose ranges a run opens without naming a count
+const STAT_DAYS = {   // HyperoptStatistics.SCORED_DAYS; 90 for the month games and the keno sub-selections
+  keno: 360, pick3: 360, jokerplus: 360, crypto: 360, shares: 360, lotto: 300, euromillions: 300, eurodreams: 150, vikinglotto: 150, cryptoweek: 100, sharesweek: 200,
+};
+const RL_DAYS = { keno: 80, pick3: 80 };   // HyperoptRLTicket.TICKET_DAYS; 40 elsewhere
 // Search ranges (1 Dec 2026; src/SearchRanges.py): hyperoptSpaces.json lists what each row's objective searches
 // on each game ({tuner: {row: {game: [{key, kind, low, high, step?, log?} | {key, kind: 'choice', choices}]}}}, written by
 // python3 -m src.SearchRanges --write and checked against the tuners by the tests). A run may name another minimum and
@@ -108,7 +130,9 @@ function spaces() {
   }
   return spacesCache.data;
 }
-const spaceOf = (tuner, model, game) => (((spaces()[tuner] || {})[model] || {})[game] || []);
+// The file leaves a bound of 0 out (src/SearchRanges.ProbeTrial drops it with the empty fields): a number knob without one
+// is 0 there (2026-12-23 - the Bayesian rows' minimum is held at 0..0).
+const spaceOf = (tuner, model, game) => (((spaces()[tuner] || {})[model] || {})[game] || []).map((k) => (k.kind === 'choice' ? k : { ...k, low: k.low ?? 0, high: k.high ?? 0 }));
 // The form's ranges, checked against the row's knobs: {ranges: [{key, low, high, defaultLow, defaultHigh}]} - only
 // those that differ from the tuner's own - or {error}
 function rangesOf(tuner, model, game, raw) {
@@ -153,7 +177,7 @@ const rangeArgs = (p) => [
 ];
 const tagged = (name, p) => (p.studyTag ? `${name}-${p.studyTag}` : name);
 // History (2026-12-22): the stamp(s) the run's studies are started fresh for unless they already carry them
-const historyArgs = (p) => (p.historyFrom ? ['--history-from', p.historyFrom] : []);
+const historyArgs = (p) => [...(!p.fresh && historyOwn(p.tuner || 'deeplearning', p.model) === 'fresh' ? ['--continue-history'] : []), ...(p.historyFrom ? ['--history-from', p.historyFrom] : [])];
 const gateArgs = (p) => (p.gate ? ['--gate-se-margin', num(p.gateSeMargin)] : ['--no-gate']);
 const varietyArg = (p) => ['--variety-line', num(Math.round(p.varietyLine * 10) / 1000)];
 // The tuners (test/hyperopts.test.js checks the rows and games against the Python files). Per tuner: its script, its
@@ -164,7 +188,8 @@ const TUNERS = {
   deeplearning: {
     label: 'Deep learning', script: 'HyperoptDeepLearning.py', lane: 'gpu', rowWord: 'Model', rows: MODELS, games: GAMES, rowGames: {},
     fields: FIELDS, references: 2,
-    args: (p) => ['-g', p.game, '-m', p.model, '-t', num(p.trials), '-d', num(p.days), '--train-seconds', num(p.trainSeconds),
+    own: (model, game, aim) => ({ trials: FIELDS.trials.default, days: DAYS_BY_AIM[aim === 'variety' ? 'variety' : 'skill'] }), history: () => 'continue',
+    args: (p) => ['-g', p.game, '-m', p.model, ...asked(p, 'trials', '-t'), ...asked(p, 'days', '-d'), '--train-seconds', num(p.trainSeconds),
       '--prune-after-days', num(p.pruneAfterDays), '--trial-timeout', num(p.trialTimeout), '--gate', p.gate ? 'true' : 'false',
       '--gate-se-margin', num(p.gateSeMargin), ...varietyArg(p),
       '--aim', aimOf(p), ...(aimOf(p) === 'variety' ? ['--loss-tolerance', num(p.lossTolerance ?? TOLERANCE.default)] : []), ...rangeArgs(p), ...historyArgs(p)],
@@ -184,7 +209,13 @@ const TUNERS = {
       ...Object.fromEntries(['MarkovBayesian', 'MarkovBayesianEnhanced', 'PoissonMarkov', 'HybridStatistical'].map((r) => [r, GAMES.filter((g) => !POSITIONAL.includes(g))])),
     },
     fields: common(15, 90, 1200, 1), references: 2,
-    args: (p) => ['-g', p.game, '-s', p.model, '-t', num(p.trials), '-d', num(p.days), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p), ...historyArgs(p)],
+    // a row the search does not search scores its one configuration; ranges opened by hand give it STAT_HAND_TRIALS points
+    own: (model, game, aim, ranges) => ({
+      trials: STAT_TRIALS[model] === 1 && (ranges || []).some((r) => (r.choices ? r.choices.length > 1 : r.low < r.high)) ? STAT_HAND_TRIALS : STAT_TRIALS[model] ?? 15,
+      days: model === 'KenoSubsetTuning' ? 90 : STAT_DAYS[game] ?? 90,
+    }),
+    history: (model) => (model === 'Garch' || model === 'RegimeHmm' ? 'continue' : 'fresh'),   // HyperoptStatistics.CONTINUED_ROWS
+    args: (p) => ['-g', p.game, '-s', p.model, ...asked(p, 'trials', '-t'), ...asked(p, 'days', '-d'), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p), ...historyArgs(p)],
     studyKeys: (p) => [tagged(`${p.game}_${p.model}`, p)],
   },
   boost: {
@@ -195,8 +226,9 @@ const TUNERS = {
     },
     games: GAMES,
     rowGames: Object.fromEntries(['XGBoostMultiLabel', 'LightGBMMultiLabel', 'CatBoostMultiLabel'].map((r) => [r, GAMES.filter((g) => !POSITIONAL.includes(g))])),
-    fields: common(15, 90, 1200, 1), references: 2,
-    args: (p) => ['-g', p.game, '-s', p.model, '-t', num(p.trials), '-d', num(p.days), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p), ...historyArgs(p)],
+    fields: common(8, 90, 1200, 1), references: 2,
+    own: () => ({ trials: 8, days: 90 }), history: () => 'fresh',
+    args: (p) => ['-g', p.game, '-s', p.model, ...asked(p, 'trials', '-t'), ...asked(p, 'days', '-d'), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p), ...historyArgs(p)],
     studyKeys: (p) => [tagged(`${p.game}_${p.model}`, p)],
   },
   ensemble: {
@@ -205,37 +237,51 @@ const TUNERS = {
     fields: { trials: { default: 16384, min: 16, max: 100000, integer: true }, days: { default: 120, min: 10, max: 1000, integer: true },
       gateSeMargin: { default: 1, min: 0, max: 5, integer: false } },
     budget: () => 6 * 3600,
-    args: (p) => ['-g', p.game, '-t', num(p.trials), '-d', num(p.days), ...gateArgs(p), ...varietyArg(p), ...historyArgs(p)],
+    // its search is an enumeration and its study only holds the ranking: every run starts it fresh, there is nothing to continue
+    own: () => ({ trials: 16384, days: 120 }), history: () => 'fresh', alwaysFresh: true,
+    args: (p) => ['-g', p.game, ...asked(p, 'trials', '-t'), ...asked(p, 'days', '-d'), ...gateArgs(p), ...varietyArg(p), ...(p.historyFrom ? ['--history-from', p.historyFrom] : [])],
     studyKeys: null,   // every study in the result file
   },
   quantum: {
     label: 'Quantum', script: 'HyperoptQuantum.py', lane: 'cpu', rowWord: 'Row',
     rows: { '': 'all three rows', quantum_kernel: 'QuantumMetaLearner Model', quantum_vqc: 'QuantumVQC Model', classical_svm: 'ClassicalSVM Model' },
     games: [...GAMES, 'crypto', 'shares'], rowGames: {},
-    fields: common(15, 300, 1800, 2.5), references: 2,
-    args: (p) => ['-g', p.game, ...(p.model ? ['-v', p.model] : []), '-t', num(p.trials), '-d', num(p.days), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p), ...historyArgs(p)],
+    // seeds: a trial and a gate reference are each the mean of three fits (2026-12-22), and the time limit is one fit's
+    fields: common(4, 300, 1800, 2.5), references: 2, seeds: 3,
+    own: () => ({ trials: 4, days: 300 }), history: () => 'fresh',
+    args: (p) => ['-g', p.game, ...(p.model ? ['-v', p.model] : []), ...asked(p, 'trials', '-t'), ...asked(p, 'days', '-d'), '--trial-timeout', num(p.trialTimeout), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p), ...historyArgs(p)],
     studyKeys: null,
   },
   rlticket: {
     label: 'RL ticket and position', script: 'HyperoptRLTicket.py', lane: 'cpu', rowWord: 'Rows', rows: { '': 'RL Ticket (lottery) or RL Position (markets)' },
-    games: [...GAMES, ...MARKETS], rowGames: {},
+    // no Joker+ (2026-12-23): HyperoptRLTicket.GAME_CONFIG has none, so a run of it tuned nothing
+    games: [...GAMES.filter((g) => g !== 'jokerplus'), ...MARKETS], rowGames: {},
     // pure numpy, minutes not hours: no per-trial time limit of its own
-    fields: { trials: { default: 20, min: 1, max: 500, integer: true }, days: { default: 40, min: 5, max: 1000, integer: true },
+    fields: { trials: { default: 4, min: 1, max: 500, integer: true }, days: { default: 40, min: 5, max: 1000, integer: true },
       gateSeMargin: { default: 1, min: 0, max: 5, integer: false } },
     budget: () => 6 * 3600,
-    args: (p) => ['-g', p.game, '-t', num(p.trials), '-d', num(p.days), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p), ...historyArgs(p)],
+    own: (model, game) => ({ trials: MARKETS.includes(game) ? 3 : 4, days: RL_DAYS[game] ?? 40 }), history: () => 'fresh',
+    args: (p) => ['-g', p.game, ...asked(p, 'trials', '-t'), ...asked(p, 'days', '-d'), ...gateArgs(p), ...varietyArg(p), ...rangeArgs(p), ...historyArgs(p)],
     studyKeys: null,
   },
 };
 const tunerOf = (rec) => TUNERS[(rec && rec.tuner) || 'deeplearning'] || TUNERS.deeplearning;
+// What a run of the row does without being told (2026-12-23): the design's points and scored draws, and its study's history
+const ownOf = (tuner, model, game, aim, ranges) => TUNERS[tuner].own(model, game, aim, ranges);
+function historyOwn(tuner, model) { return TUNERS[tuner] ? TUNERS[tuner].history(model) : 'continue'; }
 const BUDGET_MAX = 14 * 24 * 3600;
 // the run's wall-clock budget: every trial at its timeout, the gate's references (full trials), an hour to start - and
 // on the DL360 half an hour more to switch it on
+// A deep-learning run ends with the planted control of its result (2026-12-23, src/PlantedControl.py; HyperoptDeepLearning's
+// --planted-control ladder): at most 3 strengths x 3 seeds x 2 warm-started days, each training capped at the run's train seconds
+// (a minute beside each for loading and the learning check).
+const PLANTED_RUNS = 18;
+const plantedBudget = (p) => (tunerOf(p) === TUNERS.deeplearning ? PLANTED_RUNS * ((Number(p.trainSeconds) || FIELDS.trainSeconds.default) + 60) : 0);
 const budgetOf = (p) => {
-  const t = tunerOf(p);
-  const wake = t.lane === 'cpu' ? 1800 : 0;
-  if (t.budget) return Math.min(BUDGET_MAX, t.budget(p) + wake);
-  return Math.min(BUDGET_MAX, (p.trials + (p.gate ? t.references : 0)) * p.trialTimeout + 3600 + wake);
+  const tn = tunerOf(p);
+  const wake = tn.lane === 'cpu' ? 1800 : 0;
+  if (tn.budget) return Math.min(BUDGET_MAX, tn.budget(p) + wake);
+  return Math.min(BUDGET_MAX, (p.trials + (p.gate ? tn.references : 0)) * p.trialTimeout * (tn.seeds || 1) + 3600 + wake + plantedBudget(p));
 };
 const STATUSES = ['queued', 'running', 'done', 'failed', 'out of time', 'stopped', 'lost', 'cancelled', 'ended'];
 
@@ -440,6 +486,9 @@ function viewOf(root, rec, ws, { full = false } = {}) {
   const studies = studiesOf(root, rec).map((st) => {
     const v = { ...st };
     if (!full) LONG.forEach((k) => delete v[k]);
+    // the planted control of the study's result (2026-12-23), as the pages read it: of the settings this run would write
+    if (v.planted && typeof v.planted === 'object') v.planted = plantedView(v.planted, true);
+    else delete v.planted;
     return v;
   });
   out.studies = studies;
@@ -481,11 +530,16 @@ function list(root, laneStates) {
     games: GAMES, models: MODELS, fields: FIELDS, budgetMaxSeconds: BUDGET_MAX,
     tuners: Object.fromEntries(Object.entries(TUNERS).map(([k, t]) => [k, {
       label: t.label, script: t.script, lane: t.lane, rowWord: t.rowWord, rows: t.rows, games: t.games,
-      rowGames: t.rowGames, fields: { ...t.fields, ...(k === 'deeplearning' ? {} : {}) }, references: t.references, fixedBudget: t.budget ? t.budget({}) : null,
+      rowGames: t.rowGames, fields: t.fields, references: t.references, fixedBudget: t.budget ? t.budget({}) : null,
+      // 2026-12-23: per row and game what the tuner does when the form leaves trials and draws alone (deep learning's draws follow
+      // the aim: daysByAim), per row whether its study continues or starts fresh by itself, and what the time shown counts
+      own: Object.fromEntries(Object.keys(t.rows).map((row) => [row, Object.fromEntries(t.games.filter((g) => !t.rowGames[row] || t.rowGames[row].includes(g)).map((g) => [g, t.own(row, g)]))])),
+      history: Object.fromEntries(Object.keys(t.rows).map((row) => [row, t.history(row)])), alwaysFresh: Boolean(t.alwaysFresh),
+      seeds: t.seeds || 1, plantedRuns: k === 'deeplearning' ? PLANTED_RUNS : 0,
     }])),
     variety: { ...VARIETY, ...settings(root) },
     ranged: Object.fromEntries(Object.entries(spaces()).map(([k, rows]) => [k, Object.keys(rows)])),
-    aims: AIMS, aimDefault: AIM_DEFAULT, lossTolerance: TOLERANCE,
+    aims: AIMS, aimDefault: AIM_DEFAULT, lossTolerance: TOLERANCE, daysByAim: DAYS_BY_AIM,
     gpu: lanes.gpu, cpu: lanes.cpu,
   };
 }
@@ -504,27 +558,35 @@ function parse(body, root = null) {
   if (!t.games.includes(game)) return { ok: false, status: 400, message: `${game || 'that game'} is not a game the ${t.label.toLowerCase()} tuner runs` };
   if (t.rowGames[model] && !t.rowGames[model].includes(game)) return { ok: false, status: 400, message: `${t.rows[model]} is not tuned on ${game}` };
   const p = { tuner, game, model };
+  const own = ownOf(tuner, model, game, b.aim === undefined || b.aim === null || b.aim === '' ? AIM_DEFAULT : b.aim);
+  const defaulted = [];
   for (const [k, f] of Object.entries(t.fields)) {
-    const raw = b[k];
+    let raw = b[k];
+    // the tuner's own number, named or not: left to the tuner (own, `defaulted`)
+    if (DESIGN_FIELDS.includes(k) && (raw === undefined || raw === null || raw === '' || Number(raw) === own[k])) { defaulted.push(k); raw = own[k]; }
     const v = raw === undefined || raw === null || raw === '' ? f.default : Number(raw);
     if (!Number.isFinite(v) || (f.integer && !Number.isInteger(v)) || v < f.min || v > f.max) {
       return { ok: false, status: 400, message: `${k} is ${f.integer ? 'a whole number' : 'a number'} from ${f.min} to ${f.max}` };
     }
     p[k] = v;
   }
+  if (defaulted.length) p.defaulted = defaulted;
   if (tuner === 'deeplearning' && p.pruneAfterDays > p.days) return { ok: false, status: 400, message: 'prune after days is at most the days per trial (0 = no pruning)' };
   const vraw = b.varietyLine;
   const vl = vraw === undefined || vraw === null || vraw === '' ? (root ? settings(root).varietyLine : VARIETY.default) : Number(vraw);
   if (!Number.isFinite(vl) || vl < VARIETY.min || vl > VARIETY.max) return { ok: false, status: 400, message: `the variety line is a percentage from ${VARIETY.min} to ${VARIETY.max}` };
   p.varietyLine = Math.round(vl * 10) / 10;
   p.gate = b.gate === undefined ? true : b.gate === true || b.gate === 'true';
-  // History (2026-12-22): continue (the default) or start fresh - every tuner's one switch. Only `history` asks for
-  // it: the deep-learning form's `fresh` of before meant a new run counter, and a page still open from then must
-  // not have a study removed by it.
+  // History (2026-12-22): continue or start fresh - every tuner's one switch; without a choice what the row's tuner does by
+  // itself (historyOwn, 2026-12-23). Only `history` asks for it: the deep-learning form's `fresh` of before meant a new run
+  // counter, and a page still open from then must not have a study removed by it.
   if (b.history !== undefined && b.history !== null && b.history !== '' && b.history !== 'continue' && b.history !== 'fresh') {
     return { ok: false, status: 400, message: 'history is continue or fresh' };
   }
-  p.fresh = b.history === 'fresh';
+  if (t.alwaysFresh && b.history === 'continue') {
+    return { ok: false, status: 400, message: `the ${t.label.toLowerCase()} tuner starts its study fresh on every run: there are no trials to continue from` };
+  }
+  p.fresh = (b.history || t.history(model)) === 'fresh';
   if (b.newStudy === true || b.newStudy === 'true') {
     return { ok: false, status: 400, message: 'a new, empty study is "History: start fresh" since 22 Dec 2026 - reload the page' };
   }
@@ -541,7 +603,10 @@ function parse(body, root = null) {
   if (spaces()[tuner]) {
     const r = rangesOf(tuner, model, game, b.ranges);
     if (r.error) return { ok: false, status: 400, message: r.error };
-    if (r.ranges.length) p.ranges = r.ranges;
+    if (r.ranges.length) {
+      p.ranges = r.ranges;
+      if (defaulted.includes('trials')) p.trials = ownOf(tuner, model, game, p.aim, r.ranges).trials;
+    }
     p.remember = b.rememberRanges === true || b.rememberRanges === 'true';
     // Run again on a run that started a new study (until 22 Dec 2026): its tag, to carry that study on
     if (/^n\d{12}$/.test(String(b.studyTag || ''))) p.studyTag = String(b.studyTag);
@@ -599,7 +664,7 @@ function cancel(root, id, user, workers) {
   const ws = lane.backtestState();
   if (ws.current && ws.current.id === id) {
     const r = lane.stopRun(ws.current.runId, user);
-    return r.ok ? { ...r, message: 'Hyperopt stopping: its finished trials stay in the study' } : r;
+    return r.ok ? { ...r, message: rec.fresh && historyOwn(rec.tuner || 'deeplearning', rec.model) === 'fresh' ? 'Hyperopt stopping: its finished trials stay in the study until the row\'s next run' : 'Hyperopt stopping: its finished trials stay in the study' } : r;
   }
   if (rec.status !== 'queued') return { ok: false, status: 409, message: `that hyperopt is ${rec.status}, not queued` };
   const r = lane.cancel(id, user);
@@ -632,8 +697,110 @@ function remove(root, id, user, workers) {
   files.forEach((f) => { try { fs.unlinkSync(f); gone += 1; } catch (e) { /* not there */ } });
   const applied = rec.applied || (rec.appliedStudies && Object.keys(rec.appliedStudies).length);
   return { ok: true, status: 200,
-    message: `Hyperopt deleted (${gone} files)${applied ? ' - what was applied from it stays in bestParams' : ''}. Its trials stay in the study on the worker (History: start fresh removes those).`,
+    message: `Hyperopt deleted (${gone} files)${applied ? ' - what was applied from it stays in bestParams' : ''}. Its trials stay in the study on the worker until a run starts it fresh.`,
     detail: `${rec.id} ${rec.tuner || 'deeplearning'} ${rec.game} ${rec.model || 'all'} ${rec.status}${applied ? ' applied' : ''}` };
+}
+
+// --- The planted positive control of the deep-learning rows (2026-12-23; src/PlantedControl.py, docs/models.md) ---
+// 'counts-only' on the real draws cannot tell "nothing to learn" from "cannot learn at these settings": pick3's
+// UnifiedLstmTcn at window 60 read a history with a strong planted dependency exactly as it reads the draws. A control
+// trains a row at its settings on histories with a known dependency and says whether it can see it. Two places hold
+// one: the gate's record of a study (bestParams_<game>.json, tuningGate > row > planted_control - written by the tuner
+// and by Apply) and config/plantedControls.json for a control run by hand (python3 -m src.PlantedControl --game ...
+// --model ... --record: the way to check a manual override). A control speaks for a row only while the row is served
+// with the settings the control ran at - the file with the manual overrides in place, the code default for a key the
+// file does not hold - else the row reads "not checked at the served settings".
+const PLANTED_FILE = path.join('config', 'plantedControls.json');
+const PLANTED_BLIND = 'blind at these settings';
+const PLANTED_STALE = 'not checked at the served settings';
+// model type -> [row name, bestParams prefix (null: the LSTM rows' bare keys)] (src/PlantedControl.ROWS)
+const PLANTED_ROWS = {
+  lstm_model: ['LSTM Base Model', null], lstm_smoothed_model: ['LSTM Smoothed Model', null], tcn_model: ['TCN Base Model', 'tcn'],
+  unified_lstm_tcn_model: ['UnifiedLstmTcn Model', 'unifiedLstmTcn'], unified_lstm_gru_tcn_model: ['UnifiedLstmGruTcn Model', 'unifiedLstmGruTcn'],
+  transformer_model: ['Transformer Model', 'transformer'], gnn_model: ['GNN Model', 'gnn'], autoencoder_model: ['Autoencoder Model', 'autoencoder'],
+};
+// What Predictor.py serves for a key the file does not hold (src/DeepLearningTuning.predictor_defaults; test/hyperopts.test.js
+// holds this table against it): the prefixed rows' shared defaults, each row's own, and the LSTM rows' bare ones.
+const DL_DEFAULTS = {
+  shared: { batchSize: 32, epochs: 1000, lstmUnits: 32, tcnUnits: 32, numTcnLayers: 2, gruUnits: 32, dModel: 64, numLayers: 2, ffnFactor: 4, gcnUnits: 32, numGcnLayers: 1, embeddingDim: 16, decay: 0.999, latentDim: 16, encoderUnits: 64, numEncoderLayers: 2, dropout: 0.3, l2Regularization: 0.0001, learningRate: 0.0003, earlyStopPatience: 20, reduceLearningRatePatience: 5, reduceLearningRateFactor: 0.5, windowSize: 12, labelSmoothing: 0.05, numHeads: 2, keyDim: 16 },
+  rows: {
+    tcn: { windowSize: 4, learningRate: 0.001, dropout: 0.1, l2Regularization: 1e-05 },
+    transformer: { windowSize: 30, learningRate: 0.001, l2Regularization: 0.0005, batchSize: 16, numHeads: 4, keyDim: 32 },
+    autoencoder: { labelSmoothing: 0.0, windowSize: 4, dropout: 0.1, learningRate: 0.001, l2Regularization: 1e-05 },
+  },
+  lstm: { epochs: 1000, batchSize: 4, num_lstm_layers: 1, num_bidirectional_layers: 1, lstm_units: 16, bidirectional_lstm_units: 16, dropout: 0.2, l2Regularization: 0.0001, earlyStopPatience: 20, reduceLearningRatePatience: 5, reduceLearningRateFactor: 0.9, useFinalLSTMLayer: true, outputActivation: "softmax", optimizer_type: "adam", learningRate: 0.005, windowSize: 10, useTopPrediction: false, labelSmoothing: 0.1 },
+};
+function defaultOf(model, key) {
+  const row = PLANTED_ROWS[model];
+  if (!row) return undefined;
+  if (row[1] === null) return DL_DEFAULTS.lstm[key];
+  if (!key.startsWith(`${row[1]}_`)) return undefined;
+  const name = key.slice(row[1].length + 1);
+  const own = DL_DEFAULTS.rows[row[1]] || {};
+  return name in own ? own[name] : DL_DEFAULTS.shared[name];
+}
+const sameValue = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(a), Math.abs(b)) : JSON.stringify(a) === JSON.stringify(b));
+// Whether a control still describes `served` (the file with the overrides in place): every setting it ran at is the
+// served value, or - for a key the file does not hold - the code default (src/PlantedControl.is_current)
+function plantedCurrent(record, served) {
+  if (!record || typeof record !== 'object' || !record.settings || typeof record.settings !== 'object' || !PLANTED_ROWS[record.model]) return false;
+  const live = served && typeof served === 'object' ? served : {};
+  return Object.entries(record.settings).every(([key, value]) => sameValue(key in live ? live[key] : defaultOf(record.model, key), value));
+}
+const plantedVerdict = (r) => Boolean(r && typeof r === 'object' && PLANTED_ROWS[r.model] && (r.status === 'passed' || r.status === 'blind'));
+// A control as the pages read it. current: it describes what is served; label: the words in place of 'counts-only'
+// ('blind at these settings') or beside it - never a verdict for settings the control did not run at.
+function plantedView(record, current) {
+  if (!plantedVerdict(record)) {
+    // a control that gave no verdict (it could not be run, or was not run at the applied settings): said, never a label
+    const r = record && typeof record === 'object' ? record : {};
+    return { model: typeof r.model === 'string' ? r.model : null, row: PLANTED_ROWS[r.model] ? PLANTED_ROWS[r.model][0] : null, status: r.status === 'not run' ? 'not run' : 'error',
+      current: false, blind: false, passed: false, weakest: null, strongest: null, cross: null, fair: null, label: null, verdict: null,
+      note: typeof r.error === 'string' ? r.error : typeof r.note === 'string' ? r.note : null,
+      at: null, of: typeof r.of === 'string' ? r.of : null, shape: null, mode: null, seeds: null, days: null, epochs: null, trainSeconds: null, device: null, seconds: null,
+      validationShare: null, cells: [], settings: {} };
+  }
+  const cells = (Array.isArray(record.cells) ? record.cells : []).filter((c) => c && typeof c === 'object')
+    .map((c) => ({ plant: String(c.plant || ''), rho: Number(c.rho) || 0, learns: Number(c.learns) || 0, seeds: Number(c.seeds) || 0, passed: c.passed === true,
+      recovered: typeof c.recovered === 'number' ? c.recovered : null }));
+  const blind = record.status === 'blind';
+  const own = blind ? PLANTED_BLIND : typeof record.label === 'string' && record.label ? record.label : 'sees a planted signal';
+  return {
+    model: record.model, row: PLANTED_ROWS[record.model][0], status: record.status, current: Boolean(current), blind, passed: !blind,
+    weakest: typeof record.weakest === 'number' ? record.weakest : null, strongest: typeof record.strongest === 'number' ? record.strongest : null,
+    cross: typeof record.cross === 'boolean' ? record.cross : null, fair: typeof record.null === 'boolean' ? record.null : null,
+    label: current ? own : PLANTED_STALE, verdict: own, note: null,
+    at: typeof record.at === 'string' ? record.at : null, of: typeof record.of === 'string' ? record.of : null, shape: typeof record.shape === 'string' ? record.shape : null,
+    mode: typeof record.mode === 'string' ? record.mode : null, seeds: Number(record.seedCount) || null, days: Number(record.days) || null,
+    epochs: Number(record.epochs) || null, trainSeconds: Number(record.trainSeconds) || null, device: typeof record.device === 'string' ? record.device : null,
+    seconds: typeof record.seconds === 'number' ? record.seconds : null, validationShare: typeof record.validationShare === 'number' ? record.validationShare : null,
+    cells, settings: record.settings && typeof record.settings === 'object' ? record.settings : {},
+  };
+}
+// {row name: view} of one game: per deep-learning row the newest control that describes what is served, else the newest
+// one there is (stale). A row without any control is not in it.
+function plantedRows(root, game) {
+  const params = require('./params');
+  const file = readJson(path.join(root, `bestParams_${game}.json`));
+  const stored = file && typeof file === 'object' ? file : {};
+  const live = params.served(stored, params.gameOverrides(root, game).overrides);
+  const gates = stored.tuningGate && typeof stored.tuningGate === 'object' ? stored.tuningGate : {};
+  const hand = readJson(path.join(root, PLANTED_FILE));
+  const byHand = hand && hand.controls && typeof hand.controls === 'object' ? hand.controls : {};
+  const out = {};
+  Object.entries(PLANTED_ROWS).forEach(([model, [row]]) => {
+    const found = [gates[row] && gates[row].planted_control, byHand[`${game}/${model}`]].filter((r) => plantedVerdict(r) && r.model === model)
+      .sort((x, y) => String(y.at || '').localeCompare(String(x.at || '')));
+    if (!found.length) return;
+    const current = found.find((r) => plantedCurrent(r, live));
+    out[row] = plantedView(current || found[0], Boolean(current));
+  });
+  return out;
+}
+// every game with a file: {game: {row: view}} (GET /api/admin/hyperopts?view=planted - the Models page's line)
+function plantedAll(root) {
+  const params = require('./params');
+  return Object.fromEntries(params.GAMES.map((g) => [g, plantedRows(root, g)]).filter(([, rows]) => Object.keys(rows).length));
 }
 
 // a job holds process.lock (a live PID in it): a tuner or the predictor may be writing bestParams_<game>.json
@@ -683,10 +850,32 @@ function apply(root, id, body, user, now = new Date(), deps = {}) {
     const record = { ...(study.record || (study.rows || {})[mainRow(rec, study)] || {}) };
     record.reason = `applied by hand by ${by} against the gate's verdict (${study.decision}: ${study.reason || record.reason || ''})`;
     record.decision = 'replaced';
+    // the applied trial's own control becomes the record's (2026-12-23): the tuner kept it beside the record
+    // (planted_challenger, the result file's planted); the one the record carried was of what was served until now
+    delete record.planted_control;
+    delete record.planted_challenger;
+    const own = study.planted || (study.record || {}).planted_challenger;
+    if (own && typeof own === 'object') record.planted_control = own;
     rows = { [mainRow(rec, study)]: record };
   }
   const next = { ...served, ...w.params };
   w.remove.forEach((k) => { delete next[k]; });
+  // The planted control of what is applied (2026-12-23): the run's control is of the gate's write, or - when the gate
+  // kept what is served - of this run's best trial. It stays on the applied record only when it ran at the settings
+  // this Apply writes; another one (the gate served the defaults back and the best trial is applied against it) is
+  // replaced by a record that says no control was run, so no page shows a verdict for other settings.
+  let plantedSaid = '';
+  rows = Object.fromEntries(Object.entries(rows).map(([name, record]) => {
+    const pc = record && record.planted_control;
+    if (!pc || typeof pc !== 'object') return [name, record];
+    if (plantedVerdict(pc) && plantedCurrent(pc, next)) {
+      plantedSaid = ` Planted control: ${pc.status === 'blind' ? `${PLANTED_BLIND} - a 'counts-only' reading of this row says nothing about the draws` : (pc.label || 'sees a planted signal')}.`;
+      return [name, record];
+    }
+    plantedSaid = ` Planted control: not run at these settings (python3 -m src.PlantedControl --game ${rec.game} --model ${pc.model || rec.model} --record).`;
+    return [name, { ...record, planted_control: { version: pc.version ?? null, model: pc.model ?? null, status: 'not run', passed: null, blind: null, weakest: null, label: null,
+      note: plantedVerdict(pc) ? 'the control of this run was made at other settings than the ones applied' : `the control of this run gave no verdict (${pc.status || 'unknown'})` } }];
+  }));
   if (Object.keys(w.scores).length) {
     next.modelScores = { ...(served.modelScores || {}) };
     Object.entries(w.scores).forEach(([k, v]) => { if (v === null) delete next.modelScores[k]; else next.modelScores[k] = v; });
@@ -699,7 +888,7 @@ function apply(root, id, body, user, now = new Date(), deps = {}) {
   if (tunerOf(rec) === TUNERS.deeplearning || studies.length === 1) recNext.applied = mark;
   writeJson(fileOf(root, id), recNext);
   return { ok: true, status: 200,
-    message: `${n} values of ${Object.keys(rows).join(', ') || rec.row} written to bestParams_${rec.game}.json (${what === 'gate' ? `the gate's ${study.decision}` : "this run's best trial"}) - the next run serves them and its commit includes the file`,
+    message: `${n} values of ${Object.keys(rows).join(', ') || rec.row} written to bestParams_${rec.game}.json (${what === 'gate' ? `the gate's ${study.decision}` : "this run's best trial"}) - the next run serves them and its commit includes the file.${plantedSaid}`,
     detail: `${id} ${key} ${what}${changed.length ? ` anyway (${changed.length} changed)` : ''}` };
 }
 
@@ -724,7 +913,8 @@ function logTail(root, id, bytes = 64 * 1024) {
 function install(app, { root, workers = null, guard, jsonBody, csrf, safe, json, reply, audit }) {
   const laneState = (k) => (workers && typeof workers.lane === 'function' && workers.lane(k) ? workers.lane(k).backtestState() : null);
   const lanes = () => ({ gpu: laneState('gpu'), cpu: laneState('cpu') });
-  app.get('/api/admin/hyperopts', guard, safe((req, res) => json(res, list(root, lanes()))));
+  // ?view=planted (2026-12-23): the planted controls of every game's deep-learning rows only - the Models page's line
+  app.get('/api/admin/hyperopts', guard, safe((req, res) => json(res, req.query && req.query.view === 'planted' ? { planted: plantedAll(root) } : list(root, lanes()))));
   app.post('/api/admin/hyperopts/settings', guard, jsonBody, csrf, safe((req, res) => {
     const r = saveSettings(root, req.body, req.user.name);
     if (r.ok) audit.record('hyperopt.settings', req, req.user.name, r.detail);
@@ -768,4 +958,5 @@ function install(app, { root, workers = null, guard, jsonBody, csrf, safe, json,
   }));
 }
 
-module.exports = { DIR, GAMES, MARKETS, MONTHS, MODELS, FIELDS, TUNERS, VARIETY, STATUSES, AIMS, TOLERANCE, FRESH_FILE, freshKey, historyOf, budgetOf, argsOf, parse, spaces, spaceOf, rangesOf, savedRanges, rememberRanges, studyKey, studiesOf, readRecord, list, viewOf, start, cancel, remove, apply, settings, saveSettings, logTail, lockHolder, install };
+module.exports = { ownOf, historyOwn, STAT_TRIALS, STAT_DAYS, STAT_HAND_TRIALS, RL_DAYS, DIR, GAMES, MARKETS, MONTHS, MODELS, FIELDS, DAYS_BY_AIM, PLANTED_FILE, PLANTED_ROWS, PLANTED_BLIND, PLANTED_STALE, DL_DEFAULTS, defaultOf, plantedCurrent, plantedView, plantedRows, plantedAll,
+  TUNERS, VARIETY, STATUSES, AIMS, TOLERANCE, FRESH_FILE, freshKey, historyOf, budgetOf, argsOf, parse, spaces, spaceOf, rangesOf, savedRanges, rememberRanges, studyKey, studiesOf, readRecord, list, viewOf, start, cancel, remove, apply, settings, saveSettings, logTail, lockHolder, install };
