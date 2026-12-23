@@ -367,7 +367,7 @@ A month counts only when the row's settings were not chosen on it. A tuner keeps
 - A combination's month is clean only when it is clean for every member.
 - The random tickets a row is compared with are counted over the same months.
 
-**On the pages** the line reads "profit in 2 of 4 months" over the clean months, "no month outside the tuning window yet (first: Jan 2027)" when none is clean, "not done yet" or "too slow to run". The Lottery page's ticket table also shows every backtested month: bold for a profit, greyed when it does not count, with the reason in its tooltip.
+**On the pages** the line reads "profit in 2 of 4 months" over the clean months, "no month outside the tuning window yet (first: Jan 2027)" when none is clean, "not done yet", "too slow to run", or "not backtested for this type of model" for the rows the record does not cover. The Lottery page's ticket table also shows every backtested month: bold for a profit, greyed when it does not count, with the reason in its tooltip.
 
 A tuning window runs up to the newest draw, so a freshly tuned row often has no clean month yet: its first is the first whole month after that run. Lockbox months are never among the months.
 

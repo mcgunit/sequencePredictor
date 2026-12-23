@@ -4,6 +4,14 @@ What was decided, built, fixed, measured and found in this project, by date, new
 
 ## 23 December 2026
 
+### Rows without a backtest say why
+
+*Pages: [tuning](tuning.md), [scoring](scoring.md)*
+
+**Found.** Home and the Lottery page said *Backtest: not done yet* for every row without a record. The record covers the statistical and the boosting rows only, so for a deep-learning, meta-learner, quantum, vote, RL, Council or variant row it was never going to be done.
+
+**Built.** Such a row reads *not backtested for this type of model*, and a combination with one of them *not backtested for every model in it*, with the uncovered members in the tooltip. *Not done yet* stays for a covered row whose backtest is still to come.
+
 ### A second code audit: 39 findings, all addressed in one build
 
 *Pages: [models](models.md), [tuning](tuning.md), [research](research.md), [markets](markets.md), [scoring](scoring.md)*

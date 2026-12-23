@@ -6,18 +6,22 @@
 //
 //   a row            tested: its months in profit, of the clean months it has a played draw in, and the random reference;
 //                    `changed` when the settings it was backtested with are not the ones it is served with now (the
-//                    weekend job backtests it anew). Without an entry: "not tested yet" - shown, never hidden.
+//                    weekend job backtests it anew). Without an entry: "not tested yet" - shown, never hidden. A row no
+//                    run of the record will ever backtest (a deep-learning, meta-learner, quantum, vote, RL, Council or
+//                    variant row) says that instead (`uncovered`, 23 Dec 2026).
 //   the clean months only the months whose draws the row's settings were not chosen on count, against random tickets
 //                    over the same months (decision 2026-12-22, built 2026-12-23). The marks are the record's
 //                    (`tunedOn`, src/BacktestMonths.py); a month without one - a record written before them - does not
 //                    count either. The months left out are sent too (`strip`), and the page greys them. A
 //                    combination's month is clean when it is clean for every member.
 //   a combination    every member played on every draw: the members' months added up. One member without a record
-//                    and the combination is not tested yet.
+//                    and the combination is not tested yet; one member of a type the record does not cover, and it
+//                    never will be (`uncovered`).
 //   random tickets   the average number of months in profit over the file's random players; for a combination the
 //                    sums of as many players as it has members (the same offsets as BacktestMonths.random_count).
 const fs = require('fs');
 const path = require('path');
+const backtests = require('./backtests');
 const params = require('./params');
 
 const VERSION = 1;
@@ -25,6 +29,12 @@ const MONEY = { vikinglotto: 2 };   // BacktestRecord.MONEY: a record booked the
 const MEMBER_STEP = 53;
 const PLAY_STEP = 17;
 const NOT_TESTED = 'not tested yet';
+// the rows the record does not cover, on the pages as they stand here (web/src/components/lottery/Marks.tsx)
+const NOT_COVERED = 'not backtested for this type of model';
+const NOT_COVERED_COMBINATION = 'not backtested for every model in it';
+// the rows BacktestRecord.py backtests: RunBacktest's statistical and boosting rows on the games they play. The
+// deep-learning rows can be backtested by hand (the Backtests page), not for the record.
+const covered = (game, name) => backtests.canBacktest(game, name) && !backtests.onGpu(name);
 // a row whose backtest did not fit in the job's time on the settings it is served with (BacktestRecord.SLOW_SECONDS, 27 Nov 2026)
 const TOO_SLOW = 'too slow to backtest';
 const SLOW_SECONDS = 6600;   // BacktestRecord.SLOW_SECONDS: a mark given with less time than this is not honoured
@@ -112,6 +122,7 @@ function textOf(b) {
 }
 function detailOf(b, what) {
   if (b.slow) return `${what} could not be backtested: replaying it over the ten months takes longer than the daily job has. It is tried again when its settings change.`;
+  if (b.uncovered) return `The backtest record covers the statistical and the boosting rows only${b.others ? `; not covered here: ${b.others.join(', ')}` : ''}.`;
   if (b.state !== 'tested') return `${what} has no backtest record yet. The record covers the rows a backtest can replay: the statistical and the boosting rows.`;
   return [
     b.months ? `Backtest over ${b.months} calendar ${monthWord(b.months)} between ${b.from} and ${b.to}: ${what} played on every draw, each draw's ticket made from the history before it.` : null,
@@ -125,8 +136,8 @@ function detailOf(b, what) {
   ].filter(Boolean).join(' ');
 }
 // brief: the few words beside a ticket on Home ("backtest 3 of 10"); text: the line; detail: the tooltip
-const briefOf = (b) => (b.state !== 'tested' ? NOT_TESTED : b.months ? `backtest ${b.inProfit} of ${b.months}` : 'no clean backtest month yet');
-const finish = (b, what) => { const { whyLeftOut, keptOn, ...kept } = b; return { ...kept, brief: briefOf(b), text: textOf(b), detail: detailOf(b, what) }; };
+const briefOf = (b) => (b.state !== 'tested' ? (b.uncovered ? b.why : NOT_TESTED) : b.months ? `backtest ${b.inProfit} of ${b.months}` : 'no clean backtest month yet');
+const finish = (b, what) => { const { whyLeftOut, keptOn, others, ...kept } = b; return { ...kept, brief: briefOf(b), text: textOf(b), detail: detailOf(b, what) }; };
 const none = (why, what) => finish({ state: 'none', why }, what);
 
 // The count of `entries` played together (one entry: a row): the clean months of `played`, and what is left out
@@ -150,16 +161,19 @@ function tested(record, entries, played, served, what, testedAt) {
     changed: entries.some((e) => !servedNow(e, served)), testedAt,
   }, what);
 }
-function rowOf(record, name, served) {
+function rowOf(record, name, served, game = record && record.game) {
   const entry = record && record.rows[name];
   if (entry && entry.slow && entry.slow.allowed >= SLOW_SECONDS && !(entry.months && Object.keys(entry.months).length) && servedNow(entry, served)) return finish({ state: 'none', why: TOO_SLOW, slow: true }, 'This row');
+  if (!entry && !covered(game, name)) return finish({ state: 'none', why: NOT_COVERED, uncovered: true }, 'This row');
   if (!entry || !entry.months) return none(NOT_TESTED, 'This row');
   const played = playedMonths(record, entry);
   if (!played.length) return none(NOT_TESTED, 'This row');
   return tested(record, [entry], played, served, 'this row\'s ticket', entry.testedAt || null);
 }
-function combinationOf(record, members, served) {
+function combinationOf(record, members, served, game = record && record.game) {
   const names = (members || []).map(String);
+  const others = names.filter((name) => !(record && record.rows[name]) && !covered(game, name));
+  if (others.length) return finish({ state: 'none', why: NOT_COVERED_COMBINATION, uncovered: true, others }, 'This combination');
   if (!record || !names.length) return none(NOT_TESTED, 'This combination');
   const entries = names.map((name) => record.rows[name]);
   const missing = names.filter((name, i) => !entries[i] || !entries[i].months);
@@ -184,9 +198,9 @@ function forGame(dirs, game) {
   }
   return {
     months: record ? record.months : [],
-    row: (name) => rowOf(record, String(name), served),
-    combination: (members) => combinationOf(record, members, served),
+    row: (name) => rowOf(record, String(name), served, game),
+    combination: (members) => combinationOf(record, members, served, game),
   };
 }
 
-module.exports = { VERSION, NOT_TESTED, TOO_SLOW, load, stampOf, forGame, rowOf, combinationOf, randomCount, servedNow, textOf };
+module.exports = { VERSION, NOT_TESTED, NOT_COVERED, NOT_COVERED_COMBINATION, TOO_SLOW, covered, load, stampOf, forGame, rowOf, combinationOf, randomCount, servedNow, textOf };

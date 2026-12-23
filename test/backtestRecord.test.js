@@ -53,9 +53,22 @@ try {
   const gaps = JSON.parse(JSON.stringify(record));
   gaps.rows['A Model'].months['2026-09'].unscored = 2;
   ok(/2 draws in those months could not be played/.test(bt.rowOf(gaps, 'A Model', null).detail) && !/could not be played/.test(a.detail), 'draws that could not be played are said');
-  const none = g.row('Z Model');
+  const none = g.row('Markov Model');
   ok(none.state === 'none' && none.text === 'not tested yet' && /no backtest record yet/.test(none.detail), 'a row without a record is said, not hidden');
-  ok(g.row('E Model').state === 'none' && g.row('A Model · Sampled').state === 'none', 'a failed row and a variant row are not tested yet');
+  ok(g.row('E Model').state === 'none' && g.row('E Model').text === 'not tested yet' && g.row('E Model').uncovered === undefined, 'a failed row is not tested yet');
+  // a row the record does not cover (23 Dec 2026): said as such, not as something still to come
+  const never = 'not backtested for this type of model';
+  ['LSTM Base Model', 'QuantumVQC Model', 'MetaLearnerV2 Model', 'SubsetEnsemble Model', 'Markov Model · Sampled', 'PoissonMarkov Model'].forEach((name) => {
+    const r = g.row(name);
+    ok(r.state === 'none' && r.uncovered === true && r.text === never && r.brief === never && /covers the statistical and the boosting rows only\.$/.test(r.detail), `${name}: ${JSON.stringify(r)}`);
+  });
+  const mixed = g.combination(['Markov Model', 'LSTM Base Model', 'GNN Model']);
+  ok(mixed.uncovered === true && mixed.text === 'not backtested for every model in it' && /not covered here: LSTM Base Model, GNN Model\.$/.test(mixed.detail) && mixed.others === undefined, JSON.stringify(mixed));
+  // the rows the record covers are BacktestRecord.py's: RunBacktest's statistical and boosting rows, by game
+  const py = JSON.parse(require('child_process').execFileSync('python3', ['-c', 'import json, RunBacktest as r; print(json.dumps({row: r.games_for(row) for row in list(r.STATISTICS_ROWS) + list(r.BOOSTING_ROWS)}))'],
+    { cwd: path.join(__dirname, '..'), encoding: 'utf-8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', CUDA_VISIBLE_DEVICES: '-1' } }).trim().split('\n').pop());
+  const every = Object.keys(require('../backtests').ROWS);
+  ok(lottery.GAMES.every((game) => every.every((row) => bt.covered(game, row) === Boolean(py[row] && py[row].includes(game)))), 'covered() is what BacktestRecord.py backtests');
   const slow = g.row('S Model');
   ok(slow.state === 'none' && slow.slow === true && slow.text === 'too slow to backtest' && /longer than the daily job/.test(slow.detail), `a row out of time on its served settings: ${JSON.stringify(slow)}`);
   ok(g.row('U Model').slow === undefined && g.row('U Model').text === 'not tested yet', 'a mark given after 70 minutes is not honoured');
@@ -67,7 +80,7 @@ try {
   ok(c.state === 'tested' && c.months === 2 && c.inProfit === 1 && c.stake === 488 && c.profit === 20, `the combination: ${JSON.stringify(c)}`);
   // players (member B shifted by 53 % 4 = 1): 08: [1-1, -1-1, -1-1, -1+1] -> 0 in profit; 09 the same -> 0
   ok(c.random === 0, `its random reference, two players a draw: ${c.random}`);
-  const half = g.combination(['A Model', 'Z Model', 'Y Model']);
+  const half = g.combination(['A Model', 'Markov Model', 'XGBoost Model']);
   ok(half.state === 'none' && half.text === 'not tested yet (2 of 3 members have no backtest)', half.text);
   ok(g.combination([]).state === 'none', 'no members, no record');
 
@@ -83,7 +96,7 @@ try {
   ok(bt.forGame(dirs, 'pick3').row('A Model').changed === false, 'a manual override that restores the backtested value: unchanged');
 
   // no file, a broken file, another version: not tested yet everywhere
-  ok(bt.forGame(dirs, 'lotto').row('A Model').text === 'not tested yet' && bt.forGame(dirs, 'lotto').months.length === 0, 'no file');
+  ok(bt.forGame(dirs, 'lotto').row('Markov Model').text === 'not tested yet' && bt.forGame(dirs, 'lotto').row('GNN Model').uncovered === true && bt.forGame(dirs, 'lotto').months.length === 0, 'no file');
   fs.writeFileSync(path.join(root, 'data', 'backtestRecord', 'lotto.json'), '{ broken');
   ok(bt.forGame(dirs, 'lotto').row('A Model').state === 'none', 'a broken file');
   fs.writeFileSync(path.join(root, 'data', 'backtestRecord', 'lotto.json'), JSON.stringify({ ...record, version: 99 }));
@@ -162,6 +175,7 @@ try {
     const wait = { ...sent, inProfit: 0, months: 0, random: null, leftOut: 3, firstClean: '2027-01', strip: '2608+t,2609+u,2610-t' };
     ok(page.words(wait) === 'no month outside the tuning window yet (first: Jan 2027)' && page.parsed(wait).ahead === false && page.parsed(wait).inProfit === null, page.words(wait));
     ok(/may have been chosen on it/.test(page.strip(wait)) && page.strip({ ...sent, leftOut: 0 }) === '' && page.words({ state: 'none', text: 'not tested yet' }) === 'not done yet', 'nothing left out: no strip');
+    ok(page.words(bt.rowOf(null, 'GNN Model', null, 'lotto')) === 'not backtested for this type of model' && page.words(bt.combinationOf(null, ['GNN Model', 'Markov Model'], null, 'lotto')) === 'not backtested for every model in it', 'a row the record does not cover, on the page');
   }
   // production's record files, written before the marks, still load (read only; skipped where there is no production)
   const PROD = '/root/sequencePredictor';

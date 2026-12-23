@@ -265,6 +265,7 @@ export interface Backtest {
   ahead: boolean; // more months in profit than random tickets played the same way
   changed: boolean; // its settings have changed since the backtest
   slow: boolean; // not tested: replaying it takes longer than the daily job has
+  uncovered: boolean; // not tested and never will be: the record does not cover this type of row (or a member of the combination)
 }
 export function backtestOf(v: unknown): Backtest | null {
   if (!has(v)) return null;
@@ -282,7 +283,7 @@ export function backtestOf(v: unknown): Backtest | null {
     tested, brief: str(b.brief, text), text, detail: str(b.detail),
     inProfit: known ? inProfit : null, months: known ? months : null,
     leftOut: opt(b.leftOut) ?? 0, firstClean: /^\d{4}-\d\d$/.test(str(b.firstClean)) ? str(b.firstClean) : null, strip,
-    ahead: known && random !== null && inProfit > random, changed: b.changed === true, slow: b.slow === true,
+    ahead: known && random !== null && inProfit > random, changed: b.changed === true, slow: b.slow === true, uncovered: b.uncovered === true,
   };
 }
 // How long a row, the best model or the best combination has held its place (roadmap item 16): the draws in a row up
