@@ -8,5 +8,6 @@
   "embedding_dim": 32,
   "window_size": 6,
   "node_feature_count": 4,
+  "positional_readout": true,
   "weightsVersion": 2
 }
