@@ -1,0 +1,185 @@
+{
+  "game": "euromillions",
+  "day": "2026-12-22",
+  "runs": [
+    {
+      "game": "euromillions",
+      "day": "2026-12-22",
+      "askedAt": "2026-12-23T08:44:54+00:00",
+      "kinds": {
+        "record": {
+          "prompt": "Game: EuroMillions. Choose a ticket for the next draw.\n\nThe last 8 draws, oldest first (numbers + stars):\n12 17 26 34 38 + 5 9\n10 14 15 17 23 + 8 12\n2 10 16 36 50 + 9 10\n11 22 24 26 36 + 5 8\n22 25 32 37 39 + 3 4\n11 19 25 43 50 + 2 6\n34 36 42 44 48 + 2 6\n3 14 18 19 36 + 4 6\n\nPrediction models, the best of the long record first. For each: how many numbers it had right on each of those draws (oldest first, - when it did not play), and what it plays for the next draw:\nCatBoost Model | right on those draws: 2 1 1 1 1 1 0 2 | plays now: 1 7 38 45 32 + 2 10\nXGBoostMultiLabel Model | right on those draws: 1 1 1 0 0 0 2 1 | plays now: 44 19 42 29 17 + 2 3\nTransformer Model | right on those draws: 1 0 1 0 0 0 2 0 | plays now: 2 21 48 20 34 + 2 12\nMarkovBayesian Model | right on those draws: 1 2 1 1 1 1 0 1 | plays now: 26 23 10 42 14 + 2 9\nLightGBM Model | right on those draws: 0 1 2 0 0 0 1 0 | plays now: 1 44 45 8 31 + 2 12\nMarkov Model | right on those draws: 1 0 1 2 1 1 0 1 | plays now: 16 27 15 37 40 + 3 12\nUnifiedLstmGruTcn Model | right on those draws: 0 0 2 0 0 0 2 0 | plays now: 20 42 21 2 50 + 2 12\nMetaLearner Model | right on those draws: 0 0 0 0 0 1 2 0 | plays now: 50 44 42 47 46 + 1 3\nLSTM Base Model | right on those draws: 0 0 2 0 0 1 0 0 | plays now: 20 27 35 2 50 + 2 12\nLSTM Smoothed Model | right on those draws: 0 0 2 0 0 1 0 0 | plays now: 20 35 29 2 50 + 2 12\n\nAnswer with one line: TICKET: followed by 5 different numbers from 1 to 50, the one you find most likely first, then a plus sign and 2 different stars from 1 to 12. That is exactly 7 numbers in all, no more and no fewer.\nFormat: TICKET: N N N N N + S S",
+          "members": {
+            "Gemma-4-26B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 722587147,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 20 42 21 2 50 + 2 12",
+                  "seconds": 350.5
+                }
+              ],
+              "seed": 722587147,
+              "ticket": [
+                20,
+                42,
+                21,
+                2,
+                50,
+                2,
+                12
+              ]
+            }
+          },
+          "head": null
+        },
+        "draws": {
+          "prompt": "Game: EuroMillions. Choose a ticket for the next draw.\n\nThe last 30 draws, oldest first (numbers + stars):\n1 7 15 39 50 + 1 11\n10 16 18 22 28 + 6 10\n8 17 25 30 44 + 2 3\n13 14 16 44 50 + 10 12\n11 12 15 38 49 + 10 12\n4 7 12 31 44 + 8 11\n7 8 10 22 35 + 2 10\n18 22 32 41 48 + 8 10\n5 20 24 31 45 + 5 10\n21 23 39 44 49 + 4 11\n7 15 16 22 35 + 4 6\n9 15 16 37 43 + 7 10\n24 33 35 44 47 + 7 11\n21 30 32 42 48 + 3 6\n3 12 14 17 37 + 3 12\n13 23 38 39 48 + 5 8\n7 13 37 47 49 + 7 11\n15 18 31 37 41 + 1 5\n16 27 32 41 45 + 2 12\n35 37 38 46 48 + 1 2\n8 21 24 36 49 + 1 8\n3 5 37 44 49 + 5 6\n12 17 26 34 38 + 5 9\n10 14 15 17 23 + 8 12\n2 10 16 36 50 + 9 10\n11 22 24 26 36 + 5 8\n22 25 32 37 39 + 3 4\n11 19 25 43 50 + 2 6\n34 36 42 44 48 + 2 6\n3 14 18 19 36 + 4 6\n\nAnswer with one line: TICKET: followed by 5 different numbers from 1 to 50, the one you find most likely first, then a plus sign and 2 different stars from 1 to 12. That is exactly 7 numbers in all, no more and no fewer.\nFormat: TICKET: N N N N N + S S",
+          "members": {
+            "Granite-4.2-8B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 984863360,
+                  "temperature": 0.7,
+                  "answer": "</think>TICKET: 15 22 31 38 49 + 3 8",
+                  "seconds": 127.6
+                }
+              ],
+              "seed": 984863360,
+              "ticket": [
+                15,
+                22,
+                31,
+                38,
+                49,
+                3,
+                8
+              ]
+            },
+            "Gemma-4-26B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 316850697,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 44 15 37 16 36 + 6 10",
+                  "seconds": 49.0
+                }
+              ],
+              "seed": 316850697,
+              "ticket": [
+                44,
+                15,
+                37,
+                16,
+                36,
+                6,
+                10
+              ]
+            },
+            "Nemotron-3.5-Bolt": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 2071499088,
+                  "temperature": 0.7,
+                  "error": "request failed: timed out",
+                  "seconds": 600.1
+                },
+                {
+                  "seed": 1079879089,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 7 16 37 44 49 + 7 11",
+                  "seconds": 94.5
+                }
+              ],
+              "seed": 1079879089,
+              "ticket": [
+                7,
+                16,
+                37,
+                44,
+                49,
+                7,
+                11
+              ]
+            },
+            "Llama-3.1-8B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 631918198,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 13 25 32 39 43 + 5 8",
+                  "seconds": 233.1
+                }
+              ],
+              "seed": 631918198,
+              "ticket": [
+                13,
+                25,
+                32,
+                39,
+                43,
+                5,
+                8
+              ]
+            },
+            "gpt-oss-20b": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1213793064,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 7 15 16 22 35 + 4 6",
+                  "seconds": 403.5
+                }
+              ],
+              "seed": 1213793064,
+              "ticket": [
+                7,
+                15,
+                16,
+                22,
+                35,
+                4,
+                6
+              ]
+            }
+          },
+          "head": {
+            "temperature": 0.0,
+            "attempts": [
+              {
+                "seed": 42,
+                "temperature": 0.0,
+                "answer": "TICKET: 15 16 7 22 37 + 6 8",
+                "seconds": 284.7
+              }
+            ],
+            "seed": 42,
+            "prompt": "Game: EuroMillions. Choose a ticket for the next draw.\n\nThe last 30 draws, oldest first (numbers + stars):\n1 7 15 39 50 + 1 11\n10 16 18 22 28 + 6 10\n8 17 25 30 44 + 2 3\n13 14 16 44 50 + 10 12\n11 12 15 38 49 + 10 12\n4 7 12 31 44 + 8 11\n7 8 10 22 35 + 2 10\n18 22 32 41 48 + 8 10\n5 20 24 31 45 + 5 10\n21 23 39 44 49 + 4 11\n7 15 16 22 35 + 4 6\n9 15 16 37 43 + 7 10\n24 33 35 44 47 + 7 11\n21 30 32 42 48 + 3 6\n3 12 14 17 37 + 3 12\n13 23 38 39 48 + 5 8\n7 13 37 47 49 + 7 11\n15 18 31 37 41 + 1 5\n16 27 32 41 45 + 2 12\n35 37 38 46 48 + 1 2\n8 21 24 36 49 + 1 8\n3 5 37 44 49 + 5 6\n12 17 26 34 38 + 5 9\n10 14 15 17 23 + 8 12\n2 10 16 36 50 + 9 10\n11 22 24 26 36 + 5 8\n22 25 32 37 39 + 3 4\n11 19 25 43 50 + 2 6\n34 36 42 44 48 + 2 6\n3 14 18 19 36 + 4 6\n\n5 advisers who read the same each chose a ticket.\nNumbers the advisers chose (and how many of them chose it): 15 (3x), 16 (3x), 7 (2x), 22 (2x), 37 (2x), 44 (2x), 49 (2x), 13 (1x), 25 (1x), 31 (1x), 32 (1x), 35 (1x), 36 (1x), 38 (1x), 39 (1x), 43 (1x)\nFor the stars the advisers chose: 6 (2x), 8 (2x), 3 (1x), 4 (1x), 5 (1x), 7 (1x), 10 (1x), 11 (1x)\n\nChoose the final ticket from these.\nAnswer with one line: TICKET: followed by 5 different numbers from 1 to 50, the one you find most likely first, then a plus sign and 2 different stars from 1 to 12. That is exactly 7 numbers in all, no more and no fewer.\nFormat: TICKET: N N N N N + S S",
+            "ticket": [
+              15,
+              16,
+              7,
+              22,
+              37,
+              6,
+              8
+            ],
+            "combines": [
+              "Granite-4.2-8B",
+              "Nemotron-3.5-Bolt",
+              "Llama-3.1-8B",
+              "Gemma-4-26B",
+              "gpt-oss-20b"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
