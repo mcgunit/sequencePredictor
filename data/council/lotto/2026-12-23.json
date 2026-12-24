@@ -1,0 +1,193 @@
+{
+  "game": "lotto",
+  "day": "2026-12-23",
+  "runs": [
+    {
+      "game": "lotto",
+      "day": "2026-12-23",
+      "askedAt": "2026-12-24T09:02:12+00:00",
+      "kinds": {
+        "record": {
+          "prompt": "Game: Lotto. Choose a ticket for the next draw.\n\nThe last 8 draws, oldest first:\n1 2 4 6 13 19\n8 15 25 28 41 42\n3 13 14 37 43 44\n7 8 12 28 29 43\n1 6 11 22 42 43\n6 7 19 20 37 42\n7 8 9 13 29 42\n5 16 17 18 36 38\n\nPrediction models, the best of the long record first. For each: how many numbers it had right on each of those draws (oldest first, - when it did not play), and what it plays for the next draw:\nGNN Model | right on those draws: 1 2 1 2 1 0 1 1 | plays now: 19 16 43 35 12 3\nLSTM Smoothed Model | right on those draws: 1 2 0 2 1 0 1 1 | plays now: 16 19 43 33 35 1\nTransformer Model | right on those draws: 1 2 1 2 1 0 1 2 | plays now: 19 43 16 44 3 35\nMarkovBayesianEnhanched Model | right on those draws: 2 0 0 0 0 1 2 1 | plays now: 10 5 4 16 15 29\nCatBoost Model | right on those draws: 0 2 2 2 0 0 2 0 | plays now: 18 13 38 45 1 42\nMetaLearner Model | right on those draws: 2 0 1 0 0 1 0 1 | plays now: 31 5 41 40 39 18\nOrderStatistics Baseline | right on those draws: 2 2 1 2 1 1 1 1 | plays now: 19 28 44 36 8 1\nWeightedEnsemble Model | right on those draws: 2 1 1 2 1 0 1 0 | plays now: 16 44 19 18 4 29\nAutoencoder Model | right on those draws: 1 2 1 3 1 0 1 1 | plays now: 19 16 33 35 12 43\nHybridStatisticalModel | right on those draws: 1 0 0 0 0 0 1 0 | plays now: 29 26 24 44 20 10\n\nAnswer with one line: TICKET: followed by 9 different numbers from 1 to 45, the one you find most likely first. That is exactly 9 numbers in all, no more and no fewer.\nFormat: TICKET: N N N N N N N N N",
+          "members": {
+            "Gemma-4-26B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 382628046,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 19 16 43 35 12 3 44 33 1",
+                  "seconds": 335.6
+                }
+              ],
+              "seed": 382628046,
+              "ticket": [
+                19,
+                16,
+                43,
+                35,
+                12,
+                3,
+                44,
+                33,
+                1
+              ]
+            }
+          },
+          "head": null
+        },
+        "draws": {
+          "prompt": "Game: Lotto. Choose a ticket for the next draw.\n\nThe last 30 draws, oldest first:\n3 7 25 30 40 44\n9 10 12 32 36 42\n8 10 15 24 30 36\n3 6 9 21 39 40\n15 22 27 38 40 45\n4 7 12 15 21 32\n4 12 17 21 29 45\n2 5 8 23 33 40\n2 5 32 41 43 44\n1 10 16 28 32 37\n8 12 20 27 30 32\n14 25 31 35 36 41\n5 7 16 25 35 37\n4 7 9 17 34 38\n5 11 15 29 41 43\n13 14 25 27 35 40\n4 9 14 29 30 36\n5 6 8 9 16 31\n8 21 28 35 36 39\n4 6 16 30 36 39\n11 15 19 23 34 41\n4 19 27 28 31 39\n1 2 4 6 13 19\n8 15 25 28 41 42\n3 13 14 37 43 44\n7 8 12 28 29 43\n1 6 11 22 42 43\n6 7 19 20 37 42\n7 8 9 13 29 42\n5 16 17 18 36 38\n\nAnswer with one line: TICKET: followed by 9 different numbers from 1 to 45, the one you find most likely first. That is exactly 9 numbers in all, no more and no fewer.\nFormat: TICKET: N N N N N N N N N",
+          "members": {
+            "Granite-4.2-8B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1990893842,
+                  "temperature": 0.7,
+                  "answer": "</think>TICKET: 8 10 15 21 30 33 36 42 44",
+                  "seconds": 127.9
+                }
+              ],
+              "seed": 1990893842,
+              "ticket": [
+                8,
+                10,
+                15,
+                21,
+                30,
+                33,
+                36,
+                42,
+                44
+              ]
+            },
+            "Nemotron-3.5-Bolt": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 760412167,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 1 5 12 16 21 28 32 37 41",
+                  "seconds": 157.9
+                }
+              ],
+              "seed": 760412167,
+              "ticket": [
+                1,
+                5,
+                12,
+                16,
+                21,
+                28,
+                32,
+                37,
+                41
+              ]
+            },
+            "Gemma-4-26B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 7233704,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 7 8 36 42 4 15 30 9 25",
+                  "seconds": 43.5
+                }
+              ],
+              "seed": 7233704,
+              "ticket": [
+                7,
+                8,
+                36,
+                42,
+                4,
+                15,
+                30,
+                9,
+                25
+              ]
+            },
+            "Llama-3.1-8B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1780071550,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 2 6 7 10 15 20 24 29 32",
+                  "seconds": 342.4
+                }
+              ],
+              "seed": 1780071550,
+              "ticket": [
+                2,
+                6,
+                7,
+                10,
+                15,
+                20,
+                24,
+                29,
+                32
+              ]
+            },
+            "gpt-oss-20b": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 892301272,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 25 30 40 42 3 12 15 36 45",
+                  "seconds": 359.3
+                }
+              ],
+              "seed": 892301272,
+              "ticket": [
+                25,
+                30,
+                40,
+                42,
+                3,
+                12,
+                15,
+                36,
+                45
+              ]
+            }
+          },
+          "head": {
+            "temperature": 0.0,
+            "attempts": [
+              {
+                "seed": 42,
+                "temperature": 0.0,
+                "answer": "TICKET: 15 30 36 42 7 8 10 12 21",
+                "seconds": 279.6
+              }
+            ],
+            "seed": 42,
+            "prompt": "Game: Lotto. Choose a ticket for the next draw.\n\nThe last 30 draws, oldest first:\n3 7 25 30 40 44\n9 10 12 32 36 42\n8 10 15 24 30 36\n3 6 9 21 39 40\n15 22 27 38 40 45\n4 7 12 15 21 32\n4 12 17 21 29 45\n2 5 8 23 33 40\n2 5 32 41 43 44\n1 10 16 28 32 37\n8 12 20 27 30 32\n14 25 31 35 36 41\n5 7 16 25 35 37\n4 7 9 17 34 38\n5 11 15 29 41 43\n13 14 25 27 35 40\n4 9 14 29 30 36\n5 6 8 9 16 31\n8 21 28 35 36 39\n4 6 16 30 36 39\n11 15 19 23 34 41\n4 19 27 28 31 39\n1 2 4 6 13 19\n8 15 25 28 41 42\n3 13 14 37 43 44\n7 8 12 28 29 43\n1 6 11 22 42 43\n6 7 19 20 37 42\n7 8 9 13 29 42\n5 16 17 18 36 38\n\n5 advisers who read the same each chose a ticket.\nNumbers the advisers chose (and how many of them chose it): 15 (4x), 30 (3x), 36 (3x), 42 (3x), 7 (2x), 8 (2x), 10 (2x), 12 (2x), 21 (2x), 25 (2x), 32 (2x), 1 (1x), 2 (1x), 3 (1x), 4 (1x), 5 (1x), 6 (1x), 9 (1x), 16 (1x), 20 (1x), 24 (1x), 28 (1x), 29 (1x), 33 (1x), 37 (1x), 40 (1x), 41 (1x), 44 (1x), 45 (1x)\n\nChoose the final ticket from these.\nAnswer with one line: TICKET: followed by 9 different numbers from 1 to 45, the one you find most likely first. That is exactly 9 numbers in all, no more and no fewer.\nFormat: TICKET: N N N N N N N N N",
+            "ticket": [
+              15,
+              30,
+              36,
+              42,
+              7,
+              8,
+              10,
+              12,
+              21
+            ],
+            "combines": [
+              "Granite-4.2-8B",
+              "Nemotron-3.5-Bolt",
+              "Llama-3.1-8B",
+              "Gemma-4-26B",
+              "gpt-oss-20b"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
