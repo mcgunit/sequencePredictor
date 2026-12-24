@@ -7,11 +7,11 @@
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rules": 2,
-      "methods": {"code of 22 Dec 2026": "2026-12-23"},
+      "methods": {"build of 23 Dec 2026": "2026-12-24", "code of 22 Dec 2026": "2026-12-23"},
       "served": {"CatBoost Model": "c5775afb", "LightGBM Model": "08e87f20", "XGBoost Model": "08e87f20"},
       "rows": {
         "Regime HMM Model": {"alpha": 0.01, "attempt": 1, "decidedOn": "2026-12-23", "edge": 0.1339, "flagDraws": 17, "flagMean": 0.4706, "flagNull": 0.2857, "flagP": 0.04335, "forwardDiff": 0.1124, "forwardP": 0.2161, "mean": 0.6923, "null": 0.6694, "p": 0.4149, "past": [{"attempt": 1, "mean": 0.6471, "null": 0.7507, "p": 0.8428, "reopened": true, "since": "2026-10-18", "state": "not confirmed", "verdictAt": "2026-11-04", "verdictLength": 17}], "power": 0.4334, "reopened": true, "since": "2026-10-18", "state": "not confirmed", "verdictAt": "2026-12-09", "verdictLength": 52},
-        "TCN Base Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": null, "flagDraws": 24, "flagMean": 1.25, "flagNull": 1.0456, "flagP": 0.01065, "mean": null, "null": null, "p": null, "past": [{"attempt": 1, "mean": 0.4167, "null": 0.5278, "p": 0.9873, "reopened": true, "since": "2026-11-08", "state": "not confirmed", "verdictAt": "2026-12-01", "verdictLength": 24}], "power": null, "reopened": true, "since": "2026-11-08", "state": "running", "verdictAt": null, "verdictLength": 52}
+        "TCN Base Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": null, "flagDraws": 24, "flagMean": 1.25, "flagNull": 1.0456, "flagP": 0.01065, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "past": [{"attempt": 1, "mean": 0.4167, "null": 0.5278, "p": 0.9873, "reopened": true, "since": "2026-11-08", "state": "not confirmed", "verdictAt": "2026-12-01", "verdictLength": 24}], "power": null, "reopened": true, "seriesBreak": "2026-12-24", "since": "2026-11-08", "state": "running", "verdictAt": null, "verdictLength": 52}
       }
     },
     "cryptomonth": {
