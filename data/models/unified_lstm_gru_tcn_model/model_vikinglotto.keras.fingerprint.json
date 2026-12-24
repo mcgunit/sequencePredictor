@@ -3,7 +3,7 @@
   "num_classes": 48,
   "digitsPerDraw": 7,
   "specialColumnCount": 1,
-  "specialNumClasses": 8,
+  "specialNumClasses": 5,
   "lstm_units": 32,
   "gru_units": 32,
   "tcn_units": 64,
