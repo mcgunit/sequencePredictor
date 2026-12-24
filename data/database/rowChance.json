@@ -56,8 +56,9 @@
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
       "rules": 2,
-      "methods": {"code of 22 Dec 2026": "2026-12-23"},
-      "served": {"CatBoost Model": "1b925bd7", "LightGBM Model": "b7d7d3ce", "XGBoost Model": "08e87f20"},
+      "seriesBreaks": {"CatBoost Model": "2026-12-24", "LightGBM Model": "2026-12-24"},
+      "methods": {"build of 23 Dec 2026": "2026-12-24", "code of 22 Dec 2026": "2026-12-23"},
+      "served": {"CatBoost Model": "9b7c2c3a", "LightGBM Model": "77c79464", "XGBoost Model": "08e87f20"},
       "rows": {
         "LightGBM Model": {"alpha": 0.01, "attempt": 1, "decidedOn": "2026-12-23", "flagDraws": 51, "flagMean": 0.3529, "flagNull": 0.2222, "flagP": 0.04955, "mean": 0.2353, "null": 0.2222, "p": 0.4583, "since": "2026-11-01", "state": "not confirmed", "verdictAt": "2026-12-22", "verdictLength": 51}
       }
