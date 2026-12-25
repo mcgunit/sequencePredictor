@@ -736,7 +736,7 @@ function learningOf(m) {
     // input-blind, its losses and its window count passed on so the page can say why
     if (basis === 'validation' && num(c.windows) > 0) {
       return { verdict: 'unchecked', valLoss: r4(c.valLoss), baselineLoss: r4(c.baselineLoss), margin: r4(c.margin), sameTicket: r3(c.sameTicket),
-        inputBlind: false, windows: num(c.windows), date, basis, training: null };
+        inputBlind: false, windows: num(c.windows), date, basis, training: null, ...movesOf(c) };
     }
     return { verdict: 'unchecked', valLoss: null, baselineLoss: null, margin: null, sameTicket: null, inputBlind: false, windows: 0, date, basis, training };
   }
@@ -744,7 +744,18 @@ function learningOf(m) {
   // in-sample evidence never shows learning: a 'learns' on the training draws is no check LearningCheck.py writes
   if (basis === 'training' && (c.verdict === 'learns' || !training)) return null;
   return { verdict: c.verdict, valLoss: r4(c.valLoss), baselineLoss: r4(c.baselineLoss), margin: r4(c.margin), sameTicket: r3(c.sameTicket),
-    inputBlind: basis === 'validation' && c.inputBlind === true, windows: num(c.windows), date, basis, training };
+    inputBlind: basis === 'validation' && c.inputBlind === true, windows: num(c.windows), date, basis, training, ...movesOf(c) };
+}
+// Two facts beside the verdict (src/LearningCheck.py, 25 Dec 2026), only when the check carries them: spread, how far a
+// probability moves between two validation windows, and bestCase, the smallest pattern a perfect reader could show there.
+function movesOf(c) {
+  const out = {};
+  const pick = (v, keys) => (v && typeof v === 'object' && keys.every((k) => typeof v[k] === 'number' && Number.isFinite(v[k])) ? Object.fromEntries(keys.map((k) => [k, v[k]])) : null);
+  const spread = pick(c.spread, ['max', 'mean']);
+  const bestCase = pick(c.bestCase, ['rho', 'chance', 'fair']);
+  if (spread) out.spread = spread;
+  if (bestCase) out.bestCase = bestCase;
+  return out;
 }
 // A deep-learning row's newest training record (src/WeightsStamp.py, 2026-12-22), as Helpers.py writes it on the row's
 // modelPerformance.json entry (training_record, null for every other row and before that day): how much the weights
@@ -2184,7 +2195,7 @@ function install(app, options = {}) {
 
 module.exports = {
   GAMES, LOTTERY_GAMES, MARKET_GAMES, UNIT, isoUtc, resolveDirs, readControls, readRegimes, readAll, readReport,
-  q0Of, q2Of, fcOf, rowsOf, controlsOverview, controlsDrawer, modelsSummary, modelsGame, followsOf, manualRowsOf, phaseShiftSummary, phaseShiftGame,
+  q0Of, q2Of, fcOf, rowsOf, controlsOverview, controlsDrawer, modelsSummary, modelsGame, followsOf, manualRowsOf, learningOf, phaseShiftSummary, phaseShiftGame,
   randomnessSummary, randomnessGame, guard, install,
   READING_VERSION, PARTS, sundayOf, weekReading, loadReadings, stateOf, streakOf, historyOf, withHistory,
   slicesOf, readSlices, readScheduler, runLine, lotteryOf, lotteryDays, lotteryLine, weekView, tuningRecords, tuningSummary, tuningGame,

@@ -487,7 +487,7 @@ function viewOf(root, rec, ws, { full = false } = {}) {
     const v = { ...st };
     if (!full) LONG.forEach((k) => delete v[k]);
     // the planted control of the study's result (2026-12-23), as the pages read it: of the settings this run would write
-    if (v.planted && typeof v.planted === 'object') v.planted = plantedView(v.planted, true);
+    if (v.planted && typeof v.planted === 'object') v.planted = plantedView(v.planted, !plantedVerdict(v.planted) || !v.planted.settings || plantedSameCode(v.planted), rec.game);
     else delete v.planted;
     return v;
   });
@@ -713,6 +713,18 @@ function remove(root, id, user, workers) {
 const PLANTED_FILE = path.join('config', 'plantedControls.json');
 const PLANTED_BLIND = 'blind at these settings';
 const PLANTED_STALE = 'not checked at the served settings';
+// The version of a row's code, for the rows whose network changed since the first controls (src/PlantedControl.ROW_CODE,
+// 25 Dec 2026; test/hyperopts.test.js holds the two together). A control carries the one it ran at among its settings,
+// under codeVersion: another one, or none, is a control of another network and not current.
+const PLANTED_CODE = { gnn_model: '2026-12-25' };
+const PLANTED_CODE_KEY = 'codeVersion';
+// rows whose network on the set games is another one than on the positional shapes a control trains (25 Dec 2026;
+// src/PlantedControl.SET_NETWORK): no control describes them there until one has a set shape
+const PLANTED_SET_NETWORK = ['gnn_model'];
+const SET_GAMES = ['lotto', 'euromillions', 'eurodreams', 'vikinglotto', 'keno'];
+const otherNetwork = (game, model) => PLANTED_SET_NETWORK.includes(model) && SET_GAMES.includes(game);
+// values per position of the shapes a control's words are written for (src/PlantedControl.SHAPES, the positional ones)
+const PLANTED_CLASSES = { pick3: 10, joker6: 10 };
 // model type -> [row name, bestParams prefix (null: the LSTM rows' bare keys)] (src/PlantedControl.ROWS)
 const PLANTED_ROWS = {
   lstm_model: ['LSTM Base Model', null], lstm_smoothed_model: ['LSTM Smoothed Model', null], tcn_model: ['TCN Base Model', 'tcn'],
@@ -740,27 +752,49 @@ function defaultOf(model, key) {
   return name in own ? own[name] : DL_DEFAULTS.shared[name];
 }
 const sameValue = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(a), Math.abs(b)) : JSON.stringify(a) === JSON.stringify(b));
+const plantedSameCode = (record) => (record.settings[PLANTED_CODE_KEY] ?? null) === (PLANTED_CODE[record.model] ?? null);
 // Whether a control still describes `served` (the file with the overrides in place): every setting it ran at is the
-// served value, or - for a key the file does not hold - the code default (src/PlantedControl.is_current)
+// served value, or - for a key the file does not hold - the code default, and the row's code is the version it ran on
+// (src/PlantedControl.is_current)
 function plantedCurrent(record, served) {
   if (!record || typeof record !== 'object' || !record.settings || typeof record.settings !== 'object' || !PLANTED_ROWS[record.model]) return false;
   const live = served && typeof served === 'object' ? served : {};
-  return Object.entries(record.settings).every(([key, value]) => sameValue(key in live ? live[key] : defaultOf(record.model, key), value));
+  return plantedSameCode(record) && Object.entries(record.settings).every(([key, value]) => key === PLANTED_CODE_KEY || sameValue(key in live ? live[key] : defaultOf(record.model, key), value));
 }
 const plantedVerdict = (r) => Boolean(r && typeof r === 'object' && PLANTED_ROWS[r.model] && (r.status === 'passed' || r.status === 'blind'));
-// A control as the pages read it. current: it describes what is served; label: the words in place of 'counts-only'
+// What a control showed in the reader's terms (25 Dec 2026): how often the planted value came at the weakest strength
+// that passed, against its share without a plant, and at the strongest that failed. The record carries the words
+// (src/PlantedControl.reader_words); one made before that is read from its strengths, in the same words.
+const plantedShare = (x) => `${Math.floor(1000 * x + 0.5) / 10}%`;
+function plantedWords(record) {
+  if (typeof record.words === 'string' && record.words) return record.words;
+  const k = PLANTED_CLASSES[record.shape];
+  if (!k) return null;
+  const at = (rho) => plantedShare(rho + (1 - rho) / k);
+  const lag = (Array.isArray(record.cells) ? record.cells : []).filter((c) => c && c.plant === 'lag1');
+  if (record.status === 'blind') return typeof record.strongest === 'number' ? `does not see a digit that follows the previous one, even ${at(record.strongest)} of the time instead of ${at(0)}` : null;
+  if (typeof record.weakest !== 'number') return null;
+  const failed = lag.find((c) => c.passed === false);
+  return `sees a digit that follows the previous one ${at(record.weakest)} of the time instead of ${at(0)}${failed ? `, not ${at(failed.rho)}` : ' (nothing weaker was tried)'}${
+    record.null === false ? "; it also read 'learns' on fair draws, so this is no proof" : ''}`;
+}
+// A control as the pages read it. outdated: why it is not current, 'code' (the row's network changed since) or
+// 'settings', or 'network' (on this game the row is another network than the one the control trained). words / far: the reader's words, and what the plant five draws back showed, on its own (null: not run).
+// That plant is not among the cells, which the pages read as the strengths behind the verdict. current: it describes what is served; label: the words in place of 'counts-only'
 // ('blind at these settings') or beside it - never a verdict for settings the control did not run at.
-function plantedView(record, current) {
+function plantedView(record, isCurrent, game) {
+  const other = Boolean(game && record && otherNetwork(game, record.model));
+  const current = isCurrent && !other;
   if (!plantedVerdict(record)) {
     // a control that gave no verdict (it could not be run, or was not run at the applied settings): said, never a label
     const r = record && typeof record === 'object' ? record : {};
     return { model: typeof r.model === 'string' ? r.model : null, row: PLANTED_ROWS[r.model] ? PLANTED_ROWS[r.model][0] : null, status: r.status === 'not run' ? 'not run' : 'error',
-      current: false, blind: false, passed: false, weakest: null, strongest: null, cross: null, fair: null, label: null, verdict: null,
+      current: false, blind: false, passed: false, weakest: null, strongest: null, cross: null, fair: null, label: null, verdict: null, words: null, far: null, outdated: null,
       note: typeof r.error === 'string' ? r.error : typeof r.note === 'string' ? r.note : null,
       at: null, of: typeof r.of === 'string' ? r.of : null, shape: null, mode: null, seeds: null, days: null, epochs: null, trainSeconds: null, device: null, seconds: null,
       validationShare: null, cells: [], settings: {} };
   }
-  const cells = (Array.isArray(record.cells) ? record.cells : []).filter((c) => c && typeof c === 'object')
+  const cells = (Array.isArray(record.cells) ? record.cells : []).filter((c) => c && typeof c === 'object' && c.plant !== 'lag5')
     .map((c) => ({ plant: String(c.plant || ''), rho: Number(c.rho) || 0, learns: Number(c.learns) || 0, seeds: Number(c.seeds) || 0, passed: c.passed === true,
       recovered: typeof c.recovered === 'number' ? c.recovered : null }));
   const blind = record.status === 'blind';
@@ -769,7 +803,9 @@ function plantedView(record, current) {
     model: record.model, row: PLANTED_ROWS[record.model][0], status: record.status, current: Boolean(current), blind, passed: !blind,
     weakest: typeof record.weakest === 'number' ? record.weakest : null, strongest: typeof record.strongest === 'number' ? record.strongest : null,
     cross: typeof record.cross === 'boolean' ? record.cross : null, fair: typeof record.null === 'boolean' ? record.null : null,
-    label: current ? own : PLANTED_STALE, verdict: own, note: null,
+    label: current ? own : PLANTED_STALE, verdict: own, note: null, words: plantedWords(record),
+    far: typeof record.lag5 === 'boolean' && typeof record.lag5Words === 'string' ? { seen: record.lag5, words: record.lag5Words } : null,
+    outdated: current ? null : other ? 'network' : record.settings && typeof record.settings === 'object' && !plantedSameCode(record) ? 'code' : 'settings',
     at: typeof record.at === 'string' ? record.at : null, of: typeof record.of === 'string' ? record.of : null, shape: typeof record.shape === 'string' ? record.shape : null,
     mode: typeof record.mode === 'string' ? record.mode : null, seeds: Number(record.seedCount) || null, days: Number(record.days) || null,
     epochs: Number(record.epochs) || null, trainSeconds: Number(record.trainSeconds) || null, device: typeof record.device === 'string' ? record.device : null,
@@ -793,7 +829,7 @@ function plantedRows(root, game) {
       .sort((x, y) => String(y.at || '').localeCompare(String(x.at || '')));
     if (!found.length) return;
     const current = found.find((r) => plantedCurrent(r, live));
-    out[row] = plantedView(current || found[0], Boolean(current));
+    out[row] = plantedView(current || found[0], Boolean(current), game);
   });
   return out;
 }
@@ -874,7 +910,7 @@ function apply(root, id, body, user, now = new Date(), deps = {}) {
     }
     plantedSaid = ` Planted control: not run at these settings (python3 -m src.PlantedControl --game ${rec.game} --model ${pc.model || rec.model} --record).`;
     return [name, { ...record, planted_control: { version: pc.version ?? null, model: pc.model ?? null, status: 'not run', passed: null, blind: null, weakest: null, label: null,
-      note: plantedVerdict(pc) ? 'the control of this run was made at other settings than the ones applied' : `the control of this run gave no verdict (${pc.status || 'unknown'})` } }];
+      note: plantedVerdict(pc) ? (pc.settings && typeof pc.settings === 'object' && !plantedSameCode(pc) ? 'the control of this run was made with an older version of the row' : 'the control of this run was made at other settings than the ones applied') : `the control of this run gave no verdict (${pc.status || 'unknown'})` } }];
   }));
   if (Object.keys(w.scores).length) {
     next.modelScores = { ...(served.modelScores || {}) };
@@ -958,5 +994,5 @@ function install(app, { root, workers = null, guard, jsonBody, csrf, safe, json,
   }));
 }
 
-module.exports = { ownOf, historyOwn, STAT_TRIALS, STAT_DAYS, STAT_HAND_TRIALS, RL_DAYS, DIR, GAMES, MARKETS, MONTHS, MODELS, FIELDS, DAYS_BY_AIM, PLANTED_FILE, PLANTED_ROWS, PLANTED_BLIND, PLANTED_STALE, DL_DEFAULTS, defaultOf, plantedCurrent, plantedView, plantedRows, plantedAll,
+module.exports = { ownOf, historyOwn, STAT_TRIALS, STAT_DAYS, STAT_HAND_TRIALS, RL_DAYS, DIR, GAMES, MARKETS, MONTHS, MODELS, FIELDS, DAYS_BY_AIM, PLANTED_FILE, PLANTED_ROWS, PLANTED_BLIND, PLANTED_STALE, PLANTED_CODE, PLANTED_CLASSES, PLANTED_SET_NETWORK, SET_GAMES, plantedWords, DL_DEFAULTS, defaultOf, plantedCurrent, plantedView, plantedRows, plantedAll,
   TUNERS, VARIETY, STATUSES, AIMS, TOLERANCE, FRESH_FILE, freshKey, historyOf, budgetOf, argsOf, parse, spaces, spaceOf, rangesOf, savedRanges, rememberRanges, studyKey, studiesOf, readRecord, list, viewOf, start, cancel, remove, apply, settings, saveSettings, logTail, lockHolder, install };

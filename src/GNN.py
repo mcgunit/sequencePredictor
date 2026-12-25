@@ -30,24 +30,70 @@ import WeightsStamp as weightsStamp
 
 helpers = Helpers()
 
+# The method the row's trainingRecord names (25 Dec 2026): each number keeps its own path beside its neighbourhood, the
+# graph holds deviations from chance, the numbers are scored against the window. src/RowChance.METHOD_CHANGES tells a
+# ticket of this code from an older one by it; a later change of method moves the date there and here.
+GRAPH_METHOD = "2026-12-25"
+
 
 # ---------------------------
-# Graph readout layer (GCN stack + window gather)
+# The graph: pairs drawn together more or less often than chance
+# ---------------------------
+def expected_pairs(degree, steps=60):
+    """
+    How often each pair of numbers is expected in one draw together, from how often each number is drawn (degree, the
+    row sums of the pair counts) and nothing else: u_i * u_j off the diagonal, with u fitted until the rows add up to
+    the degrees. The plain product of the degrees would count each number with itself and be a few percent low.
+    """
+    u = degree / np.sqrt(max(float(degree.sum()), 1e-12))
+    for _ in range(steps):
+        u = np.sqrt(np.maximum(u, 1e-12) * degree / np.maximum(u.sum() - u, 1e-12))
+    expected = np.outer(u, u)
+    np.fill_diagonal(expected, 0.0)
+    return expected
+
+
+def deviation_graph(pairs, unit):
+    """
+    The graph the model reads (25 Dec 2026): observed against expected pair counts in standard errors, positive for a
+    pair drawn together more often than its numbers' frequencies explain, negative for less often. `unit` is the
+    variance one counted pair stands for (sum w^2 / sum w of the recency weights; 1 without them).
+
+    A row is divided by its length, and by sqrt(K - 1) at least - the length a row of pure noise has. So the neighbours
+    together weigh about as much as the number itself (which has its own path in the layer, weight 1), and never more.
+    Until this day the graph was the raw counts plus 1 on the diagonal: hundreds to thousands against 1 on a graph where
+    nearly every pair has occurred, so each number's vector became the average of all numbers' - 11% of the difference
+    between two numbers was left on pick3 after one layer, 1.6% on keno - and the counts carried the numbers'
+    frequencies, not what is drawn together more often than chance.
+    """
+    expected = expected_pairs(pairs.sum(axis=1))
+    z = np.where(expected > 1e-9, (pairs - expected) / np.sqrt(np.maximum(expected * unit, 1e-12)), 0.0)
+    length = np.sqrt((z ** 2).sum(axis=1, keepdims=True))
+    return z / np.maximum(length, np.sqrt(max(len(z) - 1.0, 1.0)))
+
+
+# ---------------------------
+# Graph readout layer (graph stack + window gather)
 # ---------------------------
 @tf.keras.utils.register_keras_serializable(package="gnn")
 class GraphWindowReadout(layers.Layer):
-    # One layer owns the whole "graph side" of the model: the GCN stack over
+    # One layer owns the whole "graph side" of the model: the graph stack over
     # the co-occurrence graph plus the gather that conditions on the recent
-    # window. The adjacency and static node features are DATA, not weights -
-    # they are recomputed in numpy on every run() from the training draws and
-    # baked in here as tf.constants. Baking them into the graph (rather than
+    # window. The adjacency is DATA, not weights - it is recomputed in numpy
+    # on every run() from the training draws and baked in here as a
+    # tf.constant. Baking them into the graph (rather than
     # making them a second model input) is deliberate: helpers.predict_numbers
     # feeds the model exactly one input, the (1, window_size, digitsPerDraw)
     # window tensor, so a single-input model keeps the shared prediction path
     # working unchanged for this model too.
+    #
+    # own_path (25 Dec 2026): each number keeps its own vector beside what its neighbours say (H' = relu(H W_own +
+    # A H W + b), as GraphSAGE does), a set game's draw is read against the average number, and the layer hands out
+    # the numbers' vectors as well, for the scoring head. False - every model saved before that day, whose config has
+    # no such key - is the layer as it was: the neighbourhood only, the plain mean, two outputs.
     def __init__(self, adjacency=None, node_features=None, main_digits=3,
                  gcn_units=32, num_gcn_layers=2, embedding_dim=16,
-                 special_num_classes=0, l2=0.0005, positional=False, **kwargs):
+                 special_num_classes=0, l2=0.0005, positional=False, own_path=False, **kwargs):
         super().__init__(**kwargs)
         # Constants, not add_weight: they must never train and never end up
         # in the fingerprint - only their SHAPE (num_classes, feature count)
@@ -64,28 +110,35 @@ class GraphWindowReadout(layers.Layer):
         # positional games keep the slot of each value (21 Dec 2026, see call); False - the set games, and every
         # model saved before that day (its config has no such key) - pools the draw as a set
         self.positional = bool(positional)
+        self.own_path = bool(own_path)
 
     def build(self, input_shape):
         num_classes = int(self.adjacency.shape[0])
-        static_feature_count = int(self.node_features.shape[1])
+        static_feature_count = 0 if self.node_features is None else int(self.node_features.shape[1])
 
-        # Trainable per-number embedding, concatenated with the static
-        # (frequency/recency/degree) features - gives the GCN something to
-        # learn per node beyond the handcrafted statistics.
+        # Trainable per-number embedding: the number's starting vector. The
+        # models saved before 25 Dec 2026 put four static features beside it.
         self.node_embedding = self.add_weight(
             name="node_embedding",
             shape=(num_classes, self.embedding_dim),
             initializer="glorot_uniform",
             regularizer=regularizers.l2(self.l2))
 
-        # GCN kernels: H' = relu(A_norm @ H @ W + b), stacked. Two hops let a
-        # number's representation absorb its community (numbers drawn
+        # Graph kernels, stacked: H' = relu(H @ W_own + A @ H @ W + b). A
+        # number's representation takes in its community (numbers drawn
         # together more often than chance), which is the whole point of this
-        # model vs the purely sequential ones.
+        # model vs the purely sequential ones, and stays that number's.
         in_dim = static_feature_count + self.embedding_dim
+        self.own_kernels = []
         self.gcn_kernels = []
         self.gcn_biases = []
         for i in range(self.num_gcn_layers):
+            if self.own_path:
+                self.own_kernels.append(self.add_weight(
+                    name=f"own_kernel_{i}",
+                    shape=(in_dim, self.gcn_units),
+                    initializer="glorot_uniform",
+                    regularizer=regularizers.l2(self.l2)))
             self.gcn_kernels.append(self.add_weight(
                 name=f"gcn_kernel_{i}",
                 shape=(in_dim, self.gcn_units),
@@ -97,17 +150,21 @@ class GraphWindowReadout(layers.Layer):
                 initializer="zeros"))
             in_dim = self.gcn_units
 
-    def call(self, window):
-        # The node embeddings are batch-independent, so the GCN runs once per
-        # forward pass over all num_classes nodes - cheap even for Keno
-        # (80x80 matmuls), regardless of batch size.
-        h = tf.concat([self.node_features, self.node_embedding], axis=-1)
-        for kernel, bias in zip(self.gcn_kernels, self.gcn_biases):
-            h = tf.nn.relu(tf.matmul(self.adjacency, tf.matmul(h, kernel)) + bias)
+    def node_vectors(self):
+        """What the graph stack makes of every number: (num_classes, gcn_units). Batch-independent, so it runs once
+        per forward pass - cheap even for Keno (70x70 matmuls), regardless of batch size."""
+        h = self.node_embedding if self.node_features is None else tf.concat([self.node_features, self.node_embedding], axis=-1)
+        for i, (kernel, bias) in enumerate(zip(self.gcn_kernels, self.gcn_biases)):
+            message = tf.matmul(self.adjacency, tf.matmul(h, kernel)) + bias
+            h = tf.nn.relu(message + tf.matmul(h, self.own_kernels[i]) if self.own_path else message)
+        return h
 
-        # Readout conditioning on the recent window: look up the GCN
-        # embedding of every MAIN number in every draw of the window and
-        # mean-pool per timestep. Only the main columns index the node table -
+    def call(self, window):
+        h = self.node_vectors()
+
+        # Readout conditioning on the recent window: look up the graph
+        # vector of every MAIN number in every draw of the window and
+        # pool them per timestep. Only the main columns index the node table -
         # the trailing special columns (stars/dream/viking number) live in
         # their own smaller label space, so their 0-based indices would
         # collide with main numbers 0..specialNumClasses-1.
@@ -122,6 +179,12 @@ class GraphWindowReadout(layers.Layer):
         else:
             # set games: the draw is a set of numbers, its order carries nothing
             step_embeddings = tf.reduce_mean(gathered, axis=2)  # (batch, T, units)
+            if self.own_path:
+                # The mean of 20 of keno's 70 vectors is nearly the same in every draw: what the draw says is the
+                # small difference from the average number, sqrt(n) times smaller than one number's. Read as that
+                # difference and put back on one number's scale (25 Dec 2026) - with the plain mean the row was
+                # blind on keno's shape to a planted dependency of rho 0.5, with or without the graph.
+                step_embeddings = (step_embeddings - tf.reduce_mean(h, axis=0)) * float(self.main_digits) ** 0.5
 
         # Special-column games: append the (scaled) raw special history to
         # each timestep so the special head isn't predicting blind from main
@@ -133,11 +196,13 @@ class GraphWindowReadout(layers.Layer):
             step_embeddings = tf.concat(
                 [step_embeddings, window[:, :, self.main_digits:] / special_scale], axis=-1)
 
-        # Global mean node embedding = "state of the whole graph" this run,
-        # tiled per batch so it can be concatenated after the GRU.
+        # Global mean node embedding, tiled per batch so it can be concatenated
+        # after the GRU. The same on every window of a run: a learned bias.
         global_embedding = tf.reduce_mean(h, axis=0)
         global_embedding = tf.tile(global_embedding[None, :], [tf.shape(window)[0], 1])
 
+        if self.own_path:
+            return step_embeddings, global_embedding, tf.tile(h[None, :, :], [tf.shape(window)[0], 1, 1])
         return step_embeddings, global_embedding
 
     def get_config(self):
@@ -158,6 +223,7 @@ class GraphWindowReadout(layers.Layer):
             "special_num_classes": self.special_num_classes,
             "l2": self.l2,
             "positional": self.positional,
+            "own_path": self.own_path,
         })
         return config
 
@@ -252,71 +318,38 @@ class GNNModel:
     # Graph construction (numpy, per run)
     # ---------------------------
     def build_graph_inputs(self, main_draws, num_classes):
-        # The graph is DATA, not weights: recomputed here from the TRAINING
-        # portion of the (0-based, ascending) draw history on every run, then
-        # handed to create_model as constants. Built from the training
-        # portion only so the graph never encodes the validation draws the
-        # model is scored against.
-        n_draws = len(main_draws)
+        """
+        The graph of one run: (num_classes, num_classes), see deviation_graph. DATA, not weights: recomputed from the
+        TRAINING portion of the (0-based, oldest first) draw history and handed to create_model as a constant. From the
+        training portion only, so the graph never encodes the validation draws the model is scored against - which
+        also means the served row reads a graph that ends where its validation draws begin, like its weights.
 
-        # Co-occurrence adjacency with exponential recency weighting: every
-        # pair of numbers appearing in the same draw strengthens their edge,
-        # recent draws counting more. Communities of numbers drawn together
-        # more often than chance become dense blocks the GCN can detect -
-        # structure a pairwise decay statistic can't represent.
-        adjacency = np.zeros((num_classes, num_classes), dtype=np.float64)
-        for t, draw in enumerate(main_draws):
-            w = self.decay ** (n_draws - 1 - t)
+        Until 25 Dec 2026 four static features per number went with it: the long-run frequency, the frequency and the
+        draws since last seen at the end of the training split, the degree. They were the same on every window of a
+        run - a feature of the training split's end, not of the window that was being read, and years old on the
+        served one - so they told the model nothing its trainable vector per number cannot hold. No leak (a constant
+        says nothing about a window), no use: without them the planted control read the same or more.
+        """
+        # Pair counts with exponential recency weighting: every pair of
+        # numbers in the same draw counts, recent draws more.
+        weights = self.decay ** np.arange(len(main_draws) - 1, -1, -1, dtype=np.float64)
+        pairs = np.zeros((num_classes, num_classes), dtype=np.float64)
+        for draw, w in zip(main_draws, weights):
             rows, cols = np.meshgrid(draw, draw)
             # np.add.at instead of fancy-index += : repeated digits inside
             # one draw (possible for pick3) would otherwise be silently
             # collapsed by numpy's buffered assignment.
-            np.add.at(adjacency, (rows.ravel(), cols.ravel()), w)
+            np.add.at(pairs, (rows.ravel(), cols.ravel()), w)
         # A number co-occurring with itself carries no pair information.
-        np.fill_diagonal(adjacency, 0.0)
-
-        # Degree centrality from the raw (pre-normalization) adjacency - how
-        # connected a number is overall.
-        degree = adjacency.sum(axis=1)
-        degree_feature = degree / degree.max() if degree.max() > 0 else degree
-
-        # Symmetric normalization D^-1/2 (A+I) D^-1/2 (the standard GCN
-        # propagation matrix): self-loops keep each node's own features in
-        # the mix, and the degree scaling stops repeated convolutions from
-        # blowing up high-degree nodes' activations.
-        a_hat = adjacency + np.eye(num_classes)
-        d_inv_sqrt = 1.0 / np.sqrt(np.maximum(a_hat.sum(axis=1), 1e-12))
-        a_norm = (a_hat * d_inv_sqrt[:, None]) * d_inv_sqrt[None, :]
-
-        # Static node features, all scaled to [0, 1]:
-        # long-run frequency, recent-window frequency, draws-since-last-seen,
-        # degree centrality. The trainable embedding is added inside the
-        # layer (it's a weight; these are data).
-        counts = np.bincount(main_draws.ravel(), minlength=num_classes).astype(np.float64)
-        long_freq = counts / counts.max() if counts.max() > 0 else counts
-
-        recent_n = min(n_draws, max(self.window_size, 50))
-        recent_counts = np.bincount(main_draws[-recent_n:].ravel(), minlength=num_classes).astype(np.float64)
-        recent_freq = recent_counts / recent_counts.max() if recent_counts.max() > 0 else recent_counts
-
-        # Never-seen numbers get the maximum possible age.
-        last_seen_age = np.full(num_classes, n_draws, dtype=np.float64)
-        for t, draw in enumerate(main_draws):
-            # Iterating oldest->newest, later draws overwrite with a smaller
-            # age, so what survives is the age at the last occurrence.
-            last_seen_age[draw] = n_draws - 1 - t
-        last_seen_feature = last_seen_age / max(n_draws, 1)
-
-        node_features = np.stack(
-            [long_freq, recent_freq, last_seen_feature, degree_feature], axis=1)
-
-        return a_norm.astype(np.float32), node_features.astype(np.float32)
+        np.fill_diagonal(pairs, 0.0)
+        unit = float((weights ** 2).sum() / weights.sum()) if len(weights) else 1.0
+        return deviation_graph(pairs, unit).astype(np.float32)
 
     # ---------------------------
     # Model Creation
     # ---------------------------
     def create_model(self, max_value, num_classes=50, model_path="", digitsPerDraw=3,
-                     specialColumnCount=0, specialNumClasses=0, adjacency=None, node_features=None, positional=False):
+                     specialColumnCount=0, specialNumClasses=0, adjacency=None, positional=False):
         # Trailing specialColumnCount positions (stars/dream number/viking
         # number) have their own, smaller number range than the main
         # positions - see the second output head below.
@@ -324,18 +357,18 @@ class GNNModel:
 
         window_input = layers.Input(shape=(self.window_size, digitsPerDraw))
 
-        # GCN over the co-occurrence graph + gather of the window's numbers -
-        # see GraphWindowReadout for why the graph is baked in as constants.
-        step_embeddings, global_embedding = GraphWindowReadout(
+        # The co-occurrence graph + gather of the window's numbers - see
+        # GraphWindowReadout for why the graph is baked in as a constant.
+        step_embeddings, global_embedding, node_vectors = GraphWindowReadout(
             adjacency=adjacency,
-            node_features=node_features,
             main_digits=mainDigits,
             gcn_units=self.gcn_units,
             num_gcn_layers=self.num_gcn_layers,
             embedding_dim=self.embedding_dim,
             special_num_classes=specialNumClasses,
             l2=self.l2Regularization,
-            positional=positional)(window_input)
+            positional=positional,
+            own_path=True)(window_input)
 
         # Small GRU over the per-timestep node embeddings (pooled on the set
         # games, side by side per slot on the positional ones): this is
@@ -357,6 +390,16 @@ class GNNModel:
         main_logits = layers.Dense(mainDigits * num_classes,
                                    kernel_regularizer=regularizers.l2(self.l2Regularization))(x)
         main_logits = layers.Reshape((mainDigits, num_classes))(main_logits)
+        if not positional:
+            # Set games: beside it the numbers themselves are scored (25 Dec 2026) - per position a query from the
+            # window, held against every number's vector. A number the window points at gains because of what its vector
+            # is, instead of through a weight of its own per position that has to be learned from its own draws: on
+            # keno's shape, at the default settings, a planted number -> number + 1 at rho 0.5 was read in 3 of 3 seeds
+            # with it, in none without (an arbitrary successor per number instead of the next one: 4 of 6, in review). Not on the positional games: ten classes per slot gained nothing by it (same day).
+            queries = layers.Dense(mainDigits * self.gcn_units,
+                                   kernel_regularizer=regularizers.l2(self.l2Regularization))(x)
+            queries = layers.Reshape((mainDigits, self.gcn_units))(queries)
+            main_logits = layers.Add()([main_logits, layers.Dot(axes=(2, 2))([queries, node_vectors])])
         main_output = layers.Softmax(axis=-1, name="main_output")(main_logits)
 
         if specialColumnCount > 0:
@@ -400,9 +443,9 @@ class GNNModel:
         # weights or input/output dimensions - a mismatch triggers a fresh
         # retrain instead of a shape-mismatch crash or silently stale
         # architecture (see load_weights_if_fingerprint_matches). The
-        # adjacency/node feature VALUES are deliberately excluded: they
-        # change with every new draw, but never change any weight shape -
-        # only num_classes and the feature COUNT do, and those are here.
+        # adjacency VALUES are deliberately excluded: they change with every
+        # new draw, but never change any weight shape - only num_classes
+        # does, and that is here. What the graph MEANS is here (GRAPH_METHOD).
         # Non-shape parameters (dropout, learning rate, l2, decay) are also
         # excluded so warm-starting keeps saving training time when only
         # those change.
@@ -415,10 +458,10 @@ class GNNModel:
             "num_gcn_layers": int(self.num_gcn_layers),
             "embedding_dim": int(self.embedding_dim),
             "window_size": int(self.window_size),
-            "node_feature_count": int(node_features.shape[1]),
+            # the own path, the graph of deviations and the scoring head: weights of the raw-count graph start fresh
+            "graph_method": GRAPH_METHOD,
         }
-        # the slot-keeping readout of the positional games (21 Dec 2026) has a wider GRU input: weights saved under
-        # the pooled readout must not be warm-started into it. Set games keep their fingerprint (and their weights)
+        # the slot-keeping readout of the positional games (21 Dec 2026) has a wider GRU input than the pooled one
         if positional:
             self._weights_fingerprint["positional_readout"] = True
 
@@ -494,7 +537,7 @@ class GNNModel:
         # Graph built from the training portion only (both strict_val
         # branches train on numbers[:split_idx]) so validation draws never
         # leak into the adjacency the model conditions on.
-        a_norm, node_features = self.build_graph_inputs(numbers[:split_idx, :mainDigits], num_classes)
+        graph = self.build_graph_inputs(numbers[:split_idx, :mainDigits], num_classes)
 
         # training windows before the split, validation windows after it - none when the row's validation share
         # is 0 (src/ValidationSplit.py, 15 Dec 2026)
@@ -523,7 +566,7 @@ class GNNModel:
 
         model = self.create_model(max_value, num_classes=num_classes, model_path=model_path, digitsPerDraw=X.shape[2],
                                   specialColumnCount=specialColumnCount, specialNumClasses=special_num_classes,
-                                  adjacency=a_norm, node_features=node_features,
+                                  adjacency=graph,
                                   positional=helpers.is_positional_game(name))
         # Warm-start guard (25 Oct 2026, Helpers.fit_with_warm_start_guard):
         # loaded weights that no epoch beats on val_loss are put back.
@@ -593,6 +636,8 @@ class GNNModel:
             # with the stamp: the newest draw fitted on, the epochs since the last fresh start (2026-12-22)
             helpers.save_weights_with_fingerprint(
                 model, model_path, getattr(self, "_weights_fingerprint", None), row=self, history=history)
+            if isinstance(getattr(self, "last_training_record", None), dict):
+                self.last_training_record["method"] = GRAPH_METHOD   # src/RowChance.py reads it in the day file
             model.save(model_path)
         if os.path.exists(checkpoint_path):
             os.remove(checkpoint_path)
@@ -601,76 +646,174 @@ class GNNModel:
 
 
 # ---------------------------
-# Self-check (21 Dec 2026): the readout keeps the slot on the positional games
+# Self-check: the numbers stay apart on the way to the GRU (25 Dec 2026), the readout keeps the slot (21 Dec 2026)
 # ---------------------------
+def _spread(vectors):
+    """How far the rows of (n, d) lie from their mean, root mean square."""
+    return float(np.sqrt(((vectors - vectors.mean(axis=0)) ** 2).sum(axis=1).mean()))
+
+
+def _raw_count_graph(draws, num_classes):
+    """The graph until 25 Dec 2026, for the comparison: pair counts plus 1 on the diagonal, D^-1/2 (A+I) D^-1/2."""
+    pairs = np.zeros((num_classes, num_classes))
+    for draw in draws:
+        np.add.at(pairs, tuple(m.ravel() for m in np.meshgrid(draw, draw)), 1.0)
+    np.fill_diagonal(pairs, 1.0)
+    scale = 1.0 / np.sqrt(pairs.sum(axis=1))
+    return (pairs * scale[:, None] * scale[None, :]).astype(np.float32)
+
+
+def identity_left(graph, draws, layers_used, positional, own_path, seed=5):
+    """
+    (between numbers, between draws): how much of the difference between the numbers' starting vectors is left in the
+    vectors the graph stack hands on, and in what one step of the GRU says about the draw (per slot on a positional
+    game). Untrained weights; 1 is the starting vectors' own spread, 0 is 'cannot tell which number was drawn'.
+    """
+    tf.keras.utils.set_random_seed(seed)
+    layer = GraphWindowReadout(adjacency=graph, main_digits=draws.shape[1], gcn_units=32, num_gcn_layers=layers_used,
+                               embedding_dim=16, positional=positional, own_path=own_path)
+    steps = np.asarray(layer(tf.constant(draws[:400][:, None, :].astype(np.float32)))[0])[:, 0, :]
+    start = _spread(np.asarray(layer.node_embedding))
+    slots = draws.shape[1] if positional else 1
+    return _spread(np.asarray(layer.node_vectors())) / start, _spread(steps) / slots ** 0.5 / start
+
+
+# at least this much of the identity must reach the GRU, whatever the number of layers; the construction until
+# 25 Dec 2026 must read below it
+IDENTITY_FLOOR = 0.3
+
+
 def _self_check():
-    """python3 -c "from src import GNN; GNN._self_check()" - no data, no files: two windows that differ only by the
-    order of the slots in every draw read differently on a positional game and the same on a set game; the
-    positional fingerprint differs from the pooled one, the set games' is as before; a config saved before
-    21 Dec 2026 (no 'positional') loads as the pooled readout."""
+    """python3 -m src.GNN - no data, no training, no stored files."""
     rng = np.random.default_rng(3)
+    row = GNNModel()
+
+    # the graph: on fair draws no pair stands out and a row's edges together weigh about 1, the own path's weight; a
+    # number drawn more often than the others gets no edges for that; pairs drawn together more often do, and those
+    # that make room for them less often
+    def fair(n, K, k, weights=None):
+        score = rng.gumbel(size=(n, K)) + (0.0 if weights is None else np.log(weights))
+        return np.argsort(-score, axis=1)[:, :k]
+    row.setDecay(1.0)
+    keno = fair(3000, 70, 20)
+    pick3 = rng.integers(0, 10, size=(3000, 3))
+    for draws, K in ((keno, 70), (pick3, 10)):
+        graph = row.build_graph_inputs(draws, K)
+        length = np.sqrt((graph ** 2).sum(axis=1))
+        assert graph.shape == (K, K) and np.all(np.diag(graph) == 0) and np.all(length < 1.001) and 0.6 < length.mean(), (K, length)
+    degree = rng.integers(200, 900, size=30).astype(float)
+    assert np.allclose(expected_pairs(degree).sum(axis=1), degree, rtol=1e-6), "the expected pairs add up to the degrees"
+    skewed = fair(3000, 45, 6, weights=np.where(np.arange(45) < 9, 3.0, 1.0))
+    graph = row.build_graph_inputs(skewed, 45)
+    raw = _raw_count_graph(skewed, 45)
+    assert abs(graph[:9, :9][~np.eye(9, dtype=bool)].mean()) < 0.06, "drawn often is not drawn together"
+    assert raw[:9, :9].mean() > 2 * raw[9:, 9:].mean(), "the raw counts read the frequencies as edges"
+    favourite = np.where((np.arange(45) // 9)[None, :] == rng.integers(0, 5, size=(3000, 1)), np.log(3.0), 0.0)
+    together = np.argsort(-(rng.gumbel(size=(3000, 45)) + favourite), axis=1)[:, :6]
+    graph = row.build_graph_inputs(together, 45)
+    same = (np.arange(45)[:, None] // 9 == np.arange(45)[None, :] // 9) & ~np.eye(45, dtype=bool)
+    assert (graph[same] > 0).mean() > 0.95 and graph[~same & ~np.eye(45, dtype=bool)].mean() < 0, "a community is a block of positive edges"
+    unseen = row.build_graph_inputs(np.array([[0, 1, 2], [1, 2, 3]] * 30), 6)
+    assert np.all(np.isfinite(unseen)) and np.all(unseen[4:] == 0) and np.all(unseen[:, 4:] == 0), "a number never drawn has no edges"
+    row.setDecay(0.99)
+    decayed = row.build_graph_inputs(keno, 70)
+    assert 0.6 < np.sqrt((decayed ** 2).sum(axis=1)).mean() < 1.001, "the recency weights are in the standard error"
+
+    # the numbers stay apart: what the graph stack and one GRU step keep of the difference between two numbers, on a
+    # dense set game and on pick3, with one, two and three layers - and the old construction fails the same floor
+    lines = []
+    for name, draws, K, positional in (("keno", keno, 70, False), ("pick3", pick3, 10, True)):
+        graph, raw = row.build_graph_inputs(draws, K), _raw_count_graph(draws, K)
+        for depth in (1, 2, 3):
+            now = identity_left(graph, draws, depth, positional, own_path=True)
+            old = identity_left(raw, draws, depth, positional, own_path=False)
+            lines.append(f"{name} {depth} layer{'s' if depth > 1 else ''} {now[0]:.0%}/{now[1]:.0%} (was {old[0]:.1%}/{old[1]:.1%})")
+            assert min(now) >= IDENTITY_FLOOR, f"the numbers are averaged away: {lines[-1]}"
+            assert max(old) < IDENTITY_FLOOR / 2, f"the check must fail the construction until 25 Dec 2026: {lines[-1]}"
+
+    # 21 Dec 2026: two windows that differ only by the order of the slots in every draw read differently on a
+    # positional game and the same on a set game
     K, T, units = 10, 5, 8
-    adjacency = rng.random((K, K)).astype(np.float32)
-    features = rng.random((K, 4)).astype(np.float32)
+    graph = row.build_graph_inputs(pick3, K)
     window = rng.integers(0, K, size=(4, T, 3)).astype(np.float32)
     while np.all(window == window[:, :, ::-1]):
         window = rng.integers(0, K, size=(4, T, 3)).astype(np.float32)
     swapped = window[:, :, ::-1].copy()   # the same values in every draw, the slots reversed
 
     def readout(positional):
-        layer = GraphWindowReadout(adjacency=adjacency, node_features=features, main_digits=3, gcn_units=units,
-                                   num_gcn_layers=2, embedding_dim=4, positional=positional)
-        a, _ = layer(tf.constant(window))
-        b, _ = layer(tf.constant(swapped))
-        return layer, np.asarray(a), np.asarray(b)
+        layer = GraphWindowReadout(adjacency=graph, main_digits=3, gcn_units=units, num_gcn_layers=2, embedding_dim=4,
+                                   positional=positional, own_path=True)
+        a, _, nodes = layer(tf.constant(window))
+        assert tuple(nodes.shape) == (4, K, units), nodes.shape
+        return layer, np.asarray(a), np.asarray(layer(tf.constant(swapped))[0])
 
     layer, a, b = readout(True)
     assert a.shape == (4, T, 3 * units) and not np.allclose(a, b), "positional: the slot order must reach the GRU"
     pooled, c, d = readout(False)
-    assert c.shape == (4, T, units) and np.allclose(c, d, atol=1e-6), "set game: the order of a draw carries nothing"
+    assert c.shape == (4, T, units) and np.allclose(c, d, atol=1e-5), "set game: the order of a draw carries nothing"
 
-    # the saved config: the flag round-trips; an older config without it is the pooled readout
-    assert GraphWindowReadout.from_config(layer.get_config()).positional is True
-    old = pooled.get_config()
+    # the saved config: the flags round-trip; a config of an older model (no 'own_path', none of 'positional' before
+    # 21 Dec 2026; static features beside the counts) is the layer it was saved as, with its weights' shapes
+    again = GraphWindowReadout.from_config(layer.get_config())
+    assert again.positional is True and again.own_path is True and again.node_features is None
+    old = GraphWindowReadout(adjacency=_raw_count_graph(pick3, K), node_features=rng.random((K, 4)), main_digits=3,
+                             gcn_units=units, num_gcn_layers=2, embedding_dim=4, positional=True).get_config()
+    old.pop("own_path")
+    legacy = GraphWindowReadout.from_config(old)
+    assert legacy.own_path is False and len(legacy(tf.constant(window))) == 2
+    assert [tuple(w.shape) for w in legacy.weights] == [(K, 4), (8, units), (units,), (units, units), (units,)], legacy.weights
     old.pop("positional")
     assert GraphWindowReadout.from_config(old).positional is False
 
-    # the whole model, untrained weights: the positional row's output moves with the slot order, the set row's not;
-    # the fingerprint names the slot-keeping readout so pooled weights are never warm-started into it
-    gnn = GNNModel()
-    gnn.setLoadModelWeights(False)
-    gnn.setWindowSize(T)
-    gnn.setGcnUnits(units)
-    gnn.setEmbeddingDim(4)
+    # the whole model, untrained weights: the positional row's output moves with the slot order, the set row's not; a
+    # saved model loads and predicts the same; weights of the raw-count graph are never warm-started
+    import tempfile
+    row.setLoadModelWeights(False)
+    row.setWindowSize(T)
+    row.setGcnUnits(units)
+    row.setEmbeddingDim(4)
     outputs, prints = {}, {}
     for positional in (True, False):
-        model = gnn.create_model(K, num_classes=K, digitsPerDraw=3, adjacency=adjacency, node_features=features,
-                                 positional=positional)
+        for depth in (3, 1):
+            row.setNumGcnLayers(depth)
+            model = row.create_model(K, num_classes=K, digitsPerDraw=3, adjacency=graph, positional=positional)
         outputs[positional] = (np.asarray(model(window, training=False)), np.asarray(model(swapped, training=False)))
-        prints[positional] = dict(gnn._weights_fingerprint)
+        prints[positional] = dict(row._weights_fingerprint)
+        with tempfile.TemporaryDirectory() as folder:
+            model.save(os.path.join(folder, "model_x.keras"))
+            loaded = load_model(os.path.join(folder, "model_x.keras"), compile=False)
+            assert np.allclose(np.asarray(loaded(window, training=False)), outputs[positional][0], atol=1e-6)
+    assert outputs[True][0].shape == (4, 3, K) and np.allclose(outputs[True][0].sum(axis=-1), 1.0, atol=1e-5)
     assert not np.allclose(*outputs[True]), "positional model: the slot order changes the prediction"
-    assert np.allclose(*outputs[False], atol=1e-6), "set model: the slot order changes nothing"
+    assert np.allclose(*outputs[False], atol=1e-5), "set model: the slot order changes nothing"
     assert prints[True].get("positional_readout") is True and "positional_readout" not in prints[False]
     assert {k: v for k, v in prints[True].items() if k != "positional_readout"} == prints[False]
+    assert prints[False]["graph_method"] == GRAPH_METHOD and "node_feature_count" not in prints[False]
 
-    # Joker+-like: six slots and the special column appended raw
+    # Joker+-like: six slots and the special column appended raw, a head of its own for it
     joker = rng.integers(0, K, size=(2, T, 7)).astype(np.float32)
     joker[:, :, 6] = rng.integers(0, 12, size=(2, T))
-    special = GraphWindowReadout(adjacency=adjacency, node_features=features, main_digits=6, gcn_units=units,
-                                 num_gcn_layers=2, embedding_dim=4, special_num_classes=12, positional=True)
-    steps, _ = special(tf.constant(joker))
+    special = GraphWindowReadout(adjacency=graph, main_digits=6, gcn_units=units, num_gcn_layers=2, embedding_dim=4,
+                                 special_num_classes=12, positional=True, own_path=True)
+    steps = special(tf.constant(joker))[0]
     assert tuple(steps.shape) == (2, T, 6 * units + 1), steps.shape
+    model = row.create_model(12, num_classes=K, digitsPerDraw=7, specialColumnCount=1, specialNumClasses=12, adjacency=graph, positional=True)
+    assert [tuple(o.shape) for o in model(joker, training=False)] == [(2, 6, K), (2, 1, 12)]
 
     assert helpers.is_positional_game("pick3") and helpers.is_positional_game("sharesmonth")
     assert not helpers.is_positional_game("lotto") and not helpers.is_positional_game("keno")
-    print("GNN self-check OK: positional games keep the slot in the readout (a permuted draw reads differently), set "
-          "games pool it (the same); the fingerprint marks the slot-keeping readout; an older config loads pooled")
+    print("GNN self-check OK. Identity left between the numbers / between the draws: " + "; ".join(lines)
+          + ". The graph holds deviations from chance, positional games keep the slot, older saved models load as they were")
 
 
 # ---------------------------
 # Main
 # ---------------------------
 if __name__ == "__main__":
+    if "--demo" not in sys.argv:
+        # python3 -m src.GNN: the self-check (25 Dec 2026); --demo trains on the test data as this block always did
+        _self_check()
+        sys.exit(0)
     gnn_model = GNNModel()
 
     name = "pick3"

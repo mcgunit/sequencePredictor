@@ -38,7 +38,7 @@ from src.RLPositionModel import RLPositionModel
 from src.XGBoost import XGBoostPredictor, XGBoostMultiLabelPredictor
 from src.LightGBM import LightGBMPredictor, LightGBMMultiLabelPredictor
 from src.CatBoost import CatBoostPredictor, CatBoostMultiLabelPredictor
-from src.BoostingBase import apply_boosting_params
+from src.BoostingBase import apply_boosting_params, parallel_fit_width
 from src.Since import load as load_since
 from src.Command import Command
 from src.Helpers import Helpers
@@ -3355,6 +3355,15 @@ BOOSTING_MODELS = [
 # took ~17 minutes) and depth 8 every day would cost hours.
 MEMORISE_BOOSTING = {"setMaxDepth": 8, "setEstimators": 300, "setLearningRate": 0.3, "setMinChildWeight": 0.0,
                      "setRegLambda": 0.0, "setSubsample": 1.0, "setColsampleByTree": 1.0}
+# Where those settings do not memorise (25 Dec 2026), by row prefix and game. Without L2, LightGBM's leaf values on
+# a rare class are a gradient sum over a Hessian sum near zero: the loss of its multiclass fits on these three games
+# went from about 2 to 33 within 25 rounds, and the row played from trees that knew 2-16% of their own training
+# draws. L2 1 keeps the 300 rounds and gives them all back; 0.1 is enough on the data of that day and 0.01 is not,
+# so 1 leaves room. LightGBM's own min_sum_hessian_in_leaf repairs it too, from 0.1 (0.01 does not), and is 3-4 times
+# faster on keno, but no row has a setting for it, and side by side the time no longer matters. The rows that
+# memorise as they are (its other games, its multi-label rows, XGBoost's) keep their settings and so their series.
+MEMORISE_BOOSTING_REPAIRS = {("lightGbm", "keno"): {"setRegLambda": 1.0}, ("lightGbm", "lotto"): {"setRegLambda": 1.0},
+                             ("lightGbm", "euromillions"): {"setRegLambda": 1.0}}
 
 
 def boostingMemoriseEnabled(prefix, bestParams_json_object, name):
@@ -3367,19 +3376,25 @@ def boostingMemoriseEnabled(prefix, bestParams_json_object, name):
 
 def runBoostingMemoriseRow(model, prefix, displayName, rows, dataPath, path, name, bestParams_json_object, subsets,
                            skipRows, skipLastColumns, specialColumnCount, isPositional):
-    """"<row> · Memorise" for one boosting row: a fresh instance (its own empty fit cache, nothing saved), the tuned
-    parameters, then MEMORISE_BOOSTING."""
+    """
+    "<row> · Memorise" for one boosting row: a fresh instance (its own empty fit cache, nothing saved), the tuned
+    parameters, then MEMORISE_BOOSTING and its repair for this row and game. Its fits run side by side
+    (25 Dec 2026: the same models, src/BoostingBase.py setParallelFits; not CatBoost's, which was not measured), and
+    the row says whether it did memorise: "memorised", from training_check on its own training draws.
+    """
     variantName = rowVariants.variant_name(displayName, rowVariants.MEMORISE)
     started = time.time()
     try:
         fresh = type(model)()
         apply_boosting_params(fresh, bestParams_json_object, prefix)
-        for setter, value in MEMORISE_BOOSTING.items():
+        for setter, value in {**MEMORISE_BOOSTING, **MEMORISE_BOOSTING_REPAIRS.get((prefix, name), {})}.items():
             getattr(fresh, setter)(value)
         fresh.setDataPath(dataPath)
         fresh.setModelPath(os.path.join(path, "data", "models", f"{prefix.lower()}_{name}_memorise_models"))
         fresh.setSortedPrediction(not isPositional)
         fresh.setNumThreads(1)
+        if not prefix.lower().startswith("catboost"):
+            fresh.setParallelFits(parallel_fit_width())
         fresh.setSaveModels(False)
         sequence, modelSubsets = helpers.run_model_with_special_column(
             fresh, generateSubsets=subsets, skipRows=skipRows, skipLastColumns=skipLastColumns,
@@ -3392,6 +3407,15 @@ def runBoostingMemoriseRow(model, prefix, displayName, rows, dataPath, path, nam
                     skipRows=skipRows, skipLastColumns=specialColumnCount if specialColumnCount > 0 else skipLastColumns))
             except Exception as e:
                 print(f"No multi-pick for {variantName}: {e}")
+        try:
+            check = fresh.training_check()
+            if check:
+                row["memorised"] = check
+                print(f"{variantName}: {'memorised' if check['ok'] else 'DID NOT MEMORISE'} - gives back "
+                      f"{check['accuracy']:.0%} of its training draws' numbers (worst slot or number {check['lowest']:.0%}), "
+                      f"{check['rounds']} of {check['asked']} rounds kept at the least")
+        except Exception as e:
+            print(f"No training check for {variantName}: {e}")
         rows.append(row)
         print(f"{variantName}: {time.time() - started:.0f}s")
     except Exception as e:

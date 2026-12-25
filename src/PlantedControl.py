@@ -16,6 +16,8 @@ What this is. A reusable instrument:
              else uniform (set shapes: each number of the previous draw is carried as number + 1 with probability rho)
       cross  next value at position p = the previous value at position p + 1 (the neighbouring column), with
              probability rho, else uniform (positional shapes only)
+      lag5   next value at a position = the value five draws back at that position + 1, with probability rho, else
+             uniform (positional shapes only; 25 Dec 2026)
       null   fair: independent uniform draws - the row must NOT read 'learns' on it
   run_control()      trains a row class at one configuration on those histories the way the daily run does - a fresh
       start, then warm-started days with a fresh optimiser, each run capped at the schedule's epochs (and seconds) -
@@ -29,8 +31,14 @@ the last day in at least two thirds of the seeds (2 of 3). The ladder runs the l
 then 0.1, and stops at the first strength that fails: the weakest strength seen is the last one that passed. A
 configuration that fails the strongest plant is blind: its 'counts-only' on the real draws is no evidence about the
 draws. A configuration that passes says only that it can see a dependency of that kind and size; the real draws may
-hold another kind, and a pass at rho 0.1 (0.037 nats per position on ten classes) is still far above anything a
+hold another kind (mode full also plants cross and lag5, each reported on its own: neither decides 'blind'), and a
+pass at rho 0.1 (0.037 nats per position on ten classes) is still far above anything a
 lottery draw could hold.
+
+The reader's words (25 Dec 2026). Beside rho every record says what the row was shown to see as a share of the draws:
+the planted value comes with chance rho + (1 - rho) / K, against 1 / K without a plant - 'sees a digit that follows the
+previous one 28% of the time instead of 10%, not 19%'. The first number is the weakest strength that passed, the last
+the strongest that failed. 'follows' is one kind of pattern; the words say nothing about another kind.
 
 The schedule, and what stands in for the 240 s budget. Production trains every row for 240 s on its GPU, which is a
 median 51 epochs on pick3 and 67 on Joker+ (the predictor logs, 22 Dec 2026). The control runs on the CPU here, where
@@ -48,10 +56,16 @@ The validation share. The control always holds back 20% of the planted draws: th
                                                   the control on the served settings of a row (bestParams with the
                                                   manual overrides in place), printed; --out writes the record to a file;
                                                   --record keeps the verdict for the pages (config/plantedControls.json)
+    python3 -m src.PlantedControl --game pick3 --record [--budget 7200] [--mode full]
+                                                  every deep-learning row the game serves, one after the other (--all
+                                                  says the same); a row whose control is still current for the served
+                                                  settings is skipped, and no new row starts after --budget seconds
 """
 import argparse
+import contextlib
 import datetime
 import hashlib
+import io
 import json
 import math
 import os
@@ -73,6 +87,17 @@ EPOCHS = 60
 VALIDATION_SHARE = 0.2
 MODES = ("strongest", "ladder", "full")
 BLIND_LABEL = "blind at these settings"
+# the lag5 plant's distance in draws, and the plants reported on their own in mode full (in the order they run)
+FAR = 5
+OWN_PLANTS = ("cross", "lag5")
+
+# The version of a row's CODE, for the rows whose network changed since the first controls (25 Dec 2026). The settings
+# alone do not say that: a control made with the old network would stay current under the new one. A record carries the
+# version it ran at among its settings (served_keys, key CODE_KEY) and one with another version, or without the one
+# named here, is not current. A row that is not listed has not changed since; a change to a row's network, loss or
+# training that can move what it sees gets the day's date here and in hyperopts.js PLANTED_CODE.
+ROW_CODE = {"gnn_model": "2026-12-25"}
+CODE_KEY = "codeVersion"
 
 # The shapes a history is planted in. positional: `positions` columns, each drawn from `classes` values starting at
 # `first` (pick3; joker6 is Joker+'s six digits without its sign column). set: `positions` distinct numbers of
@@ -152,14 +177,14 @@ def planted_history(shape, plant="lag1", rho=0.5, seed=1, draws=None):
     s = dict(SHAPES[shape]) if isinstance(shape, str) else dict(shape)
     n = int(draws or s["draws"])
     positions, classes, first = int(s["positions"]), int(s["classes"]), int(s["first"])
-    if plant not in ("lag1", "cross", "null"):
+    if plant not in ("lag1", "cross", "null", "lag5"):
         raise ValueError(f"unknown plant {plant!r}")
     rho = 0.0 if plant == "null" else float(rho)
-    rng = np.random.default_rng([int(seed), {"lag1": 1, "cross": 2, "null": 3}[plant], int(round(rho * 1000)), positions, classes])
+    rng = np.random.default_rng([int(seed), {"lag1": 1, "cross": 2, "null": 3, "lag5": 4}[plant], int(round(rho * 1000)), positions, classes])
     out = np.zeros((n, positions), dtype=int)
     if s["kind"] == "set":
-        if plant == "cross":
-            raise ValueError("the cross-position plant is defined on positional shapes only")
+        if plant in OWN_PLANTS:
+            raise ValueError(f"the {plant} plant is defined on positional shapes only")
         previous = np.sort(rng.choice(classes, size=positions, replace=False))
         out[0] = previous
         for t in range(1, n):
@@ -175,16 +200,24 @@ def planted_history(shape, plant="lag1", rho=0.5, seed=1, draws=None):
         fair = rng.integers(0, classes, size=positions)
         if plant == "cross":
             planted = np.roll(out[t - 1], -1)          # position p reads the previous draw's position p + 1
+        elif plant == "lag5":
+            planted = (out[t - FAR] + 1) % classes if t >= FAR else fair     # the first five draws have nothing to follow
         else:
             planted = (out[t - 1] + 1) % classes
         out[t] = np.where(follow, planted, fair)
     return out + first
 
 
+def chance_of(rho, classes):
+    """How often the planted value comes at strength rho: rho + (1 - rho) / K; 1 / K without a plant (rho 0)."""
+    return float(rho) + (1.0 - float(rho)) / int(classes)
+
+
 def successor(shape, plant, last):
-    """The planted successor of the draw `last` per position (positional shapes; None for a set shape or the null)."""
+    """The planted successor per position of the draw `last` it follows - the newest one, for lag5 the one five draws
+    before the draw to come (positional shapes; None for a set shape or the null)."""
     s = dict(SHAPES[shape]) if isinstance(shape, str) else dict(shape)
-    if s["kind"] != "positional" or plant not in ("lag1", "cross"):
+    if s["kind"] != "positional" or plant not in ("lag1", "cross", "lag5"):
         return None
     values = [int(v) - int(s["first"]) for v in last]
     if plant == "cross":
@@ -267,16 +300,22 @@ def trained_settings(model_type, params):
 
 
 def settings_key(model_type, params):
-    """A short stamp of (row, trained settings): two controls of the same row at the same settings share it."""
-    text = json.dumps([model_type, trained_settings(model_type, params)], sort_keys=True, default=str)
+    """A short stamp of (row, trained settings, and the code version of a row that has one): two controls of the same
+    row at the same settings share it."""
+    code = [ROW_CODE[model_type]] if model_type in ROW_CODE else []
+    text = json.dumps([model_type, trained_settings(model_type, params)] + code, sort_keys=True, default=str)
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
 
 
 def served_keys(model_type, params):
     """The trained settings under their bestParams names ("<prefix>_<name>", bare for the LSTM rows): what a page
-    compares with the served file to know whether the control still describes what is served."""
+    compares with the served file to know whether the control still describes what is served. With them the version of
+    the row's code, for a row that has one (ROW_CODE, 25 Dec 2026): it is what the control ran at as much as a setting."""
     prefix = ROWS[model_type][3]
-    return {(f"{prefix}_{name}" if prefix else name): value for name, value in trained_settings(model_type, params).items()}
+    out = {(f"{prefix}_{name}" if prefix else name): value for name, value in trained_settings(model_type, params).items()}
+    if model_type in ROW_CODE:
+        out[CODE_KEY] = ROW_CODE[model_type]
+    return out
 
 
 def configure(model, model_type, params):
@@ -361,9 +400,9 @@ def _child(spec_path):
             result["days"].append({
                 "verdict": check.get("verdict"), "excessLoss": check.get("excessLoss"), "valLoss": check.get("valLoss"),
                 "baselineLoss": check.get("baselineLoss"), "margin": check.get("margin"),
-                "sameTicket": check.get("sameTicket"), "windows": check.get("windows"),
+                "sameTicket": check.get("sameTicket"), "windows": check.get("windows"), "spread": check.get("spread"),
                 "epochs": epochs[-1] if len(epochs) > day else None, "seconds": round(time.time() - day_started, 1)})
-        target = successor(s, spec["plant"], draws[-1])
+        target = successor(s, spec["plant"], draws[-FAR] if spec["plant"] == "lag5" else draws[-1])
         if target is not None and raw is not None:
             raw = np.asarray(raw)
             first = int(s["first"])
@@ -451,7 +490,7 @@ def cell_verdict(plant, rho, runs, classes=None, positional=True):
     learns = sum(1 for d in last if d.get("verdict") == "learns")
     excess = [d.get("excessLoss") for d in last]
     finite = [float(v) for v in excess if _finite(v)]
-    gain = achievable_gain(classes, rho) if (classes and positional and plant in ("lag1", "cross")) else None
+    gain = achievable_gain(classes, rho) if (classes and positional and plant in ("lag1", "cross", "lag5")) else None
     out = {
         "plant": plant, "rho": float(rho), "seeds": len(runs), "learns": learns,
         "passed": bool(runs) and learns >= needed(len(runs)),
@@ -464,6 +503,7 @@ def cell_verdict(plant, rho, runs, classes=None, positional=True):
     }
     if gain:
         out["achievable"] = round(gain, 4)
+        out["chance"] = round(chance_of(rho, classes), 4)
         out["recovered"] = round(-sum(finite) / len(finite) / gain, 3) if finite else None
     if plant == "null":
         # on a fair history the row must not learn: a seed that does is a false alarm of the instrument; a seed that
@@ -485,12 +525,14 @@ def summary(cells, mode="ladder"):
     """
     The control's verdict from its cells. passed: the strongest lag-1 plant passed; blind: it was run and failed;
     weakest: the smallest lag-1 strength that passed with every stronger one (None when blind or not run);
-    cross / null: those cells' pass (None when not run or not decided). status 'error' when so many seeds of the
-    strongest cell could not be run that they would decide it (undecided) - no verdict then, never 'blind'.
+    cross / lag5 / null: those cells' pass (None when not run or not decided); none of them decides passed or blind.
+    failedAt: the strongest lag-1 strength that failed, None when none did or its failed runs leave it open. status
+    'error' when so many seeds of the strongest cell could not be run that they would decide it (undecided) - no
+    verdict then, never 'blind'.
     """
     lag = sorted((c for c in cells if c["plant"] == "lag1"), key=lambda c: -c["rho"])
     out = {"mode": mode, "passed": None, "blind": None, "weakest": None, "strongest": lag[0]["rho"] if lag else None,
-           "cross": None, "null": None, "status": "not run"}
+           "failedAt": None, "cross": None, "lag5": None, "null": None, "status": "not run"}
     if lag:
         top = lag[0]
         if undecided(top):
@@ -501,12 +543,13 @@ def summary(cells, mode="ladder"):
         out["status"] = "passed" if top["passed"] else "blind"
         for cell in lag:
             if not cell["passed"]:
+                out["failedAt"] = None if undecided(cell) else cell["rho"]
                 break
             out["weakest"] = cell["rho"]
-    for plant in ("cross", "null"):
+    for plant in ("cross", "lag5", "null"):
         cell = next((c for c in cells if c["plant"] == plant), None)
         if cell is not None:
-            out[plant] = None if cell["passed"] is None or (plant == "cross" and undecided(cell)) else bool(cell["passed"])
+            out[plant] = None if cell["passed"] is None or (plant != "null" and undecided(cell)) else bool(cell["passed"])
     return out
 
 
@@ -525,16 +568,70 @@ def label(record):
     return None
 
 
+def _share(value):
+    """A share as the pages write it: 28%, 14.5% (hyperopts.js plantedShare)."""
+    return f"{math.floor(1000.0 * value + 0.5) / 10:g}%"
+
+
+def reader_words(record, classes=None):
+    """
+    What a control showed in the reader's terms (25 Dec 2026), or None without a verdict or on a set shape: how often
+    the planted value came at the weakest strength that passed, against its share without a plant, and at the strongest
+    that failed. classes: the values per position (the record's shape by default). The pages derive the same words from
+    a record made before they were kept (hyperopts.js plantedWords).
+    """
+    if not isinstance(record, dict) or record.get("status") not in ("passed", "blind"):
+        return None
+    if classes is None:
+        shape = SHAPES.get(record.get("shape"))
+        if not shape or shape["kind"] != "positional":
+            return None
+        classes = shape["classes"]
+    fair = _share(1.0 / classes)
+    at = lambda rho: _share(chance_of(rho, classes))
+    if record["status"] == "blind":
+        strongest = record.get("strongest")
+        return (f"does not see a digit that follows the previous one, even {at(strongest)} of the time instead of {fair}"
+                if _finite(strongest) else None)
+    weakest = record.get("weakest")
+    if not _finite(weakest):
+        return None
+    lag = [c for c in record.get("cells") or [] if c.get("plant") == "lag1"]
+    failed = record["failedAt"] if "failedAt" in record else next((c["rho"] for c in lag if not c.get("passed")), None)
+    text = f"sees a digit that follows the previous one {at(weakest)} of the time instead of {fair}"
+    if _finite(failed):
+        text += f", not {at(failed)}"
+    elif any(not c.get("passed") for c in lag):
+        text += " (weaker: no reading, runs failed)"
+    else:
+        text += " (nothing weaker was tried)"
+    if record.get("null") is False:
+        text += "; it also read 'learns' on fair draws, so this is no proof"
+    return text
+
+
+def lag5_words(record, classes, window=None):
+    """What the lag5 plant showed, in the same terms, or None when it was not run or not decided. window: the draws the
+    row reads; under five it cannot reach the draw that is followed, and the words say so."""
+    cell = next((c for c in record.get("cells") or [] if c.get("plant") == "lag5"), None)
+    if cell is None or not isinstance(record.get("lag5"), bool):
+        return None
+    how = f"a digit that follows the one {FAR} draws back {_share(chance_of(cell['rho'], classes))} of the time instead of {_share(1.0 / classes)}"
+    if record["lag5"]:
+        return f"sees {how}"
+    return f"does not see {how}" + (f": it reads only the last {int(window)} draws" if _finite(window) and window < FAR else "")
+
+
 def brief(record):
     """What the gate's record and the pages keep of a control: the verdict, what it was run on, and per cell the
     seeds that learned - without the per-seed numbers."""
     if not isinstance(record, dict):
         return None
-    keep = ("version", "at", "model", "row", "shape", "mode", "status", "passed", "blind", "weakest", "strongest", "cross",
-            "null", "seedCount", "days", "epochs", "trainSeconds", "device", "seconds", "settingsKey", "settings", "atDefault",
+    keep = ("version", "at", "model", "row", "shape", "mode", "status", "passed", "blind", "weakest", "failedAt", "strongest", "cross",
+            "lag5", "null", "words", "lag5Words", "seedCount", "days", "epochs", "trainSeconds", "device", "seconds", "settingsKey", "settings", "atDefault",
             "of", "label", "validationShare", "note")
     out = {k: record[k] for k in keep if k in record}
-    out["cells"] = [{k: c.get(k) for k in ("plant", "rho", "learns", "seeds", "passed", "recovered", "achievable") if k in c}
+    out["cells"] = [{k: c.get(k) for k in ("plant", "rho", "learns", "seeds", "passed", "recovered", "achievable", "chance") if k in c}
                     for c in record.get("cells") or []]
     return out
 
@@ -546,8 +643,8 @@ def run_control(model_type, params, shape="pick3", mode="ladder", seeds=SEEDS, d
     The planted control of one row at one configuration (the tuner's unprefixed parameter names). mode:
       strongest  the lag-1 plant at the strongest strength only: the 'blind' test (seeds x days runs)
       ladder     the lag-1 plant down the strengths, stopping at the first that fails
-      full       the ladder, then - when the strongest passed - the cross-position plant at the strongest strength
-                 (positional shapes) and the fair null
+      full       the ladder, then - when the strongest passed - the cross-position plant and the plant five draws back
+                 at the strongest strength (positional shapes) and the fair null
     Returns the record: summary()'s fields, the cells, the schedule and the settings it ran at. runner(specs) may
     stand in for the child processes (the self-check). Never raises for a failed run: the cell carries the errors.
     """
@@ -597,6 +694,7 @@ def run_control(model_type, params, shape="pick3", mode="ladder", seeds=SEEDS, d
         if top["passed"] and mode == "full":
             if positional:
                 cell("cross", cross_rho if cross_rho is not None else strengths[0])
+                cell("lag5", strengths[0])
             cell("null", 0.0)
     finally:
         if own_work:
@@ -610,6 +708,8 @@ def run_control(model_type, params, shape="pick3", mode="ladder", seeds=SEEDS, d
               "atDefault": sorted(at_default or []), "cells": cells, "seconds": round(time.time() - started, 1)}
     record.update(summary(cells, mode))
     record["label"] = label(record)
+    record["words"] = reader_words(record, s["classes"]) if positional else None
+    record["lag5Words"] = lag5_words(record, s["classes"], (params or {}).get("windowSize")) if positional else None
     return record
 
 
@@ -617,11 +717,14 @@ def is_current(record, served, defaults=None):
     """
     Whether a control record still describes what is served: every setting it ran at equals the served value, or -
     for a key the file does not hold - the code default of today (src/DeepLearningTuning.predictor_defaults; `defaults`
-    stands in for it in the self-check). So a control made at the code defaults of before goes stale when a default
+    stands in for it in the self-check), and the version of the row's code is today's (ROW_CODE, 25 Dec 2026; a record
+    without one is of the code before the first version). So a control made at the code defaults of before goes stale when a default
     changes; "atDefault" on the record is information only. The pages make the same comparison (hyperopts.js
     plantedCurrent).
     """
     if not isinstance(record, dict) or not isinstance(record.get("settings"), dict) or record.get("model") not in ROWS:
+        return False
+    if record["settings"].get(CODE_KEY) != ROW_CODE.get(record["model"]):
         return False
     served = served if isinstance(served, dict) else {}
     if defaults is None:
@@ -636,6 +739,8 @@ def is_current(record, served, defaults=None):
             return json.dumps(a) == json.dumps(b)
         return abs(float(a) - float(b)) <= 1e-12 * max(1.0, abs(float(a)), abs(float(b)))
     for key, value in record["settings"].items():
+        if key == CODE_KEY:
+            continue
         if key not in served and key not in defaults:
             return False
         if not same(served[key] if key in served else defaults[key], value):
@@ -716,6 +821,95 @@ def short_schedule(game, shape, seeds, days, epochs, train_seconds):
     return None
 
 
+# --- every row of a game (25 Dec 2026) -----------------------------------------------------------------------------------
+# the parameter that switches a row off for a game (Predictor.LSTM_ROWS and UNIFIED_DL_MODELS: absent = on)
+USE_KEYS = {"lstm_model": "useLstm", "lstm_smoothed_model": "useLstmSmoothed",
+            **{model_type: "use" + row[3][0].upper() + row[3][1:] for model_type, row in ROWS.items() if row[3]}}
+
+
+def served_rows(served):
+    """The deep-learning rows a game serves: all of them but those its parameters switch off."""
+    served = served if isinstance(served, dict) else {}
+    return [model_type for model_type in ROWS if served.get(USE_KEYS[model_type], True)]
+
+
+# Rows whose network on the set games is another one than on the positional shapes (25 Dec 2026): there the GNN reads the
+# draw as a set and scores the numbers themselves (src/GNN.py), so a control on the Pick3 shape does not speak for it.
+# hyperopts.js PLANTED_SET_NETWORK says the same to the pages.
+SET_NETWORK = ("gnn_model",)
+SET_GAMES = ("lotto", "euromillions", "eurodreams", "vikinglotto", "keno")
+
+
+def other_network(game, model_type, shape):
+    """Whether the game's row is another network than the one a control on `shape` trains."""
+    return model_type in SET_NETWORK and game in SET_GAMES and SHAPES[shape]["kind"] == "positional"
+
+
+def covers(record, mode, shape):
+    """Whether a control answers what a run in `mode` on `shape` would: a blind one does (every mode stops there), else
+    it ran the same mode or a longer one; for full it holds the lag5 plant too, which full lacked until 25 Dec 2026."""
+    if record.get("status") not in ("passed", "blind") or record.get("shape") != shape:
+        return False
+    if record["status"] == "blind":
+        return True
+    if record.get("mode") not in MODES or MODES.index(record["mode"]) < MODES.index(mode):
+        return False
+    return mode != "full" or any(c.get("plant") == "lag5" for c in record.get("cells") or [])
+
+
+def current_control(root, game, model_type, served, mode, shape):
+    """The game's newest control of a row that is current for the served settings and covers `mode`, or None: a hand-run
+    one (STORE) or the one on the tuner's record of the row."""
+    gate = served.get("tuningGate") if isinstance(served.get("tuningGate"), dict) else {}
+    of_row = gate.get(DISPLAY[model_type])
+    found = [load_records(root).get(store_key(game, model_type)), of_row.get("planted_control") if isinstance(of_row, dict) else None]
+    found = [r for r in found if isinstance(r, dict) and r.get("model") == model_type and covers(r, mode, shape) and is_current(r, served)]
+    return max(found, key=lambda r: str(r.get("at") or "")) if found else None
+
+
+def run_game(root, game, mode="ladder", shape=None, budget=0, record=False, run=None, log=print, clock=time.monotonic, **schedule):
+    """
+    The controls of every deep-learning row the game serves, one after the other: {model type: record, or "current" /
+    "budget" / "error" / "network" (SET_NETWORK)}. With `record` a row whose control is current is skipped and a verdict is kept (STORE) as soon as
+    its row is done, so a run that is stopped keeps what it finished. After `budget` seconds (0: none) no new row starts;
+    the one running is finished. The served settings are read again before each row: a row whose parameters change
+    during the run is checked at the new ones. One row's failure never costs the others.
+    """
+    shape = shape or shape_for(game)
+    started, done = clock(), {}
+    for model_type in served_rows(served_settings(root, game)):
+        with contextlib.redirect_stdout(io.StringIO()):     # its line per manual override was printed once above
+            served = served_settings(root, game)
+        name = DISPLAY[model_type]
+        if other_network(game, model_type, shape):
+            log(f"{name}: not run, on {game} it is a different network than on {shape}-shaped draws")
+            done[model_type] = "network"
+            continue
+        kept = current_control(root, game, model_type, served, mode, shape) if record else None
+        if kept is not None:
+            log(f"{name}: current, {str(kept.get('at') or '')[:10]} - {kept.get('words') or kept.get('label')}")
+            done[model_type] = "current"
+            continue
+        if budget and clock() - started >= budget:
+            log(f"{name}: not started, the budget of {budget:g} s is used")
+            done[model_type] = "budget"
+            continue
+        params, defaulted = row_params(model_type, served)
+        try:
+            result = (run or run_control)(model_type, params, shape=shape, mode=mode, at_default=defaulted, log=log, **schedule)
+            if record and result["status"] in ("passed", "blind"):
+                save_record(root, game, result)
+        except Exception as e:
+            log(f"{name}: could not be run ({type(e).__name__}: {e})")
+            done[model_type] = "error"
+            continue
+        done[model_type] = result
+        log(f"{name}: {result.get('words') or result.get('label') or 'no verdict (' + result['status'] + ')'}"
+            + (f"; {result['lag5Words']}" if result.get("lag5Words") else "")
+            + (" - recorded" if record and result["status"] in ("passed", "blind") else ""))
+    return done
+
+
 # --- the self-checks ---------------------------------------------------------------------------------------------
 
 def _self_check():
@@ -731,6 +925,9 @@ def _self_check():
         c = planted_history("pick3", "cross", rho, seed=4)
         assert abs(float(np.mean(c[1:] == np.roll(c[:-1], -1, axis=1))) - (rho + (1 - rho) / 10)) < 0.02
         assert abs(float(np.mean(c[1:] == (c[:-1] + 1) % 10)) - 0.1) < 0.02, "the cross plant carries no lag-1 successor"
+        f = planted_history("pick3", "lag5", rho, seed=4)
+        assert abs(float(np.mean(f[5:] == (f[:-5] + 1) % 10)) - (rho + (1 - rho) / 10)) < 0.02
+        assert all(abs(float(np.mean(f[k:] == (f[:-k] + 1) % 10)) - 0.1) < 0.02 for k in (1, 2, 3, 4)), "the lag5 plant shows at no nearer draw"
     fair = planted_history("pick3", "null", 0.5, seed=4)
     assert abs(float(np.mean(fair[1:] == (fair[:-1] + 1) % 10)) - 0.1) < 0.02
     assert np.array_equal(fair, planted_history("pick3", "null", 0.1, seed=4)), "the null does not depend on rho"
@@ -743,12 +940,15 @@ def _self_check():
     fair_set = planted_history("lotto6", "null", 0, seed=1)
     carried_fair = float(np.mean([len({(v % 45) + 1 for v in fair_set[t - 1]} & set(fair_set[t])) for t in range(1, len(fair_set))])) / 6
     assert carried > 0.5 and carried_fair < 0.2, (carried, carried_fair)
-    try:
-        planted_history("lotto6", "cross", 0.5)
-        raise AssertionError("the cross plant on a set shape must be refused")
-    except ValueError:
-        pass
+    for plant in OWN_PLANTS:
+        try:
+            planted_history("lotto6", plant, 0.5)
+            raise AssertionError(f"the {plant} plant on a set shape must be refused")
+        except ValueError:
+            pass
     assert successor("pick3", "lag1", [9, 0, 4]) == [0, 1, 5] and successor("pick3", "cross", [9, 0, 4]) == [0, 4, 9]
+    assert successor("pick3", "lag5", [9, 0, 4]) == [0, 1, 5]
+    assert abs(chance_of(0.2, 10) - 0.28) < 1e-9 and chance_of(0, 10) == 0.1 and [_share(v) for v in (0.28, 0.145, 0.1, 1)] == ["28%", "14.5%", "10%", "100%"]
     assert successor("lotto6", "lag1", [1, 2, 3, 4, 5, 6]) is None and successor("pick3", "null", [1, 2, 3]) is None
     assert abs(achievable_gain(10, 0.5) - 0.626) < 0.001 and abs(achievable_gain(10, 0.2) - 0.128) < 0.001
     assert abs(achievable_gain(10, 0.1) - 0.0365) < 0.001 and achievable_gain(10, 0) == 0.0
@@ -834,6 +1034,14 @@ def _self_check():
         seen = run_control("unified_lstm_tcn_model", params, work=work, runner=run, log=quiet)
         assert seen["passed"] is True and seen["blind"] is False and seen["weakest"] == 0.2 and [c[1] for c in calls] == [0.5, 0.2, 0.1]
         assert seen["label"] == "sees a planted signal down to rho 0.2" and seen["cross"] is None and seen["null"] is None
+        assert seen["words"] == "sees a digit that follows the previous one 28% of the time instead of 10%, not 19%" and seen["failedAt"] == 0.1
+        assert seen["lag5"] is None and seen["lag5Words"] is None and [c["chance"] for c in seen["cells"]] == [0.55, 0.28, 0.19]
+        assert blind["words"] == "does not see a digit that follows the previous one, even 55% of the time instead of 10%" and blind["failedAt"] == 0.5
+        # a record from before the words: read from its cells, the same words
+        old = {k: v for k, v in brief(seen).items() if k not in ("words", "lag5", "lag5Words", "failedAt")}
+        old["cells"] = [{k: v for k, v in c.items() if k != "chance"} for c in old["cells"]]
+        assert reader_words(old) == seen["words"] and reader_words({k: v for k, v in brief(blind).items() if k != "failedAt"}) == blind["words"]
+        assert reader_words(dict(old, shape="lotto6")) is None and reader_words(dict(old, status="error")) is None and reader_words(None) is None
         assert seen["cells"][0]["recovered"] == round(0.3 * 2 / 3 / achievable_gain(10, 0.5) - 0.002 / 3 / achievable_gain(10, 0.5), 3)
         # strongest only: one cell whatever it says
         run, calls = runner({("lag1", 0.5), ("lag1", 0.2), ("lag1", 0.1)})
@@ -842,15 +1050,27 @@ def _self_check():
         # full: the ladder, the cross plant and the null; a row that 'learns' a fair history is a false alarm
         run, calls = runner({("lag1", 0.5), ("lag1", 0.2), ("lag1", 0.1), ("cross", 0.5)})
         full = run_control("tcn_model", params, mode="full", work=work, runner=run, log=quiet)
-        assert [c[0] for c in calls] == ["lag1", "lag1", "lag1", "cross", "null"] and full["weakest"] == 0.1
+        assert [c[0] for c in calls] == ["lag1", "lag1", "lag1", "cross", "lag5", "null"] and full["weakest"] == 0.1 and full["failedAt"] is None
+        # five draws back is reported on its own (25 Dec 2026): failing it makes no row blind and leaves the label alone
+        assert full["lag5"] is False and full["blind"] is False and full["passed"] is True and calls[4][1] == 0.5
+        assert full["words"] == "sees a digit that follows the previous one 19% of the time instead of 10% (nothing weaker was tried)"
+        assert full["lag5Words"] == "does not see a digit that follows the one 5 draws back 55% of the time instead of 10%"
+        run, calls = runner({("lag1", 0.5), ("lag5", 0.5)})
+        far = run_control("tcn_model", params, mode="full", work=work, runner=run, log=quiet)
+        assert far["lag5"] is True and far["cross"] is False and far["lag5Words"] == "sees a digit that follows the one 5 draws back 55% of the time instead of 10%"
+        run, calls = runner({("lag1", 0.5)})
+        near = run_control("tcn_model", dict(params, windowSize=4), mode="full", work=work, runner=run, log=quiet)
+        assert near["lag5"] is False and near["lag5Words"].endswith("10%: it reads only the last 4 draws")
         assert full["cross"] is True and full["null"] is True and full["label"] == "sees a planted signal down to rho 0.1"
         run, calls = runner({("lag1", 0.5), ("null", 0.0, 2)})
         alarm = run_control("tcn_model", params, mode="full", work=work, runner=run, log=quiet)
         assert alarm["null"] is False and alarm["cross"] is False and "fair history" in alarm["label"]
+        assert alarm["words"].endswith("not 28%; it also read 'learns' on fair draws, so this is no proof")
         # a set shape has no cross plant
         run, calls = runner({("lag1", 0.5)})
         set_game = run_control("gnn_model", params, shape="lotto6", mode="full", work=work, runner=run, log=quiet)
         assert [c[0] for c in calls] == ["lag1", "lag1", "null"] and set_game["cross"] is None and "achievable" not in set_game["cells"][0]
+        assert set_game["words"] is None and set_game["lag5"] is None and set_game["lag5Words"] is None
         # every run of the strongest cell failed to run: no verdict, never 'blind'
         broken = run_control("tcn_model", params, work=work, log=quiet,
                              runner=lambda specs: [{"plant": s["plant"], "rho": s["rho"], "seed": s["seed"], "days": [], "error": "boom"} for s in specs])
@@ -871,13 +1091,19 @@ def _self_check():
         assert fair["null"] is None and fair["passed"] is True and "fair history" not in fair["label"], \
             "a fair run that could not be run is no false alarm of the row"
         assert partly((), (1, 2), "cross")["cross"] is None and partly((), (1,), "cross")["cross"] is True
+        # a weaker strength whose runs failed is no strength the row was shown not to see
+        run, _ = runner({("lag1", 0.5)})
+        open_end = run_control("tcn_model", params, work=work, log=quiet, runner=lambda specs: run(specs) if specs[0]["rho"] == 0.5 else [
+            {"plant": s["plant"], "rho": s["rho"], "seed": s["seed"], "days": [], "error": "killed"} for s in specs])
+        assert open_end["weakest"] == 0.5 and open_end["failedAt"] is None and open_end["words"].endswith("(weaker: no reading, runs failed)")
     assert needed(3) == 2 and needed(5) == 4 and needed(1) == 1 and needed(2) == 2
     # the shape a game is checked on: its own where rows were shown to pass on it, else pick3's (2026-12-23)
     assert (shape_for("pick3"), shape_for("jokerplus"), shape_for("lotto"), shape_for(None)) == ("pick3", "joker6", "pick3", "pick3")
     assert all(shape in SHAPES for shape in GAME_SHAPES.values())
     short = brief(seen)
     assert short["weakest"] == 0.2 and short["cells"][0] == {"plant": "lag1", "rho": 0.5, "learns": 2, "seeds": 3, "passed": True,
-                                                              "recovered": seen["cells"][0]["recovered"], "achievable": 0.6257}
+                                                              "recovered": seen["cells"][0]["recovered"], "achievable": 0.6257, "chance": 0.55}
+    assert short["words"] == seen["words"] and short["failedAt"] == 0.1 and short["lag5"] is None
     assert "excessLoss" not in short["cells"][0] and brief(None) is None and label(None) is None
     # a row served with fewer epochs than the schedule's is trained for those, and its control is of those (2026-12-23)
     with tempfile.TemporaryDirectory() as work:
@@ -902,6 +1128,15 @@ def _self_check():
     assert is_current(blind, dict(served, unifiedLstmTcn_dropout=blind["settings"]["unifiedLstmTcn_dropout"]), moved)
     assert is_current(dict(blind, settings=dict(blind["settings"], unifiedLstmTcn_windowSize=60.0)), served), "60 and 60.0 are one value"
     assert not is_current(None, served) and not is_current({"settings": None}, served) and not is_current(dict(blind, model="x"), served)
+    # the version of a row's code (25 Dec 2026): a control of another version, or from before the first, is stale
+    gnn, _ = row_params("gnn_model", {})
+    of_gnn = {"model": "gnn_model", "settings": served_keys("gnn_model", gnn)}
+    assert ROW_CODE["gnn_model"] and of_gnn["settings"][CODE_KEY] == ROW_CODE["gnn_model"] and is_current(of_gnn, {})
+    for code in ({}, {CODE_KEY: "2026-01-01"}):
+        before = dict({k: v for k, v in of_gnn["settings"].items() if k != CODE_KEY}, **code)
+        assert not is_current(dict(of_gnn, settings=before), {}), "the settings are the served ones, the code is not"
+    assert CODE_KEY not in keys and not is_current(dict(blind, settings=dict(blind["settings"], codeVersion="2026-12-25")), served)
+    assert set(ROW_CODE) <= set(ROWS) and CODE_KEY not in trained_settings("gnn_model", dict(gnn, codeVersion="x")), "no setting of the network"
     # a control run by hand is kept per game and row, the newest in place of the one before (2026-12-23)
     with tempfile.TemporaryDirectory() as root:
         assert load_records(root) == {}
@@ -927,7 +1162,86 @@ def _self_check():
     for case in (("lotto", "lotto6", list(SEEDS), DAYS, EPOCHS, 0), ("pick3", "pick3", [1], DAYS, EPOCHS, 0), ("pick3", "pick3", [1, 1, 1], DAYS, EPOCHS, 0),
                  ("pick3", "pick3", list(SEEDS), 1, EPOCHS, 0), ("pick3", "pick3", list(SEEDS), DAYS, 5, 0), ("pick3", "pick3", list(SEEDS), DAYS, EPOCHS, 10)):
         assert short_schedule(*case), case
+    _self_check_game()
     print("PlantedControl self-check OK")
+
+
+def _self_check_game():
+    """Every row of a game in one command (25 Dec 2026), the trainings replaced by given verdicts."""
+    with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Predictor.py")) as handle:
+        predictor = handle.read()
+    assert all(f'"{USE_KEYS[m]}", "{DISPLAY[m]}"' in predictor for m in ("lstm_model", "lstm_smoothed_model")), "Predictor.LSTM_ROWS"
+    assert all(f'"{row[3]}", "{row[2]}", "{m}"' in predictor for m, row in ROWS.items() if row[3]), "Predictor.UNIFIED_DL_MODELS"
+    assert USE_KEYS["unified_lstm_tcn_model"] == "useUnifiedLstmTcn" and served_rows({}) == list(ROWS)
+    with tempfile.TemporaryDirectory() as root:
+        params_file = os.path.join(root, "bestParams_pick3.json")
+
+        def serve(values):
+            with open(params_file, "w") as handle:
+                json.dump(values, handle)
+        serve({"useLstm": False, "useLstmSmoothed": False, "useTcn": False, "useUnifiedLstmTcn": False, "useUnifiedLstmGruTcn": False, "gnn_windowSize": 6})
+        now, asked, said, broken = [0.0], [], [], ["transformer_model"]
+
+        def run(model_type, params, shape, mode, at_default, log, **schedule):
+            asked.append((model_type, params["windowSize"], shape, mode))
+            now[0] += 100
+            if model_type in broken:
+                broken.remove(model_type)
+                raise RuntimeError("no memory")
+            learns = lambda specs: [{"plant": s["plant"], "rho": s["rho"], "seed": s["seed"], "error": None, "seconds": 1.0,
+                                     "days": [{"verdict": "learns" if s["rho"] >= 0.5 else "counts-only", "excessLoss": -0.1}]} for s in specs]
+            return run_control(model_type, params, shape=shape, mode=mode, at_default=at_default, runner=learns, log=lambda m: None, work=root)
+        go = lambda **more: run_game(root, "pick3", run=run, log=said.append, clock=lambda: now[0], record=True, **more)
+        first = go(budget=150)      # the Transformer fails (100 s), the GNN starts at 100 s, nothing starts at 200 s
+        assert [a[0] for a in asked] == ["transformer_model", "gnn_model"] and asked[1][1:] == (6, "pick3", "ladder"), asked
+        assert first["transformer_model"] == "error" and first["gnn_model"]["weakest"] == 0.5 and first["autoencoder_model"] == "budget", first
+        assert sorted(load_records(root)) == ["pick3/gnn_model"], "a verdict is kept as soon as its row is done"
+        asked.clear()
+        second = go()               # the GNN's control is current: only the two others run
+        assert [a[0] for a in asked] == ["transformer_model", "autoencoder_model"] and second["gnn_model"] == "current", (asked, second)
+        assert any("GNN Model: current" in line and "55% of the time" in line for line in said)
+        asked.clear()
+        assert set(go().values()) == {"current"} and not asked
+        # another served window, or another version of the code: that row alone runs again
+        serve({"useLstm": False, "useLstmSmoothed": False, "useTcn": False, "useUnifiedLstmTcn": False, "useUnifiedLstmGruTcn": False, "gnn_windowSize": 8})
+        go()
+        assert [a[:2] for a in asked] == [("gnn_model", 8)], asked
+        asked.clear()
+        ROW_CODE["autoencoder_model"] = "2030-01-01"
+        try:
+            go()
+        finally:
+            del ROW_CODE["autoencoder_model"]
+        assert [a[0] for a in asked] == ["autoencoder_model"], asked
+        # a longer mode is another question; a ladder is answered by a full control, and full holds the lag5 plant
+        asked.clear()
+        go(mode="full")
+        assert len(asked) == 3 and load_records(root)["pick3/gnn_model"]["lag5"] is True
+        asked.clear()
+        go(mode="full"), go(), go(mode="strongest")
+        assert not asked, asked
+        full = load_records(root)["pick3/gnn_model"]
+        assert not covers(dict(full, cells=[c for c in full["cells"] if c["plant"] != "lag5"]), "full", "pick3"), "a full control of before 25 Dec 2026"
+        assert covers({"status": "blind", "shape": "pick3", "mode": "strongest"}, "full", "pick3") and not covers(full, "full", "joker6")
+        # the tuner's control on the gate's record counts too; without --record every row runs and nothing is kept
+        os.remove(os.path.join(root, STORE))
+        with open(params_file) as handle:
+            values = json.load(handle)
+        serve(dict(values, tuningGate={"GNN Model": {"planted_control": full}, "Autoencoder Model": {"decision": "kept"}}))
+        assert go(mode="full")["gnn_model"] == "current" and [a[0] for a in asked] == ["transformer_model", "autoencoder_model"], asked
+        os.remove(os.path.join(root, STORE))
+        asked.clear()
+        run_game(root, "pick3", run=run, log=said.append)
+        assert len(asked) == 3 and load_records(root) == {}
+        # a set game: the GNN there is another network than on the control's draws, so it is not run; the others are
+        with open(os.path.join(root, "bestParams_keno.json"), "w") as handle:
+            json.dump({}, handle)
+        asked.clear()
+        keno = run_game(root, "keno", run=run, log=said.append)
+        assert keno["gnn_model"] == "network" and len(asked) == len(ROWS) - 1 and "gnn_model" not in [a[0] for a in asked], keno
+    assert other_network("keno", "gnn_model", "pick3") and other_network("lotto", "gnn_model", "pick3")
+    assert not other_network("keno", "tcn_model", "pick3") and not other_network("pick3", "gnn_model", "pick3")
+    assert not other_network("cryptoweek", "gnn_model", "pick3") and not other_network("lotto", "gnn_model", "lotto6")
 
 
 def _train_check():
@@ -959,7 +1273,9 @@ def _main(argv=None):
     parser.add_argument("--child", help=argparse.SUPPRESS)
     parser.add_argument("--train-check", action="store_true", help="train two small rows on a planted and a fair history")
     parser.add_argument("--game", help="read the served settings of this game (bestParams_<game>.json with the manual overrides)")
-    parser.add_argument("--model", choices=sorted(ROWS), help="the row")
+    parser.add_argument("--model", choices=sorted(ROWS), help="the row (default: every deep-learning row the game serves)")
+    parser.add_argument("--all", action="store_true", help="every deep-learning row the --game serves (the same as leaving --model out)")
+    parser.add_argument("--budget", type=float, default=0, help="every row of a game: start no new row after this many seconds (0: none)")
     parser.add_argument("--shape", default=None, choices=sorted(SHAPES), help="the planted shape (default: the game's, shape_for)")
     parser.add_argument("--mode", default="ladder", choices=MODES)
     parser.add_argument("--seeds", default=",".join(str(s) for s in SEEDS))
@@ -980,8 +1296,12 @@ def _main(argv=None):
         return _child(args.child)
     if args.train_check:
         return _train_check()
-    if not args.model:
+    if args.all and (args.model or not args.game):
+        parser.error("--all runs every row of one game: name --game and leave --model out")
+    if not args.model and not args.game:
         return _self_check()
+    if args.budget < 0 or (args.budget and args.model):
+        parser.error("--budget is a number of seconds for every row of a game: not negative, and not with --model")
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if args.record and (not args.game or args.set):
         parser.error("--record keeps a control of the SERVED settings: name --game and leave --set out")
@@ -990,6 +1310,19 @@ def _main(argv=None):
     short = short_schedule(args.game, shape, seeds, args.days, args.epochs, args.train_seconds)
     if args.record and short:
         parser.error(f"--record keeps a verdict of the full schedule only ({short})")
+    if not args.model:
+        if args.set:
+            parser.error("--set is a setting of one row: name --model")
+        done = run_game(root, args.game, mode=args.mode, shape=shape, budget=args.budget, record=args.record, seeds=seeds, days=args.days,
+                        epochs=args.epochs, train_seconds=args.train_seconds or None, device=args.device, jobs=args.jobs, threads=args.threads)
+        if args.out:
+            with open(args.out, "w") as handle:
+                json.dump(done, handle, indent=1)
+        kind = lambda r: r if isinstance(r, str) else "run" if r.get("status") in ("passed", "blind") else "none"
+        said = lambda word: [DISPLAY[m] for m, r in done.items() if kind(r) == word]
+        print(f"{args.game}: {len(said('run'))} rows run, {len(said('current'))} still current"
+              + "".join(f", {what}: {', '.join(said(word))}" for word, what in (("none", "no verdict"), ("network", "another network on this game"), ("budget", "left for the next run"), ("error", "failed")) if said(word)))
+        return 0
     served = served_settings(root, args.game) if args.game else {}
     params, defaulted = row_params(args.model, served)
     for item in args.set:
@@ -1004,6 +1337,9 @@ def _main(argv=None):
                          days=args.days, epochs=args.epochs, train_seconds=args.train_seconds or None, device=args.device,
                          jobs=args.jobs, threads=args.threads, at_default=defaulted)
     print(f"Verdict: {record['label'] or record['status']} ({record['seconds']:.0f} s)")
+    for words in (record["words"], record["lag5Words"]):
+        if words:
+            print(f"  {DISPLAY[args.model]} {words}")
     if args.out:
         with open(args.out, "w") as handle:
             json.dump(record, handle, indent=1)

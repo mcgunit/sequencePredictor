@@ -1072,6 +1072,8 @@ function PlantedLine({ c }: { c: PlantedControl }) {
     <p className={c.blind ? 'line warn' : 'line'} title={plantedCells(c)}>
       Planted control ({c.of === 'gate' ? "the gate's result" : "this run's best trial"}): <b>{c.verdict}</b>
       <span className="mut"> · {plantedCells(c)}</span>
+      {c.outdated === 'code' ? <span className="mut"> · made before the row&apos;s code changed</span> : null}
+      {c.outdated === 'network' ? <span className="mut"> · on Pick3-shaped draws; on this game the row is a different network</span> : null}
     </p>
   );
 }

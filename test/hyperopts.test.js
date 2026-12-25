@@ -272,10 +272,14 @@ writeServed(served0);
     const pyDefaults = JSON.parse(execFileSync('python3', ['-c', 'import json; from src import DeepLearningTuning as d; print(json.dumps({"shared": d._PREFIXED_DEFAULTS, "rows": d._MODEL_DEFAULTS, "lstm": d._LSTM_DEFAULTS}))'],
       { cwd: path.join(__dirname, '..'), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }));
     ok(JSON.stringify(pyDefaults) === JSON.stringify(hyperopts.DL_DEFAULTS), 'DL_DEFAULTS is src/DeepLearningTuning\'s table of code defaults');
-    const pyRows = JSON.parse(execFileSync('python3', ['-c', 'import json; from src import PlantedControl as p; print(json.dumps({"rows": {k: [v[2], v[3]] for k, v in p.ROWS.items()}, "blind": p.BLIND_LABEL, "store": p.STORE}))'],
+    const pyRows = JSON.parse(execFileSync('python3', ['-c', 'import json; from src import PlantedControl as p; print(json.dumps({"rows": {k: [v[2], v[3]] for k, v in p.ROWS.items()}, "blind": p.BLIND_LABEL, "store": p.STORE, "code": p.ROW_CODE, "setRows": p.SET_NETWORK, "setGames": p.SET_GAMES, "classes": {k: s["classes"] for k, s in p.SHAPES.items() if s["kind"] == "positional"}}))'],
       { cwd: path.join(__dirname, '..'), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }));
     ok(JSON.stringify(pyRows.rows) === JSON.stringify(hyperopts.PLANTED_ROWS) && pyRows.blind === hyperopts.PLANTED_BLIND && pyRows.store === hyperopts.PLANTED_FILE,
       'the rows, the label and the hand-run store are src/PlantedControl\'s');
+    ok(JSON.stringify(pyRows.code) === JSON.stringify(hyperopts.PLANTED_CODE) && JSON.stringify(pyRows.classes) === JSON.stringify(hyperopts.PLANTED_CLASSES),
+      'the rows\' code versions and the shapes\' values are src/PlantedControl\'s (25 Dec 2026)');
+    ok(JSON.stringify(pyRows.setRows) === JSON.stringify(hyperopts.PLANTED_SET_NETWORK) && JSON.stringify(pyRows.setGames) === JSON.stringify(hyperopts.SET_GAMES),
+      'the rows that are another network on the set games are src/PlantedControl\'s');
     ok(hyperopts.defaultOf('tcn_model', 'tcn_windowSize') === 4 && hyperopts.defaultOf('gnn_model', 'gnn_numGcnLayers') === 1 && hyperopts.defaultOf('unified_lstm_tcn_model', 'unifiedLstmTcn_windowSize') === 12
       && hyperopts.defaultOf('transformer_model', 'transformer_windowSize') === 30 && hyperopts.defaultOf('lstm_model', 'windowSize') === 10 && hyperopts.defaultOf('tcn_model', 'windowSize') === undefined,
     'a row\'s code default: its own, else the shared one; the LSTM rows\' bare keys');
@@ -295,6 +299,31 @@ writeServed(served0);
     ok(!hyperopts.plantedCurrent(control(), { ...servedPick3, unifiedLstmTcn_dropout: 0.5 }) && hyperopts.plantedCurrent(control(), { ...servedPick3, unifiedLstmTcn_dropout: 0.3 }), 'a key now in the file: its value decides');
     ok(!hyperopts.plantedCurrent(control({ settings: { ...control().settings, unifiedLstmTcn_batchSize: 16 } }), servedPick3), 'run at the code default of before (batch 16): stale now that the default is 32');
     ok(!hyperopts.plantedCurrent(control({ model: 'nope' }), servedPick3) && !hyperopts.plantedCurrent(null, servedPick3) && !hyperopts.plantedCurrent({ model: 'tcn_model' }, servedPick3), 'no record, an unknown row, no settings: never current');
+
+    // the version of a row's code (25 Dec 2026): a control of the network before the change is not the served row's
+    {
+      const code = hyperopts.PLANTED_CODE.gnn_model;
+      const of = (settings) => control({ model: 'gnn_model', settings: { gnn_windowSize: 12, ...settings } });
+      ok(code && hyperopts.plantedCurrent(of({ codeVersion: code }), {}) && !hyperopts.plantedCurrent(of({}), {}) && !hyperopts.plantedCurrent(of({ codeVersion: '2026-01-01' }), {})
+        && !hyperopts.plantedCurrent(control({ settings: { ...control().settings, codeVersion: code } }), servedPick3), 'a control of another version of the code, or of none, is stale; so is a version on a row that has none');
+      const v = (r, current) => hyperopts.plantedView(r, current).outdated;
+      const on = hyperopts.plantedView(of({ codeVersion: code }), true, 'keno');
+      ok(on.current === false && on.outdated === 'network' && on.label === hyperopts.PLANTED_STALE && hyperopts.plantedView(of({ codeVersion: code }), true, 'pick3').current === true
+        && hyperopts.plantedView(control(), true, 'keno').current === true, 'the GNN\'s control does not speak for a set game, where it is another network; other rows\' do');
+      ok(v(of({}), false) === 'code' && v(of({ codeVersion: code, gnn_windowSize: 6 }), false) === 'settings' && v(of({ codeVersion: code }), true) === null, 'the view says which of the two changed');
+    }
+    // the reader's words (25 Dec 2026): Python's reader_words on the record; a record from before them reads the same from its cells
+    {
+      const cases = [control(), seen(), seen({ weakest: 0.1, cells: seen().cells.map((c) => ({ ...c, passed: true })) }), seen({ null: false }),
+        seen({ weakest: 0.05, cells: [{ plant: 'lag1', rho: 0.05, learns: 3, seeds: 3, passed: true }, { plant: 'lag1', rho: 0.025, learns: 0, seeds: 3, passed: false }] }), seen({ shape: 'lotto6' }), seen({ shape: 'joker6' })];
+      const py = JSON.parse(execFileSync('python3', ['-c', 'import json, sys; from src import PlantedControl as p; print(json.dumps([p.reader_words(r) for r in json.load(sys.stdin)]))'],
+        { cwd: path.join(__dirname, '..'), encoding: 'utf-8', input: JSON.stringify(cases), stdio: ['pipe', 'pipe', 'ignore'] }));
+      ok(JSON.stringify(cases.map(hyperopts.plantedWords)) === JSON.stringify(py) && py[1] === 'sees a digit that follows the previous one 28% of the time instead of 10%, not 19%'
+        && py[0] === 'does not see a digit that follows the previous one, even 55% of the time instead of 10%' && py[5] === null, `the words from the cells are Python's: ${JSON.stringify(py)}`);
+      const full = hyperopts.plantedView(seen({ words: 'sees it', lag5: false, lag5Words: 'does not see it', cells: [...seen().cells, { plant: 'lag5', rho: 0.5, learns: 0, seeds: 3, passed: false }] }), true);
+      ok(full.words === 'sees it' && full.far.seen === false && full.far.words === 'does not see it' && full.cells.length === 3 && full.passed && !full.blind && hyperopts.plantedView(seen(), true).far === null
+        && hyperopts.plantedView({ status: 'error', model: 'gnn_model' }, false).words === null, 'the plant five draws back stands on its own: not among the strengths, and it makes no row blind');
+    }
 
     // the Models page's line: the gate record's control while it is current, 'blind at these settings'
     pfile({ ...servedPick3, tuningGate: { 'UnifiedLstmTcn Model': { decision: 'replaced', planted_control: control() }, 'GNN Model': { decision: 'kept' } } });
@@ -377,6 +406,11 @@ writeServed(served0);
     const hp = fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', 'HyperoptsPage.tsx'), 'utf-8');
     ok(/l\.verdict === 'counts-only' && planted && planted\.current && planted\.blind/.test(tag) && /blind at these settings/.test(tag) && /\{s\.planted \? <PlantedLine c=\{s\.planted\} \/> : null\}/.test(hp),
       'the Models tag reads "blind at these settings" in place of "no better than the frequencies" only for a current, blind control; the Hyperopts drawer shows the study\'s control');
+    // 25 Dec 2026: what the row can see stands under its name, a row without a current control says so - only once the
+    // controls were read - and no page reads the label as evidence of randomness
+    const sees = fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', 'planted.tsx'), 'utf-8');
+    ok(/<SeesLines l=\{r\.learning\} game=\{d\.game\} row=\{r\.row\} \/>/.test(tag) && /What it can see: not checked yet at the served settings/.test(sees) && /known && game && row && !row\.includes\(' · '\) && !c\?\.current/.test(sees)
+      && /known: false, data: \{\}/.test(sees) && /not that the draws hold none/.test(tag), 'the Models drawer: what the row can see, or not checked yet at the served settings');
   }
 
   // --- the other five tuners (12 Nov 2026): the CPU lane, the DL360's fallback, the variety line ---

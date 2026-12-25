@@ -318,7 +318,8 @@ FIXED_SIZES = {
     "unified_lstm_gru_tcn_model": {"tcnUnits": 32, "gruUnits": 32, "numTcnLayers": 2, "numHeads": 2, "keyDim": 16},
     "transformer_model": {"numLayers": 2, "numHeads": 4, "keyDim": 32, "ffnFactor": 4},
     # one graph layer (2026-12-23): with two the planted control read the GNN as blind at every setting tried - the
-    # near-uniform co-occurrence graph of a dense game averages the numbers' embeddings into one vector
+    # near-uniform co-occurrence graph of a dense game averages the numbers' embeddings into one vector. No longer so
+    # since 25 Dec 2026 (src/GNN.py keeps each number's own path); one stays, as more gained nothing on pick3
     "gnn_model": {"numGcnLayers": 1, "embeddingDim": 16},
     "autoencoder_model": {"latentDim": 16, "numEncoderLayers": 2},
 }
@@ -1353,7 +1354,7 @@ def _self_check_search():
             # the review's column: seven training settings and one size (the LSTM no L2; the GNN its decay besides)
             assert len(free) <= (9 if model_type == "gnn_model" else 8), f"{model_type} on {game}: {len(free)} free settings"
     assert FIXED_PARAMS["reduceLearningRateFactor"] == FIXED_PARAMS["gnn_reduceLearningRateFactor"] == dlt.REDUCE_FACTOR
-    assert FIXED_PARAMS["gnn_numGcnLayers"] == 1, "two graph layers wash a number's identity out (the planted control, 23 Dec 2026)"
+    assert FIXED_PARAMS["gnn_numGcnLayers"] == 1, "one graph layer, not searched: two washed a number's identity out in the network until 25 Dec 2026, and more than one gained nothing on pick3 in the network since"
     assert search_spaces()["tcn_model"]["pick3"] == row_space("tcn_model", "pick3", dlt.AIM)
 
     # the run's own --ranges / --choices still lay over the space, and the design moves inside them

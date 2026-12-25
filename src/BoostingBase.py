@@ -1,6 +1,10 @@
+import ctypes
+import json
+import multiprocessing
 import os, sys
 import numpy as np
 import joblib
+from concurrent.futures import ThreadPoolExecutor
 from typing import List
 from collections import defaultdict
 
@@ -93,6 +97,68 @@ def apply_boosting_params(model, params, prefix):
     return model
 
 
+# What one running fit takes at its peak: keno's XGBoost memorise fit (6,264 rows x 340 features, 70
+# classes, depth 8, 300 rounds; 24 Dec 2026), the largest of the seven lottery games.
+PARALLEL_FIT_MB = 165
+
+# training_check: the training draws it reads back, and what every slot (or number) has to give back of them
+TRAINING_CHECK_DRAWS = 256
+MEMORISED_FROM = 0.9
+
+
+def parallel_fit_width(free_cores=2, fit_mb=PARALLEL_FIT_MB):
+    """
+    How many boosting fits may run side by side in this process now (25 Dec 2026), for setParallelFits: its
+    cores less `free_cores`, and no more than half of the available memory holds. 1 in a worker of a process pool
+    (a history rebuild, a tuner's backtest): the pool already uses the cores.
+    """
+    if multiprocessing.parent_process() is not None:
+        return 1
+    try:
+        cores = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cores = os.cpu_count() or 1
+    width = cores - int(free_cores)
+    try:
+        with open("/proc/meminfo") as handle:
+            available_kb = next(int(line.split()[1]) for line in handle if line.startswith("MemAvailable:"))
+        width = min(width, int(available_kb / 1024 / 2 // fit_mb))
+    except (OSError, StopIteration, ValueError):
+        width = min(width, 4)                # no reading: a width that fits in any case
+    return max(1, width)
+
+
+def _openmp_default_setters():
+    """
+    omp_set_num_threads of every OpenMP library loaded in this process (25 Dec 2026), for _one_openmp_thread_here.
+    Looked up once, before the pool starts, from the process's own memory map. Not with threadpoolctl: its scan holds
+    the loader's lock while it waits for Python's, and a pool thread that loads or fits at that moment holds Python's
+    while it waits for the loader's: both trial runs of the memorise row made that way hung for good.
+    """
+    names = ("libgomp", "libomp", "libiomp")
+    setters = []
+    try:
+        with open("/proc/self/maps") as handle:
+            paths = {line.split(None, 5)[-1].strip() for line in handle if "/" in line}
+        for path in sorted(paths):
+            if os.path.basename(path).startswith(names):
+                setters.append(ctypes.CDLL(path, mode=os.RTLD_NOLOAD).omp_set_num_threads)
+    except (OSError, AttributeError):
+        pass                                 # not limited: the models are the same, the idle teams stay
+    return setters
+
+
+def _one_openmp_thread_here(setters):
+    """
+    OpenMP's default of one thread, for the calling thread only (25 Dec 2026). With n_jobs=1 xgboost still opens a
+    few parallel regions at OpenMP's own default, and every thread that calls it then starts a team of cpu_count
+    threads. omp_set_num_threads sets that default per calling thread, so this runs in each thread of the pool (its
+    initializer) and ends with it: the main thread and every other thread keep theirs.
+    """
+    for set_num_threads in setters:
+        set_num_threads(1)
+
+
 class BoostingPredictorBase:
     """
     Everything the gradient-boosting models share, so XGBoost / LightGBM /
@@ -150,6 +216,7 @@ class BoostingPredictorBase:
         self.sorted_prediction = True  # Set False for positional games (Pick3, Joker+)
         self.save_models = False       # Opt-in: Backtester runs many days in parallel
         self.num_threads = 1           # 1 by default, see setNumThreads
+        self.parallel_fits = 1         # 1 = one fit after the other, see setParallelFits
         self.border_count = 254        # CatBoost only, see BOOSTING_PARAM_SUFFIXES
         # Tuning-only speed knob (see setRefitEvery): 1 = refit for every
         # requested day (production behavior).
@@ -183,6 +250,16 @@ class BoostingPredictorBase:
     def setSortedPrediction(self, use): self.sorted_prediction = bool(use)
     def setSaveModels(self, save): self.save_models = bool(save)
     def setNumThreads(self, numThreads): self.num_threads = max(1, int(numThreads))
+    def setParallelFits(self, fits):
+        """
+        How many of the row's fits (one per position, or per number) run side by side, each in its own thread (25
+        Dec 2026). Default 1: one after the other, in the calling thread. Asked for by the memorise rows of the
+        daily run only (Predictor.py runBoostingMemoriseRow), where keno's XGBoost took 2,250 s. The fits are
+        independent and each keeps num_threads library threads, so the models are the same to the byte (the
+        self-check) - which is why this is not in _fit_signature. Not measured on CatBoost.
+        """
+        self.parallel_fits = max(1, int(fits))
+
     def setBorderCount(self, borderCount): self.border_count = max(1, min(65535, int(borderCount)))
     def setRefitEvery(self, days):
         """
@@ -215,6 +292,65 @@ class BoostingPredictorBase:
     def _fit_classifier(self, model, X, y, sample_weight=None):
         model.fit(X, y, sample_weight=sample_weight)
         return model
+
+    def _rounds_kept(self, model):
+        """The boosting rounds in a fitted classifier (CatBoost's attribute; the other backends override this)."""
+        return int(model.tree_count_)
+
+    def _fit_all(self, fit_one, count):
+        """
+        fit_one(0 .. count - 1): the models in that order, whichever is ready first, setParallelFits of them at a
+        time. The libraries train outside Python's lock, so threads are enough. A fit that raises is raised here
+        either way: the first one in order; side by side, what has not started by then is dropped.
+        """
+        width = min(self.parallel_fits, count)
+        if width <= 1:
+            return [fit_one(index) for index in range(count)]
+        with ThreadPoolExecutor(max_workers=width, initializer=_one_openmp_thread_here,
+                                initargs=(_openmp_default_setters(),)) as pool:
+            running = [pool.submit(fit_one, index) for index in range(count)]
+            try:
+                return [fit.result() for fit in running]
+            except BaseException:
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
+
+    # --- DID IT MEMORISE ---
+    def training_check(self, sample=TRAINING_CHECK_DRAWS):
+        """
+        How much of its own training draws the fitted model gives back (25 Dec 2026), for the rows that call
+        themselves Memorise: LightGBM's played keno, lotto and euromillions from diverged fits that knew 2-16% of
+        theirs, and nothing said so. None before a fit, else
+          accuracy  the share of the drawn numbers given back by the row's own read-out (_training_hits), over
+                    `sample` training draws spread evenly over the history, main and special range together
+          lowest    the same for the worst slot (per position) or the worst number (multi-label)
+          rounds    the fewest boosting rounds a classifier kept, of the `asked` ones. Not the verdict: a fit that
+                    knows its draws stops early too (vikinglotto: 62 of 300 at accuracy 1), and a diverged one can
+                    keep all 300 (keno's first slot, at accuracy 0.12)
+          ok        lowest is MEMORISED_FROM or more
+        A row whose features repeat with different outcomes (a window of 1 draw on pick3) cannot reach it, and says
+        so rightly. Reads the fits in the cache, so it belongs right after run(); it costs predictions, no fit.
+        """
+        if not self._fit_cache:
+            return None
+        served = self._fit_snapshot()
+        hits, tries, rounds = [], [], []
+        try:
+            for draws, window, snapshot in list(self._fit_cache.values()):
+                self._restore_fit_snapshot(snapshot)
+                rounds += [self._rounds_kept(model) for model in self.models if not isinstance(model, float)]
+                days = np.linspace(window, len(draws) - 1, min(len(draws) - window, int(sample))).astype(int)
+                part_hits, part_tries = self._training_hits(draws, window, [int(day) for day in days])
+                hits += part_hits
+                tries += part_tries
+        finally:
+            self._restore_fit_snapshot(served)
+        shares = [h / t for h, t in zip(hits, tries) if t]
+        if not shares or not rounds:
+            return None
+        lowest = float(min(shares))
+        return {"accuracy": round(float(sum(hits)) / float(sum(tries)), 3), "lowest": round(lowest, 3),
+                "rounds": int(min(rounds)), "asked": int(self.n_estimators), "ok": lowest >= MEMORISED_FROM}
 
     # --- LABEL ENCODING ---
     def _build_labels(self, draws, unique_labels=None):
@@ -431,6 +567,10 @@ class BoostingPredictorBase:
         return self._score(draws, window)
 
     # --- FORMULATION HOOKS ---
+    def _training_hits(self, draws, window, days):
+        """(hits, tries) per slot or per number: what the model gives back of the training draws at `days`."""
+        raise NotImplementedError
+
     def fit(self, draws, unique_labels=None):
         raise NotImplementedError
 
@@ -475,8 +615,7 @@ class PerPositionBoostingPredictor(BoostingPredictorBase):
         X, Ys = self._prepare_data(draws, window)
         num_classes = len(self.labels)
 
-        self.models = []
-        for pos in range(self.lengthOfDraw):
+        def fit_position(pos):
             y_pos = Ys[pos]
             X_pos = X
             weights = np.ones(len(y_pos), dtype=float)
@@ -493,9 +632,21 @@ class PerPositionBoostingPredictor(BoostingPredictorBase):
 
             model = self._make_classifier(num_classes)
             self._fit_classifier(model, X_pos, y_pos, sample_weight=weights)
-            self.models.append(model)
+            return model
+
+        self.models = []
+        self.models = self._fit_all(fit_position, self.lengthOfDraw)
 
         return window
+
+    def _training_hits(self, draws, window, days):
+        """Per slot: on how many of the training draws at `days` its most probable number is the one drawn there."""
+        X = np.array([np.asarray(draws[day - window:day], dtype=float).flatten() for day in days])
+        hits = []
+        for pos, model in enumerate(self.models):
+            picks = np.argmax(model.predict_proba(X), axis=1)
+            hits.append(sum(self._decode(pick) == int(draws[day][pos]) for pick, day in zip(picks, days)))
+        return hits, [len(days)] * len(hits)
 
     def _position_probabilities(self, draws, window):
         """Per-position class-probability matrix, shape (lengthOfDraw, num_classes)."""
@@ -682,22 +833,46 @@ class MultiLabelBoostingPredictor(BoostingPredictorBase):
         window = self._effective_window(draws)
         X, Y = self._prepare_data(draws, window)
 
-        self.models = []
-        for index in range(len(self.labels)):
+        def fit_number(index):
             y = Y[:, index]
 
             # A number that never appeared (or always appeared) in this slice
             # gives a single-class column, which no classifier can fit. Store
             # the constant rate instead of a model - _predict handles both.
             if len(set(y.tolist())) < 2:
-                self.models.append(float(y.mean()))
-                continue
+                return float(y.mean())
 
             model = self._make_classifier(2)
             self._fit_classifier(model, X, y)
-            self.models.append(model)
+            return model
+
+        self.models = []
+        self.models = self._fit_all(fit_number, len(self.labels))
 
         return window
+
+    def _training_hits(self, draws, window, days):
+        """
+        Per number: of the training draws at `days` that hold it, how many have it in the ticket of the most
+        probable numbers. Not the classifiers' own yes/no accuracy: a constant answers "no" and is right 6 times in 7.
+        """
+        X = np.array([self._multi_hot(draws[day - window:day]) for day in days])
+        probabilities = np.zeros((len(days), len(self.labels)))
+        for index, model in enumerate(self.models):
+            if isinstance(model, float):
+                probabilities[:, index] = model
+                continue
+            classes = list(getattr(model, "classes_", [0, 1]))
+            if 1 in classes:
+                probabilities[:, index] = model.predict_proba(X)[:, classes.index(1)]
+        hits, tries = [0] * len(self.labels), [0] * len(self.labels)
+        for row, day in enumerate(days):
+            ticket = set(np.argsort(-probabilities[row], kind="stable")[:self.lengthOfDraw].tolist())
+            for number in draws[day]:
+                index = self._encode(number)
+                tries[index] += 1
+                hits[index] += int(index in ticket)
+        return hits, tries
 
     def _number_probabilities(self, draws, window):
         features = self._multi_hot(draws[-window:]).reshape(1, -1)
@@ -731,8 +906,11 @@ def _self_check():
     What unread_suffixes says, held against the models on small fits (2026-12-22):  python3 -m src.BoostingBase
     A knob listed as unread changes no ticket, no score and no sub-selection of that row; a model change that makes
     one of them live fails here, and the tuner's search space (built from the same table) has to follow.
+    Then (25 Dec 2026) the fits side by side (setParallelFits) and training_check.
     """
     import random
+    import threading
+    import time
     import BoostingBase as base          # the module the backends import (this file may be running as __main__)
     from XGBoost import XGBoostPredictor, XGBoostMultiLabelPredictor
     from LightGBM import LightGBMPredictor, LightGBMMultiLabelPredictor
@@ -816,10 +994,108 @@ def _self_check():
     assert float(np.max(np.abs(outputs[0] - outputs[1]))) == 0.0, "CatBoost's MinChildWeight changed a fit: it is read now"
     assert small(XGBoostMultiLabelPredictor, setMinChildWeight=7.5)._make_classifier(2).get_params()["min_child_weight"] == 7.5
 
+    # 5. setParallelFits: the same models to the byte, in position order, on a set game with classes that never occur
+    #    (21-24: the padded rows) and on a positional one; not part of the fit's cache key
+    def raw(classifier):
+        if isinstance(classifier, float):
+            return classifier
+        return classifier.booster_.model_to_string() if hasattr(classifier, "booster_") else bytes(classifier.get_booster().save_raw("ubj"))
+
+    def openmp():
+        """OpenMP's default number of threads as the calling thread sees it, per library."""
+        with open("/proc/self/maps") as handle:
+            paths = {line.split(None, 5)[-1].strip() for line in handle if "/" in line}
+        return [(p, ctypes.CDLL(p, mode=os.RTLD_NOLOAD).omp_get_max_threads()) for p in sorted(paths)
+                if os.path.basename(p).startswith(("libgomp", "libomp", "libiomp"))]
+    left = openmp()
+    for cls in (XGBoostPredictor, LightGBMPredictor, XGBoostMultiLabelPredictor, LightGBMMultiLabelPredictor):
+        multi = issubclass(cls, base.MultiLabelBoostingPredictor)
+        for draws, labels, ordered in ((set_draws, list(range(1, 25)), True), (digit_draws, list(range(10)), False))[:1 if multi else 2]:
+            fits = []
+            for width in (1, 3, 16):
+                model = small(cls, setSortedPrediction=ordered, setParallelFits=width)
+                window = model.fit(draws, unique_labels=labels)
+                fits.append(([raw(c) for c in model.models], model._predict(draws, window), model._score(draws, window)))
+            assert fits[0] == fits[1] == fits[2], f"{cls.__name__}: side by side gave other models than one after the other"
+            assert len(fits[0][0]) == (len(labels) if multi else len(draws[0])), "one model per position, or per number"
+            assert len(set(fits[0][0][:20])) == len(fits[0][0][:20]), "no two of them the same, or the order would not show"
+            assert not multi or fits[0][0][20:] == [0.0] * 4, "a number that never occurs keeps its rate, at its own place"
+            assert model._fit_signature(0, 0, 0, None) == small(cls, setSortedPrediction=ordered)._fit_signature(0, 0, 0, None), \
+                "how many fits run at once changes nothing a fit produces: not in the cache key"
+    assert openmp() == left, "the pool's one-thread limit reached the thread that called fit"
+    #    they do run at the same time (the barrier opens for three fits only), the first position's comes first though
+    #    it is ready last, and in the pool OpenMP's default is one thread
+    together, seen = threading.Barrier(3, timeout=30), []
+
+    def last_first(pos):
+        together.wait()
+        seen.append({threads for _, threads in openmp()})
+        time.sleep(0.05 * (3 - pos))
+        return pos
+    assert small(XGBoostPredictor, setParallelFits=3)._fit_all(last_first, 3) == [0, 1, 2]
+    assert left and seen == [{1}] * 3, f"a pool thread kept OpenMP's default team: {seen}"
+    #    a fit that raises is raised by fit(), the first in position order, and what has not started is dropped
+    for width in (1, 2):
+        started = []
+
+        class Broken(XGBoostPredictor):
+            def _fit_classifier(self, model, X, y, sample_weight=None):
+                started.append(threading.get_ident())
+                if list(y[:20]) == [d[1] for d in digit_draws[2:22]]:        # the second position's outcomes
+                    raise ValueError("position 2 failed")
+                time.sleep(0.2 if len(started) > 2 else 0.0)
+                return super()._fit_classifier(model, X, y, sample_weight)
+        wide = [[d[i % 3] if i < 3 else (d[i % 3] + i) % 10 for i in range(12)] for d in digit_draws]
+        try:
+            small(Broken, setSortedPrediction=False, setParallelFits=width).fit(wide)
+            raise AssertionError("a failed position went unnoticed")
+        except ValueError as e:
+            assert str(e) == "position 2 failed" and len(started) < 12, (e, len(started))
+        assert (set(started) == {threading.get_ident()}) == (width == 1), "one after the other is the calling thread's own work"
+    #    the width: at least 1, bounded by the memory, and 1 in a worker of a process pool
+    assert 1 <= base.parallel_fit_width() <= max(1, (os.cpu_count() or 1) - 2) and base.parallel_fit_width(fit_mb=10 ** 9) == 1
+    assert base.parallel_fit_width(free_cores=10 ** 6) == 1
+    parent = multiprocessing.parent_process
+    multiprocessing.parent_process = lambda: object()
+    try:
+        assert base.parallel_fit_width() == 1, "a pool's worker asked for a pool of its own"
+    finally:
+        multiprocessing.parent_process = parent
+
+    # 6. training_check: a deep fit knows its draws, a shallow one does not, for both formulations; every range in the
+    #    cache counts, and the fit that is active stays active
+    for cls in (XGBoostPredictor, XGBoostMultiLabelPredictor, LightGBMPredictor, LightGBMMultiLabelPredictor):
+        verdicts = []
+        for rounds, depth, rate in ((60, 8, 0.3), (2, 1, 0.01)):
+            model = small(cls, setEstimators=rounds, setMaxDepth=depth, setLearningRate=rate, setMinChildWeight=0.0, setRegLambda=1.0)
+            assert model.training_check() is None, "nothing is fitted yet"
+            window = model.fit(set_draws)
+            model._fit_cache["main"] = (set_draws, window, model._fit_snapshot())
+            verdicts.append(model.training_check())
+            assert verdicts[-1]["asked"] == rounds and 1 <= verdicts[-1]["rounds"] <= rounds, verdicts[-1]
+        assert verdicts[0]["ok"] is True and verdicts[0]["accuracy"] > 0.95, f"{cls.__name__}, deep: {verdicts[0]}"
+        assert verdicts[1]["ok"] is False and verdicts[1]["accuracy"] < 0.7, f"{cls.__name__}, shallow: {verdicts[1]}"
+    model = small(XGBoostPredictor, setEstimators=60, setMaxDepth=8, setLearningRate=0.3, setMinChildWeight=0.0)
+    window = model.fit(set_draws)
+    model._fit_cache["main"] = (set_draws, window, model._fit_snapshot())
+    assert model.training_check()["ok"]
+    noise = [[rng.randint(1, 4)] for _ in range(200)]                              # the second range: a constant fit
+    model.setEstimators(1)
+    model.setMinChildWeight(10.0 ** 6)
+    small_window = model.fit(noise)
+    model._fit_cache["special"] = (noise, small_window, model._fit_snapshot())
+    active = model.models
+    check = model.training_check()
+    assert check["ok"] is False and check["lowest"] < 0.7 < check["accuracy"] and check["rounds"] == 1, f"a dead second range hides: {check}"
+    assert model.models is active and model.lengthOfDraw == 1, "the check left another range's fit active"
+    json.dumps(check)                                                             # it goes into the day file
+
     print("BoostingBase self-check OK: unread_suffixes holds on small fits - TopK changes no multi-label ticket and no "
           "positional ticket (and is the refill ranking of a per-position row on a set game), the three subset knobs "
           "are read only when sub-selections are asked for (ForceNested true is the top read-out), CatBoost fits the "
-          "same model at MinChildWeight 1 and 10")
+          "same model at MinChildWeight 1 and 10; side by side the XGBoost and LightGBM fits are the same to the "
+          "byte, in their order, a failed one is raised and OpenMP's settings stay; training_check tells a fit "
+          "that knows its draws from one that does not, in either range")
 
 
 if __name__ == "__main__":

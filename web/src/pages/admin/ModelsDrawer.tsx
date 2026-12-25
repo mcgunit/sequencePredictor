@@ -10,7 +10,8 @@ import ScopeSwitch from '../../components/admin/ScopeSwitch';
 import { Failed, Loading } from '../../components/admin/States';
 import { boundWord, chanceLine, freshText, isMarketGame, recordText, sinceValue, topWhose, units, valueCell } from './bits';
 import { MARGIN_MIN, aboveLevel } from '../../margin';
-import { plantedTitle, usePlanted } from './planted';
+import { NETWORK_TITLE, SeesLines, UNCHECKED_TITLE, otherNetwork, plantedTitle, usePlanted, useUnchecked } from './planted';
+import { FieldHelp } from '../../components/Help';
 
 // One game's ranking (GET /api/admin/models/:game?scope=all|top): every row, or its top five, with its
 // value, record, since-freeze value and average hits or best day, and its Q0 row test on its own line; the lotto
@@ -112,32 +113,57 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
         {isMarketGame(d.game) ? '.' : ': the first five ranked rows in the newest day\'s table, a ranked row missing from it passed over.'}
       </p>
       {checked.length ? (
-        <p className="line">
-          Learning check of the deep-learning rows (from 25 Oct 2026):{' '}
-          {onValidation.length ? (
-            <>
-              {flagged} of {plural(onValidation.length, 'checked row')} shown {flagged === 1 ? 'is' : 'are'} tagged &ldquo;no better than the
-              frequencies&rdquo;: on the newest day a tagged row ran, its validation loss did not get below that of the training split&apos;s frequencies per
-              position by more than an output that ignores its input gets on the same windows; the tag&apos;s title gives the losses and whether the row
-              ignores its input.{' '}
-            </>
-          ) : null}
+        // one line of counts since 25 Dec 2026; what the tags and the lines under the rows mean is behind its "?"
+        <FieldHelp
+          title="the learning check"
+          label={
+            <p className="line">
+              Learning check:{' '}
+              {[
+                onValidation.length ? `${flagged} of ${plural(onValidation.length, 'deep-learning row')} no better than the frequencies` : '',
+                onTraining.length ? `${flaggedTraining} of ${onTraining.length} so on ${onTraining.length === 1 ? 'its' : 'their'} training draws` : '',
+                tooFew ? `${tooFew} not checked, too few validation windows` : '',
+              ]
+                .filter(Boolean)
+                .join('; ') || 'no row could be checked'}
+              .
+            </p>
+          }
+        >
+          <p>
+            &ldquo;No better than the frequencies&rdquo;: on the newest day the row ran, its validation loss did not get below that of the training
+            split&apos;s frequencies per position by more than an output that ignores its input gets on the same windows. It says that this row showed no
+            pattern, not that the draws hold none. One ticket on every window says no more than that either.
+          </p>
+          <p>
+            What the row could have shown stands under its name. It is trained on made-up draws with a known pattern, a digit that follows the previous one:
+            one higher than the digit before it in the same position. The line gives how often that has to happen before the row sees it, and how often it
+            still missed it. A weaker pattern, or one of another kind, can pass unseen. The made-up draws have the Pick3 shape (Joker+ has its own), so for
+            another game the line speaks of the row&apos;s settings, not of that game. The GNN is a different network on
+            Lotto, EuroMillions, EuroDreams, Vikinglotto and Keno, so there the line says that it is not known.
+          </p>
+          <p>
+            &ldquo;Not checked yet at the served settings&rdquo;: no test since the row&apos;s settings or code last changed. On the server,{' '}
+            <code>python3 -m src.PlantedControl --game {d.game} --record</code> tests every row that needs it.
+          </p>
+          <p>
+            &ldquo;Its probabilities move with its input&rdquo;: the largest difference of one probability between two validation windows. A row can serve one
+            ticket on all of them and still read its input.
+          </p>
           {onTraining.length ? (
-            <>
-              {flaggedTraining} of {plural(onTraining.length, 'row')} that {onTraining.length === 1 ? 'trains' : 'train'} on every draw (validation share 0) {flaggedTraining === 1 ? 'is' : 'are'} tagged
-              &ldquo;no better than the frequencies on its training draws&rdquo;: read on all its training draws, its loss there is not below the
-              frequencies&apos;. In-sample, that can never show that a row learns, and a weak signal that a regularised row does not fit can still read
-              so; the others read &ldquo;not checked: trains on every draw&rdquo;.{' '}
-            </>
+            <p>
+              A row that trains on every draw (validation share 0) is read on its training draws. That can never show that it learns, and a weak pattern that a
+              regularised row does not fit can still read &ldquo;no better than the frequencies&rdquo; there; the others read &ldquo;not checked: trains on
+              every draw&rdquo;.
+            </p>
           ) : null}
           {tooFew ? (
-            <>
-              {plural(tooFew, 'row')} shown {tooFew === 1 ? 'reads' : 'read'} &ldquo;not checked: too few validation windows&rdquo;: under{' '}
-              {MIN_VALIDATION_WINDOWS} validation windows the check gives no verdict and no input-blind fact; the tag&apos;s title gives the losses.{' '}
-            </>
+            <p>
+              Under {MIN_VALIDATION_WINDOWS} validation windows the check gives no verdict; the tag&apos;s title gives the losses.
+            </p>
           ) : null}
-          A label only: the ranking does not read it, and the users&apos; pages do not show it.
-        </p>
+          <p>A label only (from 25 Oct 2026): the ranking does not read it, and the users&apos; pages do not show it.</p>
+        </FieldHelp>
       ) : null}
       <Scroll>
         <table className="tbl">
@@ -235,6 +261,7 @@ function RankLine({ d, r, liveSince, sizesOpen, onSizes }: { d: ModelsGameView; 
         ) : null}
         {chance ? <span className="sub">{chance}</span> : null}
         {fresh ? <span className="sub">{fresh}</span> : null}
+        <SeesLines l={r.learning} game={d.game} row={r.row} />
         {r.trained ? (
           <span className="sub" title={trainedTitle(r.trained)}>
             {trainedText(r.trained)}
@@ -331,10 +358,12 @@ function fewWindowsTitle(l: LearningCheck): string {
 
 // The planted control (23 Dec 2026, ./planted.tsx): with `row`, a counts-only tag of a row whose control - at the
 // served settings - failed the strongest plant reads 'blind at these settings' instead, and every tag's title ends
-// with what the control read (or that the served settings were not checked).
+// with what the control read (or that the served settings were not checked; since 25 Dec 2026 also for a row that never
+// had a control).
 export function LearningTag({ l, game, row }: { l: LearningCheck | null | undefined; game?: string; row?: string }) {
   const planted = usePlanted(game, row);
-  const withPlanted = (title: string) => (planted ? `${title} ${plantedTitle(planted)}` : title);
+  const unchecked = useUnchecked(game, row);
+  const withPlanted = (title: string) => (planted ? `${title} ${plantedTitle(planted, game)}` : unchecked ? `${title} ${otherNetwork(game, row) ? NETWORK_TITLE : UNCHECKED_TITLE}` : title);
   if (l && l.verdict === 'counts-only' && planted && planted.current && planted.blind) {
     return (
       <span className="tag" title={withPlanted(l.basis === 'training' && l.training ? trainingTitle(l, game) : learningTitle(l))}>
@@ -382,8 +411,12 @@ function learningTitle(l: LearningCheck): string {
     `Validation loss ${fixed(l.valLoss, 4)} against ${fixed(l.baselineLoss, 4)} for the training split's frequencies per position${worse ? ' (worse than them)' : ''}.`,
     `A row that learns gets below ${fixed(bar, 4)}: the margin ${fixed(l.margin, 4)} is what an output that ignores its input gets below the frequencies on the same windows.`,
     l.inputBlind ? `Input-blind: ${ticket}.` : `Not input-blind: ${ticket}${worse ? ', so its ticket follows its input but does worse on held-out draws (memorising)' : ''}.`,
+    l.spread ? `Between two of those windows a probability differs by at most ${(100 * l.spread.max).toFixed(2)} points, ${(100 * l.spread.mean).toFixed(2)} on average${l.inputBlind && l.spread.max >= 0.0005 ? ': one ticket, but its output does read its input' : ''}.` : '',
+    l.bestCase ? `On these windows even a perfect reader would show a pattern only half of the time when at every position a value follows the previous one on ${share(l.bestCase.chance)} of the draws instead of ${share(l.bestCase.fair)}.` : '',
     `Checked on the data up to ${day(l.date)}; a label only, the ranking does not read it.`,
-  ].join(' ');
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 // A row read on its training draws (validation share 0, 20 Dec 2026, src/LearningCheck.check_training): in-sample,

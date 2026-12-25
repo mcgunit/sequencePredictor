@@ -183,7 +183,7 @@ function variantsOf(f, game, params) {
     if (!memoriseOn) return { state: 'off', why: 'useMemoriseRows is off for this game' };
     if (f.memorise === 'catboost' && !params.memoriseCatBoost) return { state: 'off', why: 'off unless memoriseCatBoost is set (CatBoost is slow)' };
     return { state: 'on', why: { dl: 'fresh shallow network, 120 s, no dropout, L2 or smoothing', stat: `the newest ${Number(params.memoriseWindowDraws) || 30} draws, no smoothing`,
-      boost: 'deep unregularised trees', catboost: 'deep unregularised trees' }[f.memorise] };
+      boost: 'deep trees fitted to the training draws', catboost: 'deep unregularised trees' }[f.memorise] };
   })();
   // the LSTM card covers two rows; LSTM Smoothed has no memorise twin (it would be LSTM Base's)
   const sampled = sampledGame

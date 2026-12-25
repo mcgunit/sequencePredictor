@@ -107,7 +107,8 @@ SERIES BREAKS, named here so that no record mixes two things:
                  METHOD_CHANGES  a code change, the rows it changed and how a ticket of the new code is told: by when
                                  it was made (madeAt), or by the mark the new code leaves in the day file (the vote
                                  rows' "methods" stamp, src/VoteRows.py, or a deep-learning row's "trainingRecord",
-                                 src/WeightsStamp.py - Joker+ has no vote rows). The break is the day after the first
+                                 src/WeightsStamp.py - Joker+ has no vote rows; or the "method" one row's
+                                 trainingRecord names, for a change to that row alone). The break is the day after the first
                                  day file that carries such a ticket and carried it before its draw closed (a rebuilt
                                  day says nothing: its live ticket is the old one). Found once by note_breaks, kept in
                                  the entry's "methods" {change: date} and never looked for again.
@@ -200,7 +201,8 @@ SERIES_BREAKS = {"eurodreams": {"QuantumMetaLearner Model": "2026-12-25"}}
 # Code changes that made rows other rows (23 Dec 2026). Each: "id" (the key in the kept entry's "methods"), how a day
 # file's ticket is known to come from the changed code - "from", the instant the code went live on production, held
 # against madeAt; or "stamp", the methods date the new code writes on the vote rows, with a deep-learning row's
-# trainingRecord (written since the same build) for the game without vote rows - and the rows, by the kind of game:
+# trainingRecord (written since the same build) for the game without vote rows; or "mark", (row, method): the row's
+# trainingRecord names that method or a later one - and the rows, by the kind of game:
 # "set", "pick3", "joker", "market", or a game's own name. A later change: a line here with the new
 # VoteRows.METHODS_SINCE; the old lines stay (a game that has not drawn since still needs them).
 _DEEP = ("LSTM Base Model", "LSTM Smoothed Model", "TCN Base Model", "UnifiedLstmTcn Model", "UnifiedLstmGruTcn Model",
@@ -233,6 +235,17 @@ METHOD_CHANGES = (
         "market": _MARKOV + _KERNEL + _VOTES + _READERS + _UNTUNED_DEEP + (
             "PoissonMonteCarlo Model", "Chronos Model", "TimesFM Model", "Regime HMM Model", "Regime HMM ZeroMean Model"),
         "lotto": ("XGBoostMultiLabel Model",), "eurodreams": ("XGBoostMultiLabel Model",), "vikinglotto": ("XGBoostMultiLabel Model",)}},
+    # The build of 25 Dec 2026, whenever it goes live: the graph row reads which number was drawn (src/GNN.GRAPH_METHOD)
+    # on every kind of game. With it only the rows that take the graph row's ticket in: the two votes and the
+    # reinforcement-learning ticket on the set games, the tuned vote and that ticket on pick3, the tuned vote on the
+    # markets. Not the plain vote and the position row there (they vote over VoteRows.POSITIONAL_VOTE_DEFAULT_ROWS, no
+    # deep-learning row among them), nor the meta-learners and the quantum rows (ModelFactory.BASE_MODEL_NAMES: the
+    # same). The tuned vote restarts also where today's selection leaves the graph row out. The build of 23 Dec named those because the statistical rows they read had changed too.
+    {"id": "build of 25 Dec 2026", "mark": ("GNN Model", "2026-12-25"), "rows": {
+        "set": ("GNN Model", "RL Ticket Model") + _VOTES,
+        "pick3": ("GNN Model", "SubsetEnsemble Model", "RL Ticket Model"),
+        "joker": ("GNN Model", "SubsetEnsemble Model"),   # the vote is off there today (JOKERPLUS_ENSEMBLE_FLAG)
+        "market": ("GNN Model", "SubsetEnsemble Model")}},
 )
 # The boosting rows change only with their served parameters (served_digests): {row: its key prefix in
 # bestParams_<game>.json}, and what production served on 23 Dec 2026 - the first report compares with these, so a reset
@@ -1032,6 +1045,13 @@ def _made_by(change):
     if change.get("from"):
         start = datetime.fromisoformat(change["from"])
         return lambda content, made: made >= start
+    if change.get("mark"):
+        name, method = change["mark"]
+
+        def marked(content, made):
+            trained = [row.get("trainingRecord") for row in content.get("newPrediction") or [] if isinstance(row, dict) and row.get("name") == name]
+            return any(isinstance(t, dict) and str(t.get("method") or "") >= method for t in trained)
+        return marked
 
     def stamped(content, made):
         # the vote rows' key is VoteRows.METHODS_KEY (the self-check holds the two together)
@@ -1679,6 +1699,8 @@ def _self_check():
                 rows.append({"name": "WeightedEnsemble Model", "predictions": [[1, 2, 3]], "methods": "2026-12-22"})
             elif mark == "weights":
                 rows.append({"name": "TCN Base Model", "predictions": [[1, 2, 3]], "trainingRecord": {"runs": 1}})
+            elif mark in ("graph", "raw counts"):
+                rows.append({"name": "GNN Model", "predictions": [[1, 2, 3]], "trainingRecord": {"runs": 1, **({"method": "2026-12-25"} if mark == "graph" else {})}})
             os.makedirs(os.path.join(base, game), exist_ok=True)
             with open(os.path.join(base, game, f"{day.year}-{day.month}-{day.day}.json"), "w") as handle:
                 json.dump({"realResult": [1, 2, 3], "madeAt": made, "currentPrediction": [], "newPrediction": rows}, handle)
@@ -1727,6 +1749,28 @@ def _self_check():
               "each row's break is the latest change that names it; a row no change names has none")
         kept_once = copy.deepcopy(late)
         check(noted({"version": VERSION, "games": late}) == kept_once, "found once: the next run changes nothing")
+        # the graph row's change (25 Dec 2026) is read from its own training record: a ticket of the old graph carries
+        # one too, without a method, and never fires it, nor do the marks of the build before; the readers of the graph
+        # row break with it, the rows that do not read it keep their record. Late December's tickets, live on 2 Jan
+        graph_change = METHOD_CHANGES[2]
+        check("mark" in graph_change and all(graph_change["id"] not in late[g]["methods"] for g in ("keno", "jokerplus", "eurodreams")),
+              f"the marks of the build before say nothing about the graph row: {late}")
+        for game, days_of in (("pick3", range(27, 32)), ("crypto", range(27, 32))):
+            for day in days_of:
+                day_file(game, date(2026, 12, day), f"{'2027-01-01' if day == 31 else f'2026-12-{day + 1:02d}'}T0{'8' if game == 'pick3' else '0'}:20:00+00:00", "raw counts")
+        before = noted({"version": VERSION, "games": {g: _new_entry(None) for g in ("pick3", "crypto")}})
+        check(all(graph_change["id"] not in (before[g].get("methods") or {}) and stamp_change["id"] in before[g]["methods"] for g in before),
+              f"a graph row's record without a method is the old code: {before}")
+        day_file("pick3", date(2027, 1, 1), "2027-01-02T08:20:00+00:00", "graph")
+        day_file("crypto", date(2027, 1, 1), "2027-01-02T00:20:00+00:00", "graph")
+        day_file("pick3", date(2026, 12, 28), "2027-01-02T15:00:00+00:00", "graph")          # a day made again
+        after = noted({"version": VERSION, "games": copy.deepcopy(before)})
+        check(all(after[g]["methods"][graph_change["id"]] == "2027-01-02" for g in after), f"the first ticket of the new graph row: {after}")
+        check(series_break("pick3", "GNN Model", after["pick3"]) == date(2027, 1, 2) == series_break("pick3", "RL Ticket Model", after["pick3"])
+              and series_break("crypto", "SubsetEnsemble Model", after["crypto"]) == date(2027, 1, 2)
+              and all(series_break("pick3", row, after["pick3"]) == _as_date(after["pick3"]["methods"][stamp_change["id"]]) for row in ("WeightedEnsemble Model", "MetaLearner Model", "TCN Base Model"))
+              and all("GNN Model" in graph_change["rows"][kind] for kind in ("set", "pick3", "joker", "market")),
+              f"the graph row and the rows that read it, on every kind of game; no other: {after}")
         # a ticket rewritten after its draw closed is no live ticket, also on the newest day
         day_file("vikinglotto", date(2026, 12, 23), "2026-12-30T21:00:00+00:00", "vote")
         check("methods" not in noted({"version": VERSION, "games": {"vikinglotto": _new_entry(None)}})["vikinglotto"],
@@ -1768,8 +1812,12 @@ def _self_check():
     with open(os.path.join(root, "src", "VoteRows.py")) as handle:
         marks = {t.id: node.value.value for node in ast.parse(handle.read()).body if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
                  for t in node.targets if getattr(t, "id", None) in ("METHODS_KEY", "METHODS_SINCE")}
-    check(marks == {"METHODS_KEY": "methods", "METHODS_SINCE": METHOD_CHANGES[-1].get("stamp")},
-          f"the newest METHOD_CHANGES line reads the stamp the vote rows carry (a new METHODS_SINCE needs a line): {marks}")
+    check(marks == {"METHODS_KEY": "methods", "METHODS_SINCE": [c["stamp"] for c in METHOD_CHANGES if c.get("stamp")][-1]},
+          f"the newest METHOD_CHANGES line with a stamp reads the one the vote rows carry (a new METHODS_SINCE needs a line): {marks}")
+    with open(os.path.join(root, "src", "GNN.py")) as handle:
+        method = [node.value.value for node in ast.parse(handle.read()).body if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == "GRAPH_METHOD"]
+    check(method == [[c["mark"][1] for c in METHOD_CHANGES if c.get("mark", ("",))[0] == "GNN Model"][-1]],
+          f"the newest line of the graph row reads the method its code writes (a new GRAPH_METHOD needs a line): {method}")
     check(set(SERVED_AT_START) == {g for g in GAMES if kind_of(g) != "market"} and all(set(v) <= set(SERVED_ROWS) for v in SERVED_AT_START.values())
           and len({c["id"] for c in METHOD_CHANGES}) == len(METHOD_CHANGES) and all(set(c["rows"]) <= {"set", "pick3", "joker", "market"} | set(GAMES) for c in METHOD_CHANGES),
           "the change and parameter tables name known games and rows")

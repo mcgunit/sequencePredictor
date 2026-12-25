@@ -9,7 +9,7 @@ This page lists what is open or partly open in the project: for each item, what 
 | Lottery | best-combination search on profit; tuners and meta-learners on profit; lotto multi-pick (item 10); positional soft vote (item 7); Council rows on the market games (item 12); the backtest record for the rows it does not cover yet (item 13) |
 | Markets | item 11: the paper trader's record, a tuner for its rules, the month games in the tuning and the controls; item 4: Bolero tiers, the order-book review, sentiment feeds, the first shares tuning reading, the RL Position Model's objective |
 | Users' side | a beginners' page |
-| Research | the next research build: exact randomness tests and a forward ledger; item 6: Q2 extensions, Q3, Q4; dead deep-learning settings; the deep-learning tuner's lockbox; a planted control for the set games; the control readings; an experiment: tuning the Council's row models (item 14); two newer foundation rows, Chronos-3 and Timestral (item 18) |
+| Research | the next research build: exact randomness tests and a forward ledger; item 6: Q2 extensions, Q3, Q4; dead deep-learning settings; the deep-learning tuner's lockbox; a planted control for the set games; the control readings; an experiment: tuning the Council's row models (item 14); two newer foundation rows, Chronos-3 and Timestral (item 18); a neural network of Transformers, after a better `Transformer Model` (item 19) |
 | Platform | item 8: notifications to a chat app (Telegram or similar), low priority; item 9: day files to SQLite; cleanup |
 
 ## Research-first execution order (22 December 2026)
@@ -185,6 +185,12 @@ Each test reports three figures: its p, the smallest effect it finds in 80% of p
 
 The first two hypotheses come from the prototype, the smallest p values of about 75 tests and no findings after correction: Lotto's repeats from the draw three back (0.853 against 0.800, p 0.008), and Pick3's first position against its second within a draw (p 0.012). Only draws after registration count.
 
+A third is fixed here on 25 December 2026, before its first draw. *Pick3's table of each digit against the digit before it, at the same position, is more even than fair draws give.*
+
+- **Where it comes from.** Looking at the data, so the past draws are no evidence for it: chi-square 182.9 on 243 degrees of freedom over 7,960 draws, which fair draws undercut about 0.15% of the time. It sits mostly in the years 2002 to 2011 and is not seen in the last ten years, which speaks against it.
+- **The test.** The three 10 x 10 tables added up, on the 365 consecutive pairs that start with the first draw of 1 January 2027. One look, at the end. It holds when the chi-square is 209.3 or lower, the 5% line of 20,000 simulated fair histories of that length.
+- **What it can see.** If new draws are as even as the full record, the test finds it in 94% of cases; an effect less than half that size in about 30%.
+
 **What it serves.** R001: the accepted challenger against the retained settings on the draws after the decision. R002: a row's stored probabilities per position against the uniform draw, once they are stored. R003: the planted histories and the detection limits. R004: the entry every new method needs, with its planted control, its null and its criterion.
 
 **Order.** The battery with its planted failures (weighted balls, extra repeats, a digit that never comes, no repeated digit, a sequence that returns, a change halfway); then the bounds on the pages; then the ledger with the two hypotheses; then detection limits for the controls that have none. Later: a comparison of the rows' full probabilities with a set of rows not told apart from uniform, selection-corrected tests for the market rows and trader rules, and an online test for change points.
@@ -318,6 +324,37 @@ The item tests newer technology against the same controls and is not an expected
 - The reading on the lottery games: the rows against `OrderStatistics Baseline` and the chance level in the performance report ([scoring](scoring.md)), counted only when a result stays week after week.
 - The reading on the market games: the proper score against GARCH and the column frequency in the Sunday market report ([markets](markets.md)). That report scores a foundation model only when its feature column is on, so how the two rows get into it is settled before the first reading.
 - Open: whether `Chronos Model` (Chronos-2) stays beside the Chronos-3 row for a period, so the two are compared on the same days.
+
+### 19. A neural network of Transformers (NNT), with smaller steps first
+
+**Built.** Nothing. What an NNT is, how far the `Transformer Model` row is from it and what the paper does not show: [research](research.md#candidate-method-a-neural-network-of-transformers-nnt).
+
+**What.** Find out whether a grid of small Transformer cells that share one block and exchange their states can see a rule with a memory (a running total, a parity) that no row in use can see. The smaller steps come first, because they are cheaper, and because an NNT compared with a weak Transformer would look better than it is.
+
+**Step 1, the `Transformer Model` row itself.** It reads a digit as a quantity, so 9 and 0 are far apart, and it averages the states of all draws in the window. A trial on 25 December 2026 gave each value its own learned vector and read the state of the newest draw beside the average, at Pick3's served settings, on planted histories in which a digit follows the previous one (three seeds each, two days of 60 epochs):
+
+| The next digit is the previous one plus 1 | Row as it is | Trial version |
+|---|---|---|
+| 55% of the time instead of 10% | seen in 3 of 3, 48% of the possible gain | seen in 3 of 3, 92% |
+| 28% | seen in 0 of 3 | seen in 3 of 3, 50% |
+| 19% | 0 of 3 | 0 of 3 |
+| fair draws | 0 of 3 false alarms | 0 of 3 |
+
+The state of the newest draw favours exactly this plant, and the two changes were not tried apart. Still to do: each change on its own, plants from more than one draw back, the set games, and the same question for the `TCN Base Model` row, the only other network that reads the drawn values as quantities (the LSTM, the two unified rows and the Autoencoder have a learned vector per value).
+
+**Step 2, the NNT.**
+
+- A research script, not a row: a small grid (4 x 2 first, 8 x 8 only if that learns), one shared block, on planted rules with a memory.
+- The comparisons, stop rules and fair histories that [research](research.md#candidate-method-a-neural-network-of-transformers-nnt) names, with a single looped cell at the same training time.
+- The training time on the 11 GB card is measured before anything is planned nightly.
+
+**Other methods in the same queue.** Each needs its own planted pattern that the present rows miss before it is built:
+
+- *A tensor network* (weights kept as a chain of small tensors): for links between many positions of one draw. It runs on a classical machine and is a fair classical comparison for the quantum rows.
+- *A Toeplitz network* (a learned weight per distance between draws, no attention): for rules of the kind "so many draws ago", where the planted controls find the present GNN weak.
+- *A network with links that change over time*: the smallest step, as the TCN and LSTM rows cover most of it.
+
+**Done when.** Step 1 is decided on planted and fair histories, and the NNT has either found a planted rule that none of its comparisons finds, or is recorded as not doing so.
 
 ### Later, only if the tracked results justify it
 

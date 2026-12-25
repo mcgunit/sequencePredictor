@@ -45,7 +45,7 @@ if _here not in sys.path:
 import keras
 from keras import ops
 
-from LearningCheck import (learning_check, check_predictions, check_training, training_line, _split_heads,
+from LearningCheck import (learning_check, facts_line, check_predictions, check_training, training_line, _split_heads,
                            _loss_smoothing, MIN_WINDOWS, UNCHECKED)
 
 _REGISTERED_NAME = "sequencePredictor>MaskedCategoricalCrossentropy"
@@ -207,7 +207,7 @@ def special_learning_check(model, X_val, train_targets, val_targets, main_digits
         print(f"Learning check ({label}): val_loss {result['valLoss']:.4f} against {result['baselineLoss']:.4f} for the "
               f"training frequencies (margin {result['margin']:.4f}) - {result['verdict']}; the same argmax ticket on "
               f"{result['sameTicket']:.0%} of {result['windows']} validation windows"
-              f"{' (input-blind)' if result['inputBlind'] else ''}{note}")
+              f"{' (input-blind)' if result['inputBlind'] else ''}{facts_line(result)}{note}")
         return result
     except Exception as e:
         print(f"Learning check ({label}) skipped: {e}")

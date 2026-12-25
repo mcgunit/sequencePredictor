@@ -81,6 +81,9 @@ class XGBoostBackend(BoostingPredictorBase):
         model.fit(X, y, sample_weight=sample_weight)
         return model
 
+    def _rounds_kept(self, model):
+        return int(model.get_booster().num_boosted_rounds())
+
 
 def binary_min_child_weight_cap(y, subsample=1.0, sample_weight=None):
     """
@@ -240,12 +243,27 @@ def _self_check():
     per_position._fit_classifier(multiclass, X, np.arange(262) % 48, sample_weight=np.ones(262))
     assert abs(multiclass.get_params()["min_child_weight"] - 0.5 * 262 * 2 * (1 / 48) * (47 / 48)) < 1e-9
 
+    # 5. the memorise fit side by side (25 Dec 2026): the padded classes, depth 8 and no L2 of the memorise row, the
+    #    same six models to the byte, and they do know their draws
+    fits = []
+    for width in (1, 3):
+        model = row(XGBoostPredictor, 0.0, 1.0, window=5)
+        for setter, value in (("setMaxDepth", 8), ("setEstimators", 40), ("setLearningRate", 0.3), ("setRegLambda", 0.0), ("setParallelFits", width)):
+            getattr(model, setter)(value)
+        history = draws[:120]
+        window = model.fit(history, unique_labels=list(range(1, 51)))        # 49 and 50 never occur
+        model._fit_cache["main"] = (history, window, model._fit_snapshot())
+        fits.append(([bytes(c.get_booster().save_raw("ubj")) for c in model.models], model._predict(history, window), model.training_check()))
+    assert fits[0] == fits[1], "side by side gave other models than one after the other"
+    assert fits[0][2]["ok"] is True and fits[0][2]["rounds"] == fits[0][2]["asked"] == 40, fits[0][2]
+
     print(f"XGBoost self-check OK: the binary objective's min_child_weight is capped at half the smaller child's "
           f"expected Hessian sum for a split on one indicator ({cap:.2f} on 304 rows of a 6-of-48 game, by weight "
           f"when the rows carry weights, per label); on a 300-draw planted lag-1 history no multi-label classifier "
           f"is constant over the last 80 feature rows for MinChildWeight up to 10 and Subsample down to 0.5, where "
           f"the uncapped fit leaves constants; the rule is found at MinChildWeight 10 ({capped:.2f} hits a draw "
-          f"against {uncapped:.2f} uncapped); the multiclass cap is unchanged")
+          f"against {uncapped:.2f} uncapped); the multiclass cap is unchanged; the memorise fits "
+          f"side by side are the same models to the byte and give back {fits[0][2]['accuracy']:.0%} of their training draws")
 
 
 if __name__ == "__main__":

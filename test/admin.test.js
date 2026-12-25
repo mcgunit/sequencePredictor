@@ -539,6 +539,13 @@ ok(kg.combination.control.null === 'timing' && kg.combination.control.consistent
 const lr = (name) => all.rows.find((r) => r.row === name).learning;
 ok(JSON.stringify(lr('A Model')) === JSON.stringify({ verdict: 'counts-only', valLoss: 2.3033, baselineLoss: 2.3034, margin: 0.004, sameTicket: 1, inputBlind: true, windows: 699, date: '2026-10-25', basis: 'validation', training: null }),
   `the drawer: a collapsed row's check with its losses, input-blind and its day: ${JSON.stringify(lr('A Model'))}`);
+// the two facts of 25 Dec 2026 pass through when the check carries them, whole numbers only; never on the training draws
+{
+  const one = (extra) => admin.learningOf({ learning_check: { ...learningCheck('counts-only', 2.3033, 2.3034, 0.004, 1.0).learning_check, ...extra } });
+  const spread = { max: 0.0123, mean: 0.0011 }, bestCase = { rho: 0.04, chance: 0.136, fair: 0.1 };
+  ok(JSON.stringify(one({ spread, bestCase }).spread) === JSON.stringify(spread) && JSON.stringify(one({ spread, bestCase }).bestCase) === JSON.stringify(bestCase), 'spread and bestCase reach the drawer');
+  ok(!('spread' in one({})) && !('bestCase' in one({ bestCase: null, spread: { max: null, mean: 0 } })), 'a check without them, or with half of one, has neither');
+}
 ok(lr('Young Model').verdict === 'counts-only' && lr('Young Model').inputBlind === false && lr('Young Model').valLoss > lr('Young Model').baselineLoss && lr('Young Model').date === '2026-10-24'
   && lr('C Model').verdict === 'learns', 'the drawer: a memorising row reads counts-only without being input-blind; a row that learns says so');
 ok(['B Model', 'D Model', 'E Model', 'F Model'].every((n) => lr(n) === null) && kg.rows.every((r) => r.learning === null),

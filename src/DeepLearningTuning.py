@@ -112,7 +112,8 @@ LOCKBOX_NOTE = ("not withheld: the score is the validation loss on the last 20% 
 #       length: blind at windows 12 and 20 at every setting tried, and at window 4 with learning rate 0.0003, dropout
 #       0.3 and L2 0.0001
 #   GNN: one graph layer - with two, the near-uniform co-occurrence graph of a dense game averages every number's
-#       embedding into the same vector and the row cannot tell the numbers apart (blind at every setting tried)
+#       embedding into the same vector and the row cannot tell the numbers apart (blind at every setting tried). True of
+#       the network until 25 Dec 2026; the one since keeps each number's own path and is not blind with two or three
 #   Autoencoder: window 4, learning rate 0.001, dropout 0.1, L2 0.00001 (63% of the achievable gain, the cross plant
 #       passed, a fair history clean, and it passes on the Joker+ shape; at window 12 it got 19%, was blind on the
 #       Joker+ shape, and was blind on pick3 at learning rate 0.003)

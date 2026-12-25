@@ -2,6 +2,72 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 25 December 2026
+
+Not live on this date. No changed page has been seen in a browser.
+
+### The GNN could hardly tell which number was drawn
+
+*Pages: [models](models.md)*
+
+**Found.** A drawn number reached the row only after the graph layer had averaged it with its neighbours. Its own weight there was 1 against hundreds to thousands for them, and in a lottery nearly every pair of numbers is connected. Of what distinguishes one number from another, one layer left 11% on Pick3, 5% on Lotto and 2% on Keno; two layers left under 3% on the lottery games. On the set games the average over a draw removed most of the rest. On Keno-shaped draws with a strong planted rule the row gave one and the same ticket on every window, in 3 of 3 seeds. Its *counts-only* readings on the set games up to this date are those of a blind instrument and say nothing about the draws.
+
+**Built.**
+
+- Each number keeps its own vector beside the mix of its neighbours.
+- The graph holds how far two numbers come together more or less often than their own frequencies give, instead of raw counts.
+- On the set games a draw is read as its difference from the average number, and the output also scores the numbers themselves.
+- Four fixed inputs per number are gone: they were the same on every window.
+
+**Measured**, on made-up draws, three seeds each, before and after:
+
+| Pattern | Before | After |
+|---|---|---|
+| Pick3 shape, a digit is the previous one plus 1 on 55% of the draws | 64% of the possible gain | 87% |
+| the same on 28% | 17% | 51% |
+| the same on 19% | seen in 0 of 3 | seen in 1 of 3 |
+| Keno shape, every number comes back one higher with probability 0.5 | 0 of 3, one ticket | 3 of 3 |
+| Keno shape, the same with probability 0.3 | not tried | 0 of 3 |
+| Fair draws, four shapes | | no false alarm in 20 |
+
+A separate review with its own seeds found the same, and one limit: when every Keno number gets an arbitrary successor instead of the next one, the row sees it in 4 of 6. The graph itself helped only where favoured groups of numbers last over several draws. A pattern from five draws back is seen, but hardly used.
+
+**Series break.** The row trains from fresh weights once on every game. The row test restarts it, and the rows that take its ticket in: both vote rows and the RL ticket on the set games, SubsetEnsemble and the RL ticket on Pick3, SubsetEnsemble on the market games. Earlier planted controls of the row count as outdated.
+
+### What a deep-learning row could have seen, beside its label
+
+*Pages: [models](models.md)*
+
+**Found.** Pick3's served rows were tried on planted patterns. With a digit that follows the previous one 55% of the time instead of 10%, all three rows tried saw it. At 28% the GNN saw it, UnifiedLstmTcn and the Autoencoder did not. At 19% the GNN did not. A constant ticket also came out with strong rules from 5 or 12 draws back present. A direct chi-square test on all 7,960 draws reaches further than any of these rows (about 11.5% instead of 10%) and finds no link between consecutive draws after correction.
+
+**Decided.** Neither *no better than the frequencies* nor a constant ticket is read as evidence of randomness. The page says what the row could have seen.
+
+**Built.** The Models drawer names, under each deep-learning row, the weakest pattern it was shown to see and the strongest it missed, or says that this is not checked at the served settings. The learning check stores whether the probabilities move with the input, and the smallest pattern its windows could show at all. One command checks every row of a game and skips those already checked. For the GNN on the set games the page says *not known*: it is another network there than on the control's draws.
+
+### Boosting memorise rows: side by side, and one that did not memorise
+
+*Pages: [models](models.md)*
+
+**Found.**
+
+- `XGBoost Model · Memorise` took 37 minutes of Keno's 92: 420,000 trees, 20 positions one after the other on one thread. The time grows with the tuned look-back (17 draws; about 45 minutes at the maximum of 20).
+- `LightGBM Model · Memorise` did not memorise on Lotto, EuroMillions and Keno. Without L2 its fit diverged, and it gave back 2 to 16% of its own training draws. The other games and rows did memorise. Its results on these three games up to this date say nothing about whether memorising helps.
+
+**Built.**
+
+- The XGBoost and LightGBM memorise rows fit their positions side by side, in the daily run only. The models are the same to the byte. A full run of the Keno XGBoost row on this date took 5.2 minutes and gave the ticket production had made that morning, in the same order.
+- L2 1 for `LightGBM Model · Memorise` on the three games; it now gives back 100%. Its tickets there change from this build on. No page marks this: memorise rows are not in the row test, and rows from before the build lack the field below.
+- Every boosting memorise row stores whether it memorised.
+
+**Rejected.** Fewer rounds: at 100 instead of 300, 4 of the 20 Keno numbers change.
+
+### A neural network of Transformers, and a test fixed in advance
+
+*Pages: [research](research.md), [roadmap](roadmap.md)*
+
+- A preprint of 24 December on a grid of communicating Transformer cells was read and compared with the `Transformer Model` row: a different design. It is roadmap item 19, behind a better `Transformer Model`, which a trial of this date shows to be possible.
+- Pick3's table of each digit against the one before it is more even than fair draws give (p 0.0015, found by looking). The test on draws from 1 January 2027 is fixed on the roadmap.
+
 ## 23 December 2026
 
 ### Rows without a backtest say why

@@ -541,6 +541,41 @@ Rules that apply to every number on this page:
 
 All quantum experiments remain subject to the repository's education and research disclaimer.
 
+## Candidate method: a neural network of Transformers (NNT)
+
+**Status (25 December 2026).** Not built. The source is a preprint of 24 December 2026, [Neural Network of Transformers](https://www.alphaxiv.org/abs/2612.nnt) (Hamdi and Sasano, Nagoya University). It is not peer reviewed, names no code release, and no independent replication is known here.
+
+**What it is.** Many small cells instead of one stack. Every cell keeps its own state for every token and updates it with a Transformer block. After each pass the cells exchange scaled copies of their states through learned weights that do not depend on the content, and the input is fed in again. The main model has 64 cells in an 8 x 8 grid, all sharing one block of width 16, and makes 9 to 12 passes in training.
+
+**How far the `Transformer Model` row is from it.** Completely different in what carries the computation:
+
+| | `Transformer Model` | NNT |
+|---|---|---|
+| States | one per draw in the window | 64 per token, one for each cell |
+| Passes over the input | one | 9 to 12, with the input fed in again each time |
+| Blocks | one to a few, each with its own weights | one block shared by all cells |
+| Between the states | nothing | learned links between all cells |
+| Attention | over the whole window, both directions | within a cell, to earlier tokens only |
+| Position | fixed sine and cosine codes added to the input | rotary positions inside the attention |
+| Read-out | the average over all draws | the average over the top cells, per token |
+
+**Which structure it could find that the other rows may miss.** A sequence made by a rule with a memory of its own, such as a running total or a parity: the next value depends on a state built up over many draws, and tables of one draw against an earlier one look fair. The paper reports longer reach than a looped Transformer on sorting, addition and reversal, and parity solved up to length 1,000 after training on lengths up to 40.
+
+**What the paper does not show.**
+
+- Anything on time series, noisy sequences or small data. Its tasks have an exact rule without noise and about 2.5 million fresh training examples; Pick3 has about 2,900 training windows in ten years. A rule hidden under noise is a much harder problem than the same rule without it.
+- An advantage over a looped Transformer on parity: no difference was detected there. A single looped cell is therefore a required comparison.
+- An advantage without cost: it needs more computation per example than the loop it is compared with. In language modelling it is 5 to 13 times slower to train, and at the larger scale no better than a Transformer.
+
+**The test it has to pass**, in this order. Each step stops the work when it fails:
+
+1. *Planted rules with a memory*: the next digit is the sum of the last n digits modulo 10, and a parity over longer lags, each at several strengths, without noise first.
+2. *Fair histories*: it reads *learns* no more often than the rows in use.
+3. *Matched comparisons* on the same histories, seeds and training time: the direct count test for the same rule, the LSTM row, the Transformer row and a single looped cell. It has to find a strength that none of them finds.
+4. Only then a tracked row on the real draws, judged on draws made after its settings are fixed.
+
+A fair reading of the real draws by a model that passes these steps would say: no rule of the planted kind and strength. It would not say that the draws are random.
+
 ## Independent research programme (22 December 2026)
 
 **Charter.** We are not trying to convince ourselves that sequences are predictable. We are building a system that searches for reproducible predictive structure, tests whether it exists, and detects when its own evidence is unreliable. Two permanent questions govern this work: **How perfect is the randomness? Measure it, do not assume it.** And **which methods or technologies can challenge it? Keep proposing falsifiable experiments.** Statistical distinguishability, future prediction skill, and net economic utility are different claims.
@@ -587,6 +622,7 @@ Claude implements bounded coding tasks; the independent research partner challen
 ## Not built
 
 - **Exact randomness tests and a forward ledger**: the next research build, described on the [roadmap](roadmap.md#next-research-build-exact-randomness-tests-and-a-forward-ledger). `RandomnessDiscrimination.direct_tests` returns nothing until then.
+- **A neural network of Transformers**: the comparison and its test are [above](#candidate-method-a-neural-network-of-transformers-nnt), the work on the [roadmap](roadmap.md#19-a-neural-network-of-transformers-nnt-with-smaller-steps-first).
 - **Q3, direct quantum scoring**: a quantum-assisted score for every candidate number, reusing ticket construction, special-column handling, Keno subsets, the Backtester and the tracking.
 - **Q4, candidate search**: a ticket-level score and threshold with a toy Grover oracle on a deliberately small candidate space, compared with direct classical ranking on cost (circuit depth, two-qubit gate count, noise sensitivity, data loading).
 - **Period-specific synthetic rules**: a synthetic history uses the current rules over the whole calendar, special columns included; earlier eras are dropped or windowed out instead of simulated.

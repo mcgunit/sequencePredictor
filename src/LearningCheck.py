@@ -38,6 +38,24 @@ losses:
   sameTicket    the share of the validation windows whose argmax ticket is
                 the most common one; inputBlind when that is 95% or more
   windows       the number of validation windows
+  spread        whether the PROBABILITIES move with the input (25 Dec 2026), over every head, position and value:
+                max, the largest difference between one probability on any two validation windows, and mean, the
+                average difference between two windows. sameTicket reads the argmax only, so a row that serves one
+                ticket can still read its input: max 0 = the same output on every window, whatever its input. Null
+                with fewer than two windows. A fact beside the verdict, like sameTicket
+  bestCase      the smallest lag-1 pattern a perfect reader could show here (25 Dec 2026): rho where the pattern
+                'the next value is the previous one plus 1 with probability rho' at every position brings the
+                expected loss exactly to the verdict's bar, baselineLoss - margin: its gain on equally likely values
+                (src/PlantedControl.achievable_gain) is ln K minus that bar. chance = rho + (1 - rho) / K is the
+                share of the draws on which the planted value comes, fair = 1 / K the share without a pattern, both
+                of the main head. A row that gives the true probabilities clears the bar on about half of such
+                histories: a weaker pattern reads counts-only more often than not, whatever the row. (ln K minus the
+                bar is a little less than the margin: the training frequencies' own sampling error puts baselineLoss
+                above ln K.) Label smoothing s is in it: smoothed, the pattern of strength rho is the one of
+                rho * (1 - s). Null on the set games (their positions are sorted distinct numbers, not one series
+                each), when the values are not about equally likely (_best_case), when no rho gets there and under
+                MIN_WINDOWS windows. It says what these windows could show, never what this row can: that is the
+                planted control's (src/PlantedControl.py)
 
 With fewer than MIN_WINDOWS validation windows (21 Dec 2026) nothing is read: the verdict is 'unchecked' with
 reason FEW_WINDOWS_REASON, inputBlind false and the numbers above kept. On 1-2 windows (sharesmonth's strict
@@ -152,8 +170,10 @@ import numpy as np
 
 try:
     from ValidationSplit import UNCHECKED, MIN_WINDOWS
+    from PlantedControl import achievable_gain
 except ImportError:  # run as python3 -m src.LearningCheck
     from src.ValidationSplit import UNCHECKED, MIN_WINDOWS
+    from src.PlantedControl import achievable_gain
 
 # Keras' backend epsilon: categorical_crossentropy clips the probabilities to
 # [EPS, 1 - EPS] before the log, so a class the training frequencies never
@@ -209,6 +229,66 @@ def cross_entropy(probs, targets, smoothing=0.0):
     return float(-(smoothed * log_probs).sum(axis=-1).mean())
 
 
+def _spread(outputs):
+    """
+    How far the probabilities move between the validation windows (25 Dec 2026): {"max", "mean"} over every head,
+    position and value - the largest difference between any two windows, and the mean absolute difference over all
+    pairs of windows (from the sorted values: the k-th smallest of n counts 2k - n + 1 times, k from 0). None with
+    fewer than two windows.
+    """
+    largest = total = 0.0
+    cells = 0
+    for probs in outputs:
+        n = len(probs)
+        if n < 2:
+            return None
+        q = np.sort(probs / probs.sum(axis=-1, keepdims=True), axis=0)
+        largest = max(largest, float((q[-1] - q[0]).max()))
+        weights = 2.0 * np.arange(n) - n + 1
+        total += float(np.tensordot(weights, q, axes=(0, 0)).sum()) / (n * (n - 1) / 2.0)
+        cells += q[0].size
+    if not np.isfinite(largest) or not np.isfinite(total):
+        return None
+    return {"max": round(largest, 6), "mean": round(max(0.0, total / cells), 6)}
+
+
+def _best_case(heads, bar, margin):
+    """
+    The smallest lag-1 pattern a perfect reader could show under this bar (25 Dec 2026, bestCase in the module text),
+    or None. heads: (train_targets, val_targets, num_classes, smoothing) per head; bar: the loss the verdict asks the
+    row to get below, summed over the heads as the gains are. None on a set game: a head of two or more positions
+    without one repeated value in any draw (three digits repeat one in 28% of the draws). None as well when the
+    training frequencies are worth more than the margin against equally likely values (a market's skewed bins): the
+    pattern's gain is known for equal values only.
+    """
+    if not margin > 0:
+        return None
+    uneven = 0.0
+    sizes = []
+    for train_targets, val_targets, num_classes, smoothing in heads:
+        targets = np.concatenate([np.asarray(train_targets, dtype=int), np.asarray(val_targets, dtype=int)])
+        ordered = np.sort(targets, axis=1)
+        if targets.shape[1] > 1 and not np.any(ordered[:, 1:] == ordered[:, :-1]):
+            return None
+        shares = class_frequencies(train_targets, num_classes)
+        logs = np.log(np.where(shares > 0, shares, 1.0))
+        uneven += float(np.log(num_classes) + (shares * logs).sum(axis=-1).mean())
+        sizes.append((int(num_classes), 1.0 - smoothing))
+    wanted = sum(float(np.log(k)) for k, _ in sizes) - bar
+    if uneven > margin or not wanted > 0:
+        return None
+    gain = lambda rho: sum(achievable_gain(k, rho * keep) for k, keep in sizes)
+    # rho 1 is the pattern on every draw; the entropy there has a term 0 * log 0, so stop just under it
+    low, high = 0.0, 1.0 - 1e-9
+    if gain(high) < wanted:
+        return None
+    for _ in range(60):
+        middle = (low + high) / 2.0
+        low, high = (middle, high) if gain(middle) < wanted else (low, middle)
+    fair = 1.0 / sizes[0][0]
+    return {"rho": round(high, 4), "chance": round(high + (1.0 - high) * fair, 4), "fair": round(fair, 4)}
+
+
 def check_predictions(heads):
     """
     The label from the row's validation predictions. heads holds one
@@ -218,7 +298,7 @@ def check_predictions(heads):
     y_val sliced to the head's positions - and the head's label smoothing.
     """
     val_loss = baseline = floor = excess = 0.0
-    tickets = []
+    tickets, outputs, sizes = [], [], []
     windows = 0
     for probs, train_targets, val_targets, smoothing in heads:
         probs = np.asarray(probs, dtype=float)
@@ -237,6 +317,8 @@ def check_predictions(heads):
         excess += (cross_entropy(probs, val_targets)
                    - cross_entropy(class_frequencies(train_targets, num_classes), val_targets))
         tickets.append(probs.argmax(axis=-1))
+        outputs.append(probs)
+        sizes.append((train_targets, val_targets, num_classes, smoothing))
         windows = len(val_targets)
     if not windows:
         raise ValueError("no validation windows")
@@ -255,6 +337,9 @@ def check_predictions(heads):
         "sameTicket": round(float(same_ticket), 3),
         "inputBlind": bool(same_ticket >= INPUT_BLIND_SHARE),
         "windows": int(windows),
+        # two facts beside the verdict (25 Dec 2026): neither is read by the rule above
+        "spread": _spread(outputs),
+        "bestCase": _best_case(sizes, floor, margin) if windows >= MIN_WINDOWS else None,
     }
     if windows < MIN_WINDOWS:
         # too few windows to read (21 Dec 2026): the hindsight margin and the 95% ticket line cannot be resolved -
@@ -394,6 +479,20 @@ def training_line(label, result):
             f"of {t['draws']} draws")
 
 
+def facts_line(result):
+    """What the log line says of the two facts of 25 Dec 2026: how far the probabilities move, and the smallest pattern
+    these windows could show at all."""
+    spread, best = result.get("spread"), result.get("bestCase")
+    said = ""
+    if spread:
+        said += (f"; a probability moves by at most {spread['max']:.4f} between two windows, {spread['mean']:.4f} on average"
+                 if spread["max"] > 0 else "; the same output on every window")
+    if best:
+        said += (f"; a perfect reader needs, at every position, a value that follows the previous one on {best['chance']:.1%} of the draws "
+                 f"instead of {best['fair']:.1%} to clear the bar half the time")
+    return said
+
+
 def _loss_smoothing(model, output_name):
     """The label smoothing of the row's compiled loss for one output (a dict
     of losses per output for the two-head rows, one loss otherwise)."""
@@ -474,7 +573,7 @@ def learning_check(model, X_val, train_targets, val_targets, main_digits, label=
         print(f"Learning check ({label}): val_loss {result['valLoss']:.4f} against {result['baselineLoss']:.4f} for the "
               f"training frequencies (margin {result['margin']:.4f}) - {result['verdict']}; the same argmax ticket on "
               f"{result['sameTicket']:.0%} of {result['windows']} validation windows"
-              f"{' (input-blind)' if result['inputBlind'] else ''}")
+              f"{' (input-blind)' if result['inputBlind'] else ''}{facts_line(result)}")
         return result
     except Exception as e:
         print(f"Learning check ({label}) skipped: {e}")
@@ -615,6 +714,58 @@ if __name__ == "__main__":
     via = learning_check(Model(Loss(s), np.broadcast_to(prior, (val_n, positions, K))[:2]), None, train, val[:2], positions, "two windows")
     check(via == few(prior, 2), f"learning_check passes the unchecked result on: {via}")
     json.dumps([enough, two_windows])
+
+    # 7c. whether the probabilities move with the input, and the smallest pattern these windows can show (25 Dec 2026)
+    check(collapsed["spread"] == {"max": 0.0, "mean": 0.0}, f"one output on every window: no movement: {collapsed['spread']}")
+    # one ticket on every window whose probabilities do follow the input: sameTicket 1.0 as the collapsed row's, and
+    # the movement tells the two apart
+    leaning = np.broadcast_to(prior, (val_n, positions, K)).copy()
+    top = leaning.argmax(axis=-1)
+    np.put_along_axis(leaning, top[..., None], 0.2 + 0.1 * (np.arange(val_n) % 2)[:, None, None], axis=-1)
+    leaning /= leaning.sum(axis=-1, keepdims=True)
+    leans = check_predictions([(leaning, train, val, s)])
+    pairs = np.abs(leaning[:, None] - leaning[None, :])[np.triu_indices(val_n, 1)]
+    check(leans["inputBlind"] and leans["sameTicket"] == 1.0 and abs(leans["spread"]["max"] - pairs.max()) < 1e-6
+          and abs(leans["spread"]["mean"] - pairs.mean()) < 1e-6 and leans["spread"]["max"] > 0.05,
+          f"one ticket, moving probabilities: {leans['spread']} vs {pairs.max()}, {pairs.mean()}")
+    del pairs
+    check(few(prior, 1)["spread"] is None and few(leaning, 2)["spread"]["max"] == leans["spread"]["max"]
+          and few(prior, 2)["bestCase"] is None, "one window: no movement to read; under 20 windows: no smallest pattern")
+    # two heads: the largest over both, the mean over all their cells
+    check(check_predictions([(np.broadcast_to(prior, (val_n, positions, K)), train, val, s), (flipped, zodiac_train, zodiac_val, s)])["spread"]["max"]
+          == round(float((flipped.max(axis=0) - flipped.min(axis=0)).max()), 6), "the spread covers the special head")
+    # the smallest pattern: its gain, smoothed as the row's loss is, reaches from ln K to the bar
+    best = collapsed["bestCase"]
+    bar = collapsed["baselineLoss"] - collapsed["margin"]
+    check(abs(np.log(K) - achievable_gain(K, best["rho"] * (1 - s)) - bar) < 2e-4 and best["fair"] == 0.1
+          and abs(best["chance"] - (best["rho"] + (1 - best["rho"]) / K)) < 1e-4 and 0.02 < best["rho"] < 0.08,
+          f"rho whose gain reaches the bar: {best} at bar {bar}")
+    # ... and it is the bar in practice: the true conditional probabilities at the mean smallest rho of 40 histories
+    # read 'learns' on about half of 40 others, at half that rho on few, at twice it on nearly all
+    def perfect(rho, seed):
+        r = np.random.default_rng(seed)
+        x = np.zeros((train_n + val_n + 1, positions), dtype=int)
+        follow, fresh = r.random(x.shape) < rho, r.integers(0, K, x.shape)
+        for i in range(1, len(x)):
+            x[i] = np.where(follow[i], (x[i - 1] + 1) % K, fresh[i])
+        out = np.full((val_n, positions, K), (1 - rho) / K)
+        np.put_along_axis(out, ((x[train_n:-1] + 1) % K)[..., None], rho + (1 - rho) / K, axis=-1)
+        return check_predictions([(out * (1 - s) + s / K, x[1:train_n + 1], x[train_n + 1:], s)])
+    typical = np.mean([perfect(0.0, 100 + i)["bestCase"]["rho"] for i in range(40)])
+    cleared = {f: float(np.mean([perfect(f * typical, 200 + i)["verdict"] == "learns" for i in range(40)])) for f in (0.5, 1.0, 2.0)}
+    print(f"bestCase on the synthetic digits: rho {typical:.4f}; a perfect reader reads 'learns' at 0.5, 1 and 2 times it on {cleared}")
+    check(cleared[0.5] <= 0.25 and 0.25 <= cleared[1.0] <= 0.75 and cleared[2.0] >= 0.9, f"a perfect reader clears the bar around bestCase: {cleared}")
+    # both heads carry the pattern: their gains add up; a set game and a skewed one have none
+    reach = achievable_gain(K, both["bestCase"]["rho"] * (1 - s)) + achievable_gain(12, both["bestCase"]["rho"] * (1 - s))
+    check(abs(np.log(K) + np.log(12) - reach - (both["baselineLoss"] - both["margin"])) < 2e-4,
+          f"two heads: the gains add up to the bar: {both['bestCase']}")
+    numbers = np.sort(np.argsort(rng.random((1000, 45)), axis=1)[:, :6], axis=1)
+    flat = np.full((200, 6, 45), 1.0 / 45)
+    check(check_predictions([(flat, numbers[:800], numbers[800:], s)])["bestCase"] is None, "a set game has no lag-1 series per position")
+    bins = rng.choice(5, size=(1000, 4), p=[.05, .15, .50, .25, .05])
+    check(check_predictions([(np.full((200, 4, 5), 0.2), bins[:800], bins[800:], s)])["bestCase"] is None, "skewed values: none")
+    check(check_predictions([(np.broadcast_to(prior, (train_n, positions, K)), train, train, s)])["bestCase"] is None, "no margin: none")
+    check("NaN" not in json.dumps([collapsed, leans, both, few(prior, 1)], allow_nan=False), "valid JSON")
 
     # 8. the check on the training draws (20 Dec 2026): a row with no validation windows. The fake row reads its
     #    input: X is the window's index, the output that window's row of a fixed table
