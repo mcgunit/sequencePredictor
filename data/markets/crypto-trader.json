@@ -11,9 +11,9 @@
  },
  "from": "2026-11-19",
  "first_day": "2026-11-19",
- "last_day": "2026-12-23",
- "days": 35,
- "running": "2026-12-24",
+ "last_day": "2026-12-24",
+ "days": 36,
+ "running": "2026-12-25",
  "exec_hour": 9,
  "symbols": {
   "BTC": {
@@ -24,14 +24,14 @@
     "reason": null,
     "side": 0,
     "stop": null,
-    "day_call": "flat",
+    "day_call": "down",
     "week_call": "down",
     "month_call": "up",
     "up_days": 0,
-    "down_days": 0
+    "down_days": 1
    },
-   "hold": -26.3278,
-   "hold_move": -26.154,
+   "hold": -22.9654,
+   "hold_move": -22.7882,
    "closed_money": 0,
    "open_money": null,
    "days_in": 0,
@@ -45,14 +45,14 @@
     "reason": null,
     "side": 0,
     "stop": null,
-    "day_call": "flat",
+    "day_call": "up",
     "week_call": "up",
     "month_call": "down",
-    "up_days": 0,
+    "up_days": 1,
     "down_days": 0
    },
-   "hold": -15.5935,
-   "hold_move": -15.4089,
+   "hold": -13.6755,
+   "hold_move": -13.489,
    "closed_money": 0,
    "open_money": null,
    "days_in": 0,
@@ -72,8 +72,8 @@
     "up_days": 0,
     "down_days": 0
    },
-   "hold": -23.1913,
-   "hold_move": -23.0143,
+   "hold": -21.4973,
+   "hold_move": -21.3186,
    "closed_money": 0,
    "open_money": null,
    "days_in": 0,
@@ -87,14 +87,14 @@
     "reason": null,
     "side": 0,
     "stop": null,
-    "day_call": "flat",
+    "day_call": "up",
     "week_call": "down",
     "month_call": "flat",
-    "up_days": 0,
+    "up_days": 1,
     "down_days": 0
    },
-   "hold": -21.3343,
-   "hold_move": -21.1554,
+   "hold": -17.6967,
+   "hold_move": -17.5142,
    "closed_money": 0,
    "open_money": null,
    "days_in": 0,
@@ -108,14 +108,14 @@
     "reason": null,
     "side": 0,
     "stop": null,
-    "day_call": "flat",
+    "day_call": "down",
     "week_call": "up",
     "month_call": "up",
     "up_days": 0,
-    "down_days": 0
+    "down_days": 1
    },
-   "hold": -21.1291,
-   "hold_move": -20.9501,
+   "hold": -18.4897,
+   "hold_move": -18.308,
    "closed_money": 0,
    "open_money": null,
    "days_in": 0,
@@ -130,8 +130,8 @@
   "month": false
  },
  "totals": {
-  "hold": -107.576,
-  "days_possible": 175,
+  "hold": -94.3247,
+  "days_possible": 180,
   "all": {
    "total": 0.0,
    "closed": 0.0,
@@ -340,6 +340,11 @@
    "date": "2026-12-23",
    "long": 0.0,
    "hold": -107.576
+  },
+  {
+   "date": "2026-12-24",
+   "long": 0.0,
+   "hold": -94.3247
   }
  ],
  "rule_changes": [],
@@ -347,11 +352,11 @@
   "method": "shift",
   "min_days": 60,
   "min_positions": 20,
-  "shifts": 34,
-  "of": 34
+  "shifts": 35,
+  "of": 35
  },
  "schema": 2,
- "generated_at": "2026-12-24T00:15:24+00:00",
+ "generated_at": "2026-12-25T00:14:11+00:00",
  "decisions": [
   {
    "symbol": "BNB",
@@ -2332,6 +2337,61 @@
    "month_call": "flat",
    "stop": null,
    "made_at": "2026-12-24T00:15:14+00:00"
+  },
+  {
+   "symbol": "BNB",
+   "day": "2026-12-25",
+   "action": "wait",
+   "reason": null,
+   "day_call": "flat",
+   "week_call": "up",
+   "month_call": "flat",
+   "stop": null,
+   "made_at": "2026-12-25T00:13:57+00:00"
+  },
+  {
+   "symbol": "BTC",
+   "day": "2026-12-25",
+   "action": "wait",
+   "reason": null,
+   "day_call": "down",
+   "week_call": "down",
+   "month_call": "up",
+   "stop": null,
+   "made_at": "2026-12-25T00:13:57+00:00"
+  },
+  {
+   "symbol": "ETH",
+   "day": "2026-12-25",
+   "action": "wait",
+   "reason": null,
+   "day_call": "up",
+   "week_call": "up",
+   "month_call": "down",
+   "stop": null,
+   "made_at": "2026-12-25T00:13:57+00:00"
+  },
+  {
+   "symbol": "SOL",
+   "day": "2026-12-25",
+   "action": "wait",
+   "reason": null,
+   "day_call": "down",
+   "week_call": "up",
+   "month_call": "up",
+   "stop": null,
+   "made_at": "2026-12-25T00:13:57+00:00"
+  },
+  {
+   "symbol": "XRP",
+   "day": "2026-12-25",
+   "action": "wait",
+   "reason": null,
+   "day_call": "up",
+   "week_call": "down",
+   "month_call": "flat",
+   "stop": null,
+   "made_at": "2026-12-25T00:13:57+00:00"
   }
  ]
 }
