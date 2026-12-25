@@ -716,11 +716,12 @@ const PLANTED_STALE = 'not checked at the served settings';
 // The version of a row's code, for the rows whose network changed since the first controls (src/PlantedControl.ROW_CODE,
 // 25 Dec 2026; test/hyperopts.test.js holds the two together). A control carries the one it ran at among its settings,
 // under codeVersion: another one, or none, is a control of another network and not current.
-const PLANTED_CODE = { gnn_model: '2026-12-25' };
+const PLANTED_CODE = { gnn_model: '2026-12-25', transformer_model: '2026-12-25' };
 const PLANTED_CODE_KEY = 'codeVersion';
 // rows whose network on the set games is another one than on the positional shapes a control trains (25 Dec 2026;
-// src/PlantedControl.SET_NETWORK): no control describes them there until one has a set shape
-const PLANTED_SET_NETWORK = ['gnn_model'];
+// src/PlantedControl.SET_NETWORK): no control describes them there until one has a set shape. web/src/pages/admin/
+// planted.tsx names the same rows for a row without a control
+const PLANTED_SET_NETWORK = ['gnn_model', 'transformer_model'];
 const SET_GAMES = ['lotto', 'euromillions', 'eurodreams', 'vikinglotto', 'keno'];
 const otherNetwork = (game, model) => PLANTED_SET_NETWORK.includes(model) && SET_GAMES.includes(game);
 // values per position of the shapes a control's words are written for (src/PlantedControl.SHAPES, the positional ones)

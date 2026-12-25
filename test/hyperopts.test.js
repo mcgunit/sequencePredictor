@@ -280,6 +280,11 @@ writeServed(served0);
       'the rows\' code versions and the shapes\' values are src/PlantedControl\'s (25 Dec 2026)');
     ok(JSON.stringify(pyRows.setRows) === JSON.stringify(hyperopts.PLANTED_SET_NETWORK) && JSON.stringify(pyRows.setGames) === JSON.stringify(hyperopts.SET_GAMES),
       'the rows that are another network on the set games are src/PlantedControl\'s');
+    // the page keeps the same list by display name, for a row that has no control yet
+    const plantedPage = fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', 'planted.tsx'), 'utf-8');
+    const pageList = (name) => ((plantedPage.match(new RegExp(`^const ${name} = \\[(.*)\\];$`, 'm')) || [])[1] || '').split(', ').map((x) => x.replace(/'/g, ''));
+    ok(JSON.stringify(pageList('SET_NETWORK_ROWS')) === JSON.stringify(hyperopts.PLANTED_SET_NETWORK.map((m) => hyperopts.PLANTED_ROWS[m][0])) && JSON.stringify(pageList('SET_GAMES')) === JSON.stringify(hyperopts.SET_GAMES),
+      `the Models page names the same rows and games: ${pageList('SET_NETWORK_ROWS')}`);
     ok(hyperopts.defaultOf('tcn_model', 'tcn_windowSize') === 4 && hyperopts.defaultOf('gnn_model', 'gnn_numGcnLayers') === 1 && hyperopts.defaultOf('unified_lstm_tcn_model', 'unifiedLstmTcn_windowSize') === 12
       && hyperopts.defaultOf('transformer_model', 'transformer_windowSize') === 30 && hyperopts.defaultOf('lstm_model', 'windowSize') === 10 && hyperopts.defaultOf('tcn_model', 'windowSize') === undefined,
     'a row\'s code default: its own, else the shared one; the LSTM rows\' bare keys');
@@ -301,16 +306,16 @@ writeServed(served0);
     ok(!hyperopts.plantedCurrent(control({ model: 'nope' }), servedPick3) && !hyperopts.plantedCurrent(null, servedPick3) && !hyperopts.plantedCurrent({ model: 'tcn_model' }, servedPick3), 'no record, an unknown row, no settings: never current');
 
     // the version of a row's code (25 Dec 2026): a control of the network before the change is not the served row's
-    {
-      const code = hyperopts.PLANTED_CODE.gnn_model;
-      const of = (settings) => control({ model: 'gnn_model', settings: { gnn_windowSize: 12, ...settings } });
+    for (const [model, row, key, window] of [['gnn_model', 'GNN', 'gnn_windowSize', 12], ['transformer_model', 'Transformer', 'transformer_windowSize', 30]]) {
+      const code = hyperopts.PLANTED_CODE[model];
+      const of = (settings) => control({ model, settings: { [key]: window, ...settings } });
       ok(code && hyperopts.plantedCurrent(of({ codeVersion: code }), {}) && !hyperopts.plantedCurrent(of({}), {}) && !hyperopts.plantedCurrent(of({ codeVersion: '2026-01-01' }), {})
         && !hyperopts.plantedCurrent(control({ settings: { ...control().settings, codeVersion: code } }), servedPick3), 'a control of another version of the code, or of none, is stale; so is a version on a row that has none');
       const v = (r, current) => hyperopts.plantedView(r, current).outdated;
       const on = hyperopts.plantedView(of({ codeVersion: code }), true, 'keno');
       ok(on.current === false && on.outdated === 'network' && on.label === hyperopts.PLANTED_STALE && hyperopts.plantedView(of({ codeVersion: code }), true, 'pick3').current === true
-        && hyperopts.plantedView(control(), true, 'keno').current === true, 'the GNN\'s control does not speak for a set game, where it is another network; other rows\' do');
-      ok(v(of({}), false) === 'code' && v(of({ codeVersion: code, gnn_windowSize: 6 }), false) === 'settings' && v(of({ codeVersion: code }), true) === null, 'the view says which of the two changed');
+        && hyperopts.plantedView(control(), true, 'keno').current === true, `the ${row}'s control does not speak for a set game, where it is another network; other rows' do`);
+      ok(v(of({}), false) === 'code' && v(of({ codeVersion: code, [key]: 6 }), false) === 'settings' && v(of({ codeVersion: code }), true) === null, 'the view says which of the two changed');
     }
     // the reader's words (25 Dec 2026): Python's reader_words on the record; a record from before them reads the same from its cells
     {

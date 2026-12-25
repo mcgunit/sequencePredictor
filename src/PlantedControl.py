@@ -59,7 +59,10 @@ The validation share. The control always holds back 20% of the planted draws: th
     python3 -m src.PlantedControl --game pick3 --record [--budget 7200] [--mode full]
                                                   every deep-learning row the game serves, one after the other (--all
                                                   says the same); a row whose control is still current for the served
-                                                  settings is skipped, and no new row starts after --budget seconds
+                                                  settings is skipped, and no new row starts after --budget seconds. The
+                                                  rows with a recurrent layer run last (RUN_LAST): on the CPU an LSTM
+                                                  row took about two hours on pick3, a whole budget before any quicker
+                                                  row had started
 """
 import argparse
 import contextlib
@@ -96,7 +99,7 @@ OWN_PLANTS = ("cross", "lag5")
 # version it ran at among its settings (served_keys, key CODE_KEY) and one with another version, or without the one
 # named here, is not current. A row that is not listed has not changed since; a change to a row's network, loss or
 # training that can move what it sees gets the day's date here and in hyperopts.js PLANTED_CODE.
-ROW_CODE = {"gnn_model": "2026-12-25"}
+ROW_CODE = {"gnn_model": "2026-12-25", "transformer_model": "2026-12-25"}
 CODE_KEY = "codeVersion"
 
 # The shapes a history is planted in. positional: `positions` columns, each drawn from `classes` values starting at
@@ -658,7 +661,7 @@ def run_control(model_type, params, shape="pick3", mode="ladder", seeds=SEEDS, d
     own_work = work is None
     work = work or tempfile.mkdtemp(prefix="planted-control-")
     started = time.time()
-    timeout = timeout or max(1800, int(days) * (int(train_seconds or 0) + 1200))
+    timeout = timeout or run_timeout(days, train_seconds)
     run = runner or (lambda specs: run_cell(specs, device=device, jobs=jobs, root=root, timeout=timeout))
     positional = s["kind"] == "positional"
     served_epochs = (params or {}).get("epochs")
@@ -833,10 +836,34 @@ def served_rows(served):
     return [model_type for model_type in ROWS if served.get(USE_KEYS[model_type], True)]
 
 
-# Rows whose network on the set games is another one than on the positional shapes (25 Dec 2026): there the GNN reads the
-# draw as a set and scores the numbers themselves (src/GNN.py), so a control on the Pick3 shape does not speak for it.
-# hyperopts.js PLANTED_SET_NETWORK says the same to the pages.
-SET_NETWORK = ("gnn_model",)
+# The rows run_game trains after all others, in this order (25 Dec 2026): the ones with a recurrent layer, the slowest
+# at pick3's served settings last. On the CPU a run of LSTM Base took about 20 minutes there and the row about two hours,
+# so first in line it used up a budget of 7200 s and no other row was checked; an epoch of UnifiedLstmGruTcn (batch 4,
+# 128 units) took more than three times as long as one of LSTM Base. The order of ROWS and served_rows stays: it is the
+# pages' (hyperopts.js PLANTED_ROWS).
+RUN_LAST = ("unified_lstm_tcn_model", "lstm_model", "lstm_smoothed_model", "unified_lstm_gru_tcn_model")
+# How long one run may take before it counts as hung, per day of the schedule: with a cap on the training seconds
+# 20 minutes above it, without one two hours (25 Dec 2026; 20 minutes before, too short for UnifiedLstmGruTcn's 60
+# epochs at pick3's served settings - it would have ended without a verdict every time)
+RUN_SPARE, RUN_UNCAPPED = 1200, 7200
+
+
+def run_timeout(days, train_seconds):
+    """The seconds after which a run is stopped as hung."""
+    return max(1800, int(days) * (int(train_seconds) + RUN_SPARE if train_seconds else RUN_UNCAPPED))
+
+
+def run_order(model_types):
+    """The rows in the order run_game trains them: as given, those of RUN_LAST at the end."""
+    model_types = list(model_types)
+    return [m for m in model_types if m not in RUN_LAST] + [m for m in RUN_LAST if m in model_types]
+
+
+# Rows whose network on the set games is another one than on the positional shapes (25 Dec 2026), so a control on the
+# Pick3 shape does not speak for them there: the GNN reads the draw as a set and scores the numbers themselves
+# (src/GNN.py), the Transformer reads all main numbers through one table and adds a score per number shared by all
+# places (src/TransformerModel.py). hyperopts.js PLANTED_SET_NETWORK says the same to the pages.
+SET_NETWORK = ("gnn_model", "transformer_model")
 SET_GAMES = ("lotto", "euromillions", "eurodreams", "vikinglotto", "keno")
 
 
@@ -873,11 +900,12 @@ def run_game(root, game, mode="ladder", shape=None, budget=0, record=False, run=
     "budget" / "error" / "network" (SET_NETWORK)}. With `record` a row whose control is current is skipped and a verdict is kept (STORE) as soon as
     its row is done, so a run that is stopped keeps what it finished. After `budget` seconds (0: none) no new row starts;
     the one running is finished. The served settings are read again before each row: a row whose parameters change
-    during the run is checked at the new ones. One row's failure never costs the others.
+    during the run is checked at the new ones. One row's failure never costs the others. The slow rows come last
+    (run_order), so a budget that ends early still leaves the quick rows checked.
     """
     shape = shape or shape_for(game)
     started, done = clock(), {}
-    for model_type in served_rows(served_settings(root, game)):
+    for model_type in run_order(served_rows(served_settings(root, game))):
         with contextlib.redirect_stdout(io.StringIO()):     # its line per manual override was printed once above
             served = served_settings(root, game)
         name = DISPLAY[model_type]
@@ -1135,6 +1163,16 @@ def _self_check():
     for code in ({}, {CODE_KEY: "2026-01-01"}):
         before = dict({k: v for k, v in of_gnn["settings"].items() if k != CODE_KEY}, **code)
         assert not is_current(dict(of_gnn, settings=before), {}), "the settings are the served ones, the code is not"
+    # the Transformer's the same (its reader of 25 Dec 2026): each row by its own version, a control of before is stale
+    transformer, _ = row_params("transformer_model", {})
+    of_transformer = {"model": "transformer_model", "settings": served_keys("transformer_model", transformer)}
+    assert of_transformer["settings"][CODE_KEY] == ROW_CODE["transformer_model"] and is_current(of_transformer, {})
+    assert not is_current(dict(of_transformer, settings={k: v for k, v in of_transformer["settings"].items() if k != CODE_KEY}), {})
+    # a version is not older than the method the row's own code writes in its training record
+    for model_type, module, constant in (("gnn_model", "GNN.py", "GRAPH_METHOD"), ("transformer_model", "TransformerModel.py", "READER_METHOD")):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), module)) as handle:
+            method = next(line.split('"')[1] for line in handle if line.startswith(f"{constant} = "))
+        assert ROW_CODE[model_type] >= method, (model_type, method, "a new method of the network needs a new version here")
     assert CODE_KEY not in keys and not is_current(dict(blind, settings=dict(blind["settings"], codeVersion="2026-12-25")), served)
     assert set(ROW_CODE) <= set(ROWS) and CODE_KEY not in trained_settings("gnn_model", dict(gnn, codeVersion="x")), "no setting of the network"
     # a control run by hand is kept per game and row, the newest in place of the one before (2026-12-23)
@@ -1173,6 +1211,11 @@ def _self_check_game():
     assert all(f'"{USE_KEYS[m]}", "{DISPLAY[m]}"' in predictor for m in ("lstm_model", "lstm_smoothed_model")), "Predictor.LSTM_ROWS"
     assert all(f'"{row[3]}", "{row[2]}", "{m}"' in predictor for m, row in ROWS.items() if row[3]), "Predictor.UNIFIED_DL_MODELS"
     assert USE_KEYS["unified_lstm_tcn_model"] == "useUnifiedLstmTcn" and served_rows({}) == list(ROWS)
+    # the slow rows last, the others as they stand in ROWS; a row a game does not serve is not added
+    assert set(RUN_LAST) < set(ROWS) and run_order(ROWS) == [m for m in ROWS if m not in RUN_LAST] + list(RUN_LAST)
+    assert all(m in RUN_LAST for m in ROWS if "lstm" in m) and not set(RUN_LAST) & {"transformer_model", "gnn_model", "autoencoder_model", "tcn_model"}, "a recurrent row waits"
+    assert run_timeout(2, 240) == 2880 and run_timeout(2, None) == 14400 and run_timeout(1, 0) == 7200 and run_timeout(1, 240) == 1800
+    assert run_order(["lstm_smoothed_model", "lstm_model", "gnn_model"]) == ["gnn_model", "lstm_model", "lstm_smoothed_model"] and run_order(["lstm_smoothed_model", "tcn_model"]) == ["tcn_model", "lstm_smoothed_model"]
     with tempfile.TemporaryDirectory() as root:
         params_file = os.path.join(root, "bestParams_pick3.json")
 
@@ -1233,14 +1276,27 @@ def _self_check_game():
         asked.clear()
         run_game(root, "pick3", run=run, log=said.append)
         assert len(asked) == 3 and load_records(root) == {}
-        # a set game: the GNN there is another network than on the control's draws, so it is not run; the others are
+        # every row on, a budget that ends after three rows (100 s each): the quick rows were checked, the recurrent rows wait
+        serve({})
+        asked.clear()
+        short = run_game(root, "pick3", run=run, log=said.append, clock=lambda: now[0], budget=250)
+        assert [a[0] for a in asked] == ["tcn_model", "transformer_model", "gnn_model"], asked
+        assert list(short)[-4:] == list(RUN_LAST) and short["lstm_model"] == short["autoencoder_model"] == "budget", short
+        asked.clear()
+        run_game(root, "pick3", run=run, log=said.append, clock=lambda: now[0])
+        assert [a[0] for a in asked] == run_order(ROWS), asked
+        # a set game: the GNN and the Transformer there are other networks than on the control's draws, so they are not
+        # run; the others are
         with open(os.path.join(root, "bestParams_keno.json"), "w") as handle:
             json.dump({}, handle)
         asked.clear()
         keno = run_game(root, "keno", run=run, log=said.append)
-        assert keno["gnn_model"] == "network" and len(asked) == len(ROWS) - 1 and "gnn_model" not in [a[0] for a in asked], keno
+        assert {m for m, r in keno.items() if r == "network"} == set(SET_NETWORK) == {"gnn_model", "transformer_model"}, keno
+        assert [a[0] for a in asked] == [m for m in run_order(ROWS) if m not in SET_NETWORK], asked
     assert other_network("keno", "gnn_model", "pick3") and other_network("lotto", "gnn_model", "pick3")
     assert not other_network("keno", "tcn_model", "pick3") and not other_network("pick3", "gnn_model", "pick3")
+    assert other_network("euromillions", "transformer_model", "pick3") and not other_network("pick3", "transformer_model", "pick3")
+    assert not other_network("jokerplus", "transformer_model", "joker6") and not other_network("shares", "transformer_model", "pick3")
     assert not other_network("cryptoweek", "gnn_model", "pick3") and not other_network("lotto", "gnn_model", "lotto6")
 
 

@@ -139,8 +139,8 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
             What the row could have shown stands under its name. It is trained on made-up draws with a known pattern, a digit that follows the previous one:
             one higher than the digit before it in the same position. The line gives how often that has to happen before the row sees it, and how often it
             still missed it. A weaker pattern, or one of another kind, can pass unseen. The made-up draws have the Pick3 shape (Joker+ has its own), so for
-            another game the line speaks of the row&apos;s settings, not of that game. The GNN is a different network on
-            Lotto, EuroMillions, EuroDreams, Vikinglotto and Keno, so there the line says that it is not known.
+            another game the line speaks of the row&apos;s settings, not of that game. The GNN and the Transformer are
+            different networks on Lotto, EuroMillions, EuroDreams, Vikinglotto and Keno, so there the line says that it is not known.
           </p>
           <p>
             &ldquo;Not checked yet at the served settings&rdquo;: no test since the row&apos;s settings or code last changed. On the server,{' '}

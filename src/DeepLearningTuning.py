@@ -118,7 +118,9 @@ LOCKBOX_NOTE = ("not withheld: the score is the validation loss on the last 20% 
 #       passed, a fair history clean, and it passes on the Joker+ shape; at window 12 it got 19%, was blind on the
 #       Joker+ shape, and was blind on pick3 at learning rate 0.003)
 #   Transformer: unchanged - its settings of before passed (window 30, learning rate 0.001, L2 0.0005, batch 16,
-#       4 heads, keyDim 32), so they are now its own
+#       4 heads, keyDim 32), so they are now its own. Measured on the network until 25 Dec 2026; the one since
+#       (src/TransformerModel.READER_METHOD) passed at them too, 3 of 3 seeds: 87% of the achievable gain against 47%
+#       at rho 0.5, 66% at 0.2, which the old one missed, and no false alarm on fair draws
 # Checked on the pick3 shape and - the strong plant only - on Joker+'s six digits, where all of them pass too. Not shown
 # to pass on a set game: on ten years of a lotto-shaped history no row tried read 'learns' (src/PlantedControl.py).
 # A row without tuned keys trains from fresh weights once after this change (its window and sizes are in the weights

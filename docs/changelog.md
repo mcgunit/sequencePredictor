@@ -4,7 +4,32 @@ What was decided, built, fixed, measured and found in this project, by date, new
 
 ## 25 December 2026
 
-Not live on this date. No changed page has been seen in a browser.
+The GNN, the words beside the label and the memorise rows went live on this date at 18:11; the Transformer did not. No changed page has been seen in a browser.
+
+### The Transformer read digits as quantities, and the average of the window
+
+*Pages: [models](models.md), [roadmap](roadmap.md)*
+
+**Found.** The row took a drawn digit as a quantity, so 9 and 0 were the two furthest apart, and it answered from the average state of all 30 draws, in which the newest is one of 30. On made-up Pick3 draws it missed a digit that follows the previous one on 28% of the draws instead of 10%. On Keno-shaped draws it missed a strong rule in 6 of 6.
+
+**Tried apart**, at Pick3's served settings, three seeds each:
+
+| | 28% pattern seen | Share of the gain, rule from five draws back |
+|---|---|---|
+| Row as it was | 0 of 3 | 44% |
+| A learned vector per value | 0 of 3 | 77% |
+| The state of the newest draw | 2 of 3 | 38% |
+| Both | 3 of 3 | 80% |
+
+**Built.** Both, on every game. On the set games all main numbers share one table of vectors and the output scores the numbers themselves. On three new seeds the 28% pattern is seen in 3 of 3 at the served and at the default settings, the 19% pattern in 1 of 3 and 2 of 3, the Keno rule in 3 of 3, and fair draws gave no false alarm in 12.
+
+**On the real draws** the new form reads *no better than the frequencies* on all seven games tried (Pick3, Joker+, Keno, Lotto, EuroMillions, crypto, shares; two seeds each, default settings). For the patterns above this says more than it did before: on Pick3 a rule of the 28% kind would have shown. It says nothing about weaker rules or other kinds. On Lotto and EuroMillions the check has too few windows to say much.
+
+**Rejected.** Keeping the average beside the newest state: no gain, not even on a digit favoured for 60 draws in a row. Larger starting vectors: weaker at 28%. The raw value beside the vectors, meant for the ordered values of the markets: no gain on crypto and shares.
+
+**Series break.** The row trains from fresh weights once on every game. The row test restarts it, and the rows that take its ticket in: both vote rows and the RL ticket on the set games, SubsetEnsemble and the RL ticket on Pick3, SubsetEnsemble on Joker+ and the market games. Its tuned values on Pick3 and Lotto were chosen on the earlier form.
+
+**The planted control of a whole game** starts with the quick rows. LSTM Base ran first and used up a budget of two hours on its own. A run without a time cap may now take four hours instead of 40 minutes before it is stopped as hung.
 
 ### The GNN could hardly tell which number was drawn
 
@@ -65,7 +90,7 @@ A separate review with its own seeds found the same, and one limit: when every K
 
 *Pages: [research](research.md), [roadmap](roadmap.md)*
 
-- A preprint of 24 December on a grid of communicating Transformer cells was read and compared with the `Transformer Model` row: a different design. It is roadmap item 19, behind a better `Transformer Model`, which a trial of this date shows to be possible.
+- A preprint of 24 December on a grid of communicating Transformer cells was read and compared with the `Transformer Model` row: a different design. It is roadmap item 19, behind the better `Transformer Model` above.
 - Pick3's table of each digit against the one before it is more even than fair draws give (p 0.0015, found by looking). The test on draws from 1 January 2027 is fixed on the roadmap.
 
 ## 23 December 2026

@@ -557,7 +557,7 @@ All quantum experiments remain subject to the repository's education and researc
 | Between the states | nothing | learned links between all cells |
 | Attention | over the whole window, both directions | within a cell, to earlier tokens only |
 | Position | fixed sine and cosine codes added to the input | rotary positions inside the attention |
-| Read-out | the average over all draws | the average over the top cells, per token |
+| Read-out | the state of the newest draw | the average over the top cells, per token |
 
 **Which structure it could find that the other rows may miss.** A sequence made by a rule with a memory of its own, such as a running total or a parity: the next value depends on a state built up over many draws, and tables of one draw against an earlier one look fair. The paper reports longer reach than a looped Transformer on sorting, addition and reversal, and parity solved up to length 1,000 after training on lengths up to 40.
 

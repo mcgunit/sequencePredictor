@@ -330,14 +330,14 @@ python3 -m src.PlantedControl --game pick3 --model unified_lstm_tcn_model --reco
 python3 -m src.PlantedControl --game pick3 --record --mode full --jobs 3 --budget 7200
 ```
 
-Without `--model` it goes through every deep-learning row the game serves, skips those whose control is still current and starts no new row after `--budget` seconds. A control is current while the served settings and the version of the row's code (`ROW_CODE`) are the ones it ran at.
+Without `--model` it goes through every deep-learning row the game serves, skips those whose control is still current and starts no new row after `--budget` seconds. The rows with a recurrent layer come last (`RUN_LAST`): on the CPU, LSTM Base alone takes about two hours on Pick3. For those rows the command is better run without a budget, overnight. A control is current while the served settings and the version of the row's code (`ROW_CODE`) are the ones it ran at.
 
 **What a pass says**: a dependency of this kind and size would be seen at these settings. It says nothing about a dependency of another kind, and nothing about the draws.
 
 **What a pass does not cover**:
 
 - *The game's shape.* Joker+ is checked on its own six-digit shape. Every other game is checked on the Pick3 shape (three digits), so a pass on Lotto, Keno, EuroMillions, EuroDreams, Vikinglotto or a market says nothing about the row's power on that game.
-- *The GNN on the set games.* It is another network there. The control is not run for it, and the page says that what it can see is not known.
+- *The GNN and the Transformer on the set games.* Each is another network there. The control is not run for them, and the page says that what they can see is not known.
 - *The validation share.* The control always holds 20% back, also for a row served at a share of 0.
 - *The length of the history.* The control uses the shape's own 3,607 draws, whatever `yearsOfHistory` is served. A change of the share or of the history length does not mark the control as outdated.
 
@@ -352,9 +352,9 @@ Measured on 22-23 December 2026, on the CPU, three seeds each, as the share of t
 | TCN | 50% | 23% |
 | GNN, in its form before 25 December | 66% | 33% |
 | Autoencoder | 63% | 19% |
-| Transformer | 53% | 30% |
+| Transformer, in its form before 25 December | 53% | 30% |
 
-- Every row passes at ρ 0.5 on both shapes. On the Pick3 shape only the GNN also passed at ρ 0.2, and none at 0.1 (what its present form sees is under [GNN Model](#structural--graph-based-analysis-gnn-model-srcgnnpy)); the weaker plants were not tried on the Joker+ shape.
+- Every row passes at ρ 0.5 on both shapes. On the Pick3 shape only the GNN also passed at ρ 0.2, and none at 0.1 (what the present forms see is under [GNN Model](#structural--graph-based-analysis-gnn-model-srcgnnpy) and [Transformer Model](#long-range-temporal-context-transformer-model-srctransformermodelpy)); the weaker plants were not tried on the Joker+ shape.
 - On a Lotto-shaped history (1,040 draws, about 200 validation windows) no row passed at any settings tried: the learning check's margin there is 0.09 to 0.16 nats and the rows gained 0.07 at most. A `counts-only` on a Lotto-type game is therefore weak evidence.
 - On 30 fair histories the learning check read `learns` 0 times (one row, the Autoencoder), which bounds its false passes at about 10% per seed.
 - Not checked: the control on the GPU under the real 240 s budget.
@@ -785,7 +785,30 @@ Weights of an earlier form of the network are not loaded (`_weights_fingerprint`
 
 ### Long-range temporal context: `Transformer Model` (`src/TransformerModel.py`)
 
-Sinusoidal positional encoding and pre-LN self-attention encoder blocks over a longer window (default 30 draws). Attention can weight any draw in the window regardless of distance. Same output head, NaN and checkpoint handling and fingerprinted weights as the other deep-learning rows. Keys `transformer_*`.
+Self-attention over a longer window (default 30 draws): every draw can look at every other draw, whatever the distance. Fixed sine and cosine codes tell the draws' places apart, followed by one or more pre-LN encoder blocks. Keys `transformer_*`.
+
+- **What goes in**: every drawn value has a learned vector of its own, and a draw is the sum of its values' vectors. A digit is a name here, not a quantity: 9 is as close to 0 as to 8.
+- **What is read out**: the state of the newest draw, after it has looked at the others.
+- **Positional games** (Pick3, Joker+, the market games): one table of vectors per position, so a 7 in the first place is not a 7 in the third.
+- **Set games** (Lotto, EuroMillions, EuroDreams, Vikinglotto, Keno): one table for all main numbers, one for each special column, and in the output a score per number that all places share. This is another network than on the positional games, so a planted control on Pick3-shaped draws does not speak for it.
+
+**What it was shown to see** (25 December 2026, made-up draws, three seeds that were not used in choosing the design; the share of what there is to gain in brackets):
+
+| Made-up draws | Form before 25 December | Present form |
+|---|---|---|
+| Pick3 shape and settings, a digit is the previous one plus 1 on 55% of the draws | 3 of 3 (46%) | 3 of 3 (86%) |
+| the same on 28% | 0 of 3 | 3 of 3 (58%) |
+| the same on 19% | 0 of 3 | 1 of 3 |
+| the same rule from five draws back, 55% | 3 of 3 (41%) | 3 of 3 (81%) |
+| the same rule from the next position, 55% | 3 of 3 (44%) | 3 of 3 (86%) |
+| Joker+ shape, default settings, 55% | 3 of 3 (27%) | 3 of 3 (81%) |
+| Keno shape, every number drawn comes back one higher with probability 0.5 | 0 of 6 (other seeds) | 3 of 3 |
+| the same with probability 0.3 | 0 of 3 | 0 of 3 |
+| Fair draws, Pick3 at two settings, Joker+ and Keno shape | 0 of 9 false alarms (Pick3 at one setting) | 0 of 12 false alarms |
+
+At the default settings the 19% pattern was seen in 2 of 3. On fair Keno-shaped draws the row fits more noise than its earlier form: its loss is 0.045 nats per position above that of the frequencies, against 0.023. A digit favoured for 60 draws in a row was seen in 1 of 3 at the stronger of two strengths, in none at the weaker.
+
+Weights of an earlier form of the network are not loaded (`_weights_fingerprint`), and the row's training record carries the date of its form (`method`). Self-check: `python3 -m src.TransformerModel`.
 
 ### Ticket construction: `RL Ticket Model` (`src/RLTicketModel.py`)
 

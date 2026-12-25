@@ -246,6 +246,24 @@ METHOD_CHANGES = (
         "pick3": ("GNN Model", "SubsetEnsemble Model", "RL Ticket Model"),
         "joker": ("GNN Model", "SubsetEnsemble Model"),   # the vote is off there today (JOKERPLUS_ENSEMBLE_FLAG)
         "market": ("GNN Model", "SubsetEnsemble Model")}},
+    # The Transformer row's own change of 25 Dec 2026 (src/TransformerModel.READER_METHOD: a learned vector per drawn
+    # value, the newest draw's state, the numbers scored on the set games), on every kind of game. A line of its own:
+    # the two changes can go live on different days, so each has its mark and its date; live together, the dates are one.
+    # Its ticket goes into the same rows as the graph row's, each looked up again:
+    #   set     both votes (Predictor.addWeightedEnsemblePrediction takes every row but the yardstick,
+    #           HyperoptEnsemble.EXCLUDED_ROWS leaves every deep-learning row a candidate) and the RL ticket
+    #           (RLTicketModel.feature_rows: every row but the variant, the Council and the RL rows)
+    #   pick3   the tuned vote and the RL ticket; the plain vote reads VoteRows.POSITIONAL_VOTE_DEFAULT_ROWS
+    #   joker   the tuned vote, off today (JOKERPLUS_ENSEMBLE_FLAG); no RL ticket there
+    #   market  the tuned vote; the position row reads the default voters, GARCH, the regime and the plain vote
+    # Not the meta-learners and the quantum rows: their columns are ModelFactory.BASE_MODEL_NAMES, no deep-learning row.
+    # Nor the Council (record) rows, as with the graph row: they are shown the tickets of the ten best-ranked rows, so this
+    # row is at most one of ten that a language model reads, and only while it ranks among them.
+    {"id": "Transformer build of 25 Dec 2026", "mark": ("Transformer Model", "2026-12-25"), "rows": {
+        "set": ("Transformer Model", "RL Ticket Model") + _VOTES,
+        "pick3": ("Transformer Model", "SubsetEnsemble Model", "RL Ticket Model"),
+        "joker": ("Transformer Model", "SubsetEnsemble Model"),
+        "market": ("Transformer Model", "SubsetEnsemble Model")}},
 )
 # The boosting rows change only with their served parameters (served_digests): {row: its key prefix in
 # bestParams_<game>.json}, and what production served on 23 Dec 2026 - the first report compares with these, so a reset
@@ -1693,7 +1711,7 @@ def _self_check():
         base = os.path.join(folder, "data", "database")
         stamp_change, dated_change = METHOD_CHANGES[1], METHOD_CHANGES[0]
 
-        def day_file(game, day, made, mark=None):
+        def day_file(game, day, made, mark=None, reader=None):
             rows = [{"name": "CatBoost Model", "predictions": [[1, 2, 3]]}]
             if mark == "vote":
                 rows.append({"name": "WeightedEnsemble Model", "predictions": [[1, 2, 3]], "methods": "2026-12-22"})
@@ -1701,6 +1719,9 @@ def _self_check():
                 rows.append({"name": "TCN Base Model", "predictions": [[1, 2, 3]], "trainingRecord": {"runs": 1}})
             elif mark in ("graph", "raw counts"):
                 rows.append({"name": "GNN Model", "predictions": [[1, 2, 3]], "trainingRecord": {"runs": 1, **({"method": "2026-12-25"} if mark == "graph" else {})}})
+            # the Transformer row: reader None = it did not run, "" = the code without a method, else the method it names
+            if reader is not None:
+                rows.append({"name": "Transformer Model", "predictions": [[1, 2, 3]], "trainingRecord": {"runs": 1, **({"method": reader} if reader else {})}})
             os.makedirs(os.path.join(base, game), exist_ok=True)
             with open(os.path.join(base, game, f"{day.year}-{day.month}-{day.day}.json"), "w") as handle:
                 json.dump({"realResult": [1, 2, 3], "madeAt": made, "currentPrediction": [], "newPrediction": rows}, handle)
@@ -1752,7 +1773,8 @@ def _self_check():
         # the graph row's change (25 Dec 2026) is read from its own training record: a ticket of the old graph carries
         # one too, without a method, and never fires it, nor do the marks of the build before; the readers of the graph
         # row break with it, the rows that do not read it keep their record. Late December's tickets, live on 2 Jan
-        graph_change = METHOD_CHANGES[2]
+        by_mark = {c["mark"][0]: c for c in METHOD_CHANGES if c.get("mark")}
+        graph_change, reader_change = by_mark["GNN Model"], by_mark["Transformer Model"]
         check("mark" in graph_change and all(graph_change["id"] not in late[g]["methods"] for g in ("keno", "jokerplus", "eurodreams")),
               f"the marks of the build before say nothing about the graph row: {late}")
         for game, days_of in (("pick3", range(27, 32)), ("crypto", range(27, 32))):
@@ -1771,6 +1793,38 @@ def _self_check():
               and all(series_break("pick3", row, after["pick3"]) == _as_date(after["pick3"]["methods"][stamp_change["id"]]) for row in ("WeightedEnsemble Model", "MetaLearner Model", "TCN Base Model"))
               and all("GNN Model" in graph_change["rows"][kind] for kind in ("set", "pick3", "joker", "market")),
               f"the graph row and the rows that read it, on every kind of game; no other: {after}")
+        # the Transformer row's change of the same date goes live later, on 6 Jan: its line reads its own row's record,
+        # so the graph row's mark never fires it, nor does a record without a method, with an older one, or of the
+        # memorise row. A break of the one moves none of the other; the rows that read both take the later
+        reader_new = reader_change["mark"][1]
+        for game, days_of, hour in (("pick3", (2, 3, 4), "08"), ("crypto", (2, 3, 4), "00"), ("euromillions", (1,), "05")):
+            for day in days_of:
+                day_file(game, date(2027, 1, day), f"2027-01-{day + 1:02d}T{hour}:20:00+00:00", "graph", reader={3: "2026-01-01", 4: None}.get(day, ""))
+        path = os.path.join(base, "pick3", "2027-1-4.json")
+        with open(path) as handle:
+            only_memorise = json.load(handle)
+        only_memorise["newPrediction"].append({"name": "Transformer Model · Memorise", "predictions": [[1, 2, 3]], "trainingRecord": {"runs": 1, "method": reader_new}})
+        with open(path, "w") as handle:
+            json.dump(only_memorise, handle)
+        waits = noted({"version": VERSION, "games": {**copy.deepcopy(after), "euromillions": _new_entry(None)}})
+        check(all(reader_change["id"] not in waits[g]["methods"] and graph_change["id"] in waits[g]["methods"] for g in ("pick3", "crypto", "euromillions")),
+              f"no mark of the new reader yet: {waits}")
+        for game, hour in (("pick3", "08"), ("crypto", "00"), ("euromillions", "05")):
+            day_file(game, date(2027, 1, 5), f"2027-01-06T{hour}:20:00+00:00", "graph", reader=reader_new)
+        day_file("pick3", date(2026, 12, 29), "2027-01-06T15:00:00+00:00", "graph", reader=reader_new)      # a day made again
+        both = noted({"version": VERSION, "games": copy.deepcopy(waits)})
+        check(all(both[g]["methods"] == {**waits[g]["methods"], reader_change["id"]: "2027-01-06"} for g in both), f"the first ticket of the new reader, the graph row's day unmoved: {both}")
+        fresh_look = noted({"version": VERSION, "games": {g: _new_entry(None) for g in both}})
+        check(all(fresh_look[g]["methods"] == both[g]["methods"] for g in both), f"both lines read in one run give the same two days: {fresh_look}")
+        sixth = date(2027, 1, 6)
+        check(all(series_break(g, row, both[g]) == sixth for g, rows in (
+                  ("pick3", ("Transformer Model", "SubsetEnsemble Model", "RL Ticket Model")), ("crypto", ("Transformer Model", "SubsetEnsemble Model")),
+                  ("euromillions", ("Transformer Model", "WeightedEnsemble Model", "SubsetEnsemble Model", "RL Ticket Model"))) for row in rows)
+              and all(series_break(g, row, both[g]) == series_break(g, row, waits[g]) != sixth for g, rows in (
+                  ("pick3", ("GNN Model", "WeightedEnsemble Model", "MetaLearner Model", "QuantumMetaLearner Model", "LSTM Base Model")),
+                  ("crypto", ("GNN Model", "WeightedEnsemble Model", "RL Position Model")), ("euromillions", ("GNN Model", "MetaLearner Model", "TCN Base Model"))) for row in rows)
+              and all("Transformer Model" in reader_change["rows"][kind] for kind in ("set", "pick3", "joker", "market")),
+              f"the Transformer row and the rows that read it; no other: {both}")
         # a ticket rewritten after its draw closed is no live ticket, also on the newest day
         day_file("vikinglotto", date(2026, 12, 23), "2026-12-30T21:00:00+00:00", "vote")
         check("methods" not in noted({"version": VERSION, "games": {"vikinglotto": _new_entry(None)}})["vikinglotto"],
@@ -1814,10 +1868,11 @@ def _self_check():
                  for t in node.targets if getattr(t, "id", None) in ("METHODS_KEY", "METHODS_SINCE")}
     check(marks == {"METHODS_KEY": "methods", "METHODS_SINCE": [c["stamp"] for c in METHOD_CHANGES if c.get("stamp")][-1]},
           f"the newest METHOD_CHANGES line with a stamp reads the one the vote rows carry (a new METHODS_SINCE needs a line): {marks}")
-    with open(os.path.join(root, "src", "GNN.py")) as handle:
-        method = [node.value.value for node in ast.parse(handle.read()).body if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == "GRAPH_METHOD"]
-    check(method == [[c["mark"][1] for c in METHOD_CHANGES if c.get("mark", ("",))[0] == "GNN Model"][-1]],
-          f"the newest line of the graph row reads the method its code writes (a new GRAPH_METHOD needs a line): {method}")
+    for row, module, constant in (("GNN Model", "GNN.py", "GRAPH_METHOD"), ("Transformer Model", "TransformerModel.py", "READER_METHOD")):
+        with open(os.path.join(root, "src", module)) as handle:
+            method = [node.value.value for node in ast.parse(handle.read()).body if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == constant]
+        check(method == [[c["mark"][1] for c in METHOD_CHANGES if c.get("mark", ("",))[0] == row][-1]],
+              f"the newest line of the {row} reads the method its code writes (a new {constant} needs a line): {method}")
     check(set(SERVED_AT_START) == {g for g in GAMES if kind_of(g) != "market"} and all(set(v) <= set(SERVED_ROWS) for v in SERVED_AT_START.values())
           and len({c["id"] for c in METHOD_CHANGES}) == len(METHOD_CHANGES) and all(set(c["rows"]) <= {"set", "pick3", "joker", "market"} | set(GAMES) for c in METHOD_CHANGES),
           "the change and parameter tables name known games and rows")

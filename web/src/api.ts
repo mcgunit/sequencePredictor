@@ -3657,7 +3657,7 @@ export type HyperoptApplied = { by: string; at: string; what: 'gate' | 'challeng
 // that study would write). label: 'blind at these settings', 'sees a planted signal down to rho ...', or 'not checked at the served
 // settings' when it is not current; verdict: the control's own words whatever is served. words (25 Dec 2026): the same in the reader's
 // terms, 'sees a digit that follows the previous one 28% of the time instead of 10%, not 19%'; far: what the plant five draws back showed,
-// on its own (null: not run); outdated: why it is not current - the row's settings, or its code, changed since. status 'error' / 'not run': no verdict (note says why).
+// on its own (null: not run); outdated: why it is not current - the row's settings, or its code, changed since, or the row is another network on this game. status 'error' / 'not run': no verdict (note says why).
 export type PlantedCell = { plant: string; rho: number; learns: number; seeds: number; passed: boolean; recovered: number | null };
 export type PlantedControl = {
   model: string | null; row: string | null; status: 'passed' | 'blind' | 'error' | 'not run'; current: boolean; blind: boolean; passed: boolean;

@@ -57,11 +57,13 @@ export function SeesLines({ l, game, row }: { l: LearningCheck | null; game: str
     </>
   );
 }
-// On the set games the GNN reads a draw as a set and scores the numbers themselves: another network than the one a
-// control on Pick3- or Joker+-shaped draws trains, so no control speaks for it there (hyperopts.js PLANTED_SET_NETWORK)
+// On the set games the GNN and the Transformer read a draw as a set and score the numbers themselves: other networks than
+// the ones a control on Pick3- or Joker+-shaped draws trains, so no control speaks for them there (hyperopts.js
+// PLANTED_SET_NETWORK; test/hyperopts.test.js holds the two lists together)
+const SET_NETWORK_ROWS = ['GNN Model', 'Transformer Model'];
 const SET_GAMES = ['lotto', 'euromillions', 'eurodreams', 'vikinglotto', 'keno'];
-export const otherNetwork = (game?: string, row?: string): boolean => row === 'GNN Model' && SET_GAMES.includes(game ?? '');
-export const NETWORK_TITLE = 'Planted control: the made-up draws have the Pick3 shape, and on this game the GNN is a different network. How strong a pattern it would see here is not known.';
+export const otherNetwork = (game?: string, row?: string): boolean => SET_NETWORK_ROWS.includes(row ?? '') && SET_GAMES.includes(game ?? '');
+export const NETWORK_TITLE = 'Planted control: the made-up draws have the Pick3 shape, and on this game the row is a different network. How strong a pattern it would see here is not known.';
 export const UNCHECKED_TITLE = 'Planted control: not checked yet at the served settings, so nothing says how strong a pattern this row would see.';
 
 // Whether the row's probabilities move between its validation windows; '' for a check without the numbers

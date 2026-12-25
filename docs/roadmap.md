@@ -9,7 +9,7 @@ This page lists what is open or partly open in the project: for each item, what 
 | Lottery | best-combination search on profit; tuners and meta-learners on profit; lotto multi-pick (item 10); positional soft vote (item 7); Council rows on the market games (item 12); the backtest record for the rows it does not cover yet (item 13) |
 | Markets | item 11: the paper trader's record, a tuner for its rules, the month games in the tuning and the controls; item 4: Bolero tiers, the order-book review, sentiment feeds, the first shares tuning reading, the RL Position Model's objective |
 | Users' side | a beginners' page |
-| Research | the next research build: exact randomness tests and a forward ledger; item 6: Q2 extensions, Q3, Q4; dead deep-learning settings; the deep-learning tuner's lockbox; a planted control for the set games; the control readings; an experiment: tuning the Council's row models (item 14); two newer foundation rows, Chronos-3 and Timestral (item 18); a neural network of Transformers, after a better `Transformer Model` (item 19) |
+| Research | the next research build: exact randomness tests and a forward ledger; item 6: Q2 extensions, Q3, Q4; dead deep-learning settings; the deep-learning tuner's lockbox; a planted control for the set games; the control readings; an experiment: tuning the Council's row models (item 14); two newer foundation rows, Chronos-3 and Timestral (item 18); a neural network of Transformers, and the `TCN Base Model` row's input (item 19) |
 | Platform | item 8: notifications to a chat app (Telegram or similar), low priority; item 9: day files to SQLite; cleanup |
 
 ## Research-first execution order (22 December 2026)
@@ -327,20 +327,11 @@ The item tests newer technology against the same controls and is not an expected
 
 ### 19. A neural network of Transformers (NNT), with smaller steps first
 
-**Built.** Nothing. What an NNT is, how far the `Transformer Model` row is from it and what the paper does not show: [research](research.md#candidate-method-a-neural-network-of-transformers-nnt).
+**Built.** Step 1, the better `Transformer Model` row: [models](models.md#long-range-temporal-context-transformer-model-srctransformermodelpy). Of the NNT itself nothing. What it is, how far the row is from it and what the paper does not show: [research](research.md#candidate-method-a-neural-network-of-transformers-nnt).
 
-**What.** Find out whether a grid of small Transformer cells that share one block and exchange their states can see a rule with a memory (a running total, a parity) that no row in use can see. The smaller steps come first, because they are cheaper, and because an NNT compared with a weak Transformer would look better than it is.
+**What.** Find out whether a grid of small Transformer cells that share one block and exchange their states can see a rule with a memory (a running total, a parity) that no row in use can see. The smaller step came first, because it is cheaper, and because an NNT compared with a weak Transformer would look better than it is.
 
-**Step 1, the `Transformer Model` row itself.** It reads a digit as a quantity, so 9 and 0 are far apart, and it averages the states of all draws in the window. A trial on 25 December 2026 gave each value its own learned vector and read the state of the newest draw beside the average, at Pick3's served settings, on planted histories in which a digit follows the previous one (three seeds each, two days of 60 epochs):
-
-| The next digit is the previous one plus 1 | Row as it is | Trial version |
-|---|---|---|
-| 55% of the time instead of 10% | seen in 3 of 3, 48% of the possible gain | seen in 3 of 3, 92% |
-| 28% | seen in 0 of 3 | seen in 3 of 3, 50% |
-| 19% | 0 of 3 | 0 of 3 |
-| fair draws | 0 of 3 false alarms | 0 of 3 |
-
-The state of the newest draw favours exactly this plant, and the two changes were not tried apart. Still to do: each change on its own, plants from more than one draw back, the set games, and the same question for the `TCN Base Model` row, the only other network that reads the drawn values as quantities (the LSTM, the two unified rows and the Autoencoder have a learned vector per value).
+**What remains of step 1.** The `TCN Base Model` row is now the only network that reads the drawn values as quantities. In a trial of 25 December 2026 a learned vector per value, with the state of the newest draw read beside the average, took it from 50% to 77% of the possible gain on a digit that follows the previous one 55% of the time, and from 0 of 3 to 2 of 3 seeds at 28%, without a false alarm on fair draws. Not built.
 
 **Step 2, the NNT.**
 
@@ -354,7 +345,7 @@ The state of the newest draw favours exactly this plant, and the two changes wer
 - *A Toeplitz network* (a learned weight per distance between draws, no attention): for rules of the kind "so many draws ago", where the planted controls find the present GNN weak.
 - *A network with links that change over time*: the smallest step, as the TCN and LSTM rows cover most of it.
 
-**Done when.** Step 1 is decided on planted and fair histories, and the NNT has either found a planted rule that none of its comparisons finds, or is recorded as not doing so.
+**Done when.** The TCN question is decided, and the NNT has either found a planted rule that none of its comparisons finds, or is recorded as not doing so.
 
 ### Later, only if the tracked results justify it
 
