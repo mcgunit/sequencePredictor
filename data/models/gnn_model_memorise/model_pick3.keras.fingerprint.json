@@ -5,8 +5,8 @@
   "specialNumClasses": 0,
   "gcn_units": 64,
   "num_gcn_layers": 1,
-  "embedding_dim": 32,
-  "window_size": 6,
+  "embedding_dim": 16,
+  "window_size": 12,
   "node_feature_count": 4,
   "positional_readout": true,
   "weightsVersion": 2

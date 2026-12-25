@@ -4,9 +4,9 @@
   "specialColumnCount": 0,
   "specialNumClasses": 0,
   "gcn_units": 32,
-  "num_gcn_layers": 2,
-  "embedding_dim": 32,
-  "window_size": 6,
+  "num_gcn_layers": 1,
+  "embedding_dim": 16,
+  "window_size": 12,
   "node_feature_count": 4,
   "positional_readout": true,
   "weightsVersion": 2

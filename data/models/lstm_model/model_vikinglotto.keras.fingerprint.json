@@ -3,14 +3,8 @@
   "num_classes": 48,
   "digitsPerDraw": 7,
   "specialColumnCount": 1,
-  "specialNumClasses": 8,
-  "num_lstm_layers": 1,
-  "num_bidirectional_layers": 1,
+  "specialNumClasses": 5,
   "lstm_units": 128,
-  "bidirectional_lstm_units": 128,
-  "useFinalLSTMLayer": false,
   "window_size": 10,
-  "num_heads": 2,
-  "key_dim": 16,
   "weightsVersion": 2
 }

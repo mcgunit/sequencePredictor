@@ -4,14 +4,8 @@
   "digitsPerDraw": 3,
   "specialColumnCount": 0,
   "specialNumClasses": 0,
-  "num_lstm_layers": 1,
-  "num_bidirectional_layers": 1,
   "lstm_units": 16,
-  "bidirectional_lstm_units": 32,
-  "useFinalLSTMLayer": false,
   "window_size": 12,
-  "num_heads": 2,
-  "key_dim": 16,
   "labelSmoothedLoss": true,
   "weightsVersion": 2
 }

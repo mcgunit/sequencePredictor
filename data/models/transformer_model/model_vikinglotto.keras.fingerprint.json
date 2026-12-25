@@ -3,7 +3,7 @@
   "num_classes": 48,
   "digitsPerDraw": 7,
   "specialColumnCount": 1,
-  "specialNumClasses": 8,
+  "specialNumClasses": 5,
   "d_model": 64,
   "num_layers": 2,
   "num_heads": 4,

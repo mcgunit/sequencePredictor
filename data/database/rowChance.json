@@ -1,119 +1,157 @@
 {
   "version": 1,
-  "rule": "per row on its live draws: lottery against the exact fair-draw null (hypergeometric, pick3 distinct digits, Joker+ runs), markets against its own tickets shuffled within blocks of 7 live days or weeks (20000 permutations); Holm at 0.05 over the rows with at least minDrawsForRanking live draws; followed from the first Sunday its record read p < 0.05, judged once on as many new live draws as flagged it (at most 52): confirmed at p < 0.01",
+  "rule": "per row on its live draws: lottery against the exact fair-draw null (hypergeometric, pick3 digits in place, Joker+ runs), markets against its own tickets shuffled within blocks of 7 live days or weeks (20000 permutations); Holm at 0.05 over the rows with at least minDrawsForRanking live draws; followed from the first Sunday its record read p < 0.05, judged on new live draws - as many as give 50% power at +20% hits, 52 to a year's draws (156 at most) - confirmed at p < 0.01; after 'not confirmed' flagged again on the draws after that verdict only, judged at 0.005 and 0.0025",
   "games": {
     "crypto": {
       "checkedThrough": "2026-12-20",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
+      "rules": 2,
+      "methods": {"build of 23 Dec 2026": "2026-12-24", "code of 22 Dec 2026": "2026-12-23"},
+      "served": {"CatBoost Model": "c5775afb", "LightGBM Model": "08e87f20", "XGBoost Model": "08e87f20"},
       "rows": {
-        "Regime HMM Model": {"decidedOn": "2026-11-05", "flagDraws": 17, "flagMean": 0.4706, "flagNull": 0.2857, "flagP": 0.04335, "mean": 0.6471, "null": 0.7507, "p": 0.8428, "since": "2026-10-18", "state": "not confirmed", "verdictAt": "2026-11-04", "verdictLength": 17},
-        "TCN Base Model": {"decidedOn": "2026-12-02", "flagDraws": 24, "flagMean": 1.25, "flagNull": 1.0456, "flagP": 0.01065, "mean": 0.4167, "null": 0.5278, "p": 0.9873, "since": "2026-11-08", "state": "not confirmed", "verdictAt": "2026-12-01", "verdictLength": 24}
+        "Regime HMM Model": {"alpha": 0.01, "attempt": 1, "decidedOn": "2026-12-23", "edge": 0.1339, "flagDraws": 17, "flagMean": 0.4706, "flagNull": 0.2857, "flagP": 0.04335, "forwardDiff": 0.1124, "forwardP": 0.2161, "mean": 0.6923, "null": 0.6694, "p": 0.4149, "past": [{"attempt": 1, "mean": 0.6471, "null": 0.7507, "p": 0.8428, "reopened": true, "since": "2026-10-18", "state": "not confirmed", "verdictAt": "2026-11-04", "verdictLength": 17}], "power": 0.4334, "reopened": true, "since": "2026-10-18", "state": "not confirmed", "verdictAt": "2026-12-09", "verdictLength": 52},
+        "TCN Base Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": null, "flagDraws": 24, "flagMean": 1.25, "flagNull": 1.0456, "flagP": 0.01065, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "past": [{"attempt": 1, "mean": 0.4167, "null": 0.5278, "p": 0.9873, "reopened": true, "since": "2026-11-08", "state": "not confirmed", "verdictAt": "2026-12-01", "verdictLength": 24}], "power": null, "reopened": true, "seriesBreak": "2026-12-24", "since": "2026-11-08", "state": "running", "verdictAt": null, "verdictLength": 52}
       }
     },
     "cryptomonth": {
       "checkedThrough": "2026-12-20",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
+      "rules": 2,
       "rows": {}
     },
     "cryptoweek": {
       "checkedThrough": "2026-12-20",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
+      "rules": 2,
+      "served": {"CatBoost Model": "c5775afb", "LightGBM Model": "08e87f20", "XGBoost Model": "08e87f20"},
       "rows": {}
     },
     "eurodreams": {
       "checkedThrough": "2026-12-20",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
+      "rules": 2,
+      "seriesBreaks": {"CatBoost Model": "2026-12-25", "CatBoostMultiLabel Model": "2026-12-25", "LightGBM Model": "2026-12-25", "LightGBMMultiLabel Model": "2026-12-25", "XGBoost Model": "2026-12-25", "XGBoostMultiLabel Model": "2026-12-25"},
+      "methods": {"build of 23 Dec 2026": "2026-12-25", "code of 22 Dec 2026": "2026-12-25"},
+      "served": {"CatBoost Model": "d48b1e47", "CatBoostMultiLabel Model": "e83786fc", "LightGBM Model": "4f8f578b", "LightGBMMultiLabel Model": "5b0a2ebf", "XGBoost Model": "72ba1279", "XGBoostMultiLabel Model": "5bf2205d"},
       "rows": {
-        "LaplaceMonteCarlo Model": {"decidedOn": null, "flagDraws": 77, "flagMean": 1.0649, "flagNull": 0.9, "flagP": 0.04628, "mean": null, "null": null, "p": null, "since": "2026-10-25", "state": "running", "verdictAt": null, "verdictLength": 52},
-        "QuantumMetaLearner Model": {"decidedOn": null, "flagDraws": 17, "flagMean": 1.2941, "flagNull": 0.9, "flagP": 0.03652, "mean": null, "null": null, "p": null, "since": "2026-11-01", "state": "running", "verdictAt": null, "verdictLength": 17}
+        "LaplaceMonteCarlo Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 0.18, "flagDraws": 77, "flagMean": 1.0649, "flagNull": 0.9, "flagP": 0.04628, "freshFrom": "2026-12-25", "mean": null, "null": null, "p": null, "power": 0.4437, "seriesBreak": "2026-12-25", "since": "2026-10-25", "state": "running", "verdictAt": null, "verdictLength": 104},
+        "QuantumMetaLearner Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 0.18, "flagDraws": 17, "flagMean": 1.2941, "flagNull": 0.9, "flagP": 0.03652, "freshFrom": "2026-12-25", "mean": null, "null": null, "p": null, "power": 0.4437, "seriesBreak": "2026-12-25", "since": "2026-11-01", "state": "running", "verdictAt": null, "verdictLength": 104}
       }
     },
     "euromillions": {
       "checkedThrough": "2026-12-20",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
+      "rules": 2,
+      "methods": {"code of 22 Dec 2026": "2026-12-23"},
+      "served": {"CatBoost Model": "f17a2969", "CatBoostMultiLabel Model": "0090299b", "LightGBM Model": "41ead14c", "LightGBMMultiLabel Model": "9e8bf213", "XGBoost Model": "e3d10f71", "XGBoostMultiLabel Model": "c646c267"},
       "rows": {
-        "CatBoost Model": {"decidedOn": "2026-10-31", "flagDraws": 10, "flagMean": 0.9, "flagNull": 0.5, "flagP": 0.04991, "mean": 0.6, "null": 0.5, "p": 0.3831, "since": "2026-09-27", "state": "not confirmed", "verdictAt": "2026-10-30", "verdictLength": 10}
+        "CatBoost Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 0.1, "flagDraws": 10, "flagMean": 0.9, "flagNull": 0.5, "flagP": 0.04991, "mean": null, "null": null, "p": null, "past": [{"attempt": 1, "mean": 0.6, "null": 0.5, "p": 0.3831, "reopened": true, "since": "2026-09-27", "state": "not confirmed", "verdictAt": "2026-10-30", "verdictLength": 10}], "power": 0.1922, "reopened": true, "since": "2026-09-27", "state": "running", "verdictAt": null, "verdictLength": 104}
       }
     },
     "jokerplus": {
       "checkedThrough": "2026-12-20",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
+      "rules": 2,
+      "seriesBreaks": {"CatBoost Model": "2026-12-24", "LightGBM Model": "2026-12-24"},
+      "methods": {"build of 23 Dec 2026": "2026-12-24", "code of 22 Dec 2026": "2026-12-23"},
+      "served": {"CatBoost Model": "9b7c2c3a", "LightGBM Model": "77c79464", "XGBoost Model": "08e87f20"},
       "rows": {
-        "LightGBM Model": {"decidedOn": "2026-12-23", "flagDraws": 51, "flagMean": 0.3529, "flagNull": 0.2222, "flagP": 0.04955, "mean": 0.2353, "null": 0.2222, "p": 0.4583, "since": "2026-11-01", "state": "not confirmed", "verdictAt": "2026-12-22", "verdictLength": 51}
+        "LightGBM Model": {"alpha": 0.01, "attempt": 1, "decidedOn": "2026-12-23", "flagDraws": 51, "flagMean": 0.3529, "flagNull": 0.2222, "flagP": 0.04955, "mean": 0.2353, "null": 0.2222, "p": 0.4583, "since": "2026-11-01", "state": "not confirmed", "verdictAt": "2026-12-22", "verdictLength": 51}
       }
     },
     "keno": {
       "checkedThrough": "2026-12-20",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
+      "rules": 2,
+      "seriesBreaks": {"CatBoost Model": "2026-12-24", "CatBoostMultiLabel Model": "2026-12-24", "LightGBM Model": "2026-12-24", "LightGBMMultiLabel Model": "2026-12-24", "XGBoost Model": "2026-12-24", "XGBoostMultiLabel Model": "2026-12-24"},
+      "methods": {"build of 23 Dec 2026": "2026-12-24", "code of 22 Dec 2026": "2026-12-23"},
+      "served": {"CatBoost Model": "86edd9f0", "CatBoostMultiLabel Model": "99ae582c", "LightGBM Model": "c99a0bc9", "LightGBMMultiLabel Model": "551ff977", "XGBoost Model": "5fa303a1", "XGBoostMultiLabel Model": "bc9e7f26"},
       "rows": {
-        "Autoencoder Model": {"decidedOn": null, "flagDraws": 55, "flagMean": 6.0, "flagNull": 5.5221, "flagP": 0.02085, "mean": null, "null": null, "p": null, "since": "2026-11-01", "state": "running", "verdictAt": null, "verdictLength": 52},
-        "GNN Model": {"decidedOn": null, "flagDraws": 55, "flagMean": 6.1818, "flagNull": 5.7143, "flagP": 0.0244, "mean": null, "null": null, "p": null, "since": "2026-11-01", "state": "running", "verdictAt": null, "verdictLength": 52},
-        "LSTM Smoothed Model": {"decidedOn": "2026-12-18", "flagDraws": 25, "flagMean": 6.32, "flagNull": 5.7029, "flagP": 0.04174, "mean": 5.64, "null": 5.7143, "p": 0.6067, "since": "2026-11-22", "state": "not confirmed", "verdictAt": "2026-12-17", "verdictLength": 25},
-        "MarkovBayesian Model": {"decidedOn": "2026-11-19", "flagDraws": 215, "flagMean": 5.9721, "flagNull": 5.7143, "flagP": 0.01486, "mean": 5.8077, "null": 5.7143, "p": 0.3618, "since": "2026-09-27", "state": "not confirmed", "verdictAt": "2026-11-18", "verdictLength": 52},
-        "QuantumMetaLearner Model": {"decidedOn": "2026-12-14", "flagDraws": 48, "flagMean": 6.1458, "flagNull": 5.7143, "flagP": 0.04531, "mean": 5.7083, "null": 5.7143, "p": 0.5252, "since": "2026-10-25", "state": "not confirmed", "verdictAt": "2026-12-13", "verdictLength": 48},
-        "TCN Base Model": {"decidedOn": "2026-12-18", "flagDraws": 46, "flagMean": 6.1957, "flagNull": 5.7143, "flagP": 0.03219, "mean": 5.7174, "null": 5.7143, "p": 0.5111, "since": "2026-11-01", "state": "not confirmed", "verdictAt": "2026-12-17", "verdictLength": 46},
-        "Transformer Model": {"decidedOn": null, "flagDraws": 55, "flagMean": 6.2364, "flagNull": 5.7143, "flagP": 0.01378, "mean": null, "null": null, "p": null, "since": "2026-11-01", "state": "running", "verdictAt": null, "verdictLength": 52},
-        "UnifiedLstmGruTcn Model": {"decidedOn": null, "flagDraws": 61, "flagMean": 6.0492, "flagNull": 5.6581, "flagP": 0.04094, "mean": null, "null": null, "p": null, "since": "2026-11-15", "state": "running", "verdictAt": null, "verdictLength": 52},
-        "WeightedEnsemble Model": {"decidedOn": null, "flagDraws": 95, "flagMean": 6.0105, "flagNull": 5.7143, "flagP": 0.04987, "mean": null, "null": null, "p": null, "since": "2026-11-22", "state": "running", "verdictAt": null, "verdictLength": 52}
+        "Autoencoder Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 1.1429, "flagDraws": 55, "flagMean": 6.0, "flagNull": 5.5221, "flagP": 0.02085, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "power": 0.991, "seriesBreak": "2026-12-24", "since": "2026-11-01", "state": "running", "verdictAt": null, "verdictLength": 52},
+        "GNN Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 1.1429, "flagDraws": 55, "flagMean": 6.1818, "flagNull": 5.7143, "flagP": 0.0244, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "power": 0.991, "seriesBreak": "2026-12-24", "since": "2026-11-01", "state": "running", "verdictAt": null, "verdictLength": 52},
+        "LSTM Smoothed Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 1.1429, "flagDraws": 25, "flagMean": 6.32, "flagNull": 5.7029, "flagP": 0.04174, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "past": [{"attempt": 1, "mean": 5.64, "null": 5.7143, "p": 0.6067, "reopened": true, "since": "2026-11-22", "state": "not confirmed", "verdictAt": "2026-12-17", "verdictLength": 25}], "power": 0.991, "reopened": true, "seriesBreak": "2026-12-24", "since": "2026-11-22", "state": "running", "verdictAt": null, "verdictLength": 52},
+        "MarkovBayesian Model": {"alpha": 0.01, "attempt": 1, "decidedOn": "2026-11-19", "flagDraws": 215, "flagMean": 5.9721, "flagNull": 5.7143, "flagP": 0.01486, "mean": 5.8077, "null": 5.7143, "p": 0.3618, "since": "2026-09-27", "state": "not confirmed", "verdictAt": "2026-11-18", "verdictLength": 52},
+        "QuantumMetaLearner Model": {"alpha": 0.01, "attempt": 1, "decidedOn": "2026-12-14", "flagDraws": 48, "flagMean": 6.1458, "flagNull": 5.7143, "flagP": 0.04531, "mean": 5.7083, "null": 5.7143, "p": 0.5252, "since": "2026-10-25", "state": "not confirmed", "verdictAt": "2026-12-13", "verdictLength": 48},
+        "TCN Base Model": {"alpha": 0.01, "attempt": 1, "decidedOn": "2026-12-18", "flagDraws": 46, "flagMean": 6.1957, "flagNull": 5.7143, "flagP": 0.03219, "mean": 5.7174, "null": 5.7143, "p": 0.5111, "since": "2026-11-01", "state": "not confirmed", "verdictAt": "2026-12-17", "verdictLength": 46},
+        "Transformer Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 1.1429, "flagDraws": 55, "flagMean": 6.2364, "flagNull": 5.7143, "flagP": 0.01378, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "power": 0.991, "seriesBreak": "2026-12-24", "since": "2026-11-01", "state": "running", "verdictAt": null, "verdictLength": 52},
+        "UnifiedLstmGruTcn Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 1.1429, "flagDraws": 61, "flagMean": 6.0492, "flagNull": 5.6581, "flagP": 0.04094, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "power": 0.991, "seriesBreak": "2026-12-24", "since": "2026-11-15", "state": "running", "verdictAt": null, "verdictLength": 52},
+        "WeightedEnsemble Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 1.1429, "flagDraws": 95, "flagMean": 6.0105, "flagNull": 5.7143, "flagP": 0.04987, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "power": 0.991, "seriesBreak": "2026-12-24", "since": "2026-11-22", "state": "running", "verdictAt": null, "verdictLength": 52}
       }
     },
     "lotto": {
       "checkedThrough": "2026-12-20",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
+      "rules": 2,
+      "seriesBreaks": {"CatBoost Model": "2026-12-24", "CatBoostMultiLabel Model": "2026-12-24", "LightGBM Model": "2026-12-24", "LightGBMMultiLabel Model": "2026-12-24", "XGBoost Model": "2026-12-24", "XGBoostMultiLabel Model": "2026-12-24"},
+      "methods": {"build of 23 Dec 2026": "2026-12-24", "code of 22 Dec 2026": "2026-12-24"},
+      "served": {"CatBoost Model": "51a9e3cb", "CatBoostMultiLabel Model": "1f3bc359", "LightGBM Model": "b98d120c", "LightGBMMultiLabel Model": "4a91962b", "XGBoost Model": "72575de0", "XGBoostMultiLabel Model": "15d2744b"},
       "rows": {
-        "Autoencoder Model": {"decidedOn": "2026-12-06", "flagDraws": 14, "flagMean": 1.2857, "flagNull": 0.8, "flagP": 0.01972, "mean": 0.6429, "null": 0.8, "p": 0.8204, "since": "2026-10-18", "state": "not confirmed", "verdictAt": "2026-12-05", "verdictLength": 14},
-        "ClassicalSVM Model": {"decidedOn": "2026-12-13", "flagDraws": 10, "flagMean": 1.3, "flagNull": 0.8, "flagP": 0.04001, "mean": 1.2, "null": 0.8, "p": 0.08313, "since": "2026-11-08", "state": "not confirmed", "verdictAt": "2026-12-12", "verdictLength": 10},
-        "Transformer Model": {"decidedOn": "2026-11-08", "flagDraws": 10, "flagMean": 1.3, "flagNull": 0.8, "flagP": 0.04001, "mean": 0.7, "null": 0.8, "p": 0.719, "since": "2026-10-04", "state": "not confirmed", "verdictAt": "2026-11-07", "verdictLength": 10},
-        "WeightedEnsemble Model": {"decidedOn": null, "flagDraws": 20, "flagMean": 1.15, "flagNull": 0.8, "flagP": 0.03582, "mean": null, "null": null, "p": null, "since": "2026-10-18", "state": "running", "verdictAt": null, "verdictLength": 20}
+        "Autoencoder Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 0.16, "flagDraws": 14, "flagMean": 1.2857, "flagNull": 0.8, "flagP": 0.01972, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "past": [{"attempt": 1, "mean": 0.6429, "null": 0.8, "p": 0.8204, "reopened": true, "since": "2026-10-18", "state": "not confirmed", "verdictAt": "2026-12-05", "verdictLength": 14}], "power": 0.3742, "reopened": true, "seriesBreak": "2026-12-24", "since": "2026-10-18", "state": "running", "verdictAt": null, "verdictLength": 104},
+        "ClassicalSVM Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 0.16, "flagDraws": 10, "flagMean": 1.3, "flagNull": 0.8, "flagP": 0.04001, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "past": [{"attempt": 1, "mean": 1.2, "null": 0.8, "p": 0.08313, "reopened": true, "since": "2026-11-08", "state": "not confirmed", "verdictAt": "2026-12-12", "verdictLength": 10}], "power": 0.3742, "reopened": true, "seriesBreak": "2026-12-24", "since": "2026-11-08", "state": "running", "verdictAt": null, "verdictLength": 104},
+        "Transformer Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 0.16, "flagDraws": 10, "flagMean": 1.3, "flagNull": 0.8, "flagP": 0.04001, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "past": [{"attempt": 1, "mean": 0.7, "null": 0.8, "p": 0.719, "reopened": true, "since": "2026-10-04", "state": "not confirmed", "verdictAt": "2026-11-07", "verdictLength": 10}], "power": 0.3742, "reopened": true, "seriesBreak": "2026-12-24", "since": "2026-10-04", "state": "running", "verdictAt": null, "verdictLength": 104},
+        "WeightedEnsemble Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 0.16, "flagDraws": 20, "flagMean": 1.15, "flagNull": 0.8, "flagP": 0.03582, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "power": 0.3742, "seriesBreak": "2026-12-24", "since": "2026-10-18", "state": "running", "verdictAt": null, "verdictLength": 104}
       }
     },
     "pick3": {
       "checkedThrough": "2026-12-20",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
+      "rules": 2,
+      "series": "2026-12-22",
+      "seriesBreaks": {"Autoencoder Model": "2026-12-24", "CatBoost Model": "2026-12-24", "GNN Model": "2026-12-24", "LightGBM Model": "2026-12-24", "UnifiedLstmTcn Model": "2026-12-24", "XGBoost Model": "2026-12-24"},
+      "methods": {"build of 23 Dec 2026": "2026-12-24", "code of 22 Dec 2026": "2026-12-23"},
+      "served": {"CatBoost Model": "7268eba4", "LightGBM Model": "0c112b9d", "XGBoost Model": "a46ffc6c"},
       "rows": {
-        "LSTM Smoothed Model": {"decidedOn": "2026-12-17", "flagDraws": 25, "flagMean": 1.04, "flagNull": 0.7588, "flagP": 0.02775, "mean": 0.68, "null": 0.8022, "p": 0.8503, "since": "2026-11-22", "state": "not confirmed", "verdictAt": "2026-12-16", "verdictLength": 25},
-        "LightGBM Model": {"decidedOn": "2026-11-22", "flagDraws": 41, "flagMean": 0.9268, "flagNull": 0.7337, "flagP": 0.0419, "mean": 0.7561, "null": 0.7205, "p": 0.4058, "since": "2026-10-11", "state": "not confirmed", "verdictAt": "2026-11-21", "verdictLength": 41},
-        "Markov Model": {"decidedOn": null, "flagDraws": 282, "flagMean": 0.8333, "flagNull": 0.7601, "flagP": 0.0379, "mean": null, "null": null, "p": null, "since": "2026-12-06", "state": "running", "verdictAt": null, "verdictLength": 52},
-        "TCN Base Model": {"decidedOn": "2026-11-07", "flagDraws": 26, "flagMean": 1.0385, "flagNull": 0.7192, "flagP": 0.01143, "mean": 0.6923, "null": 0.7922, "p": 0.8124, "since": "2026-10-11", "state": "not confirmed", "verdictAt": "2026-11-06", "verdictLength": 26},
-        "UnifiedLstmGruTcn Model": {"decidedOn": "2026-10-28", "flagDraws": 14, "flagMean": 1.2857, "flagNull": 0.7356, "flagP": 0.002385, "mean": 0.6429, "null": 0.7356, "p": 0.7626, "since": "2026-09-27", "state": "not confirmed", "verdictAt": "2026-10-10", "verdictLength": 14}
+        "LightGBM Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 0.06, "flagDraws": 41, "flagMean": 0.4634, "flagNull": 0.3, "flagP": 0.03713, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "power": 0.1826, "seriesBreak": "2026-12-24", "since": "2026-10-11", "state": "running", "verdictAt": null, "verdictLength": 156},
+        "MetaLearnerV2 Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 0.06, "flagDraws": 94, "flagMean": 0.4043, "flagNull": 0.3, "flagP": 0.03659, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "power": 0.1826, "seriesBreak": "2026-12-24", "since": "2026-12-13", "state": "running", "verdictAt": null, "verdictLength": 156},
+        "TCN Base Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 0.06, "flagDraws": 33, "flagMean": 0.4848, "flagNull": 0.3, "flagP": 0.0368, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "power": 0.1826, "seriesBreak": "2026-12-24", "since": "2026-10-18", "state": "running", "verdictAt": null, "verdictLength": 156}
       }
     },
     "shares": {
       "checkedThrough": "2026-12-20",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
+      "rules": 2,
+      "methods": {"build of 23 Dec 2026": "2026-12-24", "code of 22 Dec 2026": "2026-12-23"},
+      "served": {"CatBoost Model": "c5775afb", "LightGBM Model": "08e87f20", "XGBoost Model": "08e87f20"},
       "rows": {
-        "LaplaceMonteCarlo Model": {"decidedOn": "2026-12-11", "flagDraws": 15, "flagMean": 0.4667, "flagNull": 0.2286, "flagP": 0.0465, "mean": 0.3333, "null": 0.3333, "p": 0.6141, "since": "2026-11-22", "state": "not confirmed", "verdictAt": "2026-12-11", "verdictLength": 15}
+        "LaplaceMonteCarlo Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": null, "flagDraws": 15, "flagMean": 0.4667, "flagNull": 0.2286, "flagP": 0.0465, "freshFrom": "2026-12-23", "mean": null, "null": null, "p": null, "past": [{"attempt": 1, "mean": 0.3333, "null": 0.3333, "p": 0.6141, "reopened": true, "since": "2026-11-22", "state": "not confirmed", "verdictAt": "2026-12-11", "verdictLength": 15}], "power": null, "reopened": true, "seriesBreak": "2026-12-23", "since": "2026-11-22", "state": "running", "verdictAt": null, "verdictLength": 52}
       }
     },
     "sharesmonth": {
       "checkedThrough": "2026-12-20",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
+      "rules": 2,
       "rows": {}
     },
     "sharesweek": {
       "checkedThrough": "2026-12-20",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
+      "rules": 2,
+      "served": {"CatBoost Model": "c5775afb", "LightGBM Model": "08e87f20", "XGBoost Model": "08e87f20"},
       "rows": {}
     },
     "vikinglotto": {
       "checkedThrough": "2026-12-20",
       "freeze": "2026-09-27",
       "testFrom": "2026-09-27",
+      "rules": 2,
+      "seriesBreaks": {"CatBoost Model": "2026-12-24", "CatBoostMultiLabel Model": "2026-12-24", "XGBoost Model": "2026-12-24", "XGBoostMultiLabel Model": "2026-12-24"},
+      "methods": {"build of 23 Dec 2026": "2026-12-24", "code of 22 Dec 2026": "2026-12-24"},
+      "served": {"CatBoost Model": "08e0adf3", "CatBoostMultiLabel Model": "c55b455b", "LightGBM Model": "3036625c", "LightGBMMultiLabel Model": "08e87f20", "XGBoost Model": "9268310b", "XGBoostMultiLabel Model": "f961c830"},
       "rows": {
-        "CatBoost Model": {"decidedOn": null, "flagDraws": 10, "flagMean": 1.3, "flagNull": 0.75, "flagP": 0.02452, "mean": null, "null": null, "p": null, "since": "2026-11-01", "state": "running", "verdictAt": null, "verdictLength": 10},
-        "CatBoostMultiLabel Model": {"decidedOn": null, "flagDraws": 11, "flagMean": 1.2727, "flagNull": 0.75, "flagP": 0.02421, "mean": null, "null": null, "p": null, "since": "2026-11-08", "state": "running", "verdictAt": null, "verdictLength": 11}
+        "CatBoost Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 0.15, "flagDraws": 10, "flagMean": 1.3, "flagNull": 0.75, "flagP": 0.02452, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "power": 0.1666, "seriesBreak": "2026-12-24", "since": "2026-11-01", "state": "running", "verdictAt": null, "verdictLength": 52},
+        "CatBoostMultiLabel Model": {"alpha": 0.01, "attempt": 1, "decidedOn": null, "edge": 0.15, "flagDraws": 11, "flagMean": 1.2727, "flagNull": 0.75, "flagP": 0.02421, "freshFrom": "2026-12-24", "mean": null, "null": null, "p": null, "power": 0.1666, "seriesBreak": "2026-12-24", "since": "2026-11-08", "state": "running", "verdictAt": null, "verdictLength": 52}
       }
     }
   }

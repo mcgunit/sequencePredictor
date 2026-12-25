@@ -1,12 +1,19 @@
 {
  "market": "cryptoweek",
- "generated_at": "2026-12-23T00:20:24+00:00",
+ "generated_at": "2026-12-25T00:14:07+00:00",
  "k": 10,
  "fee": 0.001,
  "chance": {
   "exact": 0.1,
   "adjacent": 0.28,
   "direction": 0.5
+ },
+ "chance_line": {
+  "kind": "column_frequency",
+  "alpha": 0.05,
+  "z": 1.6449,
+  "min_days": 10,
+  "text": "each instrument's most frequent bin over the game days before the day: its hit rate on the row's own scored days"
  },
  "newest_game_day": "2026-12-20",
  "instruments": [
@@ -17,17 +24,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 48033.77,
-   "last_date": "2026-12-22",
+   "last_close": 49212.94,
+   "last_date": "2026-12-24",
    "closes": [
-    [
-     "2025-12-23",
-     87486.0
-    ],
-    [
-     "2025-12-24",
-     87669.45
-    ],
     [
      "2025-12-25",
      87225.27
@@ -1479,11 +1478,17 @@
     [
      "2026-12-22",
      48033.77
+    ],
+    [
+     "2026-12-23",
+     47067.71
+    ],
+    [
+     "2026-12-24",
+     49212.94
     ]
    ],
    "edges": [
-    null,
-    null,
     null,
     null,
     null,
@@ -2366,11 +2371,11 @@
      0.098707
     ],
     null,
+    null,
+    null,
     null
    ],
    "moves": [
-    null,
-    null,
     null,
     null,
     null,
@@ -2733,6 +2738,8 @@
     null,
     -0.02463307,
     null,
+    null,
+    null,
     null
    ],
    "course": {
@@ -2817,8 +2824,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -3100,6 +3105,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -3184,8 +3191,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -3467,6 +3472,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -3551,8 +3558,6 @@
      null,
      null,
      null,
-     null,
-     null,
      1,
      null,
      null,
@@ -3834,6 +3839,8 @@
      null,
      null,
      1,
+     null,
+     null,
      null,
      null
     ],
@@ -3918,8 +3925,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -4201,6 +4206,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -4285,8 +4292,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -4568,6 +4573,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -4652,8 +4659,6 @@
      null,
      null,
      null,
-     null,
-     null,
      7,
      null,
      null,
@@ -4935,6 +4940,8 @@
      null,
      null,
      1,
+     null,
+     null,
      null,
      null
     ],
@@ -5019,8 +5026,6 @@
      null,
      null,
      null,
-     null,
-     null,
      1,
      null,
      null,
@@ -5302,6 +5307,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -5386,8 +5393,6 @@
      null,
      null,
      null,
-     null,
-     null,
      1,
      null,
      null,
@@ -5669,6 +5674,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -5753,8 +5760,6 @@
      null,
      null,
      null,
-     null,
-     null,
      1,
      null,
      null,
@@ -6036,6 +6041,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -6120,8 +6127,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -6403,6 +6408,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -6487,8 +6494,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -6770,6 +6775,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -6854,8 +6861,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -7137,6 +7142,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -7221,8 +7228,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -7504,6 +7509,8 @@
      null,
      null,
      6,
+     null,
+     null,
      null,
      null
     ],
@@ -7588,8 +7595,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -7871,6 +7876,8 @@
      null,
      null,
      6,
+     null,
+     null,
      null,
      null
     ],
@@ -7955,8 +7962,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -8239,11 +8244,11 @@
      null,
      7,
      null,
+     null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -8606,11 +8611,11 @@
      null,
      4,
      null,
+     null,
+     null,
      null
     ],
     "RL Position Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -8972,6 +8977,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -9266,8 +9273,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -9339,6 +9344,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -9633,8 +9640,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -9706,6 +9711,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -10000,8 +10007,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -10073,6 +10078,8 @@
      null,
      null,
      1,
+     null,
+     null,
      null,
      null
     ],
@@ -10367,8 +10374,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -10440,6 +10445,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -10741,8 +10748,6 @@
      null,
      null,
      null,
-     null,
-     null,
      2,
      null,
      null,
@@ -10807,6 +10812,8 @@
      null,
      null,
      2,
+     null,
+     null,
      null,
      null
     ],
@@ -11108,8 +11115,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -11174,6 +11179,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -11475,8 +11482,6 @@
      null,
      null,
      null,
-     null,
-     null,
      1,
      null,
      null,
@@ -11541,6 +11546,8 @@
      null,
      null,
      1,
+     null,
+     null,
      null,
      null
     ],
@@ -11842,8 +11849,6 @@
      null,
      null,
      null,
-     null,
-     null,
      1,
      null,
      null,
@@ -11908,6 +11913,8 @@
      null,
      null,
      1,
+     null,
+     null,
      null,
      null
     ],
@@ -12209,8 +12216,6 @@
      null,
      null,
      null,
-     null,
-     null,
      8,
      null,
      null,
@@ -12275,6 +12280,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -12576,8 +12583,6 @@
      null,
      null,
      null,
-     null,
-     null,
      8,
      null,
      null,
@@ -12643,11 +12648,11 @@
      null,
      0,
      null,
+     null,
+     null,
      null
     ],
     "ClassicalSVM Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -13010,11 +13015,11 @@
      null,
      6,
      null,
+     null,
+     null,
      null
     ],
     "SubsetEnsemble Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -13376,6 +13381,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -13691,8 +13698,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -13743,6 +13748,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ]
@@ -13755,17 +13762,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 1546.79,
-   "last_date": "2026-12-22",
+   "last_close": 1560.9,
+   "last_date": "2026-12-24",
    "closes": [
-    [
-     "2025-12-23",
-     2965.02
-    ],
-    [
-     "2025-12-24",
-     2947.47
-    ],
     [
      "2025-12-25",
      2903.95
@@ -15217,11 +15216,17 @@
     [
      "2026-12-22",
      1546.79
+    ],
+    [
+     "2026-12-23",
+     1526.26
+    ],
+    [
+     "2026-12-24",
+     1560.9
     ]
    ],
    "edges": [
-    null,
-    null,
     null,
     null,
     null,
@@ -16104,11 +16109,11 @@
      0.128047
     ],
     null,
+    null,
+    null,
     null
    ],
    "moves": [
-    null,
-    null,
     null,
     null,
     null,
@@ -16471,6 +16476,8 @@
     null,
     0.04764071,
     null,
+    null,
+    null,
     null
    ],
    "course": {
@@ -16555,8 +16562,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -16838,6 +16843,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -16922,8 +16929,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -17205,6 +17210,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -17289,8 +17296,6 @@
      null,
      null,
      null,
-     null,
-     null,
      1,
      null,
      null,
@@ -17572,6 +17577,8 @@
      null,
      null,
      1,
+     null,
+     null,
      null,
      null
     ],
@@ -17656,8 +17663,6 @@
      null,
      null,
      null,
-     null,
-     null,
      2,
      null,
      null,
@@ -17939,6 +17944,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -18023,8 +18030,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -18306,6 +18311,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -18390,8 +18397,6 @@
      null,
      null,
      null,
-     null,
-     null,
      6,
      null,
      null,
@@ -18673,6 +18678,8 @@
      null,
      null,
      2,
+     null,
+     null,
      null,
      null
     ],
@@ -18757,8 +18764,6 @@
      null,
      null,
      null,
-     null,
-     null,
      9,
      null,
      null,
@@ -19040,6 +19045,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -19124,8 +19131,6 @@
      null,
      null,
      null,
-     null,
-     null,
      2,
      null,
      null,
@@ -19407,6 +19412,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -19491,8 +19498,6 @@
      null,
      null,
      null,
-     null,
-     null,
      6,
      null,
      null,
@@ -19774,6 +19779,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -19858,8 +19865,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -20141,6 +20146,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -20225,8 +20232,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -20508,6 +20513,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -20592,8 +20599,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -20875,6 +20880,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -20959,8 +20966,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -21242,12 +21247,12 @@
      null,
      null,
      6,
+     null,
+     null,
      null,
      null
     ],
     "LightGBM Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -21610,11 +21615,11 @@
      null,
      6,
      null,
+     null,
+     null,
      null
     ],
     "CatBoost Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -21977,11 +21982,11 @@
      null,
      4,
      null,
+     null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -22343,6 +22348,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -22427,8 +22434,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -22710,6 +22715,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -23004,8 +23011,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -23077,6 +23082,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -23371,8 +23378,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -23444,6 +23449,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -23738,8 +23745,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -23811,6 +23816,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -24105,8 +24112,6 @@
      null,
      null,
      null,
-     null,
-     null,
      1,
      null,
      null,
@@ -24178,6 +24183,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -24479,8 +24486,6 @@
      null,
      null,
      null,
-     null,
-     null,
      1,
      null,
      null,
@@ -24545,6 +24550,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -24846,8 +24853,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -24912,6 +24917,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -25213,8 +25220,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -25280,11 +25285,11 @@
      null,
      0,
      null,
+     null,
+     null,
      null
     ],
     "MetaLearnerV2 Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -25647,11 +25652,11 @@
      null,
      2,
      null,
+     null,
+     null,
      null
     ],
     "QuantumMetaLearner Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -26014,11 +26019,11 @@
      null,
      2,
      null,
+     null,
+     null,
      null
     ],
     "QuantumVQC Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -26381,11 +26386,11 @@
      null,
      3,
      null,
+     null,
+     null,
      null
     ],
     "ClassicalSVM Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -26748,11 +26753,11 @@
      null,
      3,
      null,
+     null,
+     null,
      null
     ],
     "SubsetEnsemble Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -27114,6 +27119,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -27429,8 +27436,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -27481,6 +27486,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ]
@@ -27493,17 +27500,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 461.2,
-   "last_date": "2026-12-22",
+   "last_close": 464.0,
+   "last_date": "2026-12-24",
    "closes": [
-    [
-     "2025-12-23",
-     844.3
-    ],
-    [
-     "2025-12-24",
-     846.58
-    ],
     [
      "2025-12-25",
      829.64
@@ -28955,11 +28954,17 @@
     [
      "2026-12-22",
      461.2
+    ],
+    [
+     "2026-12-23",
+     454.0
+    ],
+    [
+     "2026-12-24",
+     464.0
     ]
    ],
    "edges": [
-    null,
-    null,
     null,
     null,
     null,
@@ -29842,11 +29847,11 @@
      0.105776
     ],
     null,
+    null,
+    null,
     null
    ],
    "moves": [
-    null,
-    null,
     null,
     null,
     null,
@@ -30209,6 +30214,8 @@
     null,
     0.00468635,
     null,
+    null,
+    null,
     null
    ],
    "course": {
@@ -30293,8 +30300,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -30576,6 +30581,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -30660,8 +30667,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -30943,6 +30948,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -31027,8 +31034,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -31310,6 +31315,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -31394,8 +31401,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -31677,6 +31682,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -31761,8 +31768,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -32044,6 +32049,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -32128,8 +32135,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -32411,6 +32416,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -32495,8 +32502,6 @@
      null,
      null,
      null,
-     null,
-     null,
      7,
      null,
      null,
@@ -32778,6 +32783,8 @@
      null,
      null,
      2,
+     null,
+     null,
      null,
      null
     ],
@@ -32862,8 +32869,6 @@
      null,
      null,
      null,
-     null,
-     null,
      1,
      null,
      null,
@@ -33145,6 +33150,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -33229,8 +33236,6 @@
      null,
      null,
      null,
-     null,
-     null,
      1,
      null,
      null,
@@ -33512,6 +33517,8 @@
      null,
      null,
      2,
+     null,
+     null,
      null,
      null
     ],
@@ -33596,8 +33603,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -33879,6 +33884,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -33963,8 +33970,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -34246,6 +34251,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -34330,8 +34337,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -34613,6 +34618,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -34697,8 +34704,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -34980,6 +34985,8 @@
      null,
      null,
      6,
+     null,
+     null,
      null,
      null
     ],
@@ -35064,8 +35071,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -35347,6 +35352,8 @@
      null,
      null,
      6,
+     null,
+     null,
      null,
      null
     ],
@@ -35431,8 +35438,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -35715,11 +35720,11 @@
      null,
      8,
      null,
+     null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -36082,11 +36087,11 @@
      null,
      5,
      null,
+     null,
+     null,
      null
     ],
     "RL Position Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -36448,6 +36453,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -36742,8 +36749,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -36815,6 +36820,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -37109,8 +37116,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -37182,6 +37187,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -37476,8 +37483,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -37549,12 +37554,12 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
     "UnifiedLstmGruTcn Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -37916,6 +37921,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -38217,8 +38224,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -38283,6 +38288,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -38584,8 +38591,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -38650,6 +38655,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -38951,8 +38958,6 @@
      null,
      null,
      null,
-     null,
-     null,
      8,
      null,
      null,
@@ -39017,6 +39022,8 @@
      null,
      null,
      1,
+     null,
+     null,
      null,
      null
     ],
@@ -39318,8 +39325,6 @@
      null,
      null,
      null,
-     null,
-     null,
      7,
      null,
      null,
@@ -39384,6 +39389,8 @@
      null,
      null,
      1,
+     null,
+     null,
      null,
      null
     ],
@@ -39685,8 +39692,6 @@
      null,
      null,
      null,
-     null,
-     null,
      7,
      null,
      null,
@@ -39752,11 +39757,11 @@
      null,
      0,
      null,
+     null,
+     null,
      null
     ],
     "QuantumVQC Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -40119,11 +40124,11 @@
      null,
      0,
      null,
+     null,
+     null,
      null
     ],
     "ClassicalSVM Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -40486,6 +40491,8 @@
      null,
      0,
      null,
+     null,
+     null,
      null
     ],
     "SubsetEnsemble Model": [
@@ -40786,8 +40793,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -40852,6 +40857,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -41167,8 +41174,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -41220,6 +41225,8 @@
      null,
      5,
      null,
+     null,
+     null,
      null
     ]
    }
@@ -41231,17 +41238,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 0.7795,
-   "last_date": "2026-12-22",
+   "last_close": 0.811,
+   "last_date": "2026-12-24",
    "closes": [
-    [
-     "2025-12-23",
-     1.8734
-    ],
-    [
-     "2025-12-24",
-     1.8628
-    ],
     [
      "2025-12-25",
      1.8326
@@ -42693,11 +42692,17 @@
     [
      "2026-12-22",
      0.7795
+    ],
+    [
+     "2026-12-23",
+     0.7752
+    ],
+    [
+     "2026-12-24",
+     0.811
     ]
    ],
    "edges": [
-    null,
-    null,
     null,
     null,
     null,
@@ -43580,11 +43585,11 @@
      0.131214
     ],
     null,
+    null,
+    null,
     null
    ],
    "moves": [
-    null,
-    null,
     null,
     null,
     null,
@@ -43947,6 +43952,8 @@
     null,
     -0.00959025,
     null,
+    null,
+    null,
     null
    ],
    "course": {
@@ -44031,8 +44038,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -44314,6 +44319,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -44398,8 +44405,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -44681,6 +44686,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -44765,8 +44772,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -45048,6 +45053,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -45132,8 +45139,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -45415,6 +45420,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -45499,8 +45506,6 @@
      null,
      null,
      null,
-     null,
-     null,
      6,
      null,
      null,
@@ -45782,6 +45787,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -45866,8 +45873,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -46149,6 +46154,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -46233,8 +46240,6 @@
      null,
      null,
      null,
-     null,
-     null,
      8,
      null,
      null,
@@ -46516,6 +46521,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -46600,8 +46607,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -46883,6 +46888,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -46967,8 +46974,6 @@
      null,
      null,
      null,
-     null,
-     null,
      8,
      null,
      null,
@@ -47250,6 +47255,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -47334,8 +47341,6 @@
      null,
      null,
      null,
-     null,
-     null,
      2,
      null,
      null,
@@ -47617,6 +47622,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -47701,8 +47708,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -47984,6 +47989,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -48068,8 +48075,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -48351,6 +48356,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -48435,8 +48442,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -48718,6 +48723,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -48802,8 +48809,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -49086,11 +49091,11 @@
      null,
      5,
      null,
+     null,
+     null,
      null
     ],
     "CatBoost Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -49453,11 +49458,11 @@
      null,
      8,
      null,
+     null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -49820,11 +49825,11 @@
      null,
      3,
      null,
+     null,
+     null,
      null
     ],
     "RL Position Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -50186,6 +50191,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -50480,8 +50487,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -50553,6 +50558,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -50847,8 +50854,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -50920,6 +50925,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -51214,8 +51221,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -51287,6 +51292,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -51581,8 +51588,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -51654,6 +51659,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -51955,8 +51962,6 @@
      null,
      null,
      null,
-     null,
-     null,
      2,
      null,
      null,
@@ -52021,6 +52026,8 @@
      null,
      null,
      8,
+     null,
+     null,
      null,
      null
     ],
@@ -52322,8 +52329,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -52388,6 +52393,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -52689,8 +52696,6 @@
      null,
      null,
      null,
-     null,
-     null,
      6,
      null,
      null,
@@ -52755,6 +52760,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -53056,8 +53063,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -53122,6 +53127,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -53423,8 +53430,6 @@
      null,
      null,
      null,
-     null,
-     null,
      8,
      null,
      null,
@@ -53489,6 +53494,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -53790,8 +53797,6 @@
      null,
      null,
      null,
-     null,
-     null,
      0,
      null,
      null,
@@ -53856,6 +53861,8 @@
      null,
      null,
      8,
+     null,
+     null,
      null,
      null
     ],
@@ -54157,8 +54164,6 @@
      null,
      null,
      null,
-     null,
-     null,
      2,
      null,
      null,
@@ -54223,6 +54228,8 @@
      null,
      null,
      8,
+     null,
+     null,
      null,
      null
     ],
@@ -54524,8 +54531,6 @@
      null,
      null,
      null,
-     null,
-     null,
      1,
      null,
      null,
@@ -54590,6 +54595,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -54905,8 +54912,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -54957,6 +54962,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ]
@@ -54969,17 +54976,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 60.41,
-   "last_date": "2026-12-22",
+   "last_close": 61.22,
+   "last_date": "2026-12-24",
    "closes": [
-    [
-     "2025-12-23",
-     124.01
-    ],
-    [
-     "2025-12-24",
-     122.53
-    ],
     [
      "2025-12-25",
      120.06
@@ -56431,11 +56430,17 @@
     [
      "2026-12-22",
      60.41
+    ],
+    [
+     "2026-12-23",
+     59.24
+    ],
+    [
+     "2026-12-24",
+     61.22
     ]
    ],
    "edges": [
-    null,
-    null,
     null,
     null,
     null,
@@ -57318,11 +57323,11 @@
      0.20949
     ],
     null,
+    null,
+    null,
     null
    ],
    "moves": [
-    null,
-    null,
     null,
     null,
     null,
@@ -57685,6 +57690,8 @@
     null,
     0.03471324,
     null,
+    null,
+    null,
     null
    ],
    "course": {
@@ -57769,8 +57776,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -58052,6 +58057,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -58136,8 +58143,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -58419,6 +58424,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -58503,8 +58510,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -58786,6 +58791,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -58870,8 +58877,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -59153,6 +59158,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -59237,8 +59244,6 @@
      null,
      null,
      null,
-     null,
-     null,
      7,
      null,
      null,
@@ -59520,6 +59525,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -59604,8 +59611,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -59887,6 +59892,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -59971,8 +59978,6 @@
      null,
      null,
      null,
-     null,
-     null,
      8,
      null,
      null,
@@ -60254,6 +60259,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -60338,8 +60345,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -60621,6 +60626,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -60705,8 +60712,6 @@
      null,
      null,
      null,
-     null,
-     null,
      8,
      null,
      null,
@@ -60988,6 +60993,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -61072,8 +61079,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -61356,6 +61361,8 @@
      null,
      5,
      null,
+     null,
+     null,
      null
     ],
     "GNN Model": [
@@ -61439,8 +61446,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -61722,6 +61727,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -61806,8 +61813,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -62089,12 +62094,12 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
     "XGBoost Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -62457,11 +62462,11 @@
      null,
      5,
      null,
+     null,
+     null,
      null
     ],
     "LightGBM Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -62824,11 +62829,11 @@
      null,
      5,
      null,
+     null,
+     null,
      null
     ],
     "CatBoost Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -63191,11 +63196,11 @@
      null,
      4,
      null,
+     null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
-     null,
-     null,
      null,
      null,
      null,
@@ -63558,6 +63563,8 @@
      null,
      5,
      null,
+     null,
+     null,
      null
     ],
     "RL Position Model": [
@@ -63641,8 +63648,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -63924,6 +63929,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -64218,8 +64225,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -64291,6 +64296,8 @@
      null,
      null,
      3,
+     null,
+     null,
      null,
      null
     ],
@@ -64585,8 +64592,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -64658,6 +64663,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -64952,8 +64959,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -65025,6 +65030,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -65319,8 +65326,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -65392,6 +65397,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -65693,8 +65700,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -65759,6 +65764,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -66060,8 +66067,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -66126,6 +66131,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ],
@@ -66427,8 +66434,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -66493,6 +66498,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -66794,8 +66801,6 @@
      null,
      null,
      null,
-     null,
-     null,
      3,
      null,
      null,
@@ -66860,6 +66865,8 @@
      null,
      null,
      7,
+     null,
+     null,
      null,
      null
     ],
@@ -67161,8 +67168,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -67227,6 +67232,8 @@
      null,
      null,
      7,
+     null,
+     null,
      null,
      null
     ],
@@ -67528,8 +67535,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -67594,6 +67599,8 @@
      null,
      null,
      2,
+     null,
+     null,
      null,
      null
     ],
@@ -67895,8 +67902,6 @@
      null,
      null,
      null,
-     null,
-     null,
      5,
      null,
      null,
@@ -67961,6 +67966,8 @@
      null,
      null,
      2,
+     null,
+     null,
      null,
      null
     ],
@@ -68262,8 +68269,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -68328,6 +68333,8 @@
      null,
      null,
      5,
+     null,
+     null,
      null,
      null
     ],
@@ -68643,8 +68650,6 @@
      null,
      null,
      null,
-     null,
-     null,
      4,
      null,
      null,
@@ -68695,6 +68700,8 @@
      null,
      null,
      4,
+     null,
+     null,
      null,
      null
     ]
@@ -68709,6 +68716,10 @@
    "exact_rate": 0.2,
    "adjacent_rate": 0.3951219512195122,
    "direction_rate": 0.4585365853658537,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 170,
    "pnl_total": -1.5137899160543182,
    "pnl_per_trade": -0.008904646565025402,
@@ -68718,6 +68729,11 @@
    "win_rate": 0.4235294117647059,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 170,
+   "plan_edge": 0.087612,
+   "plan_edge_se": 0.277285,
+   "plan_bound": -0.744242,
    "hold_total": -92.8143,
    "hold_trades": 19,
    "hold_wins": 10,
@@ -68742,6 +68758,10 @@
    "exact_rate": 0.18,
    "adjacent_rate": 0.42,
    "direction_rate": 0.68,
+   "chance_exact": 0.06,
+   "chance_adjacent": 0.3,
+   "chance_direction": 0.48,
+   "chance_positions": 50,
    "trades": 11,
    "pnl_total": -0.8287966352585472,
    "pnl_per_trade": -0.07534514865986792,
@@ -68751,6 +68771,11 @@
    "win_rate": 0.18181818181818182,
    "first_day": "2026-10-18",
    "last_day": "2026-12-20",
+   "plan_days": 10,
+   "plan_positions": 11,
+   "plan_edge": -1.663584,
+   "plan_edge_se": 1.189152,
+   "plan_bound": -5.231039,
    "hold_total": -71.7488,
    "hold_trades": 4,
    "hold_wins": 0,
@@ -68775,6 +68800,10 @@
    "exact_rate": 0.17560975609756097,
    "adjacent_rate": 0.36097560975609755,
    "direction_rate": 0.5463414634146342,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 96,
    "pnl_total": 0.051151091041284846,
    "pnl_per_trade": 0.0005328238650133838,
@@ -68784,6 +68813,11 @@
    "win_rate": 0.4583333333333333,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 96,
+   "plan_edge": 0.95911,
+   "plan_edge_se": 0.427357,
+   "plan_bound": -0.32296,
    "hold_total": 35.2954,
    "hold_trades": 31,
    "hold_wins": 18,
@@ -68808,6 +68842,10 @@
    "exact_rate": 0.16,
    "adjacent_rate": 0.34,
    "direction_rate": 0.64,
+   "chance_exact": 0.06,
+   "chance_adjacent": 0.3,
+   "chance_direction": 0.48,
+   "chance_positions": 50,
    "trades": 19,
    "pnl_total": -0.8326840803635973,
    "pnl_per_trade": -0.04382547791387354,
@@ -68817,6 +68855,11 @@
    "win_rate": 0.2631578947368421,
    "first_day": "2026-10-18",
    "last_day": "2026-12-20",
+   "plan_days": 10,
+   "plan_positions": 19,
+   "plan_edge": 1.245482,
+   "plan_edge_se": 1.117096,
+   "plan_bound": -2.105805,
    "hold_total": -75.3759,
    "hold_trades": 8,
    "hold_wins": 1,
@@ -68841,6 +68884,10 @@
    "exact_rate": 0.16,
    "adjacent_rate": 0.26,
    "direction_rate": 0.48,
+   "chance_exact": 0.06,
+   "chance_adjacent": 0.3,
+   "chance_direction": 0.48,
+   "chance_positions": 50,
    "trades": 27,
    "pnl_total": -1.298769984604128,
    "pnl_per_trade": -0.048102592022375115,
@@ -68850,6 +68897,11 @@
    "win_rate": 0.18518518518518517,
    "first_day": "2026-10-18",
    "last_day": "2026-12-20",
+   "plan_days": 10,
+   "plan_positions": 27,
+   "plan_edge": 0.837877,
+   "plan_edge_se": 0.559621,
+   "plan_bound": -0.840985,
    "hold_total": -117.6851,
    "hold_trades": 15,
    "hold_wins": 2,
@@ -68874,6 +68926,10 @@
    "exact_rate": 0.14146341463414633,
    "adjacent_rate": 0.33658536585365856,
    "direction_rate": 0.4975609756097561,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 90,
    "pnl_total": -0.9776288483269606,
    "pnl_per_trade": -0.010862542759188451,
@@ -68883,6 +68939,11 @@
    "win_rate": 0.4111111111111111,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 90,
+   "plan_edge": -0.133019,
+   "plan_edge_se": 0.304678,
+   "plan_bound": -1.047053,
    "hold_total": -78.9475,
    "hold_trades": 5,
    "hold_wins": 0,
@@ -68907,6 +68968,10 @@
    "exact_rate": 0.14,
    "adjacent_rate": 0.38,
    "direction_rate": 0.54,
+   "chance_exact": 0.06,
+   "chance_adjacent": 0.3,
+   "chance_direction": 0.48,
+   "chance_positions": 50,
    "trades": 22,
    "pnl_total": -1.3128883501561386,
    "pnl_per_trade": -0.05967674318891539,
@@ -68916,6 +68981,11 @@
    "win_rate": 0.18181818181818182,
    "first_day": "2026-10-18",
    "last_day": "2026-12-20",
+   "plan_days": 10,
+   "plan_positions": 22,
+   "plan_edge": -0.205726,
+   "plan_edge_se": 0.823389,
+   "plan_bound": -2.675894,
    "hold_total": -117.8128,
    "hold_trades": 12,
    "hold_wins": 1,
@@ -68940,6 +69010,10 @@
    "exact_rate": 0.13658536585365855,
    "adjacent_rate": 0.33170731707317075,
    "direction_rate": 0.47317073170731705,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 89,
    "pnl_total": -0.45452232780823854,
    "pnl_per_trade": -0.005106992447283579,
@@ -68949,6 +69023,11 @@
    "win_rate": 0.38202247191011235,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 89,
+   "plan_edge": -0.030282,
+   "plan_edge_se": 0.799975,
+   "plan_bound": -2.430207,
    "hold_total": -32.7847,
    "hold_trades": 29,
    "hold_wins": 12,
@@ -68973,6 +69052,10 @@
    "exact_rate": 0.13658536585365855,
    "adjacent_rate": 0.35121951219512193,
    "direction_rate": 0.5121951219512195,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 81,
    "pnl_total": -0.769264922310503,
    "pnl_per_trade": -0.009497097806302507,
@@ -68982,6 +69065,11 @@
    "win_rate": 0.41975308641975306,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 81,
+   "plan_edge": 0.014131,
+   "plan_edge_se": 0.329362,
+   "plan_bound": -0.973954,
    "hold_total": -62.308,
    "hold_trades": 5,
    "hold_wins": 0,
@@ -69006,6 +69094,10 @@
    "exact_rate": 0.13658536585365855,
    "adjacent_rate": 0.2975609756097561,
    "direction_rate": 0.5024390243902439,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 97,
    "pnl_total": -1.3018864949553897,
    "pnl_per_trade": -0.013421510257272059,
@@ -69015,6 +69107,11 @@
    "win_rate": 0.41237113402061853,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 97,
+   "plan_edge": -0.288571,
+   "plan_edge_se": 0.789634,
+   "plan_bound": -2.657473,
    "hold_total": -74.8824,
    "hold_trades": 25,
    "hold_wins": 11,
@@ -69039,6 +69136,10 @@
    "exact_rate": 0.13170731707317074,
    "adjacent_rate": 0.32195121951219513,
    "direction_rate": 0.48292682926829267,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 77,
    "pnl_total": -1.4394297413153305,
    "pnl_per_trade": -0.018693892744354942,
@@ -69048,6 +69149,11 @@
    "win_rate": 0.37662337662337664,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 77,
+   "plan_edge": -0.816893,
+   "plan_edge_se": 0.396154,
+   "plan_bound": -2.005354,
    "hold_total": -109.1449,
    "hold_trades": 10,
    "hold_wins": 3,
@@ -69072,6 +69178,10 @@
    "exact_rate": 0.12682926829268293,
    "adjacent_rate": 0.32682926829268294,
    "direction_rate": 0.5365853658536586,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 68,
    "pnl_total": -0.204301580579691,
    "pnl_per_trade": -0.0030044350085248676,
@@ -69081,6 +69191,11 @@
    "win_rate": 0.4411764705882353,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 68,
+   "plan_edge": 0.66536,
+   "plan_edge_se": 0.485588,
+   "plan_bound": -0.791404,
    "hold_total": 6.5396,
    "hold_trades": 10,
    "hold_wins": 4,
@@ -69105,6 +69220,10 @@
    "exact_rate": 0.12682926829268293,
    "adjacent_rate": 0.33170731707317075,
    "direction_rate": 0.47317073170731705,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 87,
    "pnl_total": -2.167824732842192,
    "pnl_per_trade": -0.02491752566485278,
@@ -69114,6 +69233,11 @@
    "win_rate": 0.39080459770114945,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 87,
+   "plan_edge": -1.643389,
+   "plan_edge_se": 0.897705,
+   "plan_bound": -4.336504,
    "hold_total": -192.5234,
    "hold_trades": 55,
    "hold_wins": 23,
@@ -69138,6 +69262,10 @@
    "exact_rate": 0.12195121951219512,
    "adjacent_rate": 0.35121951219512193,
    "direction_rate": 0.45365853658536587,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 79,
    "pnl_total": -1.6715769085642884,
    "pnl_per_trade": -0.0211592013742315,
@@ -69147,6 +69275,11 @@
    "win_rate": 0.35443037974683544,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 79,
+   "plan_edge": -1.192658,
+   "plan_edge_se": 0.544684,
+   "plan_bound": -2.826709,
    "hold_total": -129.0238,
    "hold_trades": 32,
    "hold_wins": 14,
@@ -69171,6 +69304,10 @@
    "exact_rate": 0.11707317073170732,
    "adjacent_rate": 0.2926829268292683,
    "direction_rate": 0.4682926829268293,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 52,
    "pnl_total": -1.5492938740385591,
    "pnl_per_trade": -0.029794112962279982,
@@ -69180,6 +69317,11 @@
    "win_rate": 0.28846153846153844,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 52,
+   "plan_edge": -2.059849,
+   "plan_edge_se": 1.256284,
+   "plan_bound": -5.8287,
    "hold_total": -120.9472,
    "hold_trades": 21,
    "hold_wins": 7,
@@ -69204,6 +69346,10 @@
    "exact_rate": 0.11219512195121951,
    "adjacent_rate": 0.3121951219512195,
    "direction_rate": 0.48292682926829267,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 83,
    "pnl_total": -1.1213724404733072,
    "pnl_per_trade": -0.013510511331003701,
@@ -69213,6 +69359,11 @@
    "win_rate": 0.37349397590361444,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 83,
+   "plan_edge": -0.409526,
+   "plan_edge_se": 0.343465,
+   "plan_bound": -1.43992,
    "hold_total": -84.1365,
    "hold_trades": 29,
    "hold_wins": 9,
@@ -69237,6 +69388,10 @@
    "exact_rate": 0.1024390243902439,
    "adjacent_rate": 0.375609756097561,
    "direction_rate": 0.5414634146341464,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 59,
    "pnl_total": -0.19638344115683976,
    "pnl_per_trade": -0.003328532900963386,
@@ -69246,6 +69401,11 @@
    "win_rate": 0.4576271186440678,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 59,
+   "plan_edge": 0.553845,
+   "plan_edge_se": 0.484547,
+   "plan_bound": -0.899796,
    "hold_total": -6.4126,
    "hold_trades": 35,
    "hold_wins": 19,
@@ -69270,6 +69430,10 @@
    "exact_rate": 0.1,
    "adjacent_rate": 0.36,
    "direction_rate": 0.62,
+   "chance_exact": 0.06,
+   "chance_adjacent": 0.3,
+   "chance_direction": 0.48,
+   "chance_positions": 50,
    "trades": 14,
    "pnl_total": -0.8201889027762305,
    "pnl_per_trade": -0.05858492162687361,
@@ -69279,6 +69443,11 @@
    "win_rate": 0.14285714285714285,
    "first_day": "2026-10-18",
    "last_day": "2026-12-20",
+   "plan_days": 10,
+   "plan_positions": 14,
+   "plan_edge": -0.11363,
+   "plan_edge_se": 1.059599,
+   "plan_bound": -3.292426,
    "hold_total": -71.8757,
    "hold_trades": 5,
    "hold_wins": 0,
@@ -69303,6 +69472,10 @@
    "exact_rate": 0.0975609756097561,
    "adjacent_rate": 0.34146341463414637,
    "direction_rate": 0.4926829268292683,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 95,
    "pnl_total": -0.7558993201946662,
    "pnl_per_trade": -0.007956834949417539,
@@ -69312,6 +69485,11 @@
    "win_rate": 0.4105263157894737,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 95,
+   "plan_edge": 0.211792,
+   "plan_edge_se": 0.639886,
+   "plan_bound": -1.707867,
    "hold_total": -31.101,
    "hold_trades": 49,
    "hold_wins": 22,
@@ -69336,6 +69514,10 @@
    "exact_rate": 0.0975609756097561,
    "adjacent_rate": 0.2975609756097561,
    "direction_rate": 0.4634146341463415,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 115,
    "pnl_total": -1.150396417204417,
    "pnl_per_trade": -0.010003447106125366,
@@ -69345,6 +69527,11 @@
    "win_rate": 0.4,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 115,
+   "plan_edge": 0.010081,
+   "plan_edge_se": 0.359344,
+   "plan_bound": -1.06795,
    "hold_total": -84.2833,
    "hold_trades": 8,
    "hold_wins": 3,
@@ -69369,6 +69556,10 @@
    "exact_rate": 0.0975609756097561,
    "adjacent_rate": 0.35121951219512193,
    "direction_rate": 0.45365853658536587,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 91,
    "pnl_total": -2.4264246106849416,
    "pnl_per_trade": -0.026664006710823536,
@@ -69378,6 +69569,11 @@
    "win_rate": 0.37362637362637363,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 91,
+   "plan_edge": -1.795883,
+   "plan_edge_se": 0.867062,
+   "plan_bound": -4.397069,
    "hold_total": -214.5116,
    "hold_trades": 56,
    "hold_wins": 19,
@@ -69402,6 +69598,10 @@
    "exact_rate": 0.09268292682926829,
    "adjacent_rate": 0.25365853658536586,
    "direction_rate": 0.48292682926829267,
+   "chance_exact": 0.13658536585365855,
+   "chance_adjacent": 0.3463414634146341,
+   "chance_direction": 0.5024390243902439,
+   "chance_positions": 205,
    "trades": 63,
    "pnl_total": -1.143370250582008,
    "pnl_per_trade": -0.01814873413622235,
@@ -69411,6 +69611,11 @@
    "win_rate": 0.3492063492063492,
    "first_day": "2026-03-15",
    "last_day": "2026-12-20",
+   "plan_days": 41,
+   "plan_positions": 63,
+   "plan_edge": -0.756078,
+   "plan_edge_se": 0.571485,
+   "plan_bound": -2.470532,
    "hold_total": -95.4823,
    "hold_trades": 14,
    "hold_wins": 6,
@@ -69435,6 +69640,10 @@
    "exact_rate": 0.09090909090909091,
    "adjacent_rate": 0.32727272727272727,
    "direction_rate": 0.6545454545454545,
+   "chance_exact": 0.05454545454545454,
+   "chance_adjacent": 0.2727272727272727,
+   "chance_direction": 0.4909090909090909,
+   "chance_positions": 55,
    "trades": 18,
    "pnl_total": -0.8977821009842188,
    "pnl_per_trade": -0.04987678338801216,
@@ -69444,6 +69653,11 @@
    "win_rate": 0.2222222222222222,
    "first_day": "2026-10-11",
    "last_day": "2026-12-20",
+   "plan_days": 11,
+   "plan_positions": 18,
+   "plan_edge": 0.760354,
+   "plan_edge_se": 0.740014,
+   "plan_bound": -1.459688,
    "hold_total": -75.9208,
    "hold_trades": 5,
    "hold_wins": 0,
@@ -69468,6 +69682,10 @@
    "exact_rate": 0.09090909090909091,
    "adjacent_rate": 0.2727272727272727,
    "direction_rate": 0.6,
+   "chance_exact": 0.05454545454545454,
+   "chance_adjacent": 0.2727272727272727,
+   "chance_direction": 0.4909090909090909,
+   "chance_positions": 55,
    "trades": 21,
    "pnl_total": -1.0965959427439727,
    "pnl_per_trade": -0.05221885441637965,
@@ -69477,6 +69695,11 @@
    "win_rate": 0.19047619047619047,
    "first_day": "2026-10-11",
    "last_day": "2026-12-20",
+   "plan_days": 11,
+   "plan_positions": 21,
+   "plan_edge": 0.539582,
+   "plan_edge_se": 0.634052,
+   "plan_bound": -1.362573,
    "hold_total": -93.5168,
    "hold_trades": 8,
    "hold_wins": 2,
@@ -69501,6 +69724,10 @@
    "exact_rate": 0.08,
    "adjacent_rate": 0.3,
    "direction_rate": 0.52,
+   "chance_exact": 0.06,
+   "chance_adjacent": 0.3,
+   "chance_direction": 0.48,
+   "chance_positions": 50,
    "trades": 19,
    "pnl_total": -0.9015260446581045,
    "pnl_per_trade": -0.047448739192531814,
@@ -69510,6 +69737,11 @@
    "win_rate": 0.10526315789473684,
    "first_day": "2026-10-18",
    "last_day": "2026-12-20",
+   "plan_days": 10,
+   "plan_positions": 19,
+   "plan_edge": 0.863483,
+   "plan_edge_se": 1.120626,
+   "plan_bound": -2.498395,
    "hold_total": -84.2615,
    "hold_trades": 11,
    "hold_wins": 1,
@@ -69534,6 +69766,10 @@
    "exact_rate": 0.08,
    "adjacent_rate": 0.26,
    "direction_rate": 0.4,
+   "chance_exact": 0.06,
+   "chance_adjacent": 0.3,
+   "chance_direction": 0.48,
+   "chance_positions": 50,
    "trades": 25,
    "pnl_total": -1.7045455467046866,
    "pnl_per_trade": -0.06818182186818747,
@@ -69543,6 +69779,11 @@
    "win_rate": 0.08,
    "first_day": "2026-10-18",
    "last_day": "2026-12-20",
+   "plan_days": 10,
+   "plan_positions": 25,
+   "plan_edge": -1.061654,
+   "plan_edge_se": 0.73391,
+   "plan_bound": -3.263385,
    "hold_total": -144.0927,
    "hold_trades": 10,
    "hold_wins": 0,
@@ -69567,6 +69808,10 @@
    "exact_rate": 0.07272727272727272,
    "adjacent_rate": 0.2727272727272727,
    "direction_rate": 0.6,
+   "chance_exact": 0.05454545454545454,
+   "chance_adjacent": 0.2727272727272727,
+   "chance_direction": 0.4909090909090909,
+   "chance_positions": 55,
    "trades": 19,
    "pnl_total": -1.1102680718039573,
    "pnl_per_trade": -0.05843516167389249,
@@ -69576,6 +69821,11 @@
    "win_rate": 0.15789473684210525,
    "first_day": "2026-10-11",
    "last_day": "2026-12-20",
+   "plan_days": 11,
+   "plan_positions": 19,
+   "plan_edge": -0.06368,
+   "plan_edge_se": 0.892087,
+   "plan_bound": -2.73994,
    "hold_total": -83.6999,
    "hold_trades": 3,
    "hold_wins": 1,
@@ -69600,6 +69850,10 @@
    "exact_rate": 0.06,
    "adjacent_rate": 0.22,
    "direction_rate": 0.44,
+   "chance_exact": 0.06,
+   "chance_adjacent": 0.3,
+   "chance_direction": 0.48,
+   "chance_positions": 50,
    "trades": 21,
    "pnl_total": -1.3258104522792364,
    "pnl_per_trade": -0.06313383106091602,
@@ -69609,6 +69863,11 @@
    "win_rate": 0.047619047619047616,
    "first_day": "2026-10-18",
    "last_day": "2026-12-20",
+   "plan_days": 10,
+   "plan_positions": 21,
+   "plan_edge": -0.543249,
+   "plan_edge_se": 0.707702,
+   "plan_bound": -2.666356,
    "hold_total": -121.344,
    "hold_trades": 12,
    "hold_wins": 0,
@@ -69633,6 +69892,10 @@
    "exact_rate": 0.05454545454545454,
    "adjacent_rate": 0.23636363636363636,
    "direction_rate": 0.5818181818181818,
+   "chance_exact": 0.05454545454545454,
+   "chance_adjacent": 0.2727272727272727,
+   "chance_direction": 0.4909090909090909,
+   "chance_positions": 55,
    "trades": 22,
    "pnl_total": -1.3320109269122908,
    "pnl_per_trade": -0.060545951223285946,
@@ -69642,6 +69905,11 @@
    "win_rate": 0.18181818181818182,
    "first_day": "2026-10-11",
    "last_day": "2026-12-20",
+   "plan_days": 11,
+   "plan_positions": 22,
+   "plan_edge": -0.228877,
+   "plan_edge_se": 0.753541,
+   "plan_bound": -2.489498,
    "hold_total": -114.2909,
    "hold_trades": 7,
    "hold_wins": 1,
@@ -69666,6 +69934,10 @@
    "exact_rate": 0.075,
    "adjacent_rate": 0.25,
    "direction_rate": 0.5,
+   "chance_exact": 0.075,
+   "chance_adjacent": 0.3,
+   "chance_direction": 0.475,
+   "chance_positions": 40,
    "trades": 18,
    "pnl_total": -1.1744768985963072,
    "pnl_per_trade": -0.06524871658868374,
@@ -69675,6 +69947,11 @@
    "win_rate": 0.16666666666666666,
    "first_day": "2026-11-01",
    "last_day": "2026-12-20",
+   "plan_days": 8,
+   "plan_positions": 18,
+   "plan_edge": -0.19965,
+   "plan_edge_se": 0.646793,
+   "plan_bound": -2.140027,
    "hold_total": -97.3713,
    "hold_trades": 4,
    "hold_wins": 0,
@@ -76174,6 +76451,9 @@
     -147.9022
    ]
   ],
+  "market_positions": {
+   "daily": 205
+  },
   "hold": {
    "models": {
     "Autoencoder Model": [
@@ -96089,7 +96369,9 @@
      false,
      53.107,
      {},
-     {}
+     {},
+     5,
+     0.0
     ],
     [
      "2026-03-22",
@@ -96113,7 +96395,9 @@
       "BNB": -7.0291,
       "XRP": -4.4109,
       "SOL": -6.6089
-     }
+     },
+     5,
+     5.0
     ],
     [
      "2026-03-29",
@@ -96125,7 +96409,9 @@
      false,
      -19.9581,
      {},
-     {}
+     {},
+     5,
+     0.0
     ],
     [
      "2026-04-05",
@@ -96141,7 +96427,9 @@
      },
      {
       "SOL": 0.5526
-     }
+     },
+     5,
+     1.0
     ],
     [
      "2026-04-12",
@@ -96159,7 +96447,9 @@
      {
       "XRP": -0.1206,
       "SOL": -0.4396
-     }
+     },
+     5,
+     2.0
     ],
     [
      "2026-04-19",
@@ -96171,7 +96461,9 @@
      false,
      18.2322,
      {},
-     {}
+     {},
+     5,
+     0.0
     ],
     [
      "2026-04-26",
@@ -96195,7 +96487,9 @@
       "BNB": 3.1977,
       "XRP": 2.618,
       "SOL": 4.1452
-     }
+     },
+     5,
+     5.0
     ],
     [
      "2026-05-03",
@@ -96219,7 +96513,9 @@
       "BNB": -2.9083,
       "XRP": -2.9846,
       "SOL": -3.4741
-     }
+     },
+     5,
+     5.0
     ],
     [
      "2026-05-10",
@@ -96243,7 +96539,9 @@
       "BNB": 7.4975,
       "XRP": 6.1527,
       "SOL": 14.9684
-     }
+     },
+     5,
+     5.0
     ],
     [
      "2026-05-17",
@@ -96267,7 +96565,9 @@
       "BNB": -2.1204,
       "XRP": -4.8731,
       "SOL": -11.6409
-     }
+     },
+     5,
+     5.0
     ],
     [
      "2026-05-24",
@@ -96285,7 +96585,9 @@
      {
       "ETH": -1.4618,
       "SOL": 0.0352
-     }
+     },
+     5,
+     2.0
     ],
     [
      "2026-05-31",
@@ -96305,7 +96607,9 @@
       "ETH": -4.4213,
       "BNB": 8.2215,
       "SOL": -3.3189
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2026-06-07",
@@ -96325,7 +96629,9 @@
       "BTC": -14.038,
       "XRP": -13.3083,
       "SOL": -19.3353
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2026-06-14",
@@ -96341,7 +96647,9 @@
      },
      {
       "BNB": 2.0432
-     }
+     },
+     5,
+     1.0
     ],
     [
      "2026-06-21",
@@ -96359,7 +96667,9 @@
      {
       "BNB": -5.2789,
       "XRP": -5.1682
-     }
+     },
+     5,
+     2.0
     ],
     [
      "2026-06-28",
@@ -96371,7 +96681,9 @@
      false,
      -28.729,
      {},
-     {}
+     {},
+     5,
+     0.0
     ],
     [
      "2026-07-05",
@@ -96387,7 +96699,9 @@
      },
      {
       "SOL": 14.3037
-     }
+     },
+     5,
+     1.0
     ],
     [
      "2026-07-12",
@@ -96407,7 +96721,9 @@
       "ETH": 1.1844,
       "BNB": -2.7057,
       "SOL": -5.7237
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2026-07-19",
@@ -96427,7 +96743,9 @@
       "BTC": 1.4778,
       "BNB": -0.4966,
       "XRP": 1.1052
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2026-07-26",
@@ -96443,7 +96761,9 @@
      },
      {
       "ETH": 4.406
-     }
+     },
+     5,
+     1.0
     ],
     [
      "2026-08-02",
@@ -96455,7 +96775,9 @@
      false,
      -11.4835,
      {},
-     {}
+     {},
+     5,
+     0.0
     ],
     [
      "2026-08-09",
@@ -96471,7 +96793,9 @@
      },
      {
       "BTC": 2.0947
-     }
+     },
+     5,
+     1.0
     ],
     [
      "2026-08-16",
@@ -96487,7 +96811,9 @@
      },
      {
       "BTC": -3.084
-     }
+     },
+     5,
+     1.0
     ],
     [
      "2026-08-23",
@@ -96505,7 +96831,9 @@
      {
       "BTC": 23.5835,
       "BNB": 16.4831
-     }
+     },
+     5,
+     2.0
     ],
     [
      "2026-08-30",
@@ -96529,7 +96857,9 @@
       "BNB": -2.5101,
       "XRP": -10.7143,
       "SOL": 6.6227
-     }
+     },
+     5,
+     5.0
     ],
     [
      "2026-09-06",
@@ -96545,7 +96875,9 @@
      },
      {
       "SOL": 4.7174
-     }
+     },
+     5,
+     1.0
     ],
     [
      "2026-09-13",
@@ -96563,7 +96895,9 @@
      {
       "BNB": -4.8592,
       "SOL": -6.8043
-     }
+     },
+     5,
+     2.0
     ],
     [
      "2026-09-20",
@@ -96581,7 +96915,9 @@
      {
       "BNB": 7.8377,
       "SOL": 11.9537
-     }
+     },
+     5,
+     2.0
     ],
     [
      "2026-09-27",
@@ -96601,7 +96937,9 @@
       "BTC": 4.0577,
       "BNB": 0.8206,
       "SOL": 9.7328
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2026-10-04",
@@ -96621,7 +96959,9 @@
       "BNB": 2.1222,
       "XRP": 0.2571,
       "SOL": -0.3197
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2026-10-11",
@@ -96643,7 +96983,9 @@
       "BNB": -5.1783,
       "XRP": -7.2537,
       "SOL": -8.4293
-     }
+     },
+     5,
+     4.0
     ],
     [
      "2026-10-18",
@@ -96663,7 +97005,9 @@
       "ETH": -4.9914,
       "BNB": -4.0942,
       "SOL": -6.502
-     }
+     },
+     5,
+     3.0
     ],
     [
      "2026-10-25",
@@ -96685,7 +97029,9 @@
       "BNB": 2.1193,
       "XRP": -0.8339,
       "SOL": -2.603
-     }
+     },
+     5,
+     4.0
     ],
     [
      "2026-11-01",
@@ -96707,7 +97053,9 @@
       "ETH": -2.3418,
       "BNB": -3.5197,
       "SOL": -6.7751
-     }
+     },
+     5,
+     4.0
     ],
     [
      "2026-11-08",
@@ -96725,7 +97073,9 @@
      {
       "BNB": -3.8558,
       "SOL": -8.4523
-     }
+     },
+     5,
+     2.0
     ],
     [
      "2026-11-15",
@@ -96743,7 +97093,9 @@
      {
       "BTC": -12.6923,
       "BNB": -12.9041
-     }
+     },
+     5,
+     2.0
     ],
     [
      "2026-11-22",
@@ -96759,7 +97111,9 @@
      },
      {
       "BNB": -6.2333
-     }
+     },
+     5,
+     1.0
     ],
     [
      "2026-11-29",
@@ -96771,7 +97125,9 @@
      true,
      -5.738,
      {},
-     {}
+     {},
+     5,
+     0.0
     ],
     [
      "2026-12-06",
@@ -96787,7 +97143,9 @@
      },
      {
       "BNB": -17.3897
-     }
+     },
+     5,
+     1.0
     ],
     [
      "2026-12-13",
@@ -96805,7 +97163,9 @@
      {
       "ETH": 2.6467,
       "SOL": -6.0948
-     }
+     },
+     5,
+     2.0
     ],
     [
      "2026-12-20",
@@ -96823,12 +97183,292 @@
      {
       "BNB": 0.4697,
       "SOL": 3.5323
-     }
+     },
+     5,
+     2.0
     ]
    ],
    "first_live": "2026-10-25",
    "next_pick": "PoissonMonteCarlo Model",
    "next_picked_by": "book",
+   "rule_from": "2026-12-28",
+   "next_rule": "total",
+   "pick_rule": "per position, the row's money minus the market's on the same instruments and days (both pay the same costs), mean minus three standard errors over the last settled days; followed only above zero, otherwise the plan waits",
+   "min_days": 10,
+   "window": 60,
+   "margin_se": 3.0,
+   "edges": {
+    "Autoencoder Model": {
+     "days": 41,
+     "positions": 68,
+     "exposure": 68.0,
+     "mean": 0.66536,
+     "se": 0.485588,
+     "bound": -0.791404,
+     "market_mean": -0.721474
+    },
+    "CatBoost Model": {
+     "days": 41,
+     "positions": 95,
+     "exposure": 95.0,
+     "mean": 0.211792,
+     "se": 0.639886,
+     "bound": -1.707867,
+     "market_mean": -0.721474
+    },
+    "GARCH Model": {
+     "days": 41,
+     "positions": 170,
+     "exposure": 170.0,
+     "mean": 0.087612,
+     "se": 0.277285,
+     "bound": -0.744242,
+     "market_mean": -0.721474
+    },
+    "GNN Model": {
+     "days": 41,
+     "positions": 81,
+     "exposure": 81.0,
+     "mean": 0.014131,
+     "se": 0.329362,
+     "bound": -0.973954,
+     "market_mean": -0.721474
+    },
+    "LaplaceMonteCarlo Model": {
+     "days": 41,
+     "positions": 59,
+     "exposure": 59.0,
+     "mean": 0.553845,
+     "se": 0.484547,
+     "bound": -0.899796,
+     "market_mean": -0.721474
+    },
+    "LightGBM Model": {
+     "days": 41,
+     "positions": 91,
+     "exposure": 91.0,
+     "mean": -1.795883,
+     "se": 0.867062,
+     "bound": -4.397069,
+     "market_mean": -0.721474
+    },
+    "Markov Model": {
+     "days": 41,
+     "positions": 83,
+     "exposure": 83.0,
+     "mean": -0.409526,
+     "se": 0.343465,
+     "bound": -1.43992,
+     "market_mean": -0.721474
+    },
+    "MarkovMonteCarlo Model": {
+     "days": 41,
+     "positions": 90,
+     "exposure": 90.0,
+     "mean": -0.133019,
+     "se": 0.304678,
+     "bound": -1.047053,
+     "market_mean": -0.721474
+    },
+    "OrderStatistics Baseline": {
+     "days": 41,
+     "positions": 115,
+     "exposure": 115.0,
+     "mean": 0.010081,
+     "se": 0.359344,
+     "bound": -1.06795,
+     "market_mean": -0.721474
+    },
+    "PoissonMonteCarlo Model": {
+     "days": 41,
+     "positions": 96,
+     "exposure": 96.0,
+     "mean": 0.95911,
+     "se": 0.427357,
+     "bound": -0.32296,
+     "market_mean": -0.721474
+    },
+    "RL Position Model": {
+     "days": 41,
+     "positions": 89,
+     "exposure": 48.5,
+     "mean": -0.030282,
+     "se": 0.799975,
+     "bound": -2.430207,
+     "market_mean": -0.721474
+    },
+    "Regime HMM Model": {
+     "days": 41,
+     "positions": 52,
+     "exposure": 52.0,
+     "mean": -2.059849,
+     "se": 1.256284,
+     "bound": -5.8287,
+     "market_mean": -0.721474
+    },
+    "Regime HMM Single Model": {
+     "days": 41,
+     "positions": 63,
+     "exposure": 63.0,
+     "mean": -0.756078,
+     "se": 0.571485,
+     "bound": -2.470532,
+     "market_mean": -0.721474
+    },
+    "Regime HMM ZeroMean Model": {
+     "days": 41,
+     "positions": 77,
+     "exposure": 77.0,
+     "mean": -0.816893,
+     "se": 0.396154,
+     "bound": -2.005354,
+     "market_mean": -0.721474
+    },
+    "Transformer Model": {
+     "days": 41,
+     "positions": 97,
+     "exposure": 97.0,
+     "mean": -0.288571,
+     "se": 0.789634,
+     "bound": -2.657473,
+     "market_mean": -0.721474
+    },
+    "WeightedEnsemble Model": {
+     "days": 41,
+     "positions": 79,
+     "exposure": 79.0,
+     "mean": -1.192658,
+     "se": 0.544684,
+     "bound": -2.826709,
+     "market_mean": -0.721474
+    },
+    "XGBoost Model": {
+     "days": 41,
+     "positions": 87,
+     "exposure": 87.0,
+     "mean": -1.643389,
+     "se": 0.897705,
+     "bound": -4.336504,
+     "market_mean": -0.721474
+    },
+    "LSTM Base Model": {
+     "days": 11,
+     "positions": 21,
+     "exposure": 21.0,
+     "mean": 0.539582,
+     "se": 0.634052,
+     "bound": -1.362573,
+     "market_mean": -5.564438
+    },
+    "TCN Base Model": {
+     "days": 11,
+     "positions": 19,
+     "exposure": 19.0,
+     "mean": -0.06368,
+     "se": 0.892087,
+     "bound": -2.73994,
+     "market_mean": -5.564438
+    },
+    "UnifiedLstmGruTcn Model": {
+     "days": 11,
+     "positions": 18,
+     "exposure": 18.0,
+     "mean": 0.760354,
+     "se": 0.740014,
+     "bound": -1.459688,
+     "market_mean": -5.564438
+    },
+    "UnifiedLstmTcn Model": {
+     "days": 11,
+     "positions": 22,
+     "exposure": 22.0,
+     "mean": -0.228877,
+     "se": 0.753541,
+     "bound": -2.489498,
+     "market_mean": -5.564438
+    },
+    "Chronos Model": {
+     "days": 10,
+     "positions": 14,
+     "exposure": 14.0,
+     "mean": -0.11363,
+     "se": 1.059599,
+     "bound": -3.292426,
+     "market_mean": -5.481205
+    },
+    "ClassicalSVM Model": {
+     "days": 10,
+     "positions": 21,
+     "exposure": 21.0,
+     "mean": -0.543249,
+     "se": 0.707702,
+     "bound": -2.666356,
+     "market_mean": -5.481205
+    },
+    "MetaLearner Model": {
+     "days": 10,
+     "positions": 25,
+     "exposure": 25.0,
+     "mean": -1.061654,
+     "se": 0.73391,
+     "bound": -3.263385,
+     "market_mean": -5.481205
+    },
+    "MetaLearnerV2 Model": {
+     "days": 10,
+     "positions": 22,
+     "exposure": 22.0,
+     "mean": -0.205726,
+     "se": 0.823389,
+     "bound": -2.675894,
+     "market_mean": -5.481205
+    },
+    "QuantumMetaLearner Model": {
+     "days": 10,
+     "positions": 27,
+     "exposure": 27.0,
+     "mean": 0.837877,
+     "se": 0.559621,
+     "bound": -0.840985,
+     "market_mean": -5.481205
+    },
+    "QuantumVQC Model": {
+     "days": 10,
+     "positions": 19,
+     "exposure": 19.0,
+     "mean": 0.863483,
+     "se": 1.120626,
+     "bound": -2.498395,
+     "market_mean": -5.481205
+    },
+    "SubsetEnsemble Model": {
+     "days": 10,
+     "positions": 19,
+     "exposure": 19.0,
+     "mean": 1.245482,
+     "se": 1.117096,
+     "bound": -2.105805,
+     "market_mean": -5.481205
+    },
+    "TimesFM Model": {
+     "days": 10,
+     "positions": 11,
+     "exposure": 11.0,
+     "mean": -1.663584,
+     "se": 1.189152,
+     "bound": -5.231039,
+     "market_mean": -5.481205
+    },
+    "LSTM Smoothed Model": {
+     "days": 8,
+     "positions": 18,
+     "exposure": 18.0,
+     "mean": -0.19965,
+     "se": 0.646793,
+     "bound": -2.140027,
+     "market_mean": -6.004116
+    }
+   },
    "total": -140.8659,
    "market_total": -147.9019,
    "live_total": -84.0305,
@@ -96838,6 +97478,8 @@
   },
   "guarded": {
    "rule": "the week call is the permission, the daily call the trigger: a coin the week's followed row calls up is bought at the entry of the first day of the week whose daily call for it is up, held while the daily call does not turn flat or down (a day without a daily call keeps a held position and buys nothing), sold at the close of the first day whose daily call is flat or down, bought again on the next up call, sold at the week's close at the latest; consecutive held days are one position, one fee pair, the stake scaled by a sized week row's size",
+   "rule_entry": "from the week of 28 Dec 2026: the same permission and trigger, but a held position is sold at the entry of the first day whose daily call is flat or down - that day's open for a share; for a coin both the buy and the sale are booked at 09:00 Brussels time, and a position held to the week's end is sold the morning after it - so a day called flat or down is never held",
+   "sell_from": "2026-12-28",
    "forward_from": "2026-10-19",
    "points": [
     [
@@ -96850,7 +97492,9 @@
      53.107,
      {},
      [],
-     false
+     false,
+     null,
+     0
     ],
     [
      "2026-03-22",
@@ -96909,7 +97553,9 @@
        -6.6089
       ]
      ],
-     false
+     false,
+     null,
+     -31.5362
     ],
     [
      "2026-03-29",
@@ -96921,7 +97567,9 @@
      -19.9581,
      {},
      [],
-     false
+     false,
+     null,
+     0
     ],
     [
      "2026-04-05",
@@ -96944,7 +97592,9 @@
        0.5526
       ]
      ],
-     false
+     false,
+     null,
+     0.352
     ],
     [
      "2026-04-12",
@@ -96976,7 +97626,9 @@
        -0.4396
       ]
      ],
-     false
+     false,
+     null,
+     -0.9597
     ],
     [
      "2026-04-19",
@@ -96988,7 +97640,9 @@
      18.2322,
      {},
      [],
-     false
+     false,
+     null,
+     0
     ],
     [
      "2026-04-26",
@@ -97047,7 +97701,9 @@
        4.1452
       ]
      ],
-     false
+     false,
+     null,
+     20.2102
     ],
     [
      "2026-05-03",
@@ -97106,7 +97762,9 @@
        -3.4741
       ]
      ],
-     false
+     false,
+     null,
+     -12.4434
     ],
     [
      "2026-05-10",
@@ -97165,7 +97823,9 @@
        14.9684
       ]
      ],
-     false
+     false,
+     null,
+     34.3115
     ],
     [
      "2026-05-17",
@@ -97224,7 +97884,9 @@
        -11.6409
       ]
      ],
-     false
+     false,
+     null,
+     -35.5132
     ],
     [
      "2026-05-24",
@@ -97256,7 +97918,9 @@
        0.0352
       ]
      ],
-     false
+     false,
+     null,
+     -1.8251
     ],
     [
      "2026-05-31",
@@ -97297,7 +97961,9 @@
        -3.3189
       ]
      ],
-     false
+     false,
+     null,
+     -0.1191
     ],
     [
      "2026-06-07",
@@ -97338,7 +98004,9 @@
        -19.3353
       ]
      ],
-     false
+     false,
+     null,
+     -47.2348
     ],
     [
      "2026-06-14",
@@ -97361,7 +98029,9 @@
        2.0432
       ]
      ],
-     false
+     false,
+     null,
+     1.8412
     ],
     [
      "2026-06-21",
@@ -97393,7 +98063,9 @@
        -5.1682
       ]
      ],
-     false
+     false,
+     null,
+     -10.8367
     ],
     [
      "2026-06-28",
@@ -97405,7 +98077,9 @@
      -28.729,
      {},
      [],
-     false
+     false,
+     null,
+     0
     ],
     [
      "2026-07-05",
@@ -97428,7 +98102,9 @@
        14.3037
       ]
      ],
-     false
+     false,
+     null,
+     14.0894
     ],
     [
      "2026-07-12",
@@ -97469,7 +98145,9 @@
        -5.7237
       ]
      ],
-     false
+     false,
+     null,
+     -7.8377
     ],
     [
      "2026-07-19",
@@ -97510,7 +98188,9 @@
        1.1052
       ]
      ],
-     false
+     false,
+     null,
+     1.4843
     ],
     [
      "2026-07-26",
@@ -97533,7 +98213,9 @@
        4.406
       ]
      ],
-     false
+     false,
+     null,
+     4.2016
     ],
     [
      "2026-08-02",
@@ -97545,7 +98227,9 @@
      -11.4835,
      {},
      [],
-     false
+     false,
+     null,
+     0
     ],
     [
      "2026-08-09",
@@ -97568,7 +98252,9 @@
        2.0947
       ]
      ],
-     false
+     false,
+     null,
+     1.8926
     ],
     [
      "2026-08-16",
@@ -97591,7 +98277,9 @@
        -3.084
       ]
      ],
-     false
+     false,
+     null,
+     -3.281
     ],
     [
      "2026-08-23",
@@ -97623,7 +98311,9 @@
        16.4831
       ]
      ],
-     false
+     false,
+     null,
+     39.6266
     ],
     [
      "2026-08-30",
@@ -97682,7 +98372,9 @@
        6.6227
       ]
      ],
-     false
+     false,
+     null,
+     -9.549
     ],
     [
      "2026-09-06",
@@ -97705,7 +98397,9 @@
        4.7174
       ]
      ],
-     false
+     false,
+     null,
+     4.5127
     ],
     [
      "2026-09-13",
@@ -97745,7 +98439,9 @@
        0.6385
       ]
      ],
-     true
+     true,
+     "close",
+     -6.0526
     ],
     [
      "2026-09-20",
@@ -97785,7 +98481,9 @@
        14.6367
       ]
      ],
-     true
+     true,
+     "close",
+     14.6482
     ],
     [
      "2026-09-27",
@@ -97858,7 +98556,9 @@
        0.4777
       ]
      ],
-     true
+     true,
+     "close",
+     11.5834
     ],
     [
      "2026-10-04",
@@ -97923,7 +98623,9 @@
        2.4863
       ]
      ],
-     true
+     true,
+     "close",
+     -2.0392
     ],
     [
      "2026-10-11",
@@ -98005,7 +98707,9 @@
        0.4288
       ]
      ],
-     true
+     true,
+     "close",
+     -21.6946
     ],
     [
      "2026-10-18",
@@ -98037,7 +98741,9 @@
        -1.3899
       ]
      ],
-     true
+     true,
+     "close",
+     -3.3239
     ],
     [
      "2026-10-25",
@@ -98060,7 +98766,9 @@
        -0.7484
       ]
      ],
-     true
+     true,
+     "close",
+     -0.9477
     ],
     [
      "2026-11-01",
@@ -98092,7 +98800,9 @@
        -1.9195
       ]
      ],
-     true
+     true,
+     "close",
+     -4.5611
     ],
     [
      "2026-11-08",
@@ -98115,7 +98825,9 @@
        -8.4523
       ]
      ],
-     true
+     true,
+     "close",
+     -8.6439
     ],
     [
      "2026-11-15",
@@ -98138,7 +98850,9 @@
        -7.7027
       ]
      ],
-     true
+     true,
+     "close",
+     -7.895
     ],
     [
      "2026-11-22",
@@ -98177,7 +98891,9 @@
        2.0014
       ]
      ],
-     true
+     true,
+     "close",
+     -1.3661
     ],
     [
      "2026-11-29",
@@ -98189,7 +98905,9 @@
      -5.738,
      {},
      [],
-     true
+     true,
+     "close",
+     0
     ],
     [
      "2026-12-06",
@@ -98220,7 +98938,9 @@
        6.5277
       ]
      ],
-     true
+     true,
+     "close",
+     -2.1332
     ],
     [
      "2026-12-13",
@@ -98243,7 +98963,9 @@
        -2.451
       ]
      ],
-     true
+     true,
+     "close",
+     -2.6485
     ],
     [
      "2026-12-20",
@@ -98255,7 +98977,9 @@
      4.4882,
      {},
      [],
-     true
+     true,
+     "close",
+     0
     ]
    ],
    "first_live": "2026-10-25",
@@ -98265,23 +98989,25 @@
    "live_weeks": 8,
    "live_positions": 9,
    "now": {
-    "running_day": "2026-12-23",
+    "running_day": "2026-12-25",
     "first_day": "2026-12-21",
     "last_day": false,
     "week_model": "PoissonMonteCarlo Model",
-    "day_model": "RL Position Model",
+    "day_model": "TimesFM Model",
     "settled_days": [
      "2026-12-21",
-     "2026-12-22"
+     "2026-12-22",
+     "2026-12-23",
+     "2026-12-24"
     ],
     "symbols": {
      "ETH": {
-      "action": "out",
-      "reason": "call",
-      "entry": null,
+      "action": "buy",
+      "reason": "first up call",
+      "entry": "2026-12-25",
       "scale": 1.0,
-      "entry_price": null,
-      "call": "flat",
+      "entry_price": 1560.9,
+      "call": "up",
       "sold_on": null,
       "realized": null,
       "trades": []
@@ -98303,18 +99029,19 @@
       "entry": null,
       "scale": 1.0,
       "entry_price": null,
-      "call": "flat",
+      "call": "down",
       "sold_on": null,
       "realized": null,
       "trades": []
      }
-    }
+    },
+    "sell_at": "close"
    }
   },
   "orders": {
    "market": "cryptoweek",
    "game": "week",
-   "generated_at": "2026-12-23T00:20:24+00:00",
+   "generated_at": "2026-12-25T00:14:07+00:00",
    "since": "2026-10-13",
    "rule": "buy at market when the week card appears if the week call is up and Monday's daily call is up, a sell limit at X (the bin's lower edge from Sunday's close), sold at the limit, at market when a daily card turns the coin flat or down (cancel the limit first), or at market when next Monday's week card appears (12:00 UTC Monday at the latest); one round trip per coin per week, no buy-back",
    "constants": {
@@ -104168,33 +104895,33 @@
    "coverage": {
     "BTC": {
      "1h_first": "2026-10-14T07:00:00+00:00",
-     "1h_last": "2026-12-22T23:00:00+00:00",
-     "1h_bars": 1673,
-     "1m_bars": 12398
+     "1h_last": "2026-12-24T23:00:00+00:00",
+     "1h_bars": 1721,
+     "1m_bars": 12752
     },
     "ETH": {
      "1h_first": "2026-10-14T07:00:00+00:00",
-     "1h_last": "2026-12-22T23:00:00+00:00",
-     "1h_bars": 1673,
-     "1m_bars": 12398
+     "1h_last": "2026-12-24T23:00:00+00:00",
+     "1h_bars": 1721,
+     "1m_bars": 12752
     },
     "BNB": {
      "1h_first": "2026-10-14T07:00:00+00:00",
-     "1h_last": "2026-12-22T23:00:00+00:00",
-     "1h_bars": 1673,
-     "1m_bars": 12398
+     "1h_last": "2026-12-24T23:00:00+00:00",
+     "1h_bars": 1721,
+     "1m_bars": 12752
     },
     "XRP": {
      "1h_first": "2026-10-14T07:00:00+00:00",
-     "1h_last": "2026-12-22T23:00:00+00:00",
-     "1h_bars": 1673,
-     "1m_bars": 12398
+     "1h_last": "2026-12-24T23:00:00+00:00",
+     "1h_bars": 1721,
+     "1m_bars": 12752
     },
     "SOL": {
      "1h_first": "2026-10-14T07:00:00+00:00",
-     "1h_last": "2026-12-22T23:00:00+00:00",
-     "1h_bars": 1673,
-     "1m_bars": 12398
+     "1h_last": "2026-12-24T23:00:00+00:00",
+     "1h_bars": 1721,
+     "1m_bars": 12752
     }
    },
    "now": {
@@ -104207,8 +104934,8 @@
     "variant": "edge",
     "deadline_fallback": "2026-12-28T12:00:00+00:00",
     "deadline_text": "Mon 28 Dec 13:00",
-    "running_day": "2026-12-23",
-    "day_model": "RL Position Model",
+    "running_day": "2026-12-25",
+    "day_model": "TimesFM Model",
     "symbols": {
      "BTC": {
       "status": "no order",
@@ -104279,9 +105006,9 @@
     "late": {
      "ETH": {
       "shown": false,
-      "reason": "daily call not up",
-      "price": null,
-      "gap_pct": null,
+      "reason": "price within 1 % of the limit",
+      "price": 1558.47,
+      "gap_pct": -1.224,
       "limit": 1539.50570859
      },
      "BNB": {
@@ -104801,8 +105528,8 @@
       "rolls": 0
      },
      "refused": {
-      "daily call not up": 106,
-      "price within 1 % of the limit": 3,
+      "daily call not up": 111,
+      "price within 1 % of the limit": 4,
       "less than 24 h left": 2
      }
     },
@@ -105341,8 +106068,8 @@
       "rolls": 0
      },
      "refused": {
-      "daily call not up": 106,
-      "price within 1 % of the limit": 2,
+      "daily call not up": 111,
+      "price within 1 % of the limit": 3,
       "less than 24 h left": 2
      }
     },
@@ -105899,12 +106626,46 @@
        "money": 1.9932,
        "provisional": false,
        "limit_pct": 30.029
+      },
+      {
+       "interval": "2026-12-27",
+       "days": [
+        "2026-12-25",
+        "2026-12-26",
+        "2026-12-27"
+       ],
+       "symbol": "ETH",
+       "model": "PoissonMonteCarlo Model",
+       "bin": 5,
+       "scale": 1.0,
+       "variant": "fixed",
+       "kind": "late",
+       "published_at": "2026-12-25T00:13:57+00:00",
+       "estimated": false,
+       "base_close": 1560.9,
+       "live": true,
+       "rolls": 0,
+       "limits": [
+        1595.6616
+       ],
+       "status": "open",
+       "reason": null,
+       "entry_at": "2026-12-25T00:14:00+00:00",
+       "entry_price": 1558.47,
+       "limit": 1595.6616,
+       "exit_kind": null,
+       "exit_at": null,
+       "exit_price": null,
+       "move": null,
+       "money": null,
+       "provisional": true,
+       "limit_pct": 2.358
       }
      ],
      "stats": {
-      "orders": 16,
+      "orders": 17,
       "closed": 16,
-      "open": 0,
+      "open": 1,
       "pending": 0,
       "filled": 2,
       "early": 5,
@@ -105917,7 +106678,7 @@
       "rolls": 0
      },
      "refused": {
-      "daily call not up": 106,
+      "daily call not up": 111,
       "price within 1 % of the limit": 1,
       "less than 24 h left": 2
      }
@@ -106205,7 +106966,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-22"
+    "traded_since": "2026-12-24"
    },
    "ETH": {
     "last_close": 1541.58,
@@ -106482,7 +107243,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-22"
+    "traded_since": "2026-12-24"
    },
    "BNB": {
     "last_close": 451.3,
@@ -106759,7 +107520,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-22"
+    "traded_since": "2026-12-24"
    },
    "XRP": {
     "last_close": 0.7783,
@@ -107036,7 +107797,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-22"
+    "traded_since": "2026-12-24"
    },
    "SOL": {
     "last_close": 59.5,
@@ -107313,7 +108074,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-22"
+    "traded_since": "2026-12-24"
    }
   }
  },
@@ -107321,6 +108082,7 @@
   {
    "date": "2026-03-15",
    "models": 17,
+   "chance_exact": 0.0,
    "exact_mean": 0.047058823529411764,
    "direction_mean": 0.4352941176470589,
    "best_exact": 0.4,
@@ -107330,6 +108092,7 @@
   {
    "date": "2026-03-22",
    "models": 17,
+   "chance_exact": 0.2,
    "exact_mean": 0.24705882352941178,
    "direction_mean": 0.6,
    "best_exact": 0.6,
@@ -107339,6 +108102,7 @@
   {
    "date": "2026-03-29",
    "models": 17,
+   "chance_exact": 0.2,
    "exact_mean": 0.14117647058823532,
    "direction_mean": 0.5882352941176472,
    "best_exact": 0.4,
@@ -107348,6 +108112,7 @@
   {
    "date": "2026-04-05",
    "models": 17,
+   "chance_exact": 0.4,
    "exact_mean": 0.23529411764705888,
    "direction_mean": 0.5647058823529411,
    "best_exact": 0.6,
@@ -107357,6 +108122,7 @@
   {
    "date": "2026-04-12",
    "models": 17,
+   "chance_exact": 0.2,
    "exact_mean": 0.15294117647058825,
    "direction_mean": 0.5058823529411764,
    "best_exact": 0.6,
@@ -107366,6 +108132,7 @@
   {
    "date": "2026-04-19",
    "models": 17,
+   "chance_exact": 0.2,
    "exact_mean": 0.2,
    "direction_mean": 0.49411764705882355,
    "best_exact": 0.6,
@@ -107375,6 +108142,7 @@
   {
    "date": "2026-04-26",
    "models": 17,
+   "chance_exact": 0.0,
    "exact_mean": 0.07058823529411765,
    "direction_mean": 0.3647058823529412,
    "best_exact": 0.4,
@@ -107384,6 +108152,7 @@
   {
    "date": "2026-05-03",
    "models": 17,
+   "chance_exact": 0.4,
    "exact_mean": 0.24705882352941178,
    "direction_mean": 0.611764705882353,
    "best_exact": 0.6,
@@ -107393,6 +108162,7 @@
   {
    "date": "2026-05-10",
    "models": 17,
+   "chance_exact": 0.2,
    "exact_mean": 0.12941176470588234,
    "direction_mean": 0.38823529411764707,
    "best_exact": 0.2,
@@ -107402,6 +108172,7 @@
   {
    "date": "2026-05-17",
    "models": 17,
+   "chance_exact": 0.0,
    "exact_mean": 0.07058823529411765,
    "direction_mean": 0.6470588235294117,
    "best_exact": 0.4,
@@ -107411,6 +108182,7 @@
   {
    "date": "2026-05-24",
    "models": 17,
+   "chance_exact": 0.6,
    "exact_mean": 0.30588235294117655,
    "direction_mean": 0.5411764705882354,
    "best_exact": 0.6,
@@ -107420,6 +108192,7 @@
   {
    "date": "2026-05-31",
    "models": 17,
+   "chance_exact": 0.0,
    "exact_mean": 0.09411764705882353,
    "direction_mean": 0.44705882352941173,
    "best_exact": 0.4,
@@ -107429,6 +108202,7 @@
   {
    "date": "2026-06-07",
    "models": 17,
+   "chance_exact": 0.0,
    "exact_mean": 0.011764705882352941,
    "direction_mean": 0.47058823529411764,
    "best_exact": 0.2,
@@ -107438,6 +108212,7 @@
   {
    "date": "2026-06-14",
    "models": 17,
+   "chance_exact": 0.2,
    "exact_mean": 0.1411764705882353,
    "direction_mean": 0.36470588235294127,
    "best_exact": 0.6,
@@ -107447,6 +108222,7 @@
   {
    "date": "2026-06-21",
    "models": 17,
+   "chance_exact": 0.2,
    "exact_mean": 0.15294117647058827,
    "direction_mean": 0.7058823529411764,
    "best_exact": 0.4,
@@ -107456,6 +108232,7 @@
   {
    "date": "2026-06-28",
    "models": 17,
+   "chance_exact": 0.0,
    "exact_mean": 0.16470588235294117,
    "direction_mean": 0.5529411764705883,
    "best_exact": 0.4,
@@ -107465,6 +108242,7 @@
   {
    "date": "2026-07-05",
    "models": 17,
+   "chance_exact": 0.0,
    "exact_mean": 0.03529411764705883,
    "direction_mean": 0.3647058823529412,
    "best_exact": 0.2,
@@ -107474,6 +108252,7 @@
   {
    "date": "2026-07-12",
    "models": 17,
+   "chance_exact": 0.2,
    "exact_mean": 0.14117647058823532,
    "direction_mean": 0.49411764705882355,
    "best_exact": 0.4,
@@ -107483,6 +108262,7 @@
   {
    "date": "2026-07-19",
    "models": 17,
+   "chance_exact": 0.2,
    "exact_mean": 0.19999999999999998,
    "direction_mean": 0.4352941176470589,
    "best_exact": 0.6,
@@ -107492,6 +108272,7 @@
   {
    "date": "2026-07-26",
    "models": 17,
+   "chance_exact": 0.2,
    "exact_mean": 0.24705882352941183,
    "direction_mean": 0.43529411764705883,
    "best_exact": 0.8,
@@ -107501,6 +108282,7 @@
   {
    "date": "2026-08-02",
    "models": 17,
+   "chance_exact": 0.0,
    "exact_mean": 0.08235294117647059,
    "direction_mean": 0.5411764705882351,
    "best_exact": 0.4,
@@ -107510,6 +108292,7 @@
   {
    "date": "2026-08-09",
    "models": 17,
+   "chance_exact": 0.4,
    "exact_mean": 0.2705882352941177,
    "direction_mean": 0.5176470588235293,
    "best_exact": 0.6,
@@ -107519,6 +108302,7 @@
   {
    "date": "2026-08-16",
    "models": 17,
+   "chance_exact": 0.4,
    "exact_mean": 0.21176470588235294,
    "direction_mean": 0.3764705882352941,
    "best_exact": 0.4,
@@ -107528,6 +108312,7 @@
   {
    "date": "2026-08-23",
    "models": 17,
+   "chance_exact": 0.0,
    "exact_mean": 0.011764705882352941,
    "direction_mean": 0.388235294117647,
    "best_exact": 0.2,
@@ -107537,6 +108322,7 @@
   {
    "date": "2026-08-30",
    "models": 17,
+   "chance_exact": 0.2,
    "exact_mean": 0.1176470588235294,
    "direction_mean": 0.6352941176470588,
    "best_exact": 0.4,
@@ -107546,6 +108332,7 @@
   {
    "date": "2026-09-06",
    "models": 17,
+   "chance_exact": 0.0,
    "exact_mean": 0.058823529411764705,
    "direction_mean": 0.3647058823529412,
    "best_exact": 0.4,
@@ -107555,6 +108342,7 @@
   {
    "date": "2026-09-13",
    "models": 17,
+   "chance_exact": 0.0,
    "exact_mean": 0.10588235294117647,
    "direction_mean": 0.6823529411764707,
    "best_exact": 0.4,
@@ -107564,6 +108352,7 @@
   {
    "date": "2026-09-20",
    "models": 17,
+   "chance_exact": 0.0,
    "exact_mean": 0.011764705882352941,
    "direction_mean": 0.3176470588235295,
    "best_exact": 0.2,
@@ -107573,6 +108362,7 @@
   {
    "date": "2026-09-27",
    "models": 17,
+   "chance_exact": 0.2,
    "exact_mean": 0.14117647058823532,
    "direction_mean": 0.31764705882352945,
    "best_exact": 0.4,
@@ -107582,6 +108372,7 @@
   {
    "date": "2026-10-04",
    "models": 17,
+   "chance_exact": 0.4,
    "exact_mean": 0.24705882352941183,
    "direction_mean": 0.32941176470588246,
    "best_exact": 0.6,
@@ -107591,6 +108382,7 @@
   {
    "date": "2026-10-11",
    "models": 21,
+   "chance_exact": 0.0,
    "exact_mean": 0.0380952380952381,
    "direction_mean": 0.5523809523809523,
    "best_exact": 0.2,
@@ -107600,6 +108392,7 @@
   {
    "date": "2026-10-18",
    "models": 29,
+   "chance_exact": 0.0,
    "exact_mean": 0.06206896551724137,
    "direction_mean": 0.45517241379310347,
    "best_exact": 0.2,
@@ -107609,6 +108402,7 @@
   {
    "date": "2026-10-25",
    "models": 29,
+   "chance_exact": 0.0,
    "exact_mean": 0.13793103448275865,
    "direction_mean": 0.5103448275862069,
    "best_exact": 0.4,
@@ -107618,6 +108412,7 @@
   {
    "date": "2026-11-01",
    "models": 30,
+   "chance_exact": 0.2,
    "exact_mean": 0.12666666666666668,
    "direction_mean": 0.4733333333333333,
    "best_exact": 0.4,
@@ -107627,6 +108422,7 @@
   {
    "date": "2026-11-08",
    "models": 30,
+   "chance_exact": 0.0,
    "exact_mean": 0.04666666666666666,
    "direction_mean": 0.5800000000000001,
    "best_exact": 0.4,
@@ -107636,6 +108432,7 @@
   {
    "date": "2026-11-15",
    "models": 30,
+   "chance_exact": 0.0,
    "exact_mean": 0.020000000000000004,
    "direction_mean": 0.5333333333333333,
    "best_exact": 0.2,
@@ -107645,6 +108442,7 @@
   {
    "date": "2026-11-22",
    "models": 30,
+   "chance_exact": 0.2,
    "exact_mean": 0.22666666666666677,
    "direction_mean": 0.6000000000000002,
    "best_exact": 0.6,
@@ -107654,6 +108452,7 @@
   {
    "date": "2026-11-29",
    "models": 30,
+   "chance_exact": 0.2,
    "exact_mean": 0.13333333333333336,
    "direction_mean": 0.44666666666666666,
    "best_exact": 0.6,
@@ -107663,6 +108462,7 @@
   {
    "date": "2026-12-06",
    "models": 30,
+   "chance_exact": 0.0,
    "exact_mean": 0.0,
    "direction_mean": 0.6400000000000003,
    "best_exact": 0.0,
@@ -107672,6 +108472,7 @@
   {
    "date": "2026-12-13",
    "models": 30,
+   "chance_exact": 0.0,
    "exact_mean": 0.04666666666666667,
    "direction_mean": 0.4133333333333334,
    "best_exact": 0.6,
@@ -107681,6 +108482,7 @@
   {
    "date": "2026-12-20",
    "models": 30,
+   "chance_exact": 0.0,
    "exact_mean": 0.14000000000000004,
    "direction_mean": 0.6266666666666667,
    "best_exact": 0.4,

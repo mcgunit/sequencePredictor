@@ -1,12 +1,12 @@
 {
-  "num_classes": 50,
+  "num_classes": 40,
   "digitsPerDraw": 7,
   "specialColumnCount": 1,
   "specialNumClasses": 5,
   "gcn_units": 32,
-  "num_gcn_layers": 2,
+  "num_gcn_layers": 1,
   "embedding_dim": 16,
-  "window_size": 20,
+  "window_size": 12,
   "node_feature_count": 4,
   "weightsVersion": 2
 }

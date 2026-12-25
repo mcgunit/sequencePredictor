@@ -1,7 +1,8 @@
 {
- "GNN Model": "2026-12-08T16:08:52.279Z",
+ "Autoencoder Model": "2026-12-23T14:53:56.763Z",
+ "GNN Model": "2026-12-23T14:52:07.467Z",
  "LSTM Base Model": "2026-12-03T19:00:20.538Z",
  "LSTM Smoothed Model": "2026-12-03T19:00:20.538Z",
  "Transformer Model": "2026-12-08T11:16:15.740Z",
- "UnifiedLstmTcn Model": "2026-12-18T19:40:52.256Z"
+ "UnifiedLstmTcn Model": "2026-12-23T14:50:06.098Z"
 }

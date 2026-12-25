@@ -1,6 +1,6 @@
 {
   "max_value": 40,
-  "num_classes": 50,
+  "num_classes": 40,
   "digitsPerDraw": 7,
   "specialColumnCount": 1,
   "specialNumClasses": 5,
