@@ -7,6 +7,6 @@
   "num_gcn_layers": 1,
   "embedding_dim": 16,
   "window_size": 12,
-  "node_feature_count": 4,
+  "graph_method": "2026-12-25",
   "weightsVersion": 2
 }

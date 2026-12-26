@@ -10,5 +10,8 @@
   "key_dim": 32,
   "ffn_factor": 4,
   "window_size": 30,
+  "embedding_input_dim": 70,
+  "positional": false,
+  "reader_method": "2026-12-25",
   "weightsVersion": 2
 }
