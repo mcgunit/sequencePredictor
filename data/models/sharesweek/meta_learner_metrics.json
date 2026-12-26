@@ -1,6 +1,6 @@
 {
   "game": "sharesweek",
-  "trained_at": "2026-12-20T03:14:23.340737+00:00",
+  "trained_at": "2026-12-26T23:32:16.588174+00:00",
   "days": 300,
   "table_days": 287,
   "lockbox": {
@@ -24,14 +24,14 @@
       "metrics": {
         "per_position_top1": [
           0.0862,
-          0.1207,
-          0.1034,
-          0.1724,
-          0.0862
+          0.1897,
+          0.0862,
+          0.1379,
+          0.1034
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1138,
-        "argmax_profit_per_day": 0.1448,
+        "mean_top1": 0.1207,
+        "argmax_profit_per_day": -0.0586,
         "train_days": 229,
         "test_days": 58
       }
@@ -41,15 +41,15 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.1207,
           0.1552,
-          0.0862,
-          0.2069,
-          0.1552
+          0.1379,
+          0.1207,
+          0.1207,
+          0.1379
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1448,
-        "argmax_profit_per_day": -0.0207,
+        "mean_top1": 0.1345,
+        "argmax_profit_per_day": 0.1362,
         "train_days": 229,
         "test_days": 58
       }
@@ -61,15 +61,59 @@
         "per_position_top1": [
           0.069,
           0.1207,
+          0.1207,
           0.1034,
-          0.0345,
-          0.1207
+          0.1897
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.0897,
-        "argmax_profit_per_day": 0.1638,
+        "mean_top1": 0.1207,
+        "argmax_profit_per_day": 0.15,
         "train_days": 229,
         "test_days": 58
+      },
+      "calibration": {
+        "positions": [
+          {
+            "source": "decision sigmoid",
+            "rows": 574,
+            "positives": 57,
+            "fitted_slope": 0.1719885032059536,
+            "inverted": false,
+            "flat": false
+          },
+          {
+            "source": "decision sigmoid",
+            "rows": 574,
+            "positives": 58,
+            "fitted_slope": 0.2321604470809369,
+            "inverted": false,
+            "flat": false
+          },
+          {
+            "source": "decision sigmoid",
+            "rows": 574,
+            "positives": 57,
+            "fitted_slope": 0.3048196111296725,
+            "inverted": false,
+            "flat": false
+          },
+          {
+            "source": "decision sigmoid",
+            "rows": 574,
+            "positives": 58,
+            "fitted_slope": -0.1605264731477594,
+            "inverted": true,
+            "flat": false
+          },
+          {
+            "source": "decision sigmoid",
+            "rows": 574,
+            "positives": 58,
+            "fitted_slope": 0.3476999817101171,
+            "inverted": false,
+            "flat": false
+          }
+        ]
       }
     },
     "sharesweek (quantum vqc)": {
@@ -77,15 +121,15 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.1724,
+          0.1034,
           0.0862,
-          0.1724,
-          0.069,
-          0.1724
+          0.1379,
+          0.0517,
+          0.1897
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1345,
-        "argmax_profit_per_day": 0.0241,
+        "mean_top1": 0.1138,
+        "argmax_profit_per_day": -0.1655,
         "train_days": 229,
         "test_days": 58
       }
@@ -95,17 +139,61 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.0345,
-          0.1379,
           0.0862,
           0.1552,
-          0.0517
+          0.1207,
+          0.1034,
+          0.1724
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.0931,
-        "argmax_profit_per_day": 0.0276,
+        "mean_top1": 0.1276,
+        "argmax_profit_per_day": 0.0776,
         "train_days": 229,
         "test_days": 58
+      },
+      "calibration": {
+        "positions": [
+          {
+            "source": "decision sigmoid",
+            "rows": 574,
+            "positives": 57,
+            "fitted_slope": 0.1350589268780598,
+            "inverted": false,
+            "flat": false
+          },
+          {
+            "source": "decision sigmoid",
+            "rows": 574,
+            "positives": 58,
+            "fitted_slope": 0.1940813646233883,
+            "inverted": false,
+            "flat": false
+          },
+          {
+            "source": "decision sigmoid",
+            "rows": 574,
+            "positives": 57,
+            "fitted_slope": 0.0806848025149964,
+            "inverted": false,
+            "flat": false
+          },
+          {
+            "source": "decision sigmoid",
+            "rows": 574,
+            "positives": 58,
+            "fitted_slope": 0.09336479985053475,
+            "inverted": false,
+            "flat": false
+          },
+          {
+            "source": "decision sigmoid",
+            "rows": 574,
+            "positives": 58,
+            "fitted_slope": 0.34285211945361366,
+            "inverted": false,
+            "flat": false
+          }
+        ]
       }
     }
   }
