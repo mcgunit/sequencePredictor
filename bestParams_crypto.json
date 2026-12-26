@@ -870,131 +870,356 @@
             "weightedEqualsFlat": false
         },
         "QuantumMetaLearner Model": {
-            "date": "2026-12-20T02:06:34+00:00",
+            "date": "2026-12-26T22:25:00+00:00",
             "tuner": "HyperoptQuantum",
-            "window_days": 74,
+            "label": "crypto-quantum_kernel",
+            "window_days": 75,
             "margin_se": 2.5,
-            "lockbox_days_withheld": 7,
-            "study_best": 0.2909999999999999,
-            "margin": 0.5666634397470742,
-            "revert_margin": 0.5666634397470742,
+            "sample": "in-sample",
+            "servedScoreOos": null,
+            "lockbox_days_withheld": 0,
+            "study_best": -0.03984000000000007,
+            "n_trials": 4,
+            "selection_se": 1.0294,
+            "margin_total_se": 3.5294,
+            "margin": 0.5495274643716291,
+            "margins": {
+                "incumbent": {
+                    "margin": 0.5495274643716291,
+                    "basis": "paired",
+                    "se": 0.14865757658146814,
+                    "days": 75,
+                    "mean_diff": 0.1346666666666666,
+                    "se_factor": 3.6966
+                },
+                "default": {
+                    "margin": 0.5065651237969669,
+                    "basis": "paired",
+                    "se": 0.13703545057653777,
+                    "days": 75,
+                    "mean_diff": 0.1746666666666666,
+                    "se_factor": 3.6966
+                }
+            },
+            "revert_margin": 0.4690154140252911,
+            "installed": {
+                "date": "2026-12-26T22:25:00+00:00",
+                "kind": "first seen",
+                "through_key": 2016,
+                "through_date": "2026-10-26"
+            },
+            "served_params": {
+                "quantumKernel_nQubits": 4,
+                "quantumKernel_encodingLayers": 2,
+                "quantumKernel_encodingScale": 1.5000000000000002,
+                "quantumKernel_C": 1.0,
+                "quantumKernel_maxTrainSamples": 2000
+            },
+            "incumbent_oos": {
+                "score": null,
+                "mean": null,
+                "se": null,
+                "days": 0,
+                "needed": 20,
+                "since": null,
+                "kind": null,
+                "basis": null,
+                "reason": "the record that installed the served parameters is not known"
+            },
             "decision": "kept",
-            "run_trials": 15,
-            "study_trials": 180,
-            "reason": "challenger -0.4788 does not beat incumbent -0.8357 or default -0.9084 by 0.566663 (margin 2.5 x the challenger's standard error 0.2267)",
-            "trial": 167,
-            "challenger": -0.4787837837837839,
-            "incumbent": -0.8357027027027029,
-            "default": -0.9083513513513515,
+            "run_trials": 4,
+            "study_trials": 4,
+            "reason": "challenger -0.0398 does not beat incumbent -0.1750 by 0.549527 or default -0.2147 by 0.506565 (margin 3.53 standard errors of the difference = 1.03 for the best of 4 trials + 2.5: against the incumbent 0.5495 (3.70 x the paired standard error 0.1487 over 75 days); against the default 0.5066 (3.70 x the paired standard error 0.1370 over 75 days))",
+            "trial": 1,
+            "challenger": -0.03984000000000007,
+            "incumbent": -0.1749866666666667,
+            "default": -0.21466666666666676,
             "challenger_tuning": {
-                "score": -0.4787837837837839,
+                "score": -0.03984000000000007,
                 "kind": "holdout_profit",
-                "days": 74,
-                "profit_per_day": -0.4797297297297298,
-                "top1_accuracy": 0.0945945945945946,
-                "score_se": 0.22666537589882968
+                "days": 75,
+                "profit_per_day": -0.0413333333333334,
+                "top1_accuracy": 0.14933333333333335,
+                "score_se": 0.19432575356472565,
+                "seeds": 3,
+                "seed_scores": [
+                    -0.03984000000000007,
+                    -0.03984000000000007,
+                    -0.03984000000000007
+                ],
+                "seed_sd": 0.0,
+                "day_se": 0.19432575356472565,
+                "se_basis": "seed-averaged days"
             },
             "incumbent_tuning": {
-                "score": -0.8357027027027029,
+                "score": -0.1749866666666667,
                 "kind": "holdout_profit",
-                "days": 74,
-                "profit_per_day": -0.8364864864864866,
-                "top1_accuracy": 0.07837837837837838,
-                "score_se": 0.24515727465500442
+                "days": 75,
+                "profit_per_day": -0.17600000000000005,
+                "top1_accuracy": 0.10133333333333334,
+                "score_se": 0.23066562516038377,
+                "seeds": 3,
+                "seed_scores": [
+                    -0.1749866666666667,
+                    -0.1749866666666667,
+                    -0.1749866666666667
+                ],
+                "seed_sd": 0.0,
+                "day_se": 0.23066562516038377,
+                "se_basis": "seed-averaged days"
             },
             "default_tuning": {
-                "score": -0.9083513513513515,
+                "score": -0.21466666666666676,
                 "kind": "holdout_profit",
-                "days": 74,
-                "profit_per_day": -0.9094594594594596,
-                "top1_accuracy": 0.11081081081081083,
-                "score_se": 0.26474418099981945
+                "days": 75,
+                "profit_per_day": -0.21600000000000008,
+                "top1_accuracy": 0.13333333333333336,
+                "score_se": 0.20676870483053594,
+                "seeds": 3,
+                "seed_scores": [
+                    -0.21466666666666676,
+                    -0.21466666666666676,
+                    -0.21466666666666676
+                ],
+                "seed_sd": 0.0,
+                "day_se": 0.20676870483053594,
+                "se_basis": "seed-averaged days"
             },
             "lockbox_withheld_from": "table"
         },
         "QuantumVQC Model": {
-            "date": "2026-12-20T02:10:13+00:00",
+            "date": "2026-12-26T22:26:45+00:00",
             "tuner": "HyperoptQuantum",
-            "window_days": 74,
+            "label": "crypto-quantum_vqc",
+            "window_days": 75,
             "margin_se": 2.5,
-            "lockbox_days_withheld": 7,
-            "study_best": 0.13542857142857137,
-            "margin": 0.5923637511973969,
-            "revert_margin": 0.5923637511973969,
+            "sample": "in-sample",
+            "servedScoreOos": null,
+            "lockbox_days_withheld": 0,
+            "study_best": -0.10452444444444446,
+            "n_trials": 4,
+            "selection_se": 1.0294,
+            "margin_total_se": 3.5294,
+            "margin": 0.4300931317721699,
+            "margins": {
+                "incumbent": {
+                    "margin": 0.41596325678581675,
+                    "basis": "paired",
+                    "se": 0.11252593129521281,
+                    "days": 75,
+                    "mean_diff": 0.023999986666666653,
+                    "se_factor": 3.6966
+                },
+                "default": {
+                    "margin": 0.4300931317721699,
+                    "basis": "paired",
+                    "se": 0.11634832982678074,
+                    "days": 75,
+                    "mean_diff": 0.04488891999999995,
+                    "se_factor": 3.6966
+                }
+            },
+            "revert_margin": 0.1279389978905481,
+            "installed": {
+                "date": "2026-12-26T22:26:45+00:00",
+                "kind": "first seen",
+                "through_key": 2016,
+                "through_date": "2026-10-26"
+            },
+            "served_params": {
+                "quantumVqc_nQubits": 4,
+                "quantumVqc_numLayers": 2,
+                "quantumVqc_encodingScale": 1.0,
+                "quantumVqc_learningRate": 0.05,
+                "quantumVqc_epochs": 60,
+                "quantumVqc_batchSize": 128
+            },
+            "incumbent_oos": {
+                "score": null,
+                "mean": null,
+                "se": null,
+                "days": 0,
+                "needed": 20,
+                "since": null,
+                "kind": null,
+                "basis": null,
+                "reason": "the record that installed the served parameters is not known"
+            },
             "decision": "kept",
-            "run_trials": 15,
-            "study_trials": 180,
-            "reason": "challenger -0.4203 does not beat incumbent -0.7153 or default -0.7153 by 0.592364 (margin 2.5 x the challenger's standard error 0.2369)",
-            "trial": 169,
-            "challenger": -0.4203243243243245,
-            "incumbent": -0.7152972972972975,
-            "default": -0.7152972972972975,
+            "run_trials": 4,
+            "study_trials": 4,
+            "reason": "challenger -0.1045 does not beat incumbent -0.1284 by 0.415963 or default -0.1493 by 0.430093 (margin 3.53 standard errors of the difference = 1.03 for the best of 4 trials + 2.5: against the incumbent 0.4160 (3.70 x the paired standard error 0.1125 over 75 days); against the default 0.4301 (3.70 x the paired standard error 0.1163 over 75 days))",
+            "trial": 1,
+            "challenger": -0.10452444444444446,
+            "incumbent": -0.1284355555555556,
+            "default": -0.14929777777777786,
             "challenger_tuning": {
-                "score": -0.4203243243243245,
+                "score": -0.10452444444444446,
                 "kind": "holdout_profit",
-                "days": 74,
-                "profit_per_day": -0.42162162162162176,
-                "top1_accuracy": 0.12972972972972974,
-                "score_se": 0.2369455004789588
+                "days": 75,
+                "profit_per_day": -0.10577777777777779,
+                "top1_accuracy": 0.12533333333333332,
+                "score_se": 0.20300940451167981,
+                "seeds": 3,
+                "seed_scores": [
+                    -0.12026666666666674,
+                    0.033386666666666676,
+                    -0.2266933333333333
+                ],
+                "seed_sd": 0.13075268551877003,
+                "day_se": 0.18845175349868745,
+                "se_basis": "seed-averaged days"
             },
             "incumbent_tuning": {
-                "score": -0.7152972972972975,
+                "score": -0.1284355555555556,
                 "kind": "holdout_profit",
-                "days": 74,
-                "profit_per_day": -0.7162162162162165,
-                "top1_accuracy": 0.09189189189189188,
-                "score_se": 0.2362864230175584
+                "days": 75,
+                "profit_per_day": -0.12977777777777783,
+                "top1_accuracy": 0.13422222222222221,
+                "score_se": 0.2256206905464774,
+                "seeds": 3,
+                "seed_scores": [
+                    -0.1359466666666667,
+                    -0.07861333333333342,
+                    -0.1707466666666667
+                ],
+                "seed_sd": 0.04652365388026147,
+                "day_se": 0.22401609885425466,
+                "se_basis": "seed-averaged days"
             },
             "default_tuning": {
-                "score": -0.7152972972972975,
+                "score": -0.14929777777777786,
                 "kind": "holdout_profit",
-                "days": 74,
-                "profit_per_day": -0.7162162162162165,
-                "top1_accuracy": 0.09189189189189188,
-                "score_se": 0.2362864230175584
+                "days": 75,
+                "profit_per_day": -0.15066666666666675,
+                "top1_accuracy": 0.1368888888888889,
+                "score_se": 0.22161356203312632,
+                "seeds": 3,
+                "seed_scores": [
+                    -0.09592000000000006,
+                    -0.1946933333333334,
+                    -0.15728000000000006
+                ],
+                "seed_sd": 0.04986812356754712,
+                "day_se": 0.2197353581643783,
+                "se_basis": "seed-averaged days"
             },
             "lockbox_withheld_from": "table"
         },
         "ClassicalSVM Model": {
-            "date": "2026-12-20T02:11:50+00:00",
+            "date": "2026-12-26T22:30:16+00:00",
             "tuner": "HyperoptQuantum",
-            "window_days": 74,
+            "label": "crypto-classical_svm",
+            "window_days": 75,
             "margin_se": 2.5,
-            "lockbox_days_withheld": 7,
-            "study_best": 0.22179310344827588,
-            "margin": 0.5506205922075879,
-            "revert_margin": 0.5506205922075879,
+            "sample": "in-sample",
+            "servedScoreOos": null,
+            "lockbox_days_withheld": 0,
+            "study_best": -0.1466933333333334,
+            "n_trials": 4,
+            "selection_se": 1.0294,
+            "margin_total_se": 3.5294,
+            "margin": 0.4423334858250478,
+            "margins": {
+                "incumbent": {
+                    "margin": 0.4423334858250478,
+                    "basis": "paired",
+                    "se": 0.11965957719470015,
+                    "days": 75,
+                    "mean_diff": 0.152,
+                    "se_factor": 3.6966
+                },
+                "default": {
+                    "margin": 0.4423334858250478,
+                    "basis": "paired",
+                    "se": 0.11965957719470015,
+                    "days": 75,
+                    "mean_diff": 0.152,
+                    "se_factor": 3.6966
+                }
+            },
+            "revert_margin": 0.7587329409454129,
+            "installed": {
+                "date": "2026-12-26T22:30:16+00:00",
+                "kind": "first seen",
+                "through_key": 2016,
+                "through_date": "2026-10-26"
+            },
+            "served_params": {
+                "classicalSvm_nFeatures": 4,
+                "classicalSvm_gamma": 0.25,
+                "classicalSvm_C": 1.0,
+                "classicalSvm_maxTrainSamples": 2000
+            },
+            "incumbent_oos": {
+                "score": null,
+                "mean": null,
+                "se": null,
+                "days": 0,
+                "needed": 20,
+                "since": null,
+                "kind": null,
+                "basis": null,
+                "reason": "the record that installed the served parameters is not known"
+            },
             "decision": "kept",
-            "run_trials": 15,
-            "study_trials": 180,
-            "reason": "challenger -0.3808 does not beat incumbent -0.6542 or default -0.6542 by 0.550621 (margin 2.5 x the challenger's standard error 0.2202)",
-            "trial": 177,
-            "challenger": -0.38083783783783787,
-            "incumbent": -0.6542162162162163,
-            "default": -0.6542162162162163,
+            "run_trials": 4,
+            "study_trials": 4,
+            "reason": "challenger -0.1467 does not beat incumbent -0.2987 or default -0.2987 by 0.442333 (margin 3.53 standard errors of the difference = 1.03 for the best of 4 trials + 2.5: against the incumbent 0.4423 (3.70 x the paired standard error 0.1197 over 75 days); against the default 0.4423 (3.70 x the paired standard error 0.1197 over 75 days))",
+            "trial": 0,
+            "challenger": -0.1466933333333334,
+            "incumbent": -0.29872000000000004,
+            "default": -0.29872000000000004,
             "challenger_tuning": {
-                "score": -0.38083783783783787,
+                "score": -0.1466933333333334,
                 "kind": "holdout_profit",
-                "days": 74,
-                "profit_per_day": -0.38243243243243247,
-                "top1_accuracy": 0.15945945945945947,
-                "score_se": 0.22024823688303513
+                "days": 75,
+                "profit_per_day": -0.14800000000000008,
+                "top1_accuracy": 0.13066666666666665,
+                "score_se": 0.22012576257982927,
+                "seeds": 3,
+                "seed_scores": [
+                    -0.1466933333333334,
+                    -0.1466933333333334,
+                    -0.1466933333333334
+                ],
+                "seed_sd": 0.0,
+                "day_se": 0.22012576257982927,
+                "se_basis": "seed-averaged days"
             },
             "incumbent_tuning": {
-                "score": -0.6542162162162163,
+                "score": -0.29872000000000004,
                 "kind": "holdout_profit",
-                "days": 74,
-                "profit_per_day": -0.6554054054054055,
-                "top1_accuracy": 0.11891891891891893,
-                "score_se": 0.23678819279769103
+                "days": 75,
+                "profit_per_day": -0.30000000000000004,
+                "top1_accuracy": 0.128,
+                "score_se": 0.2146020830608455,
+                "seeds": 3,
+                "seed_scores": [
+                    -0.29872000000000004,
+                    -0.29872000000000004,
+                    -0.29872000000000004
+                ],
+                "seed_sd": 0.0,
+                "day_se": 0.2146020830608455,
+                "se_basis": "seed-averaged days"
             },
             "default_tuning": {
-                "score": -0.6542162162162163,
+                "score": -0.29872000000000004,
                 "kind": "holdout_profit",
-                "days": 74,
-                "profit_per_day": -0.6554054054054055,
-                "top1_accuracy": 0.11891891891891893,
-                "score_se": 0.23678819279769103
+                "days": 75,
+                "profit_per_day": -0.30000000000000004,
+                "top1_accuracy": 0.128,
+                "score_se": 0.2146020830608455,
+                "seeds": 3,
+                "seed_scores": [
+                    -0.29872000000000004,
+                    -0.29872000000000004,
+                    -0.29872000000000004
+                ],
+                "seed_sd": 0.0,
+                "day_se": 0.2146020830608455,
+                "se_basis": "seed-averaged days"
             },
             "lockbox_withheld_from": "table",
             "default_note": "classicalSvm_gamma 0.25 stands in for sklearn's \"scale\" in the default reference, and is served on a revert"
