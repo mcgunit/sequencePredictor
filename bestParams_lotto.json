@@ -190,21 +190,29 @@
     "rlTicketSamplesPerDay": 32,
     "rlTicketTrainDays": 120,
     "subsetEnsembleModels": [
+        "HybridStatisticalModel",
         "LSTM Base Model",
         "LaplaceMonteCarlo Model",
-        "MarkovBayesian Model"
+        "Markov Model",
+        "MarkovBayesian Model",
+        "MarkovBayesianEnhanched Model",
+        "PoissonMarkov Model",
+        "PoissonMonteCarlo Model"
     ],
-    "subsetEnsembleWeighted": false,
-    "subsetEnsembleObjective": 0.9178,
-    "subsetEnsembleMean": 1.0118,
+    "subsetEnsembleWeighted": true,
+    "subsetEnsembleObjective": null,
+    "subsetEnsembleMean": null,
     "subsetEnsembleTunedOn": {
-        "days": 85,
-        "from": "2025-11-12",
-        "to": "2026-10-07",
+        "days": 0,
+        "from": null,
+        "to": null,
+        "lockboxDaysWithheld": 25,
         "candidates": 8,
-        "evaluated": 512,
-        "search": "exhaustive",
-        "confidencePenalty": 1.0
+        "evaluated": 0,
+        "search": "none",
+        "confidencePenalty": 1.0,
+        "decision": "reverted",
+        "methods": "2026-12-22"
     },
     "tuningGate": {
         "Markov Model": {
@@ -2203,65 +2211,27 @@
             }
         },
         "SubsetEnsemble Model": {
-            "date": "2026-12-19T20:23:49+00:00",
+            "date": "2026-12-26T16:36:22+00:00",
             "tuner": "HyperoptEnsemble",
-            "window_days": 114,
-            "margin_se": 1.0,
+            "label": "lotto-subset_ensemble",
+            "sample": "in-sample",
+            "servedScoreOos": null,
+            "window_days": 116,
             "lockbox_days_withheld": 25,
-            "study_best": 0.9480049983268342,
-            "variety": {
-                "rule": "a candidate that gives the same ticket on 95% or more of its scored backtest draws (input-blind) is neither written nor served back, and blocks nothing",
-                "blind_trials": [],
-                "blind_references": []
-            },
-            "margin": 0.09031414933231809,
-            "revert_margin": 0.0,
-            "decision": "kept",
-            "run_trials": 256,
-            "study_trials": 4247,
-            "reason": "challenger +0.8347 does not beat incumbent +0.8347 by 0.0903141 (margin 1 x the challenger's standard error 0.0903)",
-            "trial": 3992,
-            "challenger": 0.834685850667682,
-            "incumbent": 0.834685850667682,
-            "default": 0.6526625717003025,
-            "challenger_tuning": {
-                "score": 0.834685850667682,
-                "kind": "subset_bound",
-                "days": 80,
-                "mean": 0.925,
-                "score_se": 0.09031414933231809,
-                "variety_measure": "draws",
-                "variety_line": 0.95,
-                "same_ticket_mean": 0.025,
-                "distinct_tickets": 79,
-                "tickets": 80,
-                "input_blind": false
-            },
-            "incumbent_tuning": {
-                "score": 0.834685850667682,
-                "kind": "subset_bound",
-                "days": 80,
-                "mean": 0.925,
-                "score_se": 0.09031414933231809,
-                "variety_measure": "draws",
-                "variety_line": 0.95,
-                "same_ticket_mean": 0.025,
-                "distinct_tickets": 79,
-                "tickets": 80,
-                "input_blind": false
-            },
-            "default_tuning": {
-                "score": 0.6526625717003025,
-                "kind": "subset_bound",
-                "days": 80,
-                "mean": 0.7375,
-                "score_se": 0.08483742829969759,
-                "variety_measure": "draws",
-                "variety_line": 0.95,
-                "same_ticket_mean": 0.013,
-                "distinct_tickets": 80,
-                "tickets": 80,
-                "input_blind": false
+            "decision": "reverted",
+            "reason": "0 of the window's 91 scoreable days were made under the methods of 2026-12-22 (a selection needs 80%): nothing is selected on tickets of the methods before. The plain vote of the 8 candidate rows is served until the day files are rebuilt or the window has filled with new days",
+            "trial": null,
+            "challenger": null,
+            "incumbent": null,
+            "default": null,
+            "challenger_tuning": null,
+            "incumbent_tuning": null,
+            "default_tuning": null,
+            "methods": {
+                "since": "2026-12-22",
+                "days": 0,
+                "of": 91,
+                "needed": 0.8
             },
             "candidates": [
                 "HybridStatisticalModel",
@@ -2274,11 +2244,16 @@
                 "PoissonMonteCarlo Model"
             ],
             "effectiveMembers": [
+                "HybridStatisticalModel",
                 "LSTM Base Model",
                 "LaplaceMonteCarlo Model",
-                "MarkovBayesian Model"
+                "Markov Model",
+                "MarkovBayesian Model",
+                "MarkovBayesianEnhanched Model",
+                "PoissonMarkov Model",
+                "PoissonMonteCarlo Model"
             ],
-            "weightedEqualsFlat": false
+            "weightedEqualsFlat": true
         },
         "QuantumMetaLearner Model": {
             "date": "2026-12-19T21:16:14+00:00",
