@@ -6,6 +6,6 @@
   "latent_dim": 16,
   "encoder_units": 64,
   "num_encoder_layers": 1,
-  "window_size": 20,
+  "window_size": 4,
   "weightsVersion": 2
 }

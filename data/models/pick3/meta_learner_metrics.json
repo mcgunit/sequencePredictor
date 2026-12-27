@@ -1,23 +1,75 @@
 {
   "game": "pick3",
-  "trained_at": "2026-12-20T03:04:01.513856+00:00",
+  "trained_at": "2026-12-26T23:19:28.188869+00:00",
   "days": 300,
-  "table_days": 293,
+  "table_days": 300,
   "lockbox": {
     "from": "2025-12-01",
     "to": "2026-02-28",
     "declared": "2026-09-27",
     "note": "declared after the September 2026 objective, gate and cadence changes"
   },
-  "lockbox_days_withheld": 7,
+  "lockbox_days_withheld": 0,
   "manualOverrides": {
+    "autoencoder_batchSize": {
+      "value": 32,
+      "tuned": 8
+    },
+    "autoencoder_dropout": {
+      "value": 0.1,
+      "tuned": 0.4
+    },
+    "autoencoder_l2Regularization": {
+      "value": 1e-05,
+      "tuned": 0.004200000000000001
+    },
+    "autoencoder_latentDim": {
+      "value": 16,
+      "tuned": 4
+    },
+    "autoencoder_learningRate": {
+      "value": 0.001,
+      "tuned": 0.00027000000000000006
+    },
+    "autoencoder_numEncoderLayers": {
+      "value": 2,
+      "tuned": 1
+    },
+    "autoencoder_windowSize": {
+      "value": 4,
+      "tuned": 10
+    },
+    "gnn_batchSize": {
+      "value": 32,
+      "tuned": 4
+    },
+    "gnn_dropout": {
+      "value": 0.3,
+      "tuned": 0.5
+    },
+    "gnn_embeddingDim": {
+      "value": 16,
+      "tuned": 32
+    },
     "gnn_gcnUnits": {
       "value": 32,
       "tuned": 64
     },
+    "gnn_l2Regularization": {
+      "value": 0.0001,
+      "tuned": 0.0037
+    },
+    "gnn_learningRate": {
+      "value": 0.0003,
+      "tuned": 0.00011
+    },
     "gnn_numGcnLayers": {
-      "value": 2,
+      "value": 1,
       "tuned": 3
+    },
+    "gnn_windowSize": {
+      "value": 12,
+      "tuned": 6
     },
     "lstm_units": {
       "value": 16,
@@ -92,7 +144,7 @@
       "tuned": null
     },
     "unifiedLstmTcn_windowSize": {
-      "value": 60,
+      "value": 10,
       "tuned": 10
     }
   },
@@ -108,15 +160,15 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.1017,
-          0.1186,
-          0.1186
+          0.0667,
+          0.0667,
+          0.1167
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.113,
-        "argmax_profit_per_day": -3.0339,
-        "train_days": 234,
-        "test_days": 59
+        "mean_top1": 0.0833,
+        "argmax_profit_per_day": -3.05,
+        "train_days": 240,
+        "test_days": 60
       }
     },
     "pick3 (v2)": {
@@ -124,15 +176,15 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.1186,
-          0.1864,
-          0.1186
+          0.15,
+          0.1833,
+          0.1167
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1412,
-        "argmax_profit_per_day": -2.1864,
-        "train_days": 234,
-        "test_days": 59
+        "mean_top1": 0.15,
+        "argmax_profit_per_day": 9.95,
+        "train_days": 240,
+        "test_days": 60
       }
     },
     "pick3 (quantum kernel)": {
@@ -140,15 +192,43 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.1525,
-          0.1186,
-          0.0508
+          0.1167,
+          0.1,
+          0.15
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1073,
-        "argmax_profit_per_day": -3.1017,
-        "train_days": 234,
-        "test_days": 59
+        "mean_top1": 0.1222,
+        "argmax_profit_per_day": 7.4667,
+        "train_days": 240,
+        "test_days": 60
+      },
+      "calibration": {
+        "positions": [
+          {
+            "source": "decision sigmoid",
+            "rows": 600,
+            "positives": 60,
+            "fitted_slope": 0.30656701671466413,
+            "inverted": false,
+            "flat": false
+          },
+          {
+            "source": "decision sigmoid",
+            "rows": 600,
+            "positives": 60,
+            "fitted_slope": -0.003235176837884018,
+            "inverted": true,
+            "flat": false
+          },
+          {
+            "source": "decision sigmoid",
+            "rows": 600,
+            "positives": 60,
+            "fitted_slope": 0.21752385341989286,
+            "inverted": false,
+            "flat": false
+          }
+        ]
       }
     },
     "pick3 (quantum vqc)": {
@@ -156,15 +236,15 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.0847,
-          0.1186,
-          0.1017
+          0.0667,
+          0.0833,
+          0.1167
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1017,
-        "argmax_profit_per_day": -3.0508,
-        "train_days": 234,
-        "test_days": 59
+        "mean_top1": 0.0889,
+        "argmax_profit_per_day": -1.6833,
+        "train_days": 240,
+        "test_days": 60
       }
     },
     "pick3 (classical svm)": {
@@ -172,15 +252,43 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.1356,
-          0.1186,
-          0.0508
+          0.1,
+          0.0833,
+          0.15
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1017,
-        "argmax_profit_per_day": -1.7458,
-        "train_days": 234,
-        "test_days": 59
+        "mean_top1": 0.1111,
+        "argmax_profit_per_day": -3.85,
+        "train_days": 240,
+        "test_days": 60
+      },
+      "calibration": {
+        "positions": [
+          {
+            "source": "decision sigmoid",
+            "rows": 600,
+            "positives": 60,
+            "fitted_slope": 0.1160183695087437,
+            "inverted": false,
+            "flat": false
+          },
+          {
+            "source": "decision sigmoid",
+            "rows": 600,
+            "positives": 60,
+            "fitted_slope": 0.02601052531040645,
+            "inverted": false,
+            "flat": false
+          },
+          {
+            "source": "decision sigmoid",
+            "rows": 600,
+            "positives": 60,
+            "fitted_slope": 0.3531470385552219,
+            "inverted": false,
+            "flat": false
+          }
+        ]
       }
     }
   }
