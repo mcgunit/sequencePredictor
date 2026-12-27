@@ -2,6 +2,22 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 27 December 2026
+
+The TCN Base build of 26 December went live on this date at 11:52. The build below is not live.
+
+### One place that says whether a signal was found
+
+*Pages: [research](research.md#signals), [operations](operations.md#notifications)*
+
+**Found.** A deep-learning row that learned something was shown by the absence of a tag. The Q0 tile leaves the seven lottery games out of its count, because they rank on profit. Nothing told the administrator about a find.
+
+**Built.** A *Signals* card at the top of Admin > Controls, with what was found per game, what could not be checked, and how weak a pattern the checks can see. A row that learns now carries the chip *sees a pattern, to be confirmed*. A new signal raises one notification per game.
+
+**Decided.** Only a row whose hits held on new draws reads *confirmed*; everything else reads *to be confirmed*. The autoencoder's ring raises no notification: it comes by chance on one draw in a hundred of every lottery game, and more often on a market. A row confirmed before its method changed has to show it again.
+
+**First reading** (the ranking of 27 December, production's records): nothing found on any of the eleven games. On Pick3 five rows see a digit that follows the previous one 28% of the time instead of 10%, not 19%; on the other games what the rows can see is not known yet. The count test over all draws notices one number that is picked 1.14 times as readily as the others on Keno, and 1.88 times on Vikinglotto. On Crypto, Q2 tells the real days from fair ones, but not clearly more than the same days in another order.
+
 ## 26 December 2026
 
 Not live on this date. No changed page has been seen in a browser.

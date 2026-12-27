@@ -5,6 +5,8 @@
 //
 //   GET /api/admin/controls               the four Sunday controls for all 11 games, grouped Lottery / Markets
 //   GET /api/admin/controls/:game         one game's four controls in full (the drawer)
+//   GET /api/admin/signals                per game what was found that chance does not easily explain (signals.js), from the
+//                                         report's row tests and learning checks, the Randomness watch and Q2
 //   GET /api/admin/models                 Best model per game, with each game's top five (the users' rows)
 //   GET /api/admin/models/:game           one game's ranking, its lotto multi-pick table and its best combination
 //   GET /api/admin/phase-shift[/:game]    the tracked lag peaks (the old "Phase-shift check" card)
@@ -46,6 +48,7 @@ const controls = require('./controls');
 const gates = require('./gates');
 const markets = require('./markets');
 const rankings = require('./ranking');
+const signals = require('./signals');
 const workbench = require('./workbench');
 
 const LOTTERY_GAMES = ['lotto', 'euromillions', 'eurodreams', 'vikinglotto', 'jokerplus', 'pick3', 'keno'];
@@ -1209,6 +1212,31 @@ function randomnessGame(report, game, scope = 'all', q2Record = null, today = nu
     scope, shown: models.length, of: names.length, top, topMissing: top.filter((n) => !names.includes(n)), models };
 }
 
+// --- GET /api/admin/signals -------------------------------------------------------------
+// The parts signals.js reads, per game, from the same builders as the pages that show them. A part that cannot be read
+// costs its own check (named in notChecked), never the card.
+// The newest day the report knows of a game: a row's newest live draw, or the draw the autoencoder last read.
+const newestDay = (info) => latest([...(info ? info.models : []).map((m) => m.chance && m.chance.last), info && info.anomalyWatch && info.anomalyWatch.date]
+  .filter((x) => typeof x === 'string'));
+function signalsView(dirs, now = new Date()) {
+  const report = readReport(dirs);
+  const parts = GAMES.map((game) => {
+    const errors = [];
+    const input = guarded(errors, 'records', () => readControls(dirs, game)) || {};
+    const info = gameInfo(report, game);
+    return {
+      game, group: groupOf(game), unit: UNIT[game], market: isMarketGame(game), errors: [...errors, ...(input.unreadable || [])],
+      q0: guarded(errors, 'q0', () => q0Of(game, input.q0, info, input.unreadable)),
+      newest: guarded(errors, 'newest', () => newestDay(info)),
+      learning: guarded(errors, 'learning', () => (info ? info.models : []).map((m) => ({ row: m.name, learning: learningOf(m) })).filter((x) => x.learning)) || [],
+      // without a ranking there is no count test, but a Q2 record stands on its own
+      watch: guarded(errors, 'watch', () => randomnessOf(game, info || {}, input.q2, true)),
+      planted: guarded(errors, 'planted', () => require('./hyperopts').plantedRows(dirs.root, game)) || {},
+    };
+  });
+  return signals.view(parts, { reportAt: isoUtc(report && report.generatedAt), now, store: signals.load(dirs.root) });
+}
+
 // --- the week's reading: one weekend's four Sunday controls ---------------------------------------------------
 // What data/readings/<sunday>.json holds (readings.js writes it when the Sunday plan's last job finishes; its CLI
 // rebuilds or backfills one): per game the four controls as they read that week, each part with its own record's
@@ -2121,6 +2149,7 @@ function install(app, options = {}) {
 
   app.use('/api/admin', guard);
   app.get('/api/admin/controls', (req, res) => answer(res, controlsWithHistory));
+  app.get('/api/admin/signals', (req, res) => answer(res, () => signalsView(dirs)));
   app.get('/api/admin/controls/:game', (req, res) => answer(res, () => {
     const game = gameOf(req);
     if (!game) return { error: 'unknown game', status: 404 };
@@ -2196,7 +2225,7 @@ function install(app, options = {}) {
 module.exports = {
   GAMES, LOTTERY_GAMES, MARKET_GAMES, UNIT, isoUtc, resolveDirs, readControls, readRegimes, readAll, readReport,
   q0Of, q2Of, fcOf, rowsOf, controlsOverview, controlsDrawer, modelsSummary, modelsGame, followsOf, manualRowsOf, learningOf, phaseShiftSummary, phaseShiftGame,
-  randomnessSummary, randomnessGame, guard, install,
+  randomnessSummary, randomnessGame, signalsView, guard, install,
   READING_VERSION, PARTS, sundayOf, weekReading, loadReadings, stateOf, streakOf, historyOf, withHistory,
   slicesOf, readSlices, readScheduler, runLine, lotteryOf, lotteryDays, lotteryLine, weekView, tuningRecords, tuningSummary, tuningGame,
   // shared with system.js (the Jobs page): the same run lines, usual durations, path cutting and probe timeout

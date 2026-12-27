@@ -253,7 +253,7 @@ The interface is a React application in `web/` (Vite, TypeScript, ECharts), buil
 |---|---|---|
 | `api.js` | `GET /api/me`, `/api/markets/:market`, `/api/quotes/:market` | who is signed in; the user view of Crypto and Stocks and the live quotes ([markets](markets.md)) |
 | `lottery.js` | `GET /api/home`, `/api/lottery`, `/api/lottery/:game`, `/api/lottery/:game/:date` | Home and the users' Lottery pages ([scoring](scoring.md) for the top five) |
-| `admin.js` | `GET /api/admin/week`, `/controls`, `/models`, `/phase-shift`, `/randomness`, `/tuning` (each also per game) | This week and the admin record pages |
+| `admin.js` | `GET /api/admin/week`, `/controls`, `/models`, `/phase-shift`, `/randomness`, `/tuning` (each also per game), `/signals` | This week and the admin record pages |
 | `workbench.js` | `GET /api/admin/history/:game`, `/draw/:game/:date`, `/market/:market/workbench...` | Games workbench and the market workbench ([markets](markets.md)) |
 | `system.js` | `/api/admin/jobs...`, `/api/admin/services/:name/:action`, `/api/admin/people...`, `/api/account...`, `/api/whats-new...` | Jobs & services, People, Account, What's new |
 | `notifications.js` | `GET /api/admin/notifications`, `POST /api/admin/notifications/read` | Notifications (see [Notifications](#notifications)) |
@@ -285,7 +285,7 @@ The administrator also sees the Admin menu:
 |---|---|---|
 | | This week (with a status dot) | `/app/admin` |
 | | Notifications (with the unread count) | `/app/admin/notifications` |
-| Controls | All controls, with anchors for Q0 row tests, Q2 randomness, Feature control, Market rows | `/app/admin/controls` |
+| Controls | All controls, with anchors for Signals, Q0 row tests, Q2 randomness, Feature control, Market rows | `/app/admin/controls` |
 | Models | Tuning gates | `/app/admin/tuning` |
 | Models | Parameters | `/app/admin/parameters` |
 | Models | Backtests | `/app/admin/backtests` |
@@ -601,7 +601,7 @@ All are for the administrator only, POST, and checked for the form token.
 
 ## Notifications
 
-What goes wrong while nobody is looking is kept on the server and shown to the administrator in the app. The server sends no mail.
+What goes wrong while nobody is looking, and what a check newly finds, is kept on the server and shown to the administrator in the app. The server sends no mail.
 
 **Where they show.**
 
@@ -623,10 +623,13 @@ The app reads the list every five minutes and when its window gets the focus aga
 | `worker-power` | error or warning | the DL360 did not come up after being switched on (error), or still answers long after its last work (warning; see [Power of the CPU worker](#power-of-the-cpu-worker)) |
 | `reading` | error | the week's reading could not be written after the Sunday controls |
 | `slow` | warning | a job runs far longer than usual; a lottery game's job is also stopped when it runs on (below) |
+| `signal` | info | a prediction run or Q2 ended and a game has a [signal](research.md#signals) that was not there before; one note per game |
 
 **Far longer than usual.** The schedule keeps the durations of each job's last successful runs (a control on the DL360 under its own key, because it is slower there). With at least three of them, a run is far longer than usual once it has run 1.5 times the longest of them and at least half an hour more. It is reported once and keeps running; the Jobs & services page can stop it. Backtests are not measured.
 
 **A lottery game's job is stopped.** The games run one after the other, so a game that hangs would cost the games behind it their run. The schedule stops a lottery game's job once it has run twice the longest of its last successful runs and at least two hours; with fewer than seven successful runs to compare with, after four hours. The whole process group gets the signal of the Stop button. The run is recorded as failed with a `job-failed` notification. The next game waits until the stopped job's processes are gone: a process still there a minute after the stop is killed, and one that is still there a minute after that is named in a second notification, after which the queue no longer waits for it (a process that holds `process.lock` still blocks the queue, as any lock holder does). When the stop came during a write, a notification names what it left in the checkout: git's index lock, which makes the later games' commits fail until it is removed, and tracked files with changes that are not committed. Nothing starts the stopped game again but its next slot or *Run now*. No other job is stopped by the schedule.
+
+**A new signal.** After each prediction run and after Q2, whatever its exit code, the schedule compares the signals of every game with `config/signals.json` (not in git, mode 600), which holds when each was first seen and told. A signal is told once. One that disappears and returns within 14 days keeps its first day and is not told again; after 14 days it is told as new. One that is confirmed is told again, as confirmed. The autoencoder's ring is on the card only, because it comes by chance on one draw in a hundred of every lottery game, and more often on a market. A comparison that fails is one line in `log/scheduler.log`.
 
 **The store.** `config/notifications.json` (not in git, mode 600) holds the newest 200 notifications and, per administrator, the ids they marked as read. A notification is unread for an administrator until they mark it; one administrator's marks do not change another's. A notification with the same subject is not raised twice inside its window (24 hours unless stated otherwise). A notification that cannot be stored never fails the job that raised it.
 
@@ -637,7 +640,7 @@ The app reads the list every five minutes and when its window gets the focus aga
 | `GET /api/admin/notifications` | `{ unread, of, kept, items }`, each item with `id`, `at`, `kind`, `level`, `title`, `body`, `link`, `read` |
 | `POST /api/admin/notifications/read` | marks `{ ids: [...] }` or `{ all: true }` as read for the signed-in administrator; checked for the form token; refused with 409 when authentication is off |
 
-`node test/notifications.test.js` covers the store and the read marks; `test/jobs.test.js` and `test/workers.test.js` cover what raises them.
+`node test/notifications.test.js` covers the store and the read marks; `node test/signals.test.js` what counts as a signal and when it is told; `test/jobs.test.js` and `test/workers.test.js` cover what raises them.
 
 ## The workers (`workers.js`)
 

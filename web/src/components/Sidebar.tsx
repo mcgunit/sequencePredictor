@@ -37,6 +37,7 @@ const ADMIN_GROUPS: Group[] = [
     label: 'Controls',
     items: [
       { label: 'All controls', to: '/admin/controls' },
+      { label: 'Signals', to: '/admin/controls#signals', nested: true },
       { label: 'Q0 row tests', to: '/admin/controls#q0', nested: true },
       { label: 'Q2 randomness', to: '/admin/controls#q2', nested: true },
       { label: 'Feature control', to: '/admin/controls#fc', nested: true },
@@ -116,8 +117,8 @@ function WeekLink({ on, onNavigate }: { on: boolean; onNavigate: () => void }) {
   );
 }
 
-// The administrator's notifications (16 Nov 2026): a bell and the unread count, under This week. The count is red: these
-// are failures, not news.
+// The administrator's notifications (16 Nov 2026): a bell and the unread count, under This week. The count is red:
+// something failed, or a check found a signal (27 Dec 2026) - never mere news.
 function AlertCount({ n }: { n: number | null | undefined }) {
   if (!n) return null;
   return (

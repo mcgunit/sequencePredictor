@@ -77,7 +77,7 @@ function BestCard({ d, onOpen }: { d: ModelsView; onOpen: (g: string) => void })
           (a ranked row missing from it is passed over); for a market game the first five of its History game view, while the users&apos; Crypto and Stocks pages
           follow the row named under them, by best book. No better than the frequencies (deep-learning rows, from 25 Oct 2026): on the newest day it ran, the
           row&apos;s validation loss did not get below that of the training split&apos;s frequencies per position by more than an output that ignores its input
-          gets on the same windows; the tag&apos;s title gives the losses and whether the row ignores its input, and it is a label only, read by neither the
+          gets on the same windows (a row that does reads &ldquo;sees a pattern, to be confirmed&rdquo;); the tag&apos;s title gives the losses and whether the row ignores its input, and it is a label only, read by neither the
           ranking nor the users&apos; five. A row with validation share 0 is read on its training draws instead and marked so (&ldquo;on its training
           draws&rdquo;, &ldquo;(training draws)&rdquo;): its loss there is not below the frequencies&apos;, which can never show that it learns, and a weak
           signal it does not fit can still read so. A game opens its whole ranking.
@@ -139,6 +139,7 @@ function BestGroup({ name, games, onOpen }: { name: string; games: ModelsGameSum
         // the top five rows whose newest learning check reads no better than the frequencies; a row read on its training
         // draws (validation share 0, 20 Dec 2026) is marked so
         const flagged = g.top.filter((n) => g.learning[n]?.verdict === 'counts-only');
+        const learns = g.top.filter((n) => g.learning[n]?.verdict === 'learns');
         const flaggedName = (n: string) => `${short(n)}${g.learning[n]?.basis === 'training' ? ' (training draws)' : ''}`;
         return (
           <tr key={g.game}>
@@ -166,6 +167,7 @@ function BestGroup({ name, games, onOpen }: { name: string; games: ModelsGameSum
               </span>
               <span className="sub show-1col">
                 top 5: {g.top.map(short).join(', ') || DASH} ({topWhose(g)})
+                {learns.length ? ` · sees a pattern, to be confirmed: ${learns.map(short).join(', ')}` : ''}
                 {flagged.length ? ` · no better than the frequencies: ${flagged.map(flaggedName).join(', ')}` : ''}
               </span>
             </td>
@@ -201,7 +203,7 @@ function BestGroup({ name, games, onOpen }: { name: string; games: ModelsGameSum
             <td className="hide-1col">
               <span className="chips">
                 {g.top.map((n) =>
-                  g.learning[n]?.verdict === 'counts-only' || g.learning[n]?.verdict === 'unchecked' ? (
+                  g.learning[n] ? (
                     // the chip and its tag wrap as one, so a tag never starts a line under another row's chip
                     <span key={n} style={KEEP_TOGETHER}>
                       <Chip kind="model">{short(n)}</Chip>

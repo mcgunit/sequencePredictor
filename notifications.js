@@ -13,6 +13,8 @@
 //   worker-power     the DL360 did not come up, or is still on long after its last work
 //   reading          the week's reading could not be written
 //   slow             a job runs far longer than its recent runs
+//   signal           (info) a check found something chance does not easily explain (signals.js, 27 Dec 2026): the one kind that
+//                    is not about something going wrong
 //
 // The store is config/notifications.json (gitignored, like the schedule's state): the newest KEPT notes, and for each
 // administrator the ids they have marked as read. A note is unread for an administrator until they mark it.

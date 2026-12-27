@@ -1,6 +1,6 @@
 import { Fragment, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { getAdminControls, type ControlsView, type GameControls, type PartHistory } from '../../api';
+import { getAdminControls, getAdminSignals, type ControlsView, type GameControls, type PartHistory } from '../../api';
 import { DASH, count, dayYear, fixed, perUnit, range, short, signedFixed, span, stamp, weekday } from '../../format';
 import { useLoad } from '../../hooks/useLoad';
 import { useDrawerParam } from '../../hooks/useUrlState';
@@ -11,6 +11,7 @@ import DotStrip, { Axis, ticks } from '../../components/admin/DotStrip';
 import { Failed, Loading, PageHead } from '../../components/admin/States';
 import Streak, { historyNote, readingNote, streakWords } from '../../components/admin/Streak';
 import ControlsDrawer, { chanceText } from './ControlsDrawer';
+import SignalsCard from './SignalsCard';
 import { GameButton, GroupRow, chanceLine, earliest, freshText, isMarketGame, joinParts, latest, pText, q0TileFoot, seedsText, tableNote, units } from './bits';
 
 // /admin/controls: the four controls for all 11 games on one page (Q0 row tests, Q2 randomness, feature control,
@@ -21,16 +22,18 @@ import { GameButton, GroupRow, chanceLine, earliest, freshText, isMarketGame, jo
 // 27 Oct 2026 (the other three are the Sunday controls); its old null band is context in the drawer.
 export default function ControlsPage() {
   const load = useLoad(getAdminControls, []);
+  const signals = useLoad(getAdminSignals, []);
   const drawer = useDrawerParam();
   const { hash } = useLocation();
 
   useEffect(() => {
     document.title = 'Controls · Predictor';
   }, []);
-  // the menu's anchors (#q0, #q2, #fc, #rows) scroll to their card once it is on the page
+  // the menu's anchors (#signals, #q0, #q2, #fc, #rows) scroll to their card once it is on the page and the Signals card
+  // above them has its height
   useEffect(() => {
-    if (load.kind === 'ok' && hash) document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
-  }, [hash, load.kind]);
+    if (load.kind === 'ok' && signals.kind !== 'loading' && hash) document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
+  }, [hash, load.kind, signals.kind]);
 
   if (load.kind !== 'ok') {
     return (
@@ -57,6 +60,9 @@ export default function ControlsPage() {
         meta={[span(from, to), bandDay ? `Q0 band (monthly, context) of ${weekday(bandDay)}` : '', 'Brussels time']}
       />
       {note ? <p className="statusline mut">{note}</p> : null}
+      <div className="stack">
+        <SignalsCard load={signals} onOpen={drawer.open} />
+      </div>
       <Tiles d={d} />
       <div className="stack">
         <Q0Card d={d} onOpen={drawer.open} />

@@ -34,6 +34,12 @@ async function until(cond, ms = 8000) {
   const fake = path.join(dir, 'fake-remote.sh');
   // the stand-in: its arguments (run id, snapshot, script, arguments) into its log, then the code in ./code
   fs.writeFileSync(fake, `#!/usr/bin/env bash\necho "fake $*"\necho "host=$WORKER_HOST"\nsleep 0.3\nexit "$(cat ${JSON.stringify(code)})"\n`);
+  // stand-ins for the Signals look (signals.js, 27 Dec 2026): what a finished run asks, and with what
+  const asked = path.join(dir, 'asked');
+  fs.writeFileSync(path.join(dir, 'admin.js'), 'module.exports = { resolveDirs: (o) => o, signalsView: (d) => ({ view: d.root }) };');
+  fs.writeFileSync(path.join(dir, 'signals.js'), `module.exports = { announce: (view, { root, notify }) => { require('fs').appendFileSync(${JSON.stringify(asked)}, view.view + ' ' + root + '\\n');
+    const n = notify({ kind: 'signal', title: 'found' }); return n ? [n] : []; } };`);
+  const looks = () => { try { return fs.readFileSync(asked, 'utf-8').split('\n').filter(Boolean); } catch (e) { return []; } };
   const quiet = console.log;
   console.log = () => {};
   let copy;
@@ -68,6 +74,19 @@ async function until(cond, ms = 8000) {
     ok(/host=root@dl360\.test/.test(log1), 'and the worker\'s settings in its environment');
     ok(/=== scheduler: .* finished status=0 after \d+s ===/.test(log1), 'and the finish marker');
     ok(!fs.readdirSync(path.join(dir, 'config', 'runs')).length, 'its pid and exit files are cleaned up');
+
+    // after Q2 there and after a prediction run here, the signals are looked at, with this checkout's root and the notifier
+    {
+      const told = [];
+      c.setNotifier((n) => { told.push(n); return n; });
+      ok(looks().length === 0, 'the market rows change no signal');
+      copy.runNow('randomnessDiscrimination', 'tester');
+      ok(await until(() => { c.pollRemote(); return !st().remote.current; }) && await until(() => looks().length === 1), 'Q2 ended on the DL360: looked at once');
+      st().current = { key: 'kenoPredictor', name: 'Keno', reason: 'test', startedAt: Date.now() - 1000, runId: 'r', pid: 1, pidFile: path.join(dir, 'p'), exitFile: path.join(dir, 'e') };
+      c.finish(1, null);
+      ok(await until(() => looks().length === 2) && looks().every((l) => l === `${dir} ${dir}`), `a prediction run ended here, whatever its status: ${looks().join(' | ')}`);
+      ok(told.filter((n) => n.kind === 'signal').length === 2, 'and its note goes to the notifications');
+    }
 
     // 2. the DL360 does not come up: this control and the one behind it are queued here, in their order
     fs.writeFileSync(code, '75');

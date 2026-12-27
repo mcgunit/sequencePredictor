@@ -478,8 +478,35 @@ For a backfill, `--database` must point at the ranking as it stood that Sunday, 
 
 ### Admin pages
 
-- **Admin > Controls**: four cards (*Q0 chance per row*, *Q2 randomness*, *Feature control*, *Market rows*) and a drawer per game, which also shows the Q0 band as context, a row's earlier verdicts and method break, the forward figures of the market rows, and what Q2's *within* rules out.
+- **Admin > Controls**: the *Signals* card (below), four cards (*Q0 chance per row*, *Q2 randomness*, *Feature control*, *Market rows*) and a drawer per game, which also shows the Q0 band as context, a row's earlier verdicts and method break, the forward figures of the market rows, and what Q2's *within* rules out.
 - **Admin > Randomness**: per game the three fair-count tests with their p, the autoencoder's watch with its dated rings, the Q2 verdict, and entropy and KL as figures with their trend and the per-model KL. A game's status reads *watch* when a test or the autoencoder rings or Q2 reads `above`, and the page names which; *quiet* when nothing rings; *untested* when nothing can.
+
+## Signals
+
+The *Signals* card on Admin > Controls says per game whether a check found something chance does not easily explain. It runs no test of its own; `signals.js` reads the checks that exist, each by its own rule.
+
+| State | Check | When |
+|---|---|---|
+| Confirmed | Q0's follow-up | a row's hits above chance held on new live draws, and its method has not changed since |
+| To be confirmed | learning check | a deep-learning row's loss on draws it was not trained on is below that of the plain frequencies by more than an output that ignores its input can reach |
+| To be confirmed | Q0 | a row stays under 5% after the correction for the rows compared, or was confirmed before its method changed |
+| To be confirmed | Randomness watch | a fair-count test rings |
+| To be confirmed | Q2 | the verdict is `above` |
+| To be confirmed | autoencoder | its watch rings on the newest draw |
+
+- Only *confirmed* counts as found. With this many rows, tests and games, chance gives a possible signal now and then.
+- All seven lottery games are in it, also those that rank on profit, which the Q0 tile leaves out of its count.
+- On a market a signal can come from calm and wild stretches; it says no direction.
+- Not signals, because chance alone fills them every week: rows under 5% before the correction, followed rows, and market rows against GARCH. They stay on their own cards. The month games are not on the card.
+- A row whose hits did not hold on new draws is no signal, whatever its whole record reads: that record is the one that failed.
+- A learning check more than 14 days behind the game's newest draw belongs to a row that no longer runs and is left out. A check on training draws never counts.
+- When Q2 tells the real draws from fair ones, but not clearly more than the same draws in another order, the card says so in a line. That points to how often values come, not to their order.
+
+*Nothing found* covers only what the checks can see, so each game also shows what was checked and what could not be, the weakest made-up pattern a row was shown to see at its served settings ([planted control](models.md#planted-control-srcplantedcontrolpy)), and how much likelier than the others one number has to be picked before the count test over all draws notices in half of its looks. A game on which nothing could be checked reads *not checked yet*.
+
+A deep-learning row that learns carries the chip *sees a pattern, to be confirmed* on Admin > Best model & rankings. A new signal raises a notification ([operations](operations.md#notifications)).
+
+`GET /api/admin/signals`; `node test/signals.test.js`.
 
 ## Within-draw structure versus temporal predictability
 

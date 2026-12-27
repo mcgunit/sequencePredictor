@@ -231,7 +231,7 @@ fs.utimesSync(path.join(db, 'modelPerformance.json'), new Date(), new Date(Date.
 const app = fakeApp();
 admin.install(app, { dataDir, root: tmp });
 const routes = ['/api/admin/controls', '/api/admin/controls/lotto', '/api/admin/models', '/api/admin/models/lotto', '/api/admin/models/lotto?scope=top',
-  '/api/admin/phase-shift', '/api/admin/phase-shift/lotto', '/api/admin/randomness', '/api/admin/randomness/lotto?scope=all'];
+  '/api/admin/phase-shift', '/api/admin/phase-shift/lotto', '/api/admin/randomness', '/api/admin/randomness/lotto?scope=all', '/api/admin/signals'];
 routes.forEach((url) => {
   const r = request(app, url, USER);
   ok(r.statusCode === 403 && r.body.error === 'admin only', `${url}: 403 for a user`);
@@ -244,6 +244,40 @@ ok(request(app, '/api/admin/models/eurodreams', ADMIN).body.error === 'no rankin
 const lost = request(app, '/api/admin/nothing', ADMIN);
 ok(lost.statusCode === 404 && lost.body.error === 'not found', 'any other /api/admin path is a JSON 404');
 ok(request(app, '/api/admin/nothing', USER).statusCode === 403, 'and a user never learns which paths exist');
+
+// signals (27 Dec 2026, signals.js; its rules are in test/signals.test.js): built from the same report and records as the
+// other pages, every game in it, and a lottery game's confirmed row counted though the Q0 tile leaves payout games out
+{
+  const s = request(app, '/api/admin/signals', ADMIN).body;
+  const lotto = s.games.find((g) => g.game === 'lotto');
+  ok(s.games.map((g) => g.game).join() === admin.GAMES.join() && s.reportAt === '2026-10-21T08:48:01Z', 'signals: every game, with the report\'s time');
+  ok(lotto.state === 'confirmed' && lotto.signals.map((x) => `${x.kind} ${x.row}`).join() === 'confirmed B Model,learns C Model,discrim null' && s.confirmed === 1 && lotto.signals.every((x) => x.since === null),
+    `signals: B confirmed on new draws, C learns, the Q2 record reads above; C under 5% before the correction is none: ${JSON.stringify(lotto.signals.map((x) => [x.kind, x.row]))}`);
+  const cryptoWeek = s.games.find((g) => g.game === 'cryptoweek');
+  ok(cryptoWeek.checked.length === 0 && cryptoWeek.notChecked.some((x) => /no row test/.test(x)), 'signals: a game without a ranking has no row test');
+  // what is on disk beside the report reaches the card: the first day of a signal, a control, a Q2 record without a
+  // ranking and one that does not load
+  const own = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-signals-'));
+  try {
+    const since = Date.parse('2026-10-20T07:00:00Z');
+    fs.mkdirSync(path.join(own, 'config'));
+    fs.cpSync(dataDir, path.join(own, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(own, 'config', 'signals.json'), JSON.stringify({ signals: { 'lotto|learns|C Model': { since, last: since, open: true, told: since } } }));
+    fs.writeFileSync(path.join(own, 'config', 'plantedControls.json'), JSON.stringify({ controls: { 'pick3/lstm_model': { model: 'lstm_model', status: 'passed', shape: 'pick3', weakest: 0.2, null: true,
+      words: 'sees a digit now and then', settings: {}, cells: [], at: '2026-10-20T00:00:00Z' } } }));
+    fs.copyFileSync(path.join(dataDir, 'controls/discrimination/lotto-w10.json'), path.join(own, 'data/controls/discrimination/eurodreams-w10.json'));
+    const ed = JSON.parse(fs.readFileSync(path.join(own, 'data/controls/discrimination/eurodreams-w10.json'), 'utf-8'));
+    fs.writeFileSync(path.join(own, 'data/controls/discrimination/eurodreams-w10.json'), JSON.stringify({ ...ed, game: 'eurodreams' }));
+    fs.writeFileSync(path.join(own, 'data/controls/discrimination/vikinglotto-w10.json'), '{ cut');
+    const v = Object.fromEntries(admin.signalsView(admin.resolveDirs({ root: own })).games.map((g) => [g.game, g]));
+    ok(v.lotto.signals.find((x) => x.kind === 'learns').since === '2026-10-20T07:00:00.000Z' && v.lotto.signals.find((x) => x.kind === 'confirmed').since === null, 'signals: a stored first day is shown, an unseen signal has none');
+    ok(v.pick3.rowsSee.state === 'seen' && v.pick3.rowsSee.words === 'a digit now and then' && v.pick3.rowsSee.ownShape === true, 'signals: a control that describes what is served');
+    ok(v.eurodreams.signals.map((x) => x.kind).join() === 'discrim' && v.vikinglotto.notChecked.includes('Q2 (could not be read)'), 'signals: a Q2 record counts without a ranking; one that does not load is said');
+  } finally {
+    fs.rmSync(own, { recursive: true, force: true });
+  }
+  ok(s.games.find((g) => g.game === 'eurodreams').state === 'untested' && !s.games.some((g) => g.state === 'none' && !g.checked.length), 'signals: a game nothing could be checked on reads untested');
+}
 
 // controls: grouped, every game, the Q0 row tests (27 Oct 2026) with the band as context
 const c = request(app, '/api/admin/controls', ADMIN).body;
@@ -1602,7 +1636,7 @@ if (fs.existsSync(path.join(PROD, 'database', 'modelPerformance.json'))) {
   const prod = fakeApp();
   admin.install(prod, { dataDir: PROD });
   const sizes = [];
-  const urls = ['/api/admin/controls', '/api/admin/models', '/api/admin/phase-shift', '/api/admin/randomness']
+  const urls = ['/api/admin/signals', '/api/admin/controls', '/api/admin/models', '/api/admin/phase-shift', '/api/admin/randomness']
     .concat(admin.GAMES.flatMap((g) => [`/api/admin/controls/${g}`, `/api/admin/models/${g}`, `/api/admin/models/${g}?scope=top`, `/api/admin/phase-shift/${g}`, `/api/admin/randomness/${g}`]));
   urls.forEach((url) => {
     const r = request(prod, url, ADMIN);

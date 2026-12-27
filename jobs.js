@@ -1278,6 +1278,28 @@ function finish(exit, note, finishedAt) {
   }
   // The Sunday controls' last job finishing writes the week's reading.
   scheduleReading(run);
+  scheduleSignals(run);
+}
+
+// --- signals ------------------------------------------------------------------
+// The runs that change what the Signals card reads (signals.js, 27 Dec 2026): a prediction run writes the ranking
+// report with its row tests and learning checks, Q2 writes its records. When one ends - whatever its exit code, a run
+// that failed at its end has written them - what is new is told, on a later turn of the event loop and inside its own
+// try: like the reading, it can change nothing else. deps (for the test): defer, check, notify, log, root.
+const isSignalRun = (key) => isLottery(key) || ['cryptoPredictor', 'sharesPredictor', 'randomnessDiscrimination'].includes(key);
+function scheduleSignals(run, deps = {}) {
+  if (!run || !isSignalRun(run.key)) return false;
+  (deps.defer || setImmediate)(() => {
+    try {
+      const root = deps.root || ROOT;
+      const check = deps.check || (() => { const admin = require('./admin'); return admin.signalsView(admin.resolveDirs({ root })); });
+      const notes = require('./signals').announce(check(), { root, notify: deps.notify || notify });
+      if (notes.length) (deps.log || log)(`signals: ${notes.map((n) => n.title).join('; ')}`);
+    } catch (e) {
+      try { (deps.log || log)(`could not look for new signals: ${e.message} - nothing else is affected`); } catch (x) { /* the log is a convenience */ }
+    }
+  });
+  return true;
 }
 
 // --- the week's reading -----------------------------------------------------
@@ -1575,6 +1597,7 @@ function finishRemote(exit, note, finishedAt) {
   }
   // the reading, as for a run here: written when the plan's last job finishes, from the records copied back
   scheduleReading(run);
+  scheduleSignals(run);
 }
 
 function pollRemote() {
@@ -2158,7 +2181,7 @@ module.exports = {
     dueAt, weekId, dayId, dailySlot, nextDaily, lastDaily, lastWeekdaySlot, CHAIN_KEYS, CHAIN_PLAN,
     CONTROL_KEYS, CONTROLS_PLAN, PLANS, planKeys, planTriggerAt, nextDueText, planBaseline,
     enqueue, startNext, tick, lockHolder, jobOfCmdline, maybeTriggerChain, state: () => state,
-    chainTriggerAt, exitCodeFrom, allowedQueue, READING_JOB, readingSundayOf, writeWeekReading, scheduleReading,
+    chainTriggerAt, exitCodeFrom, allowedQueue, READING_JOB, readingSundayOf, writeWeekReading, scheduleReading, scheduleSignals, isSignalRun,
     runsOnDay, isoWeekOf, cadenceText, TUNING_EVERY, planDayOf, planKeysOn, nextMonthlyDay, enqueuePlan, enqueueBacktest, backtestBudget, secondsToNextSlot, pickNext,
     // the Sunday controls on the DL360
     REMOTE_NOT_STARTED, toWorker, startNextRemote, pollRemote, finishRemote, adoptRemote, remoteStatus,

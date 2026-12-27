@@ -36,7 +36,7 @@ the build output is not committed, so run `npm run build` on the machine that se
 | `/shares`           | `MarketPage` for the shares market                                    |
 | `/admin`            | This week: the weekend's runs, today's predictor, the tuners, the controls matrix, since Monday |
 | `/admin/tuning`     | Tuning gates: the newest weekend's gate decisions by tuner or by game  |
-| `/admin/controls`   | the four Sunday controls (Q0, Q2, feature control, market rows)       |
+| `/admin/controls`   | Signals, then the four Sunday controls (Q0, Q2, features, market rows) |
 | `/admin/models`     | Best model per game; a game's drawer holds its ranking                |
 | `/admin/phase-shift`| the tracked lag peaks per game                                        |
 | `/admin/randomness` | the Randomness watch                                                  |

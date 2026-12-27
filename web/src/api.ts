@@ -1791,6 +1791,60 @@ export interface TuningGameView {
 }
 
 export const getAdminControls = async (): Promise<ControlsView> => normControls(await getJson<unknown>('/api/admin/controls'));
+// --- Signals (27 Dec 2026, signals.js): per game what a check found that chance does not easily explain, and how weak a
+// pattern the checks could have seen. confirmed: held on new draws; lead: to be confirmed there.
+export interface Signal {
+  key: string;
+  kind: string;
+  state: 'confirmed' | 'lead';
+  row: string | null;
+  words: string;
+  why: string;
+  since: string | null; // when a finished run first saw it; null: none has looked since it appeared
+}
+export interface GameSignals {
+  game: string;
+  group: GroupName;
+  unit: string;
+  market: boolean;
+  state: 'confirmed' | 'lead' | 'none' | 'untested';
+  signals: Signal[];
+  notes: string[]; // a fact beside "nothing found" that is no signal
+  checked: string[];
+  notChecked: string[];
+  rowsSee: { state: 'seen' | 'blind' | 'unknown'; words: string | null; rows: string[]; ownShape: boolean };
+  drawsSee: { times: number; draws: number | null } | null; // null: no fair draw to count against (markets), or no test yet
+}
+export interface SignalsView {
+  reportAt: string | null;
+  confirmed: number;
+  leads: number;
+  games: GameSignals[];
+}
+export const getAdminSignals = async (): Promise<SignalsView> => normSignals(await getJson<unknown>('/api/admin/signals'));
+function normSignals(raw: unknown): SignalsView {
+  const r = o(raw);
+  const games = arr(r.games as unknown[]).filter(has).map((x): GameSignals => {
+    const g = o(x);
+    const game = str(g.game);
+    const see = o(g.rowsSee);
+    const draws = o(g.drawsSee);
+    const times = opt(draws.times);
+    return {
+      game, group: groupName(g.group, game), unit: unitOf(g.unit, game), market: bool(g.market),
+      // an unknown state is never read as "nothing found"
+      state: g.state === 'confirmed' || g.state === 'lead' || g.state === 'none' ? g.state : 'untested',
+      signals: arr(g.signals as unknown[]).filter(has).map((y) => {
+        const s = o(y);
+        return { key: str(s.key), kind: str(s.kind), state: s.state === 'confirmed' ? 'confirmed' : 'lead', row: ostr(s.row), words: str(s.words), why: str(s.why), since: ostr(s.since) };
+      }),
+      notes: strs(g.notes), checked: strs(g.checked), notChecked: strs(g.notChecked),
+      rowsSee: { state: see.state === 'seen' || see.state === 'blind' ? see.state : 'unknown', words: ostr(see.words), rows: strs(see.rows), ownShape: bool(see.ownShape) },
+      drawsSee: times !== null ? { times, draws: opt(draws.draws) } : null,
+    };
+  });
+  return { reportAt: ostr(r.reportAt), confirmed: num(r.confirmed, 0), leads: num(r.leads, 0), games };
+}
 export const getAdminControlsGame = async (game: string): Promise<ControlsGameView> =>
   normControlsGame(await getJson<unknown>(`/api/admin/controls/${encodeURIComponent(game)}`), game);
 export const getAdminModels = async (): Promise<ModelsView> => normModels(await getJson<unknown>('/api/admin/models'));
@@ -2975,7 +3029,7 @@ export interface WhatsNewView {
 }
 
 // --- Notifications for the administrator (GET /api/admin/notifications, notifications.js; 16 Nov 2026) ---------------
-// What went wrong while nobody was looking: kept on the server, read per administrator.
+// What went wrong while nobody was looking, and what a check newly found: kept on the server, read per administrator.
 export type AlertLevel = 'error' | 'warning' | 'info';
 export interface Alert {
   id: string;

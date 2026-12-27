@@ -9,7 +9,7 @@ import Chip from '../../components/admin/Chip';
 import Toast from '../../components/admin/Toast';
 import { Failed, Loading, PageHead } from '../../components/admin/States';
 
-// /admin/notifications (16 Nov 2026): what went wrong while nobody was looking - a job that failed, a lottery run
+// /admin/notifications (16 Nov 2026): what went wrong while nobody was looking, or was newly found (Controls › Signals) - a job that failed, a lottery run
 // without data and its retries, a control that fell back from the DL360, a DL360 that did not come up or stayed on,
 // a week's reading that was not written, a job far slower than usual. Newest first, the unread ones outlined; "Mark
 // as read" records it against this administrator's account and the sidebar's bell follows.

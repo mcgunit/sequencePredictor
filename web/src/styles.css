@@ -120,6 +120,7 @@ nav.side .foot { margin-top: 18px; padding: 12px 10px 0; font-size: var(--fs-sm)
 .chip.up { background: var(--up-bg); color: var(--up); } .chip.down { background: var(--down-bg); color: var(--down); } .chip.flat { background: var(--flat-bg); color: var(--flat); }
 .chip.warn { background: var(--warn-bg); color: var(--warn); } .chip.model { background: var(--flat-bg); color: var(--fg); } .chip.act { background: var(--accent); color: var(--act-fg); }
 .tag { display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; margin-left: 6px; vertical-align: 2px; }
+.learns { margin-left: 6px; } .learns .chip { white-space: normal; } .found + .found { margin-top: 8px; } .found .chip { margin-right: 4px; }
 .swatch { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .swatch i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; background: var(--accent); }
 .swatch i.bar { width: 9px; height: 9px; border-radius: 2px; background: var(--up); }

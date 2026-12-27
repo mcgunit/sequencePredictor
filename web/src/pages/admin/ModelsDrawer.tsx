@@ -54,6 +54,7 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
   const onValidation = checked.filter((r) => r.learning?.basis !== 'training' && r.learning?.verdict !== 'unchecked');
   const onTraining = checked.filter((r) => r.learning?.basis === 'training');
   const flagged = onValidation.filter((r) => r.learning?.verdict === 'counts-only').length;
+  const learns = onValidation.filter((r) => r.learning?.verdict === 'learns').map((r) => short(r.row));
   const flaggedTraining = onTraining.filter((r) => r.learning?.verdict === 'counts-only').length;
   // too few validation windows to read (21 Dec 2026): named apart, counted in neither sentence above
   const tooFew = checked.filter((r) => fewValidationWindows(r.learning)).length;
@@ -120,6 +121,7 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
             <p className="line">
               Learning check:{' '}
               {[
+                learns.length ? `${learns.join(', ')} ${learns.length === 1 ? 'sees' : 'see'} a pattern, to be confirmed` : '',
                 onValidation.length ? `${flagged} of ${plural(onValidation.length, 'deep-learning row')} no better than the frequencies` : '',
                 onTraining.length ? `${flaggedTraining} of ${onTraining.length} so on ${onTraining.length === 1 ? 'its' : 'their'} training draws` : '',
                 tooFew ? `${tooFew} not checked, too few validation windows` : '',
@@ -133,7 +135,7 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
           <p>
             &ldquo;No better than the frequencies&rdquo;: on the newest day the row ran, its validation loss did not get below that of the training
             split&apos;s frequencies per position by more than an output that ignores its input gets on the same windows. It says that this row showed no
-            pattern, not that the draws hold none. One ticket on every window says no more than that either.
+            pattern, not that the draws hold none. A row that did get below it reads &ldquo;sees a pattern, to be confirmed&rdquo;. One ticket on every window says no more than that either.
           </p>
           <p>
             What the row could have shown stands under its name. It is trained on made-up draws with a known pattern, a digit that follows the previous one:
@@ -162,7 +164,7 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
               Under {MIN_VALIDATION_WINDOWS} validation windows the check gives no verdict; the tag&apos;s title gives the losses.
             </p>
           ) : null}
-          <p>A label only (from 25 Oct 2026): the ranking does not read it, and the users&apos; pages do not show it.</p>
+          <p>A label only (from 25 Oct 2026): the ranking does not read it, and the users&apos; pages do not show it. Controls › Signals lists every row that sees a pattern and still runs.</p>
         </FieldHelp>
       ) : null}
       <Scroll>
@@ -336,9 +338,9 @@ export function trainedTitle(t: TrainingRecord): string {
 }
 
 // The "no better than the frequencies" tag of a deep-learning row (25 Oct 2026, src/LearningCheck.py): on a
-// counts-only verdict only, its title giving the row's validation loss against the frequencies' loss, the bar it had
-// to clear, whether it ignores its input and the date its data runs to. A row that learns gets no tag, nor does a row
-// without a check (every other row). The Models page tags its best row and top five with it too. Since 20 Dec 2026 a
+// counts-only verdict, its title giving the row's validation loss against the frequencies' loss, the bar it had
+// to clear, whether it ignores its input and the date its data runs to. A row that learns gets an outlined chip since
+// 27 Dec 2026; a row without a check (every other row) gets nothing. The Models page tags its best row and top five with it too. Since 20 Dec 2026 a
 // row with validation share 0 is read on its training draws: its tag says so and its title (trainingTitle) gives
 // those numbers; the unchecked text is chosen on the window count, not on the rounded losses.
 // src/LearningCheck.check_predictions reads no verdict under this many validation windows (21 Dec 2026)
@@ -384,6 +386,15 @@ export function LearningTag({ l, game, row }: { l: LearningCheck | null | undefi
     return (
       <span className="tag" title={withPlanted(l.training ? trainingTitle(l, game) : `This row holds no draw back from training (validation share 0), so there is no validation loss to check it on${l.date ? `. Data up to ${l.date}` : ''}.`)}>
         not checked: trains on every draw
+      </span>
+    );
+  }
+  // a row that learns, said since 27 Dec 2026 (until then shown by the absence of a tag): outlined, never a proof - it
+  // counts once the row's hits hold on new draws (Controls › Signals)
+  if (l && l.verdict === 'learns') {
+    return (
+      <span className="learns" title={withPlanted(learningTitle(l))}>
+        <Chip kind="hi">sees a pattern, to be confirmed</Chip>
       </span>
     );
   }
