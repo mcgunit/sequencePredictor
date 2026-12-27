@@ -27,7 +27,7 @@ the build output is not committed, so run `npm run build` on the machine that se
 
 | Path                | Page                                                                  |
 | ------------------- | --------------------------------------------------------------------- |
-| `/`                 | Home: the Lottery, Crypto and Shares sections (each its headline and a link), the Council below |
+| `/`                 | Home: the Lottery, Crypto and Shares sections (each its headline and a link), the Council below; for the administrator first a line with what runs on every machine and whether a shutdown is safe |
 | `/lottery`          | the users' Lottery: per game the coming draw with today's top 5 and their tickets, the last draw and how the five ranked before it did (`#game` opens one card) |
 | `/lottery/:game`    | the game's counted draws by month, from its first saved ranking (`?month=` opens a month); the draws before it left out, one line says how many |
 | `/lottery/:game/:date` | one counted draw: the result, the five ranked before it scored, the vote over them; the coming draw on the newest day |

@@ -255,7 +255,7 @@ The interface is a React application in `web/` (Vite, TypeScript, ECharts), buil
 | `lottery.js` | `GET /api/home`, `/api/lottery`, `/api/lottery/:game`, `/api/lottery/:game/:date` | Home and the users' Lottery pages ([scoring](scoring.md) for the top five) |
 | `admin.js` | `GET /api/admin/week`, `/controls`, `/models`, `/phase-shift`, `/randomness`, `/tuning` (each also per game), `/signals` | This week and the admin record pages |
 | `workbench.js` | `GET /api/admin/history/:game`, `/draw/:game/:date`, `/market/:market/workbench...` | Games workbench and the market workbench ([markets](markets.md)) |
-| `system.js` | `/api/admin/jobs...`, `/api/admin/services/:name/:action`, `/api/admin/people...`, `/api/account...`, `/api/whats-new...` | Jobs & services, People, Account, What's new |
+| `system.js` | `/api/admin/activity`, `/api/admin/jobs...`, `/api/admin/services/:name/:action`, `/api/admin/people...`, `/api/account...`, `/api/whats-new...` | Home's line for the administrator, Jobs & services, People, Account, What's new |
 | `notifications.js` | `GET /api/admin/notifications`, `POST /api/admin/notifications/read` | Notifications (see [Notifications](#notifications)) |
 | `params.js`, `backtests.js`, `hyperopts.js` | `/api/admin/parameters/:game...`, `/api/admin/backtests...`, `/api/admin/hyperopts...` | Parameters, Backtests, Hyperopts ([tuning](tuning.md)) |
 | `traderRules.js` | `GET /api/admin/trader-rules/:market`, `POST .../try`, `POST .../serve` | the Trader rules card on the market workbench ([markets](markets.md)) |
@@ -598,6 +598,33 @@ All are for the administrator only, POST, and checked for the form token.
 - `log/scheduler.log` and the job logs: rotated at 10 MB, one older file kept.
 - The scheduler ticks every 10 seconds.
 - `test/jobs.test.js` pins `TZ=Europe/Brussels` and walks the slots, the plan triggers, the monthly rule, the four-week rule of the tuners, the mirror of `runHyperopt.sh`, the retries of a run without data, the notifications the schedule raises and what a restart does with the run it finds (adopted, or closed). It sets its own scheduler mode, whatever `SCHEDULER` the shell holds.
+
+## What is running
+
+The administrator's first line on Home says what runs on every machine, and whether it is safe to shut down or restart. It always says something, because an empty spot could also be a check that failed. The page asks again every 30 seconds.
+
+| Line | When |
+|---|---|
+| Something is running: don't shut down or restart | anything below runs; each run is named with its machine and its start, and what waits behind it |
+| Nothing runs yet, but something waits to start | a queue holds work, or a scheduled start is due, and nothing runs |
+| Nothing is running, but a start is close | the schedule starts a job within 15 minutes |
+| Can't tell if something is running | nothing was seen, but a source did not answer; the line names it. Also when the server itself does not answer |
+| Nothing is running: safe to shut down or restart | every source has just answered and nothing runs or waits; the next scheduled start is named |
+
+`activity.js` reads these sources and keeps nothing:
+
+- the schedule: this server's job, a stopped job that is not gone yet, the DL360's job, and both queues;
+- `process.lock`, when a pipeline script started by hand holds it;
+- the backtests and hyperopts on the two workers, and what waits there;
+- Python programs on this server that none of the above started, such as a planted control: of this checkout, of the hyperopt's folder here and of a development folder beside the checkout;
+- the workers' own Python programs and the language-model downloads, over ssh. When its iLO says the DL360 is off, nothing is asked there. A look does not keep it on;
+- a Council question or a question to a local model that waits for its answer.
+
+It does not see other projects on these machines. A GPU worker that is off reads *Can't tell*, because off and unreachable look the same from here.
+
+Users see the shorter line of before on Home and on the Lottery page: the job that holds `process.lock`.
+
+`GET /api/admin/activity` (administrator only) answers `{ state, running, queued, unsure, schedule, next, checkedAt }`, `state` being `busy`, `waiting`, `unknown` or `idle`. `node test/activity.test.js`.
 
 ## Notifications
 

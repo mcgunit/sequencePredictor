@@ -127,6 +127,16 @@ async function until(cond, ms = 8000) {
   ok(c && c.iloEnv === '/root/.config/x/ilo.env' && c.idleMinutes === 15 && c.python === '/opt/sequencePredictor-worker/venv/bin/python', 'the cpu settings');
   fs.writeFileSync(path.join(tmp, 'wait'), '2');
   r = C.queue('c-1', 'gus', 90);
+  {
+    const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'workers-cfg-')), 'workers.json');
+    const put = (x) => fs.writeFileSync(f, typeof x === 'string' ? x : JSON.stringify(x));
+    ok(workers.configProblem(f) === false, 'no settings file: no workers, no problem');
+    put('{"gpu": {"host": "root@x"},}'); ok(workers.configProblem(f) === true && workers.configOf('gpu', f) === null, 'a stray comma is a problem, not "not set up"');
+    put({ gpu: { host: 'root@x' }, cpu: { enabled: false } }); ok(workers.configProblem(f) === false, 'a machine switched off in it is none');
+    put({ gpu: { host: 'a b;' } }); ok(workers.configProblem(f) === true, 'a machine that is not accepted is one');
+    fs.rmSync(path.dirname(f), { recursive: true, force: true });
+  }
+  ok(C.backtestState().current.startedAt > 0 && 'pid' in C.backtestState().current, 'the running one says since when (Home\'s line)');
   ok(r.ok && r.started && /CPU worker/.test(r.message) && !G.backtestState().current, `the CPU lane runs on its own: ${r.message}`);
   ok(await (async () => { const end = Date.now() + 8000; while (Date.now() < end) { C.poll(); if (!C.backtestState().current) return true; await sleep(100); } return false; })(), 'the CPU run ends');
   const cl = fs.readFileSync(path.join(tmp, 'calls'), 'utf-8').trim().split('\n').pop();

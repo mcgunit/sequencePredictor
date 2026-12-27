@@ -102,6 +102,16 @@ function configOf(kind, file) {
   return { kind, host: g.host, dir, python: safePath(g.python) ? g.python : `${dir}/venv/bin/python`, ...KINDS[kind].settings(g) };
 }
 
+// Whether the settings file is there but says nothing usable: it does not parse, or a machine that is not switched off
+// in it ("enabled": false) is not accepted. configOf answers null then, which alone reads as "not set up".
+function configProblem(file) {
+  let text;
+  try { text = fs.readFileSync(file || CONFIG_FILE, 'utf-8'); } catch (e) { return e.code !== 'ENOENT'; }
+  let raw;
+  try { raw = JSON.parse(text); } catch (e) { return true; }
+  return Object.keys(KINDS).some((kind) => raw && raw[kind] && raw[kind].enabled !== false && !configOf(kind, file));
+}
+
 // This server as the CPU lane's fallback for a hyperopt (WORKER_HOST=local in worker/remote-hyperopt.sh): its own
 // folder, this server's python3, no iLO. Also used when no cpu lane is set up at all.
 function localConfig(file) {
@@ -327,7 +337,8 @@ function makeLane(kind) {
     const s = ensure();
     const c = lane.config();
     return {
-      current: s.current ? { id: s.current.id, runId: s.current.runId, type: s.current.type || 'backtest', ...(s.current.local ? { local: true } : {}) } : null,
+      current: s.current ? { id: s.current.id, runId: s.current.runId, type: s.current.type || 'backtest', ...(s.current.local ? { local: true } : {}),
+        startedAt: s.current.startedAt || null, pid: s.current.pid || null } : null,
       queued: s.queue.map((q) => q.id),
       configured: Boolean(c), host: c ? c.host.replace(/^.*@/, '') : null,
       disabled: fs.existsSync(DISABLE_FILE),
@@ -529,7 +540,7 @@ function install(app, { guard, jsonBody, csrf, safe, json, reply, audit }) {
 }
 
 module.exports = {
-  start, stop, lane, configOf, localConfig, install, powerStatus, powerOn, powerOff, wake, keepBusy, watchOff, KINDS, scriptEnv, NOT_STARTED,
+  start, stop, lane, configOf, configProblem, localConfig, install, powerStatus, powerOn, powerOff, wake, keepBusy, watchOff, KINDS, scriptEnv, NOT_STARTED,
   _internals: { useDirs, tick, lanes: () => LANES, checkOff, setNotifier: (fn) => { notifier = fn; }, offCheckAt: () => offCheckAt,
     resetPower: () => { power = { at: 0, value: null, error: null, pending: null }; powerAction = null; offCheckAt = null; } },
 };

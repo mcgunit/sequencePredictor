@@ -966,6 +966,10 @@ details.fold > summary .mut { color: var(--muted); }
 .runbanner .spin { flex: none; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: run-spin 1s linear infinite; }
 @keyframes run-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .runbanner .spin { animation: none; } }
+/* the administrator's line on Home (27 Dec 2026): the first line says whether it is safe, one line per run under it */
+.act { align-items: flex-start; } .act > div { min-width: 0; flex: 1; } .act .act-i { display: block; margin-top: 3px; overflow-wrap: anywhere; }
+.act .spin, .act-dot { margin-top: 5px; } .act-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--faint); }
+.act-idle .act-dot { background: var(--up); } .act-wait .act-dot, .act-unknown .act-dot { background: var(--warn); }
 
 /* Home: Lottery wide on the left, its games in two columns; Crypto and Shares stacked on the right; every card as
    tall as its own content (a stretched card left Crypto and Shares mostly empty); one column at 1100px and below */

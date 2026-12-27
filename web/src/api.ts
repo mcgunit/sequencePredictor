@@ -1791,6 +1791,30 @@ export interface TuningGameView {
 }
 
 export const getAdminControls = async (): Promise<ControlsView> => normControls(await getJson<unknown>('/api/admin/controls'));
+// --- What is running (27 Dec 2026, activity.js): the administrator's line on Home. idle is the only state in which every
+// source answered and nothing runs or waits; unsure names the sources that did not answer.
+export interface Activity {
+  state: 'busy' | 'waiting' | 'unknown' | 'idle';
+  running: { what: string; where: string; since: string | null; byHand: boolean }[];
+  queued: { what: string; where: string }[];
+  unsure: string[];
+  schedule: string | null; // on | dry | off; null: not known
+  next: { what: string; at: string } | null;
+  checkedAt: string | null;
+}
+export const getAdminActivity = async (): Promise<Activity> => {
+  const r = o(await getJson<unknown>('/api/admin/activity'));
+  const next = o(r.next);
+  return {
+    // anything else than a known state is never read as "nothing is running"
+    state: r.state === 'busy' || r.state === 'waiting' || r.state === 'idle' ? r.state : 'unknown',
+    running: arr(r.running as unknown[]).filter(has).map((x) => ({ what: str(o(x).what), where: str(o(x).where), since: ostr(o(x).since), byHand: bool(o(x).byHand) })),
+    queued: arr(r.queued as unknown[]).filter(has).map((x) => ({ what: str(o(x).what), where: str(o(x).where) })),
+    unsure: strs(r.unsure), schedule: ostr(r.schedule),
+    next: ostr(next.at) ? { what: str(next.what), at: str(next.at) } : null, checkedAt: ostr(r.checkedAt),
+  };
+};
+
 // --- Signals (27 Dec 2026, signals.js): per game what a check found that chance does not easily explain, and how weak a
 // pattern the checks could have seen. confirmed: held on new draws; lead: to be confirmed there.
 export interface Signal {

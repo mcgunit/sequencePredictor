@@ -5,6 +5,8 @@
 //   GET  /api/admin/jobs                      the schedule: mode, lock, running job (elapsed vs usual), queue, every
 //                                             job with its usual duration and whether it may run now, every kept
 //                                             run, today's predictor, the last failure, the Council API
+//   GET  /api/admin/activity                  what runs or waits now, on every machine, and whether every source answered
+//                                             (activity.js: the administrator's line on Home)
 //   GET  /api/admin/jobs/run/:id/log          one run's log slice: its warning signatures first, then its last lines
 //   POST /api/admin/jobs/run|cancel|stop      Run now, take out of the queue, stop the running job
 //   POST /api/admin/services/:name/:action    start | stop | restart a supervised service
@@ -30,6 +32,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const activity = require('./activity');
 const admin = require('./admin');
 const audit = require('./audit');
 const params = require('./params');
@@ -537,6 +540,18 @@ function install(app, options = {}) {
       const serviceLogs = Object.fromEntries(list(all).map((x) => [x.key, serviceLog(x.logFile)]));
       json(res, jobsView({ status: jobsStatus(), jobs: jobList(), slices: slicesAll(), services: all, actionsFor: services && services.actionsFor, serviceLogs,
         root: dirs.root, cpuHost: cpuHostOf(options.workers) }));
+    } catch (e) { fail(res, e); }
+  });
+  // one gathering at a time, shared by every page that asks meanwhile
+  let gathering = null;
+  app.get('/api/admin/activity', admin.guard, async (req, res) => {
+    try {
+      if (!gathering) {
+        const d = options.activity || { root: dirs.root, jobs, services, workers: options.workers || null,
+          council: options.workers ? require('./councilSessions') : null, guide: options.workers ? require('./backtestGuide') : null };
+        gathering = activity.collect(d).finally(() => { gathering = null; });
+      }
+      json(res, await gathering);
     } catch (e) { fail(res, e); }
   });
   app.get('/api/admin/jobs/run/:id/log', admin.guard, (req, res) => {

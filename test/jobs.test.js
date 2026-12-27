@@ -572,6 +572,7 @@ ok(nextDaily(at('2026-09-23T10:00:00'), { hour: 9, minute: 0 }).getTime() === at
     results.push(r && r.attempt === 1 && r.of === 6 && r.at === t0 + 60000 + HOUR && st().current === null, `a run without data plans retry 1 an hour after it ended: ${JSON.stringify(r)}`);
     results.push(/tries again at \d\d:\d\d \(retry 1 of 6\)/.test(st().history[0].note) && st().history[0].exit === 74, `the record says when: ${st().history[0].note}`);
     results.push(notes.length === 1 && notes[0].kind === 'no-data' && notes[0].level === 'warning' && /up to 6 times/.test(notes[0].body[0]), 'one note: no data, and what happens next');
+    results.push(copy.status().due.length === 0, 'with the schedule off nothing comes due');
     results.push(copy.status().retries.length === 1 && copy.status().retries[0].attempt === 1 && copy.status().retries[0].name === 'Morning predictor: Keno', 'the Jobs page gets the pending retry');
     // survives a restart
     const saved = JSON.parse(fs.readFileSync(path.join(dir, 'config', 'scheduler.json'), 'utf-8'));
@@ -778,6 +779,7 @@ ok(nextDaily(at('2026-09-23T10:00:00'), { hour: 9, minute: 0 }).getTime() === at
         `finished before the minute is over: the group is remembered, not yet killed: ${JSON.stringify(s0)}`);
       notes.length = 0;
       results.push(c.reapStopped(t0 + 7230 * 1000, deps) === 'waiting' && kills.length === 1, 'inside the minute: nothing more is sent');
+      results.push(copy.status().stopping && copy.status().stopping.pid === st().stopped.pid && copy.status().stopping.name === st().stopped.name, 'status() still shows it: not nothing');
       // the queue waits for it
       st().queue.push({ key: 'pick3Predictor', reason: 'run by hand', manual: true });
       c.startNext();

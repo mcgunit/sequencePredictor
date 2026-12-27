@@ -2113,6 +2113,7 @@ function stopRun(runId, by, { kill = (pid, signal) => process.kill(pid, signal),
 
 // full: every kept run (HISTORY_KEPT) instead of the newest 12, for the app's
 // Jobs page.
+const lockSince = () => { try { return fs.statSync(LOCK_FILE).mtimeMs; } catch (e) { return null; } };
 function status({ full = false } = {}) {
   const now = new Date();
   const holder = lockHolder();
@@ -2120,13 +2121,17 @@ function status({ full = false } = {}) {
   return {
     mode: current,
     modeReason: modeReason(),
-    lock: holder,
+    // since: when the lock was taken; stopping: a run the schedule stopped whose processes are not gone yet
+    lock: holder ? Object.assign({}, holder, { since: lockSince() }) : null,
+    stopping: state.stopped ? { pid: state.stopped.pid, name: state.stopped.name, at: state.stopped.at } : null,
     current: state.current ? Object.assign({}, state.current, {
       log: tail(state.current.logFile, 20),
     }) : null,
     queue: state.queue.map((q) => Object.assign({}, q, { name: nameOf(q.key) })),
     // the Sunday controls on the DL360: null when it is not set up and nothing runs or waits there
     remote: remoteStatus(),
+    // what the next look (tick) will queue: a slot or a retry that came due in the last seconds
+    due: current === 'on' ? [...dueAt(state.occurrences, now).map((d) => nameOf(d.plan)), ...Object.keys(state.retry).filter((key) => jobByKey(key) && state.retry[key].at <= now.getTime()).map(nameOf)] : [],
     // a run without data waiting for its next try: [{key, name, attempt, of, at}]
     retries: Object.keys(state.retry).filter((key) => jobByKey(key)).map((key) => ({ key, name: jobByKey(key).name,
       attempt: state.retry[key].attempt, of: state.retry[key].of, at: state.retry[key].at })),

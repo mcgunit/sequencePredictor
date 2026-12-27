@@ -4,7 +4,15 @@ What was decided, built, fixed, measured and found in this project, by date, new
 
 ## 27 December 2026
 
-The TCN Base build of 26 December went live on this date at 11:52. The build below is not live.
+The TCN Base build of 26 December went live on this date at 11:52, the Signals card at 13:02. *Home says what runs* is not live.
+
+### Home says what runs on every machine
+
+*Page: [operations](operations.md#what-is-running)*
+
+**Found.** Home showed only the job that holds `process.lock` on this server. It did not show the Sunday controls and the weekly backtest record on the DL360, backtests and hyperopts on the workers, or programs started by hand. A restart of the machines cut off Q2 while Home showed nothing. Ten of its eleven games were already done; only Stocks week kept the record of 20 December.
+
+**Built.** One line for the administrator that names every run with its machine, and says *safe to shut down or restart* only when every source has answered and nothing runs or waits.
 
 ### One place that says whether a signal was found
 

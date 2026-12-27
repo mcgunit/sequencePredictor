@@ -9,6 +9,7 @@ import { Failed, Loading, PageHead } from '../components/admin/States';
 import { gameTitle } from '../components/draws/text';
 import { TicketNums, lotteryHref, nextText } from '../components/lottery/bits';
 import { Facts, TopFact, backtestTip, backtestWords, heldTip, heldWords } from '../components/lottery/Marks';
+import ActivityLine from '../components/ActivityLine';
 import RunBanner from '../components/RunBanner';
 
 // / : the three sections (the rule of 1 Oct: Lottery games, Crypto, Stocks), each with its headline and a link,
@@ -16,7 +17,7 @@ import RunBanner from '../components/RunBanner';
 // are the paper trader's status tiles of /crypto and /shares (api.js traderView through marketView, 22 Dec 2026; the
 // day and week plan's record before it, which those pages dropped on 18 Nov), so the pages cannot disagree. Every
 // figure says whose it is and since when. While a pipeline job runs, a line says so and the page is read again every
-// minute until it ends.
+// minute until it ends. The administrator's line (27 Dec 2026) says what runs on every machine, also when nothing does.
 export default function HomePage() {
   const load = useLoad(getHome, []);
   const me = useMe();
@@ -44,6 +45,7 @@ export default function HomePage() {
     return (
       <>
         {head}
+        {admin ? <ActivityLine homeRunning={false} refresh={load.retry} /> : null}
         {load.kind === 'loading' ? <Loading /> : <Failed error={load.error} retry={load.retry} />}
       </>
     );
@@ -52,7 +54,7 @@ export default function HomePage() {
   return (
     <div className="home">
       {head}
-      <RunBanner running={h.running} refresh={load.retry} />
+      {admin ? <ActivityLine homeRunning={h.running !== null} refresh={load.retry} /> : <RunBanner running={h.running} refresh={load.retry} />}
       <div className="hgrid">
         <LotterySection games={h.lottery} />
         <MarketSection m={h.crypto} />

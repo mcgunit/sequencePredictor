@@ -326,7 +326,7 @@ api.install(app, { dataDir: path.join(tmp, 'markets') });
 system.install(app, { root: JOBS_ROOT, jobs, services, jsonBody });
 admin.install(app, { root: JOBS_ROOT, jobs, services, audit });
 
-const ADMIN_GETS = ['/api/admin/jobs', `/api/admin/jobs/run/hyperoptBoost-${RUN2}/log`, '/api/admin/people'];
+const ADMIN_GETS = ['/api/admin/activity', '/api/admin/jobs', `/api/admin/jobs/run/hyperoptBoost-${RUN2}/log`, '/api/admin/people'];
 const ADMIN_POSTS = ['/api/admin/jobs/run', '/api/admin/jobs/cancel', '/api/admin/jobs/stop', '/api/admin/services/councilApi/start',
   '/api/admin/people/add', '/api/admin/people/password', '/api/admin/people/delete'];
 const READER_POSTS = ['/api/account/password', '/api/whats-new/seen', '/api/whats-new/replay'];
@@ -372,6 +372,10 @@ async function main() {
   ok(bad.status === 400 && bad.body.error === 'the request body is not valid JSON', 'a body that is not JSON: a JSON 400, never an HTML page');
 
   // --- GET /api/admin/jobs ---
+  // what is running (activity.js, 27 Dec 2026; its rules are in test/activity.test.js): the real schedule's copy and its
+  // lock, held by this test: a run by hand, so never "idle"
+  const act = (await call(app, 'GET', '/api/admin/activity', { user: ADMIN })).body;
+  ok(act.state === 'busy' && act.running.some((r) => r.byHand && r.where === 'this server' && r.since) && act.unsure.length === 0, `activity: the lock's holder: ${JSON.stringify(act)}`);
   const j = (await call(app, 'GET', '/api/admin/jobs', { user: ADMIN })).body;
   ok(j.mode.mode === 'dry' && j.lock.held && j.lock.pid === process.pid && j.lock.key === null && j.lock.ours === false && j.running === null
     && j.lock.script && !j.lock.script.includes('/'), `jobs: the mode, the lock and who holds it (not a job of the schedule, its script by file name), nothing running: ${j.lock.script}`);
