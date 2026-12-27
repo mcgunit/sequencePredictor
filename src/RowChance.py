@@ -264,6 +264,14 @@ METHOD_CHANGES = (
         "pick3": ("Transformer Model", "SubsetEnsemble Model", "RL Ticket Model"),
         "joker": ("Transformer Model", "SubsetEnsemble Model"),
         "market": ("Transformer Model", "SubsetEnsemble Model")}},
+    # The TCN row's change of 26 Dec 2026 (src/TCN.READER_METHOD), the same as the Transformer row's of the day before, on
+    # every kind of game. Its ticket goes into the same rows: it is a deep-learning row like that one, and none of the
+    # readers named above tells the two apart.
+    {"id": "TCN build of 26 Dec 2026", "mark": ("TCN Base Model", "2026-12-26"), "rows": {
+        "set": ("TCN Base Model", "RL Ticket Model") + _VOTES,
+        "pick3": ("TCN Base Model", "SubsetEnsemble Model", "RL Ticket Model"),
+        "joker": ("TCN Base Model", "SubsetEnsemble Model"),
+        "market": ("TCN Base Model", "SubsetEnsemble Model")}},
 )
 # The boosting rows change only with their served parameters (served_digests): {row: its key prefix in
 # bestParams_<game>.json}, and what production served on 23 Dec 2026 - the first report compares with these, so a reset
@@ -1711,7 +1719,7 @@ def _self_check():
         base = os.path.join(folder, "data", "database")
         stamp_change, dated_change = METHOD_CHANGES[1], METHOD_CHANGES[0]
 
-        def day_file(game, day, made, mark=None, reader=None):
+        def day_file(game, day, made, mark=None, reader=None, tcn=None):
             rows = [{"name": "CatBoost Model", "predictions": [[1, 2, 3]]}]
             if mark == "vote":
                 rows.append({"name": "WeightedEnsemble Model", "predictions": [[1, 2, 3]], "methods": "2026-12-22"})
@@ -1722,6 +1730,8 @@ def _self_check():
             # the Transformer row: reader None = it did not run, "" = the code without a method, else the method it names
             if reader is not None:
                 rows.append({"name": "Transformer Model", "predictions": [[1, 2, 3]], "trainingRecord": {"runs": 1, **({"method": reader} if reader else {})}})
+            if tcn is not None:     # the TCN row, the same way
+                rows.append({"name": "TCN Base Model", "predictions": [[1, 2, 3]], "trainingRecord": {"runs": 1, **({"method": tcn} if tcn else {})}})
             os.makedirs(os.path.join(base, game), exist_ok=True)
             with open(os.path.join(base, game, f"{day.year}-{day.month}-{day.day}.json"), "w") as handle:
                 json.dump({"realResult": [1, 2, 3], "madeAt": made, "currentPrediction": [], "newPrediction": rows}, handle)
@@ -1825,6 +1835,24 @@ def _self_check():
                   ("crypto", ("GNN Model", "WeightedEnsemble Model", "RL Position Model")), ("euromillions", ("GNN Model", "MetaLearner Model", "TCN Base Model"))) for row in rows)
               and all("Transformer Model" in reader_change["rows"][kind] for kind in ("set", "pick3", "joker", "market")),
               f"the Transformer row and the rows that read it; no other: {both}")
+        # the TCN row's change of the day after goes live on 9 Jan: neither mark above fires it, nor does a record of its
+        # own without a method or with the Transformer's older date; the rows that read all three take the latest day
+        tcn_change = by_mark["TCN Base Model"]
+        for game, hour in (("pick3", "08"), ("crypto", "00"), ("euromillions", "05")):
+            for day, method in ((6, ""), (7, reader_new)):
+                day_file(game, date(2027, 1, day), f"2027-01-{day + 1:02d}T{hour}:20:00+00:00", "graph", reader=reader_new, tcn=method)
+        still = noted({"version": VERSION, "games": copy.deepcopy(both)})
+        check(still == both and all(tcn_change["id"] not in still[g]["methods"] for g in still), f"no mark of the new TCN yet: {still}")
+        for game, hour in (("pick3", "08"), ("crypto", "00"), ("euromillions", "05")):
+            day_file(game, date(2027, 1, 8), f"2027-01-09T{hour}:20:00+00:00", "graph", reader=reader_new, tcn=tcn_change["mark"][1])
+        all_three = noted({"version": VERSION, "games": copy.deepcopy(both)})
+        check(all(all_three[g]["methods"] == {**both[g]["methods"], tcn_change["id"]: "2027-01-09"} for g in both), f"the first ticket of the new TCN: {all_three}")
+        ninth = date(2027, 1, 9)
+        check(all({row for row in _DEEP + _VOTES + _READERS + _KERNEL if series_break(g, row, all_three[g]) == ninth} == rows for g, rows in (
+                  ("pick3", {"TCN Base Model", "SubsetEnsemble Model", "RL Ticket Model"}), ("crypto", {"TCN Base Model", "SubsetEnsemble Model"}),
+                  ("euromillions", {"TCN Base Model", "WeightedEnsemble Model", "SubsetEnsemble Model", "RL Ticket Model"})))
+              and tcn_change["rows"] == {kind: tuple("TCN Base Model" if row == "Transformer Model" else row for row in rows) for kind, rows in reader_change["rows"].items()},
+              f"the TCN row and the rows that read it; no other: {all_three}")
         # a ticket rewritten after its draw closed is no live ticket, also on the newest day
         day_file("vikinglotto", date(2026, 12, 23), "2026-12-30T21:00:00+00:00", "vote")
         check("methods" not in noted({"version": VERSION, "games": {"vikinglotto": _new_entry(None)}})["vikinglotto"],
@@ -1868,7 +1896,7 @@ def _self_check():
                  for t in node.targets if getattr(t, "id", None) in ("METHODS_KEY", "METHODS_SINCE")}
     check(marks == {"METHODS_KEY": "methods", "METHODS_SINCE": [c["stamp"] for c in METHOD_CHANGES if c.get("stamp")][-1]},
           f"the newest METHOD_CHANGES line with a stamp reads the one the vote rows carry (a new METHODS_SINCE needs a line): {marks}")
-    for row, module, constant in (("GNN Model", "GNN.py", "GRAPH_METHOD"), ("Transformer Model", "TransformerModel.py", "READER_METHOD")):
+    for row, module, constant in (("GNN Model", "GNN.py", "GRAPH_METHOD"), ("Transformer Model", "TransformerModel.py", "READER_METHOD"), ("TCN Base Model", "TCN.py", "READER_METHOD")):
         with open(os.path.join(root, "src", module)) as handle:
             method = [node.value.value for node in ast.parse(handle.read()).body if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == constant]
         check(method == [[c["mark"][1] for c in METHOD_CHANGES if c.get("mark", ("",))[0] == row][-1]],

@@ -28,8 +28,16 @@ from LearningCheck import learning_check
 from SpecialEraTargets import special_loss, special_head_labels, special_head_targets, special_learning_check
 import ValidationSplit as validationSplit
 import WeightsStamp as weightsStamp
+from DrawEmbedding import DrawEmbedding, value_tables, values_per_table
 
 helpers = Helpers()
+
+# The method the row's trainingRecord names (26 Dec 2026): a learned vector per drawn value, the state of the newest
+# draw instead of the average, the numbers scored on the set games - the Transformer row's change of the day before.
+# src/RowChance.METHOD_CHANGES tells a ticket of this code from an older one by it, and so does the weights'
+# fingerprint; a later change of method moves the date there, here and in src/PlantedControl.ROW_CODE (with
+# hyperopts.js PLANTED_CODE).
+READER_METHOD = "2026-12-26"
 
 # ---------------------------
 # Self-Attention block
@@ -143,7 +151,8 @@ class TCNModel:
     # ---------------------------
     # Model Creation
     # ---------------------------
-    def create_model(self, max_value, num_classes=50, model_path="", digitsPerDraw=3, specialColumnCount=0, specialNumClasses=0):
+    def create_model(self, max_value, num_classes=50, model_path="", digitsPerDraw=3, specialColumnCount=0, specialNumClasses=0,
+                     embeddingInputDim=None, positional=False):
         # Trailing specialColumnCount positions (stars/dream number/viking
         # number) have their own, smaller number range than the main
         # positions - see the second output head below. Converted from
@@ -151,7 +160,13 @@ class TCNModel:
         mainDigits = digitsPerDraw - specialColumnCount
 
         input_layer = layers.Input(shape=(self.window_size, digitsPerDraw))
-        x = input_layer
+
+        # A learned vector per value, summed over the draw (26 Dec 2026,
+        # src/DrawEmbedding.py); until then the first TCN layer read the raw
+        # values. embeddingInputDim: how many values a table holds (run():
+        # Joker+'s zodiac codes go beyond the digit classes).
+        tables = value_tables(digitsPerDraw, specialColumnCount, positional)
+        x = DrawEmbedding(embeddingInputDim or max(num_classes, specialNumClasses), self.tcn_units, tables, name="draw_embedding")(input_layer)
 
         # --- TCN layers ---
         for _ in range(self.num_tcn_layers):
@@ -166,8 +181,13 @@ class TCNModel:
         x = SelfAttentionBlock(num_heads=self.num_heads, key_dim=self.key_dim, dropout=self.dropout)(x)
         x = SelfAttentionBlock(num_heads=self.num_heads, key_dim=self.key_dim, dropout=self.dropout)(x)
 
-        # --- Global pooling ---
-        x = layers.GlobalAveragePooling1D()(x)
+        # --- Readout: the state of the newest draw (26 Dec 2026) ---
+        # The convolutions are causal and the attention looks at the whole
+        # window, so it has taken in every draw by now. Until this day the
+        # average over the window's states was read, which thinned the newest
+        # draw out. Each change on its own and both together, on planted
+        # Pick3 histories: docs/changelog.md.
+        x = x[:, -1, :]
 
         # --- Output head(s) ---
         # Softmax was previously applied inside the Dense layer before
@@ -179,6 +199,14 @@ class TCNModel:
         main_logits = layers.Dense(mainDigits * num_classes,
                                     kernel_regularizer=regularizers.l2(self.l2Regularization))(x)
         main_logits = layers.Reshape((mainDigits, num_classes))(main_logits)
+        if not positional:
+            # On a set game a number may land in any of the sorted places, so
+            # besides a score per place each number gets one score for the
+            # whole ticket, added in every place (as in TransformerModel.py):
+            # what is learned about a number is learned once.
+            number_scores = layers.Dense(num_classes, kernel_regularizer=regularizers.l2(self.l2Regularization),
+                                         name="number_scores")(x)
+            main_logits = layers.Add()([main_logits, layers.Reshape((1, num_classes))(number_scores)])
         main_output = layers.Softmax(axis=-1, name="main_output")(main_logits)
 
         if specialColumnCount > 0:
@@ -239,6 +267,9 @@ class TCNModel:
             "window_size": int(self.window_size),
             "num_heads": int(self.num_heads),
             "key_dim": int(self.key_dim),
+            "embedding_input_dim": int(embeddingInputDim or max(num_classes, specialNumClasses)),
+            "positional": bool(positional),
+            "reader_method": READER_METHOD,
         }
 
         if self.loadModelWeights:
@@ -290,6 +321,8 @@ class TCNModel:
             special_unique_labels = special_head_labels(helpers, self.dataPath)
             special_num_classes = len(special_unique_labels)
 
+        embedding_input_dim = values_per_table(num_classes, unique_labels, special_unique_labels)
+
         # Normalize labels to 0-based - without this, a raw value equal to
         # num_classes (e.g. Euromillions' 50 against a 50-class one-hot,
         # valid indices 0-49) crashes to_categorical with an out-of-bounds
@@ -330,7 +363,8 @@ class TCNModel:
         print("y_val shape: ", y_val_main.shape)
 
         model = self.create_model(max_value, num_classes=num_classes, model_path=model_path, digitsPerDraw=X.shape[2],
-                                   specialColumnCount=specialColumnCount, specialNumClasses=special_num_classes)
+                                   specialColumnCount=specialColumnCount, specialNumClasses=special_num_classes,
+                                   embeddingInputDim=embedding_input_dim, positional=helpers.is_positional_game(name))
         # Warm-start guard (25 Oct 2026, Helpers.fit_with_warm_start_guard):
         # loaded weights that no epoch beats on val_loss are put back.
         # last_val_loss is the val_loss of the weights the model now holds -
@@ -399,6 +433,8 @@ class TCNModel:
             # with the stamp: the newest draw fitted on, the epochs since the last fresh start (2026-12-22)
             helpers.save_weights_with_fingerprint(
                 model, model_path, getattr(self, "_weights_fingerprint", None), row=self, history=history)
+            if isinstance(getattr(self, "last_training_record", None), dict):
+                self.last_training_record["method"] = READER_METHOD   # src/RowChance.py reads it in the day file
             model.save(model_path)
         if os.path.exists(checkpoint_path):
             os.remove(checkpoint_path)
@@ -415,9 +451,103 @@ class TCNModel:
 
 
 # ---------------------------
-# Main
+# Self-check: what the reader can tell apart (26 Dec 2026); no training
 # ---------------------------
-if __name__ == "__main__":
+def _self_check():
+    import contextlib
+    import datetime
+    import io
+    import tempfile
+    from types import SimpleNamespace
+
+    def built(window=4, **shape):
+        tf.keras.utils.set_random_seed(3)
+        row = TCNModel()
+        row.setWindowSize(window), row.setTcnUnits(16), row.setNumTcnLayers(2), row.setNumHeads(2), row.setKeyDim(8)
+        row.setLoadModelWeights(False)
+        return row, row.create_model(9, **shape)
+    say = lambda model, x: [np.asarray(v) for v in (model(x) if isinstance(model(x), (list, tuple)) else [model(x)])]
+    rng = np.random.default_rng(1)
+
+    # a positional game: the place of a value counts, every draw of the window is heard, also in a long one
+    for window in (4, 12):
+        row, model = built(window, num_classes=10, digitsPerDraw=3, positional=True)
+        x = rng.integers(0, 10, size=(4, window, 3))
+        x[:, -1] = [1, 2, 3]
+        base = say(model, x)[0]
+        assert base.shape == (4, 3, 10) and np.allclose(base.sum(axis=-1), 1, atol=1e-5)
+        assert not np.allclose(base, say(model, x[:, :, ::-1])[0], atol=1e-6), "the place of a digit counts"
+        for t in range(window):
+            moved = x.copy()
+            moved[:, t, 0] = (moved[:, t, 0] + 1) % 10
+            assert not np.allclose(base, say(model, moved)[0], atol=1e-7), f"draw {t} of the window reaches the output"
+        swapped = x[:, [1, 0] + list(range(2, window))]
+        assert not np.allclose(base, say(model, swapped)[0], atol=1e-7), "the order of the older draws counts"
+    assert model.get_layer("draw_embedding").embedding.embeddings.shape == (30, 16)
+    # the output is made from the state of the newest draw, not from the average or another draw's
+    states = [layer for layer in model.layers if isinstance(layer, SelfAttentionBlock)][-1]
+    state = np.asarray(models.Model(model.input, states.output)(x))
+    head = next(layer for layer in model.layers if isinstance(layer, layers.Dense))
+    read = lambda vector: np.asarray(tf.nn.softmax(tf.reshape(head(vector), (4, 3, 10)), axis=-1))
+    assert np.allclose(base, read(state[:, -1]), atol=1e-6), "the newest draw's state is read"
+    assert not np.allclose(base, read(state.mean(axis=1)), atol=1e-4) and not np.allclose(base, read(state[:, 0]), atol=1e-4)
+    prints = row._weights_fingerprint
+    assert prints["reader_method"] == READER_METHOD and prints["positional"] is True
+    assert "number_scores" not in [layer.name for layer in model.layers]
+
+    # a set game with two special columns: the order of the main numbers says nothing, a special number is no main one
+    row, model = built(num_classes=50, digitsPerDraw=7, specialColumnCount=2, specialNumClasses=12, positional=False)
+    x = np.stack([np.concatenate([rng.choice(50, 5, replace=False), [3, 8]]) for _ in range(8)]).reshape(2, 4, 7)
+    main, special = say(model, x)
+    assert main.shape == (2, 5, 50) and special.shape == (2, 2, 12)
+    assert np.allclose(main, say(model, x[:, :, [4, 2, 0, 1, 3, 5, 6]])[0], atol=1e-5), "a set: the same draw in another order"
+    assert not np.allclose(main, say(model, x[:, :, [0, 1, 2, 3, 4, 6, 5]])[0], atol=1e-7), "each special column has its own table"
+    assert model.get_layer("draw_embedding").embedding.embeddings.shape == (150, 16)
+    assert "number_scores" in [layer.name for layer in model.layers]
+
+    with tempfile.TemporaryDirectory() as folder:
+        # weights of the reader before this day are not taken: the fingerprint is another one
+        path = os.path.join(folder, "m.keras")
+        helpers.save_weights_with_fingerprint(model, path, row._weights_fingerprint)
+        assert helpers.load_weights_if_fingerprint_matches(model, path, row._weights_fingerprint)
+        for change in ({"reader_method": None}, {"reader_method": "2026-01-01"}):
+            old = {k: v for k, v in {**row._weights_fingerprint, **change}.items() if v is not None}
+            helpers.save_weights_with_fingerprint(model, path, old)
+            assert not helpers.load_weights_if_fingerprint_matches(model, path, row._weights_fingerprint), change
+
+    # run() hands the network what its game needs and marks the row (nothing is trained: the fit is a stand-in)
+    for name, digits, table, scored in (("jokerplus", True, 12, False), ("euromillions", False, 50, True)):
+        with tempfile.TemporaryDirectory() as folder:
+            rows = []
+            for d in range(90):
+                main = [int(v) for v in rng.integers(0, 10, 6)] if digits else sorted(int(v) + 1 for v in rng.choice(50, 5, replace=False))
+                stars = [d % 12] if digits else sorted(int(v) + 1 for v in rng.choice(12, 2, replace=False))
+                rows.append((datetime.date(2026, 12, 1) - datetime.timedelta(days=d), main + stars))
+            data = os.path.join(folder, name)
+            os.makedirs(data), os.makedirs(os.path.join(folder, "weights"))
+            for year in sorted({day.year for day, _ in rows}):
+                with open(os.path.join(data, f"{name}-gamedata-NL-{year}.csv"), "w") as handle:
+                    handle.write("Datum;" + ";".join(f"Nummer {i + 1}" for i in range(len(rows[0][1]))) + "\n")
+                    handle.writelines(f"{day.isoformat()};" + ";".join(str(v) for v in values) + "\n" for day, values in rows if day.year == year)
+            row = TCNModel()
+            row.setDataPath(data), row.setModelPath(os.path.join(folder, "weights"))
+            row.setWindowSize(4), row.setPredictionWindowSize(4), row.setTcnUnits(16), row.setNumHeads(2), row.setKeyDim(8)
+            seen = {}
+
+            def fitted(model, *_, **__):
+                seen["model"] = model
+                return SimpleNamespace(history={"loss": [1.0], "val_loss": [1.0]}, epoch=[0])
+            row.train_model = fitted
+            with contextlib.redirect_stdout(io.StringIO()):
+                raw, _ = row.run(name, specialColumnCount=1 if digits else 2)
+            assert np.isfinite(np.asarray(raw)).all()
+            assert seen["model"].get_layer("draw_embedding").num_values == table, (name, seen["model"].get_layer("draw_embedding").num_values)
+            assert ("number_scores" in [layer.name for layer in seen["model"].layers]) == scored, name
+            assert row.last_training_record["method"] == READER_METHOD, "src/RowChance.METHOD_CHANGES reads it in the day file"
+    print("TCN self-check passed")
+
+
+def _demo():
     tcn_model = TCNModel()
 
     name = "pick3"
@@ -459,3 +589,10 @@ if __name__ == "__main__":
 
     print("Prediction: ", predicted_digits.tolist())
     print("Real result: ", sequenceToPredict["realResult"])
+
+
+# ---------------------------
+# Main
+# ---------------------------
+if __name__ == "__main__":
+    _demo() if "--demo" in sys.argv[1:] else _self_check()

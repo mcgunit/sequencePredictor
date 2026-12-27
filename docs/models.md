@@ -154,7 +154,24 @@ Common behaviour of every deep-learning row:
 
 ### TCN (`src/TCN.py`)
 
-Stacked dilated-convolution `TCN` layers (the `keras-tcn` package) → two `SelfAttentionBlock`s (`MultiHeadAttention` + feed-forward + `LayerNorm`) → `GlobalAveragePooling1D` → per-position softmax heads. Loss: categorical cross-entropy with label smoothing. Metrics: accuracy, top-3 accuracy, `digit_accuracy`, `any_digit_hit`, `full_draw_accuracy`. Row `TCN Base Model`, keys `tcn_*`.
+A learned vector per drawn value, summed over the draw → stacked dilated-convolution `TCN` layers (the `keras-tcn` package) → two `SelfAttentionBlock`s (`MultiHeadAttention` + feed-forward + `LayerNorm`) → the state of the newest draw → per-position softmax heads. Loss: categorical cross-entropy with label smoothing. Metrics: accuracy, top-3 accuracy, `digit_accuracy`, `any_digit_hit`, `full_draw_accuracy`. Row `TCN Base Model`, keys `tcn_*`.
+
+What goes in and what is read out are those of the [Transformer Model](#long-range-temporal-context-transformer-model-srctransformermodelpy) (`src/DrawEmbedding.py`): one table of vectors per position on the positional games; on the set games one table for all main numbers, one for each special column, and a score per number that all places share. On the set games it is another network, so a planted control on Pick3-shaped draws does not speak for it there.
+
+**What it was shown to see** (26 December 2026, made-up draws, the default settings, three seeds that were not used in choosing the network; nine for the present form on the 28% pattern; the share of what there is to gain in brackets):
+
+| Made-up draws | Form before 26 December | Present form |
+|---|---|---|
+| Pick3 shape, a digit is the previous one plus 1 on 55% of the draws | 3 of 3 (46%) | 3 of 3 (80%) |
+| the same on 28% | 0 of 3 | 9 of 9 (28%) |
+| the same on 19% | 0 of 3 | 0 of 3 |
+| the same rule from the next position, 55% | 3 of 3 (48%) | 3 of 3 (78%) |
+| Joker+ shape, 55% | 3 of 3 (20%) | 3 of 3 (59%) |
+| Keno shape, every number drawn comes back one higher with probability 0.5 | 0 of 3 | 3 of 3 |
+| the same with probability 0.3 | 0 of 3 | 0 of 3 |
+| Fair draws, Pick3, Joker+ and Keno shape | 0 of 9 false alarms | 0 of 12 false alarms |
+
+The default window is 4 draws, so a rule from five draws back is out of reach. At a window of 12 the present form sees it in 3 of 3 (29%, measured at a dropout of 0.1); the form before was blind there. On fair Keno-shaped draws its loss is 0.030 nats per position above that of the frequencies, against 0.025 for the form before. Self-check: `python3 -m src.TCN`.
 
 ### UnifiedLstmTcn / UnifiedLstmGruTcn (`src/UnifiedLstmTcn.py`, `src/UnifiedLstmGruTcn.py`)
 
@@ -188,11 +205,11 @@ Three rows have defaults of their own over this table:
 
 | Row | `windowSize` | `learningRate` | `dropout` | `l2Regularization` | Other |
 |---|---|---|---|---|---|
-| TCN | 4 | 0.001 | 0.1 | 0.00001 | |
+| TCN | 4 | 0.001 | 0.3 | 0.00001 | |
 | Transformer | 30 | 0.001 | 0.3 | 0.0005 | `batchSize` 16, `numHeads` 4, `keyDim` 32 |
 | Autoencoder | 4 | 0.001 | 0.1 | 0.00001 | `labelSmoothing` 0.0 |
 
-These defaults (23 December 2026) are settings at which each row passes the planted control below. At the defaults before them the TCN, both unified rows, the GNN and the Autoencoder could not learn a strong planted dependency. A row without tuned keys trains from fresh weights once when a default that shapes its network changes. `src/DeepLearningTuning.py` holds the same table for the tuner, and a self-check compares the two.
+These defaults (23 December 2026) are settings at which each row passes the planted control below. Those of the TCN and the Transformer were chosen on their earlier forms, except the dropout of the TCN (26 December 2026); the present forms pass at them too. At the defaults before them the TCN, both unified rows, the GNN and the Autoencoder could not learn a strong planted dependency. A row without tuned keys trains from fresh weights once when a default that shapes its network changes. `src/DeepLearningTuning.py` holds the same table for the tuner, and a self-check compares the two.
 
 | Row | Prefix | Flag | Needs `--ai` | Weights folder |
 |---|---|---|---|---|
@@ -337,7 +354,7 @@ Without `--model` it goes through every deep-learning row the game serves, skips
 **What a pass does not cover**:
 
 - *The game's shape.* Joker+ is checked on its own six-digit shape. Every other game is checked on the Pick3 shape (three digits), so a pass on Lotto, Keno, EuroMillions, EuroDreams, Vikinglotto or a market says nothing about the row's power on that game.
-- *The GNN and the Transformer on the set games.* Each is another network there. The control is not run for them, and the page says that what they can see is not known.
+- *The GNN, the Transformer and TCN Base on the set games.* Each is another network there. The control is not run for them, and the page says that what they can see is not known.
 - *The validation share.* The control always holds 20% back, also for a row served at a share of 0.
 - *The length of the history.* The control uses the shape's own 3,607 draws, whatever `yearsOfHistory` is served. A change of the share or of the history length does not mark the control as outdated.
 
@@ -349,12 +366,12 @@ Measured on 22-23 December 2026, on the CPU, three seeds each, as the share of t
 |---|---|---|
 | UnifiedLstmTcn | 26% | 24% |
 | UnifiedLstmGruTcn | 8% | 2% |
-| TCN | 50% | 23% |
+| TCN, in its form before 26 December | 50% | 23% |
 | GNN, in its form before 25 December | 66% | 33% |
 | Autoencoder | 63% | 19% |
 | Transformer, in its form before 25 December | 53% | 30% |
 
-- Every row passes at ρ 0.5 on both shapes. On the Pick3 shape only the GNN also passed at ρ 0.2, and none at 0.1 (what the present forms see is under [GNN Model](#structural--graph-based-analysis-gnn-model-srcgnnpy) and [Transformer Model](#long-range-temporal-context-transformer-model-srctransformermodelpy)); the weaker plants were not tried on the Joker+ shape.
+- Every row passes at ρ 0.5 on both shapes. On the Pick3 shape only the GNN also passed at ρ 0.2, and none at 0.1 (what the present forms see is under [TCN](#tcn-srctcnpy), [GNN Model](#structural--graph-based-analysis-gnn-model-srcgnnpy) and [Transformer Model](#long-range-temporal-context-transformer-model-srctransformermodelpy)); the weaker plants were not tried on the Joker+ shape.
 - On a Lotto-shaped history (1,040 draws, about 200 validation windows) no row passed at any settings tried: the learning check's margin there is 0.09 to 0.16 nats and the rows gained 0.07 at most. A `counts-only` on a Lotto-type game is therefore weak evidence.
 - On 30 fair histories the learning check read `learns` 0 times (one row, the Autoencoder), which bounds its false passes at about 10% per seed.
 - Not checked: the control on the GPU under the real 240 s budget.

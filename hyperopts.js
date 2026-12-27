@@ -716,12 +716,12 @@ const PLANTED_STALE = 'not checked at the served settings';
 // The version of a row's code, for the rows whose network changed since the first controls (src/PlantedControl.ROW_CODE,
 // 25 Dec 2026; test/hyperopts.test.js holds the two together). A control carries the one it ran at among its settings,
 // under codeVersion: another one, or none, is a control of another network and not current.
-const PLANTED_CODE = { gnn_model: '2026-12-25', transformer_model: '2026-12-25' };
+const PLANTED_CODE = { gnn_model: '2026-12-25', transformer_model: '2026-12-25', tcn_model: '2026-12-26' };
 const PLANTED_CODE_KEY = 'codeVersion';
 // rows whose network on the set games is another one than on the positional shapes a control trains (25 Dec 2026;
 // src/PlantedControl.SET_NETWORK): no control describes them there until one has a set shape. web/src/pages/admin/
 // planted.tsx names the same rows for a row without a control
-const PLANTED_SET_NETWORK = ['gnn_model', 'transformer_model'];
+const PLANTED_SET_NETWORK = ['gnn_model', 'transformer_model', 'tcn_model'];
 const SET_GAMES = ['lotto', 'euromillions', 'eurodreams', 'vikinglotto', 'keno'];
 const otherNetwork = (game, model) => PLANTED_SET_NETWORK.includes(model) && SET_GAMES.includes(game);
 // values per position of the shapes a control's words are written for (src/PlantedControl.SHAPES, the positional ones)
@@ -737,7 +737,7 @@ const PLANTED_ROWS = {
 const DL_DEFAULTS = {
   shared: { batchSize: 32, epochs: 1000, lstmUnits: 32, tcnUnits: 32, numTcnLayers: 2, gruUnits: 32, dModel: 64, numLayers: 2, ffnFactor: 4, gcnUnits: 32, numGcnLayers: 1, embeddingDim: 16, decay: 0.999, latentDim: 16, encoderUnits: 64, numEncoderLayers: 2, dropout: 0.3, l2Regularization: 0.0001, learningRate: 0.0003, earlyStopPatience: 20, reduceLearningRatePatience: 5, reduceLearningRateFactor: 0.5, windowSize: 12, labelSmoothing: 0.05, numHeads: 2, keyDim: 16 },
   rows: {
-    tcn: { windowSize: 4, learningRate: 0.001, dropout: 0.1, l2Regularization: 1e-05 },
+    tcn: { windowSize: 4, learningRate: 0.001, l2Regularization: 1e-05 },
     transformer: { windowSize: 30, learningRate: 0.001, l2Regularization: 0.0005, batchSize: 16, numHeads: 4, keyDim: 32 },
     autoencoder: { labelSmoothing: 0.0, windowSize: 4, dropout: 0.1, learningRate: 0.001, l2Regularization: 1e-05 },
   },
@@ -905,6 +905,11 @@ function apply(root, id, body, user, now = new Date(), deps = {}) {
   rows = Object.fromEntries(Object.entries(rows).map(([name, record]) => {
     const pc = record && record.planted_control;
     if (!pc || typeof pc !== 'object') return [name, record];
+    if (plantedVerdict(pc) && otherNetwork(rec.game, pc.model)) {
+      // the verdict is of another network than this game's (26 Dec 2026); the pages say the same (plantedView)
+      plantedSaid = ' Planted control: what this row can see on this game is not known; the made-up draws have the Pick3 shape, and the row is a different network here.';
+      return [name, record];
+    }
     if (plantedVerdict(pc) && plantedCurrent(pc, next)) {
       plantedSaid = ` Planted control: ${pc.status === 'blind' ? `${PLANTED_BLIND} - a 'counts-only' reading of this row says nothing about the draws` : (pc.label || 'sees a planted signal')}.`;
       return [name, record];

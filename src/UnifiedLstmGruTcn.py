@@ -344,7 +344,7 @@ class UnifiedLstmGruTcnModel:
 
         # Normalize labels to 0-based (Embedding requires indices in
         # [0, num_classes) - matches LSTM.py's normalization, needed here
-        # because unlike TCN.py this model embeds its input).
+        # because this model embeds its input).
         min_label = np.min(unique_labels)
         numbers = numbers - min_label
 

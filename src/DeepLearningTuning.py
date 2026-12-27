@@ -107,10 +107,12 @@ LOCKBOX_NOTE = ("not withheld: the score is the validation loss on the last 20% 
 # row, settings at which the control passed on 3 of 3 seeds:
 #   shared (UnifiedLstmTcn, UnifiedLstmGruTcn; the GNN with its one graph layer): window 12, learning rate 0.0003,
 #       L2 0.0001, dropout 0.3, batch 32, 32 units, 2 heads, keyDim 16
-#   TCN: window 4, learning rate 0.001, dropout 0.1, L2 0.00001 (half of the achievable gain; a quarter at learning
-#       rate 0.003) - it pools its window by a mean, so a dependency on the newest draw is diluted by the window's
-#       length: blind at windows 12 and 20 at every setting tried, and at window 4 with learning rate 0.0003, dropout
-#       0.3 and L2 0.0001
+#   TCN: window 4, learning rate 0.001, L2 0.00001, and since 26 Dec 2026 the shared dropout of 0.3. Chosen with
+#       dropout 0.1 (half of the achievable gain; a quarter at learning rate 0.003) on the network until 26 Dec 2026,
+#       which averaged its window, so a dependency on the newest draw was diluted by the window's length: blind at
+#       windows 12 and 20 at every setting tried, and at window 4 with learning rate 0.0003, dropout 0.3 and L2 0.0001.
+#       The one since (src/TCN.READER_METHOD) gets 74% of the gain at dropout 0.1 and 80% at 0.3 (3 of 3 seeds each),
+#       and at rho 0.2, which the old one missed, 16% (7 of 9 seeds) and 28% (9 of 9); hence 0.3
 #   GNN: one graph layer - with two, the near-uniform co-occurrence graph of a dense game averages every number's
 #       embedding into the same vector and the row cannot tell the numbers apart (blind at every setting tried). True of
 #       the network until 25 Dec 2026; the one since keeps each number's own path and is not blind with two or three
@@ -133,7 +135,7 @@ _PREFIXED_DEFAULTS = {
     "reduceLearningRateFactor": 0.5, "windowSize": 12, "labelSmoothing": 0.05, "numHeads": 2, "keyDim": 16,
 }
 _MODEL_DEFAULTS = {
-    "tcn": {"windowSize": 4, "learningRate": 0.001, "dropout": 0.1, "l2Regularization": 0.00001},
+    "tcn": {"windowSize": 4, "learningRate": 0.001, "l2Regularization": 0.00001},
     "transformer": {"windowSize": 30, "learningRate": 0.001, "l2Regularization": 0.0005, "batchSize": 16, "numHeads": 4, "keyDim": 32},
     "autoencoder": {"labelSmoothing": 0.0, "windowSize": 4, "dropout": 0.1, "learningRate": 0.001, "l2Regularization": 0.00001},
 }
@@ -175,9 +177,10 @@ DAYS_BY_AIM = {"skill": 3, "variety": 5}
 DAYS_BY_GAME = {}
 FEW_EPOCH_GAMES = ("pick3", "keno", "jokerplus")
 # (low, high, step) of the window each row searches: 4, 12, 20 draws; the Transformer 10, 20, 30, 40; the TCN 2, 4,
-# 6, 8 (2026-12-23) - it pools its window by a mean, and the planted control read it as blind at window 12 while it
-# passed on 3 of 3 seeds at 2, 4, 6 and 8 (59, 50, 43 and 17% of the achievable gain), so 12 and 20 would spend two
-# thirds of its design where it cannot see a dependency on the newest draw
+# 6, 8 (2026-12-23) - until 26 Dec 2026 it averaged its window, and the planted control read it as blind at window 12
+# while it passed on 3 of 3 seeds at 2, 4, 6 and 8 (59, 50, 43 and 17% of the achievable gain), so 12 and 20 would have
+# spent two thirds of its design where it could not see a dependency on the newest draw. The network since is not blind
+# at 12; the range has not been widened
 WINDOW = (4, 20, 8)
 WINDOW_TRANSFORMER = (10, 40, 10)
 WINDOW_TCN = (2, 8, 2)
@@ -668,7 +671,7 @@ def _self_check():
                 row[f"{prefix}_batchSize"], row[f"{prefix}_lstmUnits"], row[f"{prefix}_tcnUnits"], row[f"{prefix}_numHeads"],
                 row[f"{prefix}_keyDim"]) == (12, 0.0003, 0.0001, 0.3, 32, 32, 32, 2, 16), row
     tcn = predictor_defaults("tcn", {})
-    assert (tcn["tcn_windowSize"], tcn["tcn_learningRate"], tcn["tcn_dropout"], tcn["tcn_l2Regularization"], tcn["tcn_tcnUnits"]) == (4, 0.001, 0.1, 0.00001, 32)
+    assert (tcn["tcn_windowSize"], tcn["tcn_learningRate"], tcn["tcn_dropout"], tcn["tcn_l2Regularization"], tcn["tcn_tcnUnits"]) == (4, 0.001, 0.3, 0.00001, 32)
     gnn = predictor_defaults("gnn", {})
     assert gnn["gnn_numGcnLayers"] == 1 and (gnn["gnn_windowSize"], gnn["gnn_learningRate"], gnn["gnn_batchSize"]) == (12, 0.0003, 32)
     # ... and every default lies inside what the tuner searches (the old ones sat on or outside the bounds)

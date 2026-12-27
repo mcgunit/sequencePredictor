@@ -2144,8 +2144,9 @@ def _self_check_deep_learning_rows():
 # L2 0.0005, batch 16, 64 units, 4 heads and keyDim 32, and the planted control (src/PlantedControl.py) read the
 # TCN, both unified rows, the GNN and the Autoencoder at those settings as blind: none learned a strong planted
 # dependency. UNIFIED_DL_DEFAULTS are settings the unified rows pass it with; a row's own dict below holds what that
-# row needed besides (the TCN and the Autoencoder a short window, a higher learning rate and less regularisation, the
-# GNN its one graph layer - numGcnLayers is read by the GNN alone) or what it already passed with (the Transformer:
+# row needed besides (the TCN and the Autoencoder a short window, a higher learning rate and less regularisation -
+# since 26 Dec 2026 the TCN has the shared dropout, only its L2 is smaller; the GNN its one graph layer -
+# numGcnLayers is read by the GNN alone) or what it already passed with (the Transformer:
 # its settings of before, unchanged).
 UNIFIED_DL_DEFAULTS = {
     "batchSize": 32, "epochs": 1000, "lstmUnits": 32, "tcnUnits": 32, "numTcnLayers": 2, "gruUnits": 32,
@@ -2155,7 +2156,7 @@ UNIFIED_DL_DEFAULTS = {
     "reduceLearningRateFactor": 0.5, "windowSize": 12, "labelSmoothing": 0.05, "numHeads": 2, "keyDim": 16,
 }
 UNIFIED_DL_MODELS = [
-    (tcn, "tcn", "TCN Base Model", "tcn_model", {"windowSize": 4, "learningRate": 0.001, "dropout": 0.1, "l2Regularization": 0.00001}),
+    (tcn, "tcn", "TCN Base Model", "tcn_model", {"windowSize": 4, "learningRate": 0.001, "l2Regularization": 0.00001}),
     (unifiedLstmTcn, "unifiedLstmTcn", "UnifiedLstmTcn Model", "unified_lstm_tcn_model", {}),
     (unifiedLstmGruTcn, "unifiedLstmGruTcn", "UnifiedLstmGruTcn Model", "unified_lstm_gru_tcn_model", {}),
     (transformer, "transformer", "Transformer Model", "transformer_model",

@@ -27,6 +27,7 @@ from LearningCheck import learning_check
 from SpecialEraTargets import special_loss, special_head_labels, special_head_targets, special_learning_check
 import ValidationSplit as validationSplit
 import WeightsStamp as weightsStamp
+from DrawEmbedding import DrawEmbedding, value_tables, values_per_table
 
 helpers = Helpers()
 
@@ -35,52 +36,6 @@ helpers = Helpers()
 # this code from an older one by it, and so does the weights' fingerprint; a later change of method moves the date
 # there, here and in src/PlantedControl.ROW_CODE (with hyperopts.js PLANTED_CODE).
 READER_METHOD = "2026-12-25"
-
-
-# ---------------------------
-# A draw as the sum of its values' vectors
-# ---------------------------
-class DrawEmbedding(layers.Layer):
-    """
-    (batch, window, columns) of 0-based values -> (batch, window, units): every value has a learned vector of its own
-    and a draw is the sum of its columns' vectors (25 Dec 2026). Until that day one Dense layer read the raw values as
-    quantities, so 9 and 0 were the two digits furthest apart and "the next digit is the previous one plus 1" was no
-    straight line.
-
-    tables: per column the table its values are read from. A positional game has one per column, as 7 in the first
-    place is not 7 in the third. The main columns of a set game share one - the draw is a set, stored in ascending
-    order - and each special column has its own.
-    """
-    def __init__(self, num_values, units, tables, **kwargs):
-        super().__init__(**kwargs)
-        self.num_values = int(num_values)
-        self.units = int(units)
-        self.tables = [int(t) for t in tables]
-        self.embedding = layers.Embedding((max(self.tables) + 1) * self.num_values, self.units)
-
-    def build(self, input_shape):
-        self.embedding.build(input_shape)
-        super().build(input_shape)
-
-    def call(self, x):
-        offsets = tf.constant([t * self.num_values for t in self.tables], dtype=tf.int32)
-        return tf.reduce_sum(self.embedding(tf.cast(x, tf.int32) + offsets), axis=2)
-
-    def compute_output_shape(self, input_shape):
-        return (input_shape[0], input_shape[1], self.units)
-
-    def get_config(self):
-        config = super().get_config()
-        config.update({"num_values": self.num_values, "units": self.units, "tables": self.tables})
-        return config
-
-
-def value_tables(columns, special_columns, positional):
-    """Per column the table DrawEmbedding reads it from: its own, or one for all main columns of a set game."""
-    if positional:
-        return list(range(columns))
-    main = columns - special_columns
-    return [0] * main + [1 + i for i in range(special_columns)]
 
 
 # ---------------------------
@@ -427,14 +382,7 @@ class TransformerModel:
             special_unique_labels = special_head_labels(helpers, self.dataPath)
             special_num_classes = len(special_unique_labels)
 
-        # How many values one table of the input embedding holds. The special
-        # columns are read by the value minus the main range's minimum (the
-        # normalization below) and must fit too: Joker+'s zodiac codes run
-        # 0..11 against 10 digit classes (as in UnifiedLstmTcn.py).
-        embedding_input_dim = num_classes
-        if specialColumnCount > 0:
-            embedding_input_dim = max(
-                num_classes, int(np.max(special_unique_labels)) - int(np.min(unique_labels)) + 1)
+        embedding_input_dim = values_per_table(num_classes, unique_labels, special_unique_labels)
 
         # Normalize labels to 0-based - without this, a raw value equal to
         # num_classes (e.g. Euromillions' 50 against a 50-class one-hot,

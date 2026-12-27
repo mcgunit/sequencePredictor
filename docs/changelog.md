@@ -2,9 +2,56 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 26 December 2026
+
+Not live on this date. No changed page has been seen in a browser.
+
+### TCN Base read digits as quantities too, and the average of its window
+
+*Pages: [models](models.md), [tuning](tuning.md), [roadmap](roadmap.md)*
+
+**Found.** The row had the two weaknesses of the Transformer of 25 December: a drawn digit was a quantity, and the answer came from the average state of the window.
+
+**Tried apart**, at the served settings (the defaults, window 4), three seeds each, as the share of what there is to gain:
+
+| | 55% pattern | 28% pattern |
+|---|---|---|
+| Row as it was | 49% | 4%, seen in 1 of 3 |
+| A learned vector per value | 64% | none, 0 of 3 |
+| The state of the newest draw | 41% | 4%, 1 of 3 |
+| Both | 80% | 13%, 2 of 3 |
+
+On Keno-shaped draws both changes together missed the strong rule in 3 of 3. With a score per number that all places share, 3 of 3 saw it.
+
+**Built.** The same as in the `Transformer Model`, on every game; the two rows share the code that reads a draw (`src/DrawEmbedding.py`). On three new seeds: the 28% pattern is seen in 3 of 3 (0 of 3 before), the Keno rule in 3 of 3 (0 of 3 before), and of the 55% pattern the row gets 74% on Pick3 draws (46% before) and 55% on Joker+ draws (20% before). The 19% pattern is still missed in 3 of 3. No false alarm on 12 fair histories, three of them at a window of 12.
+
+**At a window of 12 draws** the old form saw nothing of the 55% pattern. The new form gets 79% of it, and sees the rule from five draws back in 3 of 3 (29%). The default stays at 4, where the 28% pattern is seen better.
+
+**The default dropout goes from 0.1 to 0.3.** 0.1 was chosen on the old form, and the figures above are at 0.1. On the new form, each pattern at both values:
+
+| | Dropout 0.1 | Dropout 0.3 |
+|---|---|---|
+| Pick3 draws, 28% pattern, nine seeds | 7 of 9 (16%) | 9 of 9 (28%) |
+| of which the three seeds not used in the choice | 2 of 3 (10%) | 3 of 3 (24%) |
+| Pick3 draws, 55% pattern | 3 of 3 (74%) | 3 of 3 (80%) |
+| the same from the next position | 3 of 3 (74%) | 3 of 3 (78%) |
+| Pick3 draws, 19% pattern | 0 of 3 | 0 of 3 |
+| Joker+ draws, 55% pattern | 3 of 3 (55%) | 3 of 3 (59%) |
+| Keno draws, strong rule | 3 of 3 | 3 of 3 |
+| Keno draws, weaker rule | 0 of 3 | 0 of 3 |
+| Fair draws, false alarms | 0 of 9 | 0 of 12 |
+
+The dropout does not shape the network, so this change alone asks for no fresh weights.
+
+**On the real draws** the new form reads *no better than the frequencies* on all seven games tried (Pick3, Joker+, Keno, Lotto, EuroMillions, crypto, shares; two seeds each), at both values, as the old form did. For Pick3 this now covers a rule of the 28% kind; weaker rules and other kinds stay open. On Lotto and EuroMillions the check has too few windows to say much. At 0.1 the new form fitted more noise than the old one on most games; at 0.3 less of that is left.
+
+**Series break.** The row trains from fresh weights once on every game. The row test restarts it and the rows that take its ticket in, the same ones as for the Transformer.
+
+**The set games.** After a tuner run the planted control is no longer trained for the GNN, the Transformer and TCN Base on Lotto, EuroMillions, EuroDreams, Vikinglotto and Keno. They are other networks there, and the pages did not show the verdict. *Apply* now says the same.
+
 ## 25 December 2026
 
-The GNN, the words beside the label and the memorise rows went live on this date at 18:11; the Transformer did not. No changed page has been seen in a browser.
+The GNN, the words beside the label and the memorise rows went live on this date at 18:11, the Transformer at 23:55. No changed page has been seen in a browser.
 
 ### The Transformer read digits as quantities, and the average of the window
 

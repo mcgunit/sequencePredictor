@@ -306,7 +306,7 @@ writeServed(served0);
     ok(!hyperopts.plantedCurrent(control({ model: 'nope' }), servedPick3) && !hyperopts.plantedCurrent(null, servedPick3) && !hyperopts.plantedCurrent({ model: 'tcn_model' }, servedPick3), 'no record, an unknown row, no settings: never current');
 
     // the version of a row's code (25 Dec 2026): a control of the network before the change is not the served row's
-    for (const [model, row, key, window] of [['gnn_model', 'GNN', 'gnn_windowSize', 12], ['transformer_model', 'Transformer', 'transformer_windowSize', 30]]) {
+    for (const [model, row, key, window] of [['gnn_model', 'GNN', 'gnn_windowSize', 12], ['transformer_model', 'Transformer', 'transformer_windowSize', 30], ['tcn_model', 'TCN', 'tcn_windowSize', 4]]) {
       const code = hyperopts.PLANTED_CODE[model];
       const of = (settings) => control({ model, settings: { [key]: window, ...settings } });
       ok(code && hyperopts.plantedCurrent(of({ codeVersion: code }), {}) && !hyperopts.plantedCurrent(of({}), {}) && !hyperopts.plantedCurrent(of({ codeVersion: '2026-01-01' }), {})
@@ -344,15 +344,15 @@ writeServed(served0);
     // ... until a control of the served settings is run by hand (python3 -m src.PlantedControl --game pick3 --model ... --record)
     fs.writeFileSync(path.join(proot, hyperopts.PLANTED_FILE), JSON.stringify({ version: 1, controls: {
       'pick3/unified_lstm_tcn_model': seen({ at: '2026-12-23T12:00:00+00:00', of: 'served', settings: { ...control().settings, unifiedLstmTcn_windowSize: 10 } }),
-      'pick3/gnn_model': control({ model: 'gnn_model', status: 'error', passed: null, blind: null }), 'lotto/tcn_model': seen({ model: 'tcn_model', settings: { tcn_windowSize: 4 } }) } }));
+      'pick3/gnn_model': control({ model: 'gnn_model', status: 'error', passed: null, blind: null }), 'lotto/autoencoder_model': seen({ model: 'autoencoder_model', settings: { autoencoder_windowSize: 4 } }) } }));
     rows = hyperopts.plantedRows(proot, 'pick3');
     ok(rows['UnifiedLstmTcn Model'].current && rows['UnifiedLstmTcn Model'].passed && !rows['UnifiedLstmTcn Model'].blind && rows['UnifiedLstmTcn Model'].weakest === 0.2
       && rows['UnifiedLstmTcn Model'].label === 'sees a planted signal down to rho 0.2' && rows['UnifiedLstmTcn Model'].of === 'served' && !('GNN Model' in rows),
     `the hand-run control of the served settings is the row's; a control without a verdict is none: ${JSON.stringify(rows['UnifiedLstmTcn Model'])}`);
     fs.writeFileSync(path.join(proot, 'bestParams_lotto.json'), JSON.stringify({ yearsOfHistory: 10 }));
     const all = hyperopts.plantedAll(proot);
-    ok(Object.keys(all).sort().join() === 'lotto,pick3' && all.lotto['TCN Base Model'].current && all.lotto['TCN Base Model'].label === 'sees a planted signal down to rho 0.2',
-      `every game with a control (the TCN's at its code default window): ${JSON.stringify(Object.keys(all))}`);
+    ok(Object.keys(all).sort().join() === 'lotto,pick3' && all.lotto['Autoencoder Model'].current && all.lotto['Autoencoder Model'].label === 'sees a planted signal down to rho 0.2',
+      `every game with a control (the Autoencoder's at its code default window): ${JSON.stringify(Object.keys(all))}`);
     fs.rmSync(path.join(proot, 'config', 'paramOverrides.json'));
 
     // a study's view carries the control of what the run would write, and Apply keeps it only when it ran at what is written
@@ -396,6 +396,15 @@ writeServed(served0);
     pa = hyperopts.apply(proot, s3.id, { what: 'gate' }, 'tester', new Date('2026-12-23T13:00:00Z'), { lockHolder: () => null });
     ok(pa.ok && /Planted control: sees a planted signal down to rho 0\.2\.$/.test(pa.message) && pread().tuningGate['UnifiedLstmTcn Model'].planted_control.weakest === 0.2
       && hyperopts.plantedRows(proot, 'pick3')['UnifiedLstmTcn Model'].current, `the gate's write keeps its control: ${pa.message}`);
+    // on a set game the TCN is another network than the control's (26 Dec 2026): Apply gives no verdict there, as the pages
+    const s4 = hyperopts.start(proot, { game: 'lotto', model: 'tcn_model', aim: 'skill' }, 'tester', W, new Date('2026-12-26T12:00:00Z'));
+    const ofPick3 = seen({ of: 'challenger', game: 'lotto', model: 'tcn_model', row: 'TCN Base Model', settings: { tcn_windowSize: 6, codeVersion: hyperopts.PLANTED_CODE.tcn_model } });
+    fs.writeFileSync(path.join(proot, 'config', 'hyperopts', `${s4.id}.result.json`), JSON.stringify({ studies: { 'lotto-tcn_model-skill': { status: 'done', decision: 'kept', reason: 'r',
+      params: null, challengerParams: { tcn_windowSize: 6 }, planted: ofPick3, record: { decision: 'kept', planted_challenger: ofPick3 } } } }));
+    fs.writeFileSync(path.join(proot, 'config', 'hyperopts', `${s4.id}.json`), JSON.stringify({ ...hyperopts.readRecord(proot, s4.id), status: 'done' }));
+    pa = hyperopts.apply(proot, s4.id, { what: 'challenger' }, 'tester', new Date('2026-12-26T13:00:00Z'), { lockHolder: () => null });
+    ok(pa.ok && /what this row can see on this game is not known/.test(pa.message) && !/sees a planted signal/.test(pa.message)
+      && hyperopts.plantedRows(proot, 'lotto')['TCN Base Model'].outdated === 'network', `no verdict of another network: ${pa.message}`);
     // a study from before the control (or another tuner's) has none: the view says nothing, Apply's message neither
     ok(!('planted' in hyperopts.viewOf(root, hyperopts.readRecord(root, r.id), state, { full: true }).study), 'a study without a control: no planted field');
     // the route's two answers, and the page's words
@@ -629,7 +638,7 @@ writeServed(served0);
       const red = knob('gnn_model', 'keno', 'gnn_reduceLearningRatePatience');
       ok(win.low === 4 && win.high === 20 && win.step === 8 && twin.low === 10 && twin.high === 40 && twin.step === 10 && pat.low === 10 && pat.high === 40 && pat.step === 10
         && red.low === 5 && red.high === 20 && red.step === 5 && cwin.low === 2 && cwin.high === 8 && cwin.step === 2,
-      `stepped windows (the TCN's short: it is blind at 12) and patiences: ${JSON.stringify([win, twin, cwin, pat, red])}`);
+      `stepped windows (the TCN's its own, shorter range) and patiences: ${JSON.stringify([win, twin, cwin, pat, red])}`);
       ok(['pick3', 'keno', 'jokerplus'].every((g) => knob('gnn_model', g, 'gnn_batchSize').choices.join() === '16,32,64' && knob('lstm_model', g, 'batchSize').choices.join() === '16,32,64')
         && ['lotto', 'euromillions', 'eurodreams', 'vikinglotto'].every((g) => knob('gnn_model', g, 'gnn_batchSize').choices.join() === '4,8,16' && knob('lstm_model', g, 'batchSize').choices.join() === '4'),
       'batch sizes by game: 16 / 32 / 64 where 240 s buys few epochs, as before elsewhere');

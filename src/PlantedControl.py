@@ -99,7 +99,7 @@ OWN_PLANTS = ("cross", "lag5")
 # version it ran at among its settings (served_keys, key CODE_KEY) and one with another version, or without the one
 # named here, is not current. A row that is not listed has not changed since; a change to a row's network, loss or
 # training that can move what it sees gets the day's date here and in hyperopts.js PLANTED_CODE.
-ROW_CODE = {"gnn_model": "2026-12-25", "transformer_model": "2026-12-25"}
+ROW_CODE = {"gnn_model": "2026-12-25", "transformer_model": "2026-12-25", "tcn_model": "2026-12-26"}
 CODE_KEY = "codeVersion"
 
 # The shapes a history is planted in. positional: `positions` columns, each drawn from `classes` values starting at
@@ -861,9 +861,10 @@ def run_order(model_types):
 
 # Rows whose network on the set games is another one than on the positional shapes (25 Dec 2026), so a control on the
 # Pick3 shape does not speak for them there: the GNN reads the draw as a set and scores the numbers themselves
-# (src/GNN.py), the Transformer reads all main numbers through one table and adds a score per number shared by all
-# places (src/TransformerModel.py). hyperopts.js PLANTED_SET_NETWORK says the same to the pages.
-SET_NETWORK = ("gnn_model", "transformer_model")
+# (src/GNN.py), the Transformer and, since 26 Dec, the TCN read all main numbers through one table and add a score per
+# number shared by all places (src/TransformerModel.py, src/TCN.py). hyperopts.js PLANTED_SET_NETWORK says the same to
+# the pages.
+SET_NETWORK = ("gnn_model", "transformer_model", "tcn_model")
 SET_GAMES = ("lotto", "euromillions", "eurodreams", "vikinglotto", "keno")
 
 
@@ -1169,7 +1170,8 @@ def _self_check():
     assert of_transformer["settings"][CODE_KEY] == ROW_CODE["transformer_model"] and is_current(of_transformer, {})
     assert not is_current(dict(of_transformer, settings={k: v for k, v in of_transformer["settings"].items() if k != CODE_KEY}), {})
     # a version is not older than the method the row's own code writes in its training record
-    for model_type, module, constant in (("gnn_model", "GNN.py", "GRAPH_METHOD"), ("transformer_model", "TransformerModel.py", "READER_METHOD")):
+    for model_type, module, constant in (("gnn_model", "GNN.py", "GRAPH_METHOD"), ("transformer_model", "TransformerModel.py", "READER_METHOD"),
+                                         ("tcn_model", "TCN.py", "READER_METHOD")):
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), module)) as handle:
             method = next(line.split('"')[1] for line in handle if line.startswith(f"{constant} = "))
         assert ROW_CODE[model_type] >= method, (model_type, method, "a new method of the network needs a new version here")
@@ -1285,16 +1287,16 @@ def _self_check_game():
         asked.clear()
         run_game(root, "pick3", run=run, log=said.append, clock=lambda: now[0])
         assert [a[0] for a in asked] == run_order(ROWS), asked
-        # a set game: the GNN and the Transformer there are other networks than on the control's draws, so they are not
+        # a set game: the GNN, the Transformer and the TCN there are other networks than on the control's draws, so they are not
         # run; the others are
         with open(os.path.join(root, "bestParams_keno.json"), "w") as handle:
             json.dump({}, handle)
         asked.clear()
         keno = run_game(root, "keno", run=run, log=said.append)
-        assert {m for m, r in keno.items() if r == "network"} == set(SET_NETWORK) == {"gnn_model", "transformer_model"}, keno
+        assert {m for m, r in keno.items() if r == "network"} == set(SET_NETWORK) == {"gnn_model", "transformer_model", "tcn_model"}, keno
         assert [a[0] for a in asked] == [m for m in run_order(ROWS) if m not in SET_NETWORK], asked
     assert other_network("keno", "gnn_model", "pick3") and other_network("lotto", "gnn_model", "pick3")
-    assert not other_network("keno", "tcn_model", "pick3") and not other_network("pick3", "gnn_model", "pick3")
+    assert not other_network("keno", "autoencoder_model", "pick3") and other_network("keno", "tcn_model", "pick3") and not other_network("pick3", "tcn_model", "pick3") and not other_network("pick3", "gnn_model", "pick3")
     assert other_network("euromillions", "transformer_model", "pick3") and not other_network("pick3", "transformer_model", "pick3")
     assert not other_network("jokerplus", "transformer_model", "joker6") and not other_network("shares", "transformer_model", "pick3")
     assert not other_network("cryptoweek", "gnn_model", "pick3") and not other_network("lotto", "gnn_model", "lotto6")

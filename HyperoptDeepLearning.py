@@ -388,8 +388,8 @@ def suggest_prefixed_params(trial, model_type, game=None, aim=None):
     autoencoder = model_type == "autoencoder_model"
     # The Transformer searches longer windows than the other rows: self-attention can weight any draw in the window
     # equally easily, so long-range context is its whole point (TransformerModel.py's class comment). The TCN
-    # searches shorter ones (2026-12-23): it is blind to a dependency on the newest draw at window 12
-    # (src/DeepLearningTuning.WINDOW_TCN).
+    # searches shorter ones (2026-12-23): its network until 26 Dec 2026 was blind to a dependency on the newest draw at
+    # window 12 (src/DeepLearningTuning.WINDOW_TCN).
     window = dlt.window_for(prefix)
     params = suggest_shared_params(trial, key, game, aim, None if autoencoder else defaults[key("labelSmoothing")], window)
     params.update(suggest_size_params(trial, key, model_type))
@@ -725,13 +725,17 @@ def planted_target(outcome, challenger_params):
 def planted_control_of(model_type, game, served, target, of, mode, train_seconds=None, log=print, run=None):
     """
     The control's record for the gate's record (src/PlantedControl.brief, with "of" and "game"), or None when it is
-    off or there is nothing to check. `served` is the game's bestParams and `target` the values laid over it: the
+    off, there is nothing to check, or the row is another network on this game than on the control's draws (26 Dec 2026,
+    src/PlantedControl.SET_NETWORK: the pages would not show its verdict). `served` is the game's bestParams and `target` the values laid over it: the
     control trains the row as it would be served with them. A run with a smaller --train-seconds than production's gives
     the control production's (2026-12-23): under a few seconds every row reads blind, whatever its settings. It never
     raises: a control that could not be run is a record that says so ("status": "error"), and the study's result
     stands either way.
     """
     if mode == "off" or not target:
+        return None
+    if planted.other_network(game, model_type, planted.shape_for(game)):
+        log(f"Planted control of {model_type} on {game}: not run, the row is another network here than on the control's draws")
         return None
     try:
         merged = dict(served or {})
@@ -1521,6 +1525,12 @@ def _self_check_search():
         assert calls.pop()[2]["train_seconds"] == capped, "a quick try's budget would make any row read blind"
     assert planted_control_of("gnn_model", "pick3", {}, {"gnn_windowSize": 4}, "gate", "off", run=control) is None
     assert planted_control_of("gnn_model", "pick3", {}, None, None, "ladder", run=control) is None and len(calls) == 1
+    # a row that is another network on the set games gets no control there; the other rows, and that row on a
+    # positional or market game, do (26 Dec 2026)
+    for row in planted.SET_NETWORK:
+        assert planted_control_of(row, "lotto", {}, {"x": 1}, "gate", "ladder", log=quiet, run=control) is None and len(calls) == 1, row
+    assert planted_control_of("autoencoder_model", "lotto", {}, {"x": 1}, "gate", "ladder", log=quiet, run=control) and len(calls) == 2
+    assert planted_control_of("tcn_model", "crypto", {}, {"x": 1}, "gate", "ladder", log=quiet, run=control) and len(calls) == 3
 
     # on the gate's record: the control of what is served once the record is written
     of_gate = dict(record, of="gate")

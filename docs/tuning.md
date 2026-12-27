@@ -414,7 +414,7 @@ Twelve fixed points per study.
 | Label smoothing | 0.01-0.1 under the variety aim; fixed under skill, and always on the LSTM and the Autoencoder |
 | Graph decay (GNN) | 0.99-0.9999 |
 
-The other sizes, the learning-rate factor (0.5), the epochs (1000) and the years of history (10) are fixed. The TCN's windows are short because it averages over its window: on a planted dependency it was blind at 12 draws and saw it at 2 to 8.
+The other sizes, the learning-rate factor (0.5), the epochs (1000) and the years of history (10) are fixed. The TCN's windows are short because its form before 26 December 2026 averaged over its window: on a planted dependency it was blind at 12 draws and saw it at 2 to 8. The present form is not blind at 12; the range has not been widened.
 
 A study from before this search (`DeepLearningTuning.SPACE_STAMP`) is archived and started fresh once, whatever the run asks for. After that a study continues.
 
@@ -427,7 +427,7 @@ A row that reads *counts-only* on real draws may have found nothing, or may be u
 - **Verdict:** `passed` with the weakest strength seen, or *blind at these settings* when rho 0.5 is not learned. When failed runs could have decided it, the control says it could not be run and gives no verdict.
 - **On the record:** `planted_control` describes what is served, `planted_challenger` a best trial that was not written. A control is shown for a row only while the row is served with the settings it ran at.
 - It blocks nothing: the gate's decision stands.
-- It uses the Pick3 shape, for Joker+ its own six digits. A pass says nothing about a set game such as Lotto, where no row has been shown to pass.
+- It uses the Pick3 shape, for Joker+ its own six digits. A pass says nothing about a set game such as Lotto, where no row has been shown to pass. The GNN, the Transformer and TCN Base are other networks on the set games, so there the control is not run for them.
 
 By hand, for the served values with their manual overrides:
 
