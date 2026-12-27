@@ -7327,6 +7327,210 @@
         15,
         39
       ]
+    },
+    {
+      "name": "Council (record): Gemma-4-26B",
+      "predictions": [
+        [
+          19,
+          44,
+          33,
+          35,
+          43,
+          28
+        ]
+      ],
+      "multiPick": [
+        42,
+        16,
+        1
+      ],
+      "council": {
+        "kind": "record",
+        "member": "Gemma-4-26B",
+        "lab": "Google",
+        "model": "gemma-4-26b-a4b",
+        "temperature": 0.7,
+        "seed": 523441483,
+        "tries": 1,
+        "prompt": "57d103ef265089e6"
+      }
+    },
+    {
+      "name": "Council (draws): Granite-4.2-8B",
+      "predictions": [
+        [
+          6,
+          8,
+          9,
+          12,
+          15,
+          21
+        ]
+      ],
+      "multiPick": [
+        27,
+        33,
+        42
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Granite-4.2-8B",
+        "lab": "IBM",
+        "model": "granite-4.2-8b",
+        "temperature": 0.7,
+        "seed": 841712557,
+        "tries": 1,
+        "prompt": "fd3d06bb85a26759"
+      }
+    },
+    {
+      "name": "Council (draws): Nemotron-3.5-Bolt",
+      "predictions": [
+        [
+          1,
+          4,
+          7,
+          12,
+          15,
+          27
+        ]
+      ],
+      "multiPick": [
+        36,
+        41,
+        42
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Nemotron-3.5-Bolt",
+        "lab": "NVIDIA",
+        "model": "nemotron-3.5-bolt-e4b",
+        "temperature": 0.7,
+        "seed": 1720946308,
+        "tries": 1,
+        "prompt": "fd3d06bb85a26759"
+      }
+    },
+    {
+      "name": "Council (draws): Llama-3.1-8B",
+      "predictions": [
+        [
+          4,
+          7,
+          8,
+          12,
+          16,
+          21
+        ]
+      ],
+      "multiPick": [
+        30,
+        32,
+        36
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Llama-3.1-8B",
+        "lab": "Meta",
+        "model": "llama-3.1-8b",
+        "temperature": 0.7,
+        "seed": 2000633366,
+        "tries": 1,
+        "prompt": "fd3d06bb85a26759"
+      }
+    },
+    {
+      "name": "Council (draws): Gemma-4-26B",
+      "predictions": [
+        [
+          4,
+          7,
+          8,
+          15,
+          27,
+          32
+        ]
+      ],
+      "multiPick": [
+        36,
+        42,
+        43
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "Gemma-4-26B",
+        "lab": "Google",
+        "model": "gemma-4-26b-a4b",
+        "temperature": 0.7,
+        "seed": 640810652,
+        "tries": 1,
+        "prompt": "fd3d06bb85a26759"
+      }
+    },
+    {
+      "name": "Council (draws): gpt-oss-20b",
+      "predictions": [
+        [
+          4,
+          5,
+          8,
+          12,
+          15,
+          20
+        ]
+      ],
+      "multiPick": [
+        27,
+        32,
+        36
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "gpt-oss-20b",
+        "lab": "OpenAI",
+        "model": "gpt-oss-20b",
+        "temperature": 0.7,
+        "seed": 102573370,
+        "tries": 1,
+        "prompt": "fd3d06bb85a26759"
+      }
+    },
+    {
+      "name": "Council (draws): combined",
+      "predictions": [
+        [
+          4,
+          8,
+          12,
+          15,
+          27,
+          36
+        ]
+      ],
+      "multiPick": [
+        7,
+        32,
+        42
+      ],
+      "council": {
+        "kind": "draws",
+        "member": "combined",
+        "lab": "Alibaba",
+        "model": "qwen3.6-35b-a3b",
+        "head": "head-Qwen3.6-35B",
+        "combines": [
+          "Granite-4.2-8B",
+          "Nemotron-3.5-Bolt",
+          "Llama-3.1-8B",
+          "Gemma-4-26B",
+          "gpt-oss-20b"
+        ],
+        "temperature": 0.0,
+        "seed": 42,
+        "tries": 1,
+        "prompt": "cf7db4d876239325"
+      }
     }
   ],
   "newPredictionRaw": [
