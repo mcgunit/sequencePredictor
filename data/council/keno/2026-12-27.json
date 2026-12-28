@@ -1,0 +1,270 @@
+{
+  "game": "keno",
+  "day": "2026-12-27",
+  "runs": [
+    {
+      "game": "keno",
+      "day": "2026-12-27",
+      "askedAt": "2026-12-28T07:11:08+00:00",
+      "kinds": {
+        "record": {
+          "prompt": "Game: Keno. Choose a ticket for the next draw.\n\nThe last 5 draws, oldest first:\n2 4 6 11 12 20 21 24 27 29 38 39 42 45 59 62 63 64 66 67\n3 5 10 12 18 21 23 28 32 33 36 38 42 45 49 56 59 63 64 69\n5 7 9 10 16 18 20 21 23 28 32 35 39 42 43 49 53 56 59 63\n9 15 16 17 20 25 27 29 32 34 38 43 53 55 62 63 65 66 68 70\n2 10 12 13 15 20 21 26 27 33 36 43 51 53 57 59 63 64 66 70\n\nPrediction models, the best of the long record first. For each: how many numbers it had right on each of those draws (oldest first, - when it did not play), and what it plays for the next draw:\nHybridStatisticalModel | right on those draws: 3 5 3 3 1 | plays now: 65 45 56 28 46 41 10 43 18 69\nAutoencoder Model | right on those draws: 1 2 2 2 3 | plays now: 60 30 54 6 37 10 11 15 42 27\nQuantumMetaLearner Model | right on those draws: 2 3 2 5 3 | plays now: 57 6 62 22 13 11 44 25 43 64\nUnifiedLstmTcn Model | right on those draws: 2 3 1 4 3 | plays now: 70 69 67 3 30 2 32 66 68 60\nLightGBM Model | right on those draws: 3 3 3 2 3 | plays now: 26 60 23 42 32 15 37 1 54 19\nPoissonMonteCarlo Model | right on those draws: 2 3 4 3 3 | plays now: 45 28 56 46 65 4 53 11 43 33\nClassicalSVM Model | right on those draws: 2 2 3 2 1 | plays now: 18 63 36 37 11 13 43 30 27 23\nLSTM Base Model | right on those draws: 3 3 2 2 3 | plays now: 60 15 10 32 54 57 19 6 30 11\nMarkovBayesianEnhanched Model | right on those draws: 3 5 4 2 2 | plays now: 56 45 59 53 38 42 28 46 27 32\nQuantumVQC Model | right on those draws: 1 0 2 2 5 | plays now: 27 25 9 23 62 21 39 44 6 57\n\nAnswer with one line: TICKET: followed by 20 different numbers from 1 to 70, the one you find most likely first. That is exactly 20 numbers in all, no more and no fewer.\nFormat: TICKET: N N N N N N N N N N N N N N N N N N N N",
+          "members": {
+            "Gemma-4-26B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 137780326,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 63 59 43 21 27 20 12 38 42 64 66 53 32 28 45 56 10 11 62 44",
+                  "seconds": 80.6
+                }
+              ],
+              "seed": 137780326,
+              "ticket": [
+                63,
+                59,
+                43,
+                21,
+                27,
+                20,
+                12,
+                38,
+                42,
+                64,
+                66,
+                53,
+                32,
+                28,
+                45,
+                56,
+                10,
+                11,
+                62,
+                44
+              ]
+            }
+          },
+          "head": null
+        },
+        "draws": {
+          "prompt": "Game: Keno. Choose a ticket for the next draw.\n\nThe last 10 draws, oldest first:\n2 4 6 14 15 17 29 32 33 34 46 47 48 49 53 55 56 59 68 70\n6 7 18 24 26 27 30 35 36 38 43 45 46 47 51 59 61 65 69 70\n7 9 18 19 20 29 30 31 32 34 35 36 46 47 49 50 55 61 63 68\n11 14 22 27 28 31 33 35 38 40 42 43 46 52 55 56 61 63 64 68\n1 4 5 8 14 15 19 20 21 24 28 32 34 36 37 38 41 53 60 66\n2 4 6 11 12 20 21 24 27 29 38 39 42 45 59 62 63 64 66 67\n3 5 10 12 18 21 23 28 32 33 36 38 42 45 49 56 59 63 64 69\n5 7 9 10 16 18 20 21 23 28 32 35 39 42 43 49 53 56 59 63\n9 15 16 17 20 25 27 29 32 34 38 43 53 55 62 63 65 66 68 70\n2 10 12 13 15 20 21 26 27 33 36 43 51 53 57 59 63 64 66 70\n\nAnswer with one line: TICKET: followed by 20 different numbers from 1 to 70, the one you find most likely first. That is exactly 20 numbers in all, no more and no fewer.\nFormat: TICKET: N N N N N N N N N N N N N N N N N N N N",
+          "members": {
+            "Granite-4.2-8B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 566996839,
+                  "temperature": 0.7,
+                  "answer": "</think>TICKET: 2 4 6 10 12 14 15 17 20 21 24 27 32 33 34 35 38 45 46 59",
+                  "seconds": 0.8
+                }
+              ],
+              "seed": 566996839,
+              "ticket": [
+                2,
+                4,
+                6,
+                10,
+                12,
+                14,
+                15,
+                17,
+                20,
+                21,
+                24,
+                27,
+                32,
+                33,
+                34,
+                35,
+                38,
+                45,
+                46,
+                59
+              ]
+            },
+            "Nemotron-3.5-Bolt": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1911281387,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 1 7 12 19 24 28 33 38 42 47 51 56 59 63 66 70 4 15 20 32",
+                  "seconds": 0.9
+                }
+              ],
+              "seed": 1911281387,
+              "ticket": [
+                1,
+                7,
+                12,
+                19,
+                24,
+                28,
+                33,
+                38,
+                42,
+                47,
+                51,
+                56,
+                59,
+                63,
+                66,
+                70,
+                4,
+                15,
+                20,
+                32
+              ]
+            },
+            "Llama-3.1-8B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1417554612,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 32 34 36 38 46 47 49 53 55 56 59 60 61 62 63 64 65 66 67 68",
+                  "seconds": 0.7
+                }
+              ],
+              "seed": 1417554612,
+              "ticket": [
+                32,
+                34,
+                36,
+                38,
+                46,
+                47,
+                49,
+                53,
+                55,
+                56,
+                59,
+                60,
+                61,
+                62,
+                63,
+                64,
+                65,
+                66,
+                67,
+                68
+              ]
+            },
+            "Gemma-4-26B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 2138577723,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 20 21 32 38 43 59 63 64 66 70 27 36 46 47 53 56 68 4 15 34",
+                  "seconds": 60.4
+                }
+              ],
+              "seed": 2138577723,
+              "ticket": [
+                20,
+                21,
+                32,
+                38,
+                43,
+                59,
+                63,
+                64,
+                66,
+                70,
+                27,
+                36,
+                46,
+                47,
+                53,
+                56,
+                68,
+                4,
+                15,
+                34
+              ]
+            },
+            "gpt-oss-20b": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1118197679,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 14 20 27 32 46 47 55 59 63 70 4 6 18 33 36 38 49 51 61 69",
+                  "seconds": 235.5
+                }
+              ],
+              "seed": 1118197679,
+              "ticket": [
+                14,
+                20,
+                27,
+                32,
+                46,
+                47,
+                55,
+                59,
+                63,
+                70,
+                4,
+                6,
+                18,
+                33,
+                36,
+                38,
+                49,
+                51,
+                61,
+                69
+              ]
+            }
+          },
+          "head": {
+            "temperature": 0.0,
+            "attempts": [
+              {
+                "seed": 42,
+                "temperature": 0.0,
+                "answer": "TICKET: 32 38 59 4 20 46 47 63 15 27 33 34 36 56 66 70 6 12 14 21",
+                "seconds": 107.5
+              }
+            ],
+            "seed": 42,
+            "prompt": "Game: Keno. Choose a ticket for the next draw.\n\nThe last 10 draws, oldest first:\n2 4 6 14 15 17 29 32 33 34 46 47 48 49 53 55 56 59 68 70\n6 7 18 24 26 27 30 35 36 38 43 45 46 47 51 59 61 65 69 70\n7 9 18 19 20 29 30 31 32 34 35 36 46 47 49 50 55 61 63 68\n11 14 22 27 28 31 33 35 38 40 42 43 46 52 55 56 61 63 64 68\n1 4 5 8 14 15 19 20 21 24 28 32 34 36 37 38 41 53 60 66\n2 4 6 11 12 20 21 24 27 29 38 39 42 45 59 62 63 64 66 67\n3 5 10 12 18 21 23 28 32 33 36 38 42 45 49 56 59 63 64 69\n5 7 9 10 16 18 20 21 23 28 32 35 39 42 43 49 53 56 59 63\n9 15 16 17 20 25 27 29 32 34 38 43 53 55 62 63 65 66 68 70\n2 10 12 13 15 20 21 26 27 33 36 43 51 53 57 59 63 64 66 70\n\n5 advisers who read the same each chose a ticket.\nNumbers the advisers chose (and how many of them chose it): 32 (5x), 38 (5x), 59 (5x), 4 (4x), 20 (4x), 46 (4x), 47 (4x), 63 (4x), 15 (3x), 27 (3x), 33 (3x), 34 (3x), 36 (3x), 56 (3x), 66 (3x), 70 (3x), 6 (2x), 12 (2x), 14 (2x), 21 (2x), 24 (2x), 49 (2x), 51 (2x), 53 (2x), 55 (2x), 61 (2x), 64 (2x), 68 (2x), 1 (1x), 2 (1x), 7 (1x), 10 (1x), 17 (1x), 18 (1x), 19 (1x), 28 (1x), 35 (1x), 42 (1x), 43 (1x), 45 (1x), 60 (1x), 62 (1x), 65 (1x), 67 (1x), 69 (1x)\n\nChoose the final ticket from these.\nAnswer with one line: TICKET: followed by 20 different numbers from 1 to 70, the one you find most likely first. That is exactly 20 numbers in all, no more and no fewer.\nFormat: TICKET: N N N N N N N N N N N N N N N N N N N N",
+            "ticket": [
+              32,
+              38,
+              59,
+              4,
+              20,
+              46,
+              47,
+              63,
+              15,
+              27,
+              33,
+              34,
+              36,
+              56,
+              66,
+              70,
+              6,
+              12,
+              14,
+              21
+            ],
+            "combines": [
+              "Granite-4.2-8B",
+              "Nemotron-3.5-Bolt",
+              "Llama-3.1-8B",
+              "Gemma-4-26B",
+              "gpt-oss-20b"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
