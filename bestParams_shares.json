@@ -1254,7 +1254,7 @@
         "PoissonMonteCarlo Model": 0.5058335615918066,
         "LaplaceMonteCarlo Model": 0.34657897416546946
     },
-    "rlPositionLearningRate": 0.13714528128631662,
+    "rlPositionLearningRate": 0.05,
     "rlPositionEpochs": 30,
     "rlPositionSamplesPerDay": 16,
     "rlPositionTrainDays": 120,
@@ -1293,7 +1293,7 @@
     },
     "quantumKernel_nQubits": 4,
     "quantumKernel_encodingLayers": 2,
-    "quantumKernel_encodingScale": 2.0,
+    "quantumKernel_encodingScale": 0.2,
     "quantumKernel_C": 1.0,
     "quantumKernel_maxTrainSamples": 2000,
     "markovMcMinOccurences": 1,
