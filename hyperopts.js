@@ -713,17 +713,21 @@ function remove(root, id, user, workers) {
 const PLANTED_FILE = path.join('config', 'plantedControls.json');
 const PLANTED_BLIND = 'blind at these settings';
 const PLANTED_STALE = 'not checked at the served settings';
-// The version of a row's code, for the rows whose network changed since the first controls (src/PlantedControl.ROW_CODE,
-// 25 Dec 2026; test/hyperopts.test.js holds the two together). A control carries the one it ran at among its settings,
-// under codeVersion: another one, or none, is a control of another network and not current.
-const PLANTED_CODE = { gnn_model: '2026-12-25', transformer_model: '2026-12-25', tcn_model: '2026-12-26' };
+// The version of a row's code (src/PlantedControl.ROW_CODE; test/hyperopts.test.js holds the two together): the mark in the
+// row's own module, read from its source since 2026-12-28, so a new network is written down in one place. A control carries
+// the one it ran at among its settings, under codeVersion: another one, or none, is a control of another network and not
+// current. A row without a mark (the LSTM rows) has no version.
+const PLANTED_MODULES = { tcn_model: 'TCN', unified_lstm_tcn_model: 'UnifiedLstmTcn', unified_lstm_gru_tcn_model: 'UnifiedLstmGruTcn',
+  transformer_model: 'TransformerModel', gnn_model: 'GNN', autoencoder_model: 'AutoencoderAnomaly' };
+const PLANTED_CODE = Object.fromEntries(Object.entries(PLANTED_MODULES).map(([model, module]) => {
+  try { return [model, (/^(?:READER_METHOD|GRAPH_METHOD) = ["']([^"']+)["']/m.exec(fs.readFileSync(path.join(__dirname, 'src', `${module}.py`), 'utf-8')) || [])[1]]; } catch (e) { return [model, undefined]; }
+}).filter(([, mark]) => mark));
 const PLANTED_CODE_KEY = 'codeVersion';
-// rows whose network on the set games is another one than on the positional shapes a control trains (25 Dec 2026;
-// src/PlantedControl.SET_NETWORK): no control describes them there until one has a set shape. web/src/pages/admin/
-// planted.tsx names the same rows for a row without a control
-const PLANTED_SET_NETWORK = ['gnn_model', 'transformer_model', 'tcn_model'];
+// rows whose network on the set games is another one than on the positional shapes (src/PlantedControl.SET_NETWORK: the ones
+// with a mark). A control on a positional shape does not describe them there; one on the game's own shape does (2026-12-28)
+const PLANTED_SET_NETWORK = Object.keys(PLANTED_CODE);
 const SET_GAMES = ['lotto', 'euromillions', 'eurodreams', 'vikinglotto', 'keno'];
-const otherNetwork = (game, model) => PLANTED_SET_NETWORK.includes(model) && SET_GAMES.includes(game);
+const otherNetwork = (game, model, shape) => PLANTED_SET_NETWORK.includes(model) && SET_GAMES.includes(game) && (!shape || shape in PLANTED_CLASSES);
 // values per position of the shapes a control's words are written for (src/PlantedControl.SHAPES, the positional ones)
 const PLANTED_CLASSES = { pick3: 10, joker6: 10 };
 // model type -> [row name, bestParams prefix (null: the LSTM rows' bare keys)] (src/PlantedControl.ROWS)
@@ -743,7 +747,16 @@ const DL_DEFAULTS = {
   },
   lstm: { epochs: 1000, batchSize: 4, num_lstm_layers: 1, num_bidirectional_layers: 1, lstm_units: 16, bidirectional_lstm_units: 16, dropout: 0.2, l2Regularization: 0.0001, earlyStopPatience: 20, reduceLearningRatePatience: 5, reduceLearningRateFactor: 0.9, useFinalLSTMLayer: true, outputActivation: "softmax", optimizer_type: "adam", learningRate: 0.005, windowSize: 10, useTopPrediction: false, labelSmoothing: 0.1 },
 };
+// The boosting rows' control (28 Dec 2026, src/BoostingBase.boosting_row_control; python3 -m src.PlantedControl --game <game>
+// --row "XGBoost Model" --record): bestParams prefix -> [row, prefix], the code defaults of the settings it is made at and the
+// version of the rows whose ticket changed. test/hyperopts.test.js holds the three against src/BoostingBase.py.
+const BOOST_ROWS = { xgBoost: ['XGBoost Model', 'xgBoost'], xgBoostMl: ['XGBoostMultiLabel Model', 'xgBoostMl'], lightGbm: ['LightGBM Model', 'lightGbm'],
+  lightGbmMl: ['LightGBMMultiLabel Model', 'lightGbmMl'], catBoost: ['CatBoost Model', 'catBoost'], catBoostMl: ['CatBoostMultiLabel Model', 'catBoostMl'] };
+const BOOST_DEFAULTS = { Estimators: 200, LearningRate: 0.1, Maxdepth: 3, PreviousDraws: 11, Subsample: 1.0, ColsampleByTree: 1.0, MinChildWeight: 1.0, RegLambda: 1.0 };
+const BOOST_CODE = { xgBoost: '2026-12-28', lightGbm: '2026-12-28', catBoost: '2026-12-28' };
+const plantedRow = (model) => PLANTED_ROWS[model] || BOOST_ROWS[model] || null;
 function defaultOf(model, key) {
+  if (BOOST_ROWS[model]) return key.startsWith(model) ? BOOST_DEFAULTS[key.slice(model.length)] : undefined;
   const row = PLANTED_ROWS[model];
   if (!row) return undefined;
   if (row[1] === null) return DL_DEFAULTS.lstm[key];
@@ -753,16 +766,16 @@ function defaultOf(model, key) {
   return name in own ? own[name] : DL_DEFAULTS.shared[name];
 }
 const sameValue = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(a), Math.abs(b)) : JSON.stringify(a) === JSON.stringify(b));
-const plantedSameCode = (record) => (record.settings[PLANTED_CODE_KEY] ?? null) === (PLANTED_CODE[record.model] ?? null);
+const plantedSameCode = (record) => (record.settings[PLANTED_CODE_KEY] ?? null) === (PLANTED_CODE[record.model] ?? BOOST_CODE[record.model] ?? null);
 // Whether a control still describes `served` (the file with the overrides in place): every setting it ran at is the
 // served value, or - for a key the file does not hold - the code default, and the row's code is the version it ran on
 // (src/PlantedControl.is_current)
 function plantedCurrent(record, served) {
-  if (!record || typeof record !== 'object' || !record.settings || typeof record.settings !== 'object' || !PLANTED_ROWS[record.model]) return false;
+  if (!record || typeof record !== 'object' || !record.settings || typeof record.settings !== 'object' || !plantedRow(record.model)) return false;
   const live = served && typeof served === 'object' ? served : {};
   return plantedSameCode(record) && Object.entries(record.settings).every(([key, value]) => key === PLANTED_CODE_KEY || sameValue(key in live ? live[key] : defaultOf(record.model, key), value));
 }
-const plantedVerdict = (r) => Boolean(r && typeof r === 'object' && PLANTED_ROWS[r.model] && (r.status === 'passed' || r.status === 'blind'));
+const plantedVerdict = (r) => Boolean(r && typeof r === 'object' && plantedRow(r.model) && (r.status === 'passed' || r.status === 'blind'));
 // What a control showed in the reader's terms (25 Dec 2026): how often the planted value came at the weakest strength
 // that passed, against its share without a plant, and at the strongest that failed. The record carries the words
 // (src/PlantedControl.reader_words); one made before that is read from its strengths, in the same words.
@@ -784,12 +797,12 @@ function plantedWords(record) {
 // That plant is not among the cells, which the pages read as the strengths behind the verdict. current: it describes what is served; label: the words in place of 'counts-only'
 // ('blind at these settings') or beside it - never a verdict for settings the control did not run at.
 function plantedView(record, isCurrent, game) {
-  const other = Boolean(game && record && otherNetwork(game, record.model));
+  const other = Boolean(game && record && otherNetwork(game, record.model, record.shape));
   const current = isCurrent && !other;
   if (!plantedVerdict(record)) {
     // a control that gave no verdict (it could not be run, or was not run at the applied settings): said, never a label
     const r = record && typeof record === 'object' ? record : {};
-    return { model: typeof r.model === 'string' ? r.model : null, row: PLANTED_ROWS[r.model] ? PLANTED_ROWS[r.model][0] : null, status: r.status === 'not run' ? 'not run' : 'error',
+    return { model: typeof r.model === 'string' ? r.model : null, row: plantedRow(r.model) ? plantedRow(r.model)[0] : null, status: r.status === 'not run' ? 'not run' : 'error',
       current: false, blind: false, passed: false, weakest: null, strongest: null, cross: null, fair: null, label: null, verdict: null, words: null, far: null, outdated: null,
       note: typeof r.error === 'string' ? r.error : typeof r.note === 'string' ? r.note : null,
       at: null, of: typeof r.of === 'string' ? r.of : null, shape: null, mode: null, seeds: null, days: null, epochs: null, trainSeconds: null, device: null, seconds: null,
@@ -801,7 +814,7 @@ function plantedView(record, isCurrent, game) {
   const blind = record.status === 'blind';
   const own = blind ? PLANTED_BLIND : typeof record.label === 'string' && record.label ? record.label : 'sees a planted signal';
   return {
-    model: record.model, row: PLANTED_ROWS[record.model][0], status: record.status, current: Boolean(current), blind, passed: !blind,
+    model: record.model, row: plantedRow(record.model)[0], status: record.status, current: Boolean(current), blind, passed: !blind,
     weakest: typeof record.weakest === 'number' ? record.weakest : null, strongest: typeof record.strongest === 'number' ? record.strongest : null,
     cross: typeof record.cross === 'boolean' ? record.cross : null, fair: typeof record.null === 'boolean' ? record.null : null,
     label: current ? own : PLANTED_STALE, verdict: own, note: null, words: plantedWords(record),
@@ -814,7 +827,7 @@ function plantedView(record, isCurrent, game) {
     cells, settings: record.settings && typeof record.settings === 'object' ? record.settings : {},
   };
 }
-// {row name: view} of one game: per deep-learning row the newest control that describes what is served, else the newest
+// {row name: view} of one game: per deep-learning row and (28 Dec 2026) per boosting row the newest control that describes what is served, else the newest
 // one there is (stale). A row without any control is not in it.
 function plantedRows(root, game) {
   const params = require('./params');
@@ -825,7 +838,7 @@ function plantedRows(root, game) {
   const hand = readJson(path.join(root, PLANTED_FILE));
   const byHand = hand && hand.controls && typeof hand.controls === 'object' ? hand.controls : {};
   const out = {};
-  Object.entries(PLANTED_ROWS).forEach(([model, [row]]) => {
+  Object.entries({ ...PLANTED_ROWS, ...BOOST_ROWS }).forEach(([model, [row]]) => {
     const found = [gates[row] && gates[row].planted_control, byHand[`${game}/${model}`]].filter((r) => plantedVerdict(r) && r.model === model)
       .sort((x, y) => String(y.at || '').localeCompare(String(x.at || '')));
     if (!found.length) return;
@@ -846,6 +859,22 @@ function lockHolder(root) {
   try { pid = Number(String(fs.readFileSync(path.join(root, 'process.lock'), 'utf-8')).trim()); } catch (e) { return null; }
   if (!Number.isInteger(pid) || pid <= 0) return null;
   try { process.kill(pid, 0); return pid; } catch (e) { return e.code === 'EPERM' ? pid : null; }
+}
+
+// The deep-learning rows whose served settings an Apply changes (28 Dec 2026): what a run reads before and after, the
+// manual overrides in place and the code default for a key the file does not hold. A value that stays the same, one an
+// override hides and one no row reads change nothing. The LSTM study's settings are two rows' (labelSmoothing: one's).
+function retrainedRows(root, rec, served, next, keys) {
+  const params = require('./params');
+  const { overrides } = params.gameOverrides(root, rec.game);
+  const [before, after] = [served, next].map((file) => params.served(file, overrides));
+  const valueOf = (live, key) => (key in live ? live[key] : defaultOf(rec.model, key));
+  const rows = new Set();
+  keys.filter((key) => !sameValue(valueOf(before, key), valueOf(after, key))).forEach((key) => {
+    const target = params.targetOf(rec.game, { ...before, ...after }, key);
+    if (!target.error) target.dl.forEach((row) => rows.add(row));
+  });
+  return [...rows];
 }
 
 // Apply: body {what: 'gate' | 'challenger', study: <key> (default: the record's first study), anyway: bool}.
@@ -905,7 +934,7 @@ function apply(root, id, body, user, now = new Date(), deps = {}) {
   rows = Object.fromEntries(Object.entries(rows).map(([name, record]) => {
     const pc = record && record.planted_control;
     if (!pc || typeof pc !== 'object') return [name, record];
-    if (plantedVerdict(pc) && otherNetwork(rec.game, pc.model)) {
+    if (plantedVerdict(pc) && otherNetwork(rec.game, pc.model, pc.shape)) {
       // the verdict is of another network than this game's (26 Dec 2026); the pages say the same (plantedView)
       plantedSaid = ' Planted control: what this row can see on this game is not known; the made-up draws have the Pick3 shape, and the row is a different network here.';
       return [name, record];
@@ -923,6 +952,12 @@ function apply(root, id, body, user, now = new Date(), deps = {}) {
     Object.entries(w.scores).forEach(([k, v]) => { if (v === null) delete next.modelScores[k]; else next.modelScores[k] = v; });
   }
   next.tuningGate = { ...(served.tuningGate || {}), ...Object.fromEntries(Object.entries(rows).map(([k, r]) => [k, { ...r, applied: stamp }])) };
+  // New training settings do not reach a row that goes on from its trained weights, so the rows whose settings change
+  // train from new weights once, as after a manual value on Parameters. Asked before the file is written: a request
+  // without the values costs one longer run, values without the request may never be served.
+  const params = require('./params');
+  const retrained = retrainedRows(root, rec, served, next, [...Object.keys(w.params), ...w.remove]);
+  params.requestFresh(root, rec.game, retrained, now);
   writeJson(file, next);
   const n = Object.keys(w.params).length + w.remove.length + Object.keys(w.scores).length;
   const mark = { by, at, what, keys: n };
@@ -930,7 +965,7 @@ function apply(root, id, body, user, now = new Date(), deps = {}) {
   if (tunerOf(rec) === TUNERS.deeplearning || studies.length === 1) recNext.applied = mark;
   writeJson(fileOf(root, id), recNext);
   return { ok: true, status: 200,
-    message: `${n} values of ${Object.keys(rows).join(', ') || rec.row} written to bestParams_${rec.game}.json (${what === 'gate' ? `the gate's ${study.decision}` : "this run's best trial"}) - the next run serves them and its commit includes the file.${plantedSaid}`,
+    message: `${n} values of ${Object.keys(rows).join(', ') || rec.row} written to bestParams_${rec.game}.json (${what === 'gate' ? `the gate's ${study.decision}` : "this run's best trial"}) - the next run serves them and its commit includes the file.${params.retrainText(rec.game, retrained)}${plantedSaid}`,
     detail: `${id} ${key} ${what}${changed.length ? ` anyway (${changed.length} changed)` : ''}` };
 }
 
@@ -1000,5 +1035,5 @@ function install(app, { root, workers = null, guard, jsonBody, csrf, safe, json,
   }));
 }
 
-module.exports = { ownOf, historyOwn, STAT_TRIALS, STAT_DAYS, STAT_HAND_TRIALS, RL_DAYS, DIR, GAMES, MARKETS, MONTHS, MODELS, FIELDS, DAYS_BY_AIM, PLANTED_FILE, PLANTED_ROWS, PLANTED_BLIND, PLANTED_STALE, PLANTED_CODE, PLANTED_CLASSES, PLANTED_SET_NETWORK, SET_GAMES, plantedWords, DL_DEFAULTS, defaultOf, plantedCurrent, plantedView, plantedRows, plantedAll,
+module.exports = { ownOf, historyOwn, STAT_TRIALS, STAT_DAYS, STAT_HAND_TRIALS, RL_DAYS, DIR, GAMES, MARKETS, MONTHS, MODELS, FIELDS, DAYS_BY_AIM, PLANTED_FILE, PLANTED_ROWS, BOOST_ROWS, BOOST_DEFAULTS, BOOST_CODE, PLANTED_BLIND, PLANTED_STALE, PLANTED_CODE, PLANTED_CLASSES, PLANTED_SET_NETWORK, SET_GAMES, plantedWords, DL_DEFAULTS, defaultOf, plantedCurrent, plantedView, plantedRows, plantedAll,
   TUNERS, VARIETY, STATUSES, AIMS, TOLERANCE, FRESH_FILE, freshKey, historyOf, budgetOf, argsOf, parse, spaces, spaceOf, rangesOf, savedRanges, rememberRanges, studyKey, studiesOf, readRecord, list, viewOf, start, cancel, remove, apply, settings, saveSettings, logTail, lockHolder, install };

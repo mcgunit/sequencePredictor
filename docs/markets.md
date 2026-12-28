@@ -90,7 +90,8 @@ Dividends of the shares (`MarketData.update_dividends`, at the end of every shar
 
 What `--check` counts per instrument:
 
-- Gaps: any missing calendar day for crypto, a hole of more than 4 calendar days for shares.
+- Gaps: any missing calendar day for crypto; for shares any weekday on which Euronext was open (`MarketGame.EURONEXT_CLOSED`). An unannounced closure of the exchange reads as a gap of every share.
+- The daily refresh watches the same thing: a day that one instrument has no bar for is left out for all of them, and the next day's return covers both. The run logs one `WARNING` line that names the day and the instrument.
 - Bad prices: non-positive or inverted.
 - Jumps: a close-to-close log move beyond 0.35 (the detector of a split seam that slipped through).
 - Staleness: days since the newest bar.
@@ -227,7 +228,7 @@ Dividends of the shares count from the ex-date of 28 December 2026 on (`DIVIDEND
 - For every settled day it picks the row the plan would have followed, from the record as it stood before that day. `markets.js` (`pickPlan`, `pickWeek`, `pickByEdge`) picks the same way for the pages. The picks are computed again at every export.
 - The plan's rule is open to close for the shares games and the daily round trip for the crypto games.
 - The record books that row's money on the day under the same rule.
-- A day is *live* only when its ticket was made before the plan's entry (`entry_instant`): the Euronext open of the day for shares; 09:00 Brussels of the first weekday after the previous game day for a shares week; the end of the week's first UTC day for a crypto week; the day's close for a crypto day.
+- A day is *live* only when its ticket was made before the plan's entry (`entry_instant`): the Euronext open of the day for shares; 09:00 Brussels of the first Euronext session after the previous game day for a shares week; the end of the week's first UTC day for a crypto week; the day's close for a crypto day.
 - The ticket's time is the day file's `madeAt`, else the file's modification time.
 - Days that are not live (back-built history, a late or missed run) are shown apart and left out of the live total.
 
@@ -296,7 +297,7 @@ The rules (`RULES`, per market):
 | Buy | the day call up 2 game days in a row, the week call up and the month call up | the same |
 | Hold | while the week call and the month call are not both down | the same |
 | Sell on the calls | the week call and the month call are both down | the same |
-| Stop | 10% under the best close since the entry; a standing stop order, booked at the stop price | 8% under the best close since the entry; read on the close, sold at the next decision |
+| Stop | 10% under the best close since the entry; a standing stop order, booked at the stop price (or at the 09:00 price when that is already past the raised stop) | 8% under the best close since the entry; read on the close, sold at the next decision |
 | Take limit | built, off | built, off |
 | Longest hold | 30 game days | 60 sessions |
 | Shorts | yes, as the mirror of the above | no |
@@ -307,6 +308,7 @@ The rules (`RULES`, per market):
 - A waiting plan stops buying and closes nothing. A buy needs a followed row with an up call in all three games. An open position then ends by its stop or its longest hold; the sale on the calls needs both the week and the month plan to follow a row.
 - When several reasons to sell meet, the stop comes first, then the calls, then the longest hold.
 - The stop follows the price: it is measured from the best close since the entry and is never moved back, except on an ex-dividend day. The decision of each morning carries where it stands.
+- On crypto a new best close at 00:00 UTC raises the stop on the card, but the reader's order follows at 09:00. The hours before 09:00 are therefore read against the order placed the morning before. When the 09:00 price is already past the raised stop, the position is sold at that price. Until 28 December 2026 the raised stop was read and booked overnight.
 - On an ex-dividend day from 28 December 2026 on, a held share's best close, its last close and the entry price of a fixed stop are lowered by the dividend's share of the price, so the drop alone never reaches the stop. A take limit is not adjusted.
 - After a stop, a take or a longest-hold sale the day call has to persist anew.
 - The shares never buy and sell on one day. Crypto does so only through a standing order.
@@ -490,10 +492,11 @@ The RL row of a market game sizes positions instead of building a ticket (`src/R
 - Per instrument and day it chooses a size from 0, 0.5, 1, 1.5 or 2 times the paper stake. A size of 0 is a sit-out.
 - Features, all in bin space: the share of voters calling the upper half, the mean of their bins, the GARCH, Regime HMM and WeightedEnsemble bins, the instrument's newest realised bin, how wild its last five realised bins were, and a bias.
 - The voters are the `WeightedEnsemble Model`'s voters, with XGBoost and LightGBM counted as one voter.
-- Policy: a linear softmax over the sizes, trained by REINFORCE with a per-state baseline on the game's stored day files, warm-started from `data/models/rl_position/<game>_position_policy.json`, wall-clock capped. A policy file without `featureVersion` 2 is not loaded. The policy records `trainedThrough`; a rebuild or tuner walk uses it only when it was trained before the day being made (see [models](models.md)).
-- Reward: money − `rlPositionRiskAversion` × money², the money being the daily rule's paper result scaled by the size. The quadratic term makes a middle size the right answer for an uncertain call.
+- Policy: a linear softmax over the sizes, trained by REINFORCE with a per-state baseline on the game's stored day files, from zeros on every run on a fixed seed, wall-clock capped. The daily run writes the policy to `data/models/rl_position/<game>_position_policy.json`; it decides only when there is nothing to train on, and a file without `featureVersion` 3 is not used (see [models](models.md)).
+- Reward: money − `rlPositionRiskAversion` × money², the money being the daily rule's paper result scaled by the size. The quadratic term makes a middle size the right answer for an uncertain call. The money is counted in units of the game's own spread over the training window, so the same risk aversion fits a day game and a month game.
+- **What the sizes say.** Up to 28 December 2026 the row could take no position on cryptomonth whatever the calls were worth, so its zeros there are no evidence. Since then `cryptomonth` and `sharesmonth` can get sizes, but no tuning gate compares them with never betting: a size above 0 there can come from the general rise of the training months alone. The row in the day file says so (`positionsNote`); no page shows a month game's sizes.
 - Its ticket is the WeightedEnsemble vote's ticket; its own contribution is `positions`, the size per instrument, which settlement stores and every book applies.
-- Without a trainable history and without a stored policy it plays the plain rule: size 1 where the vote is up, 0 elsewhere.
+- Without a trainable history and without a usable stored policy it plays the plain rule: size 1 where the vote is up, 0 elsewhere.
 - With `rlPositionSitOut` true the row shows the vote's ticket and takes no position; the tuner's gate sets this key (see [tuning](tuning.md)).
 
 | Key | Default |
@@ -513,8 +516,8 @@ The RL row of a market game sizes positions instead of building a ticket (`src/R
 
 - It backtests the market rows together with the positional base rows walk-forward and scores every row by the mean log-score of the probability it gave the bin that happened. The uniform forecast scores log(1/10) = −2.303; a probability below 1e-4 is scored as 1e-4.
 - A row that gives a scored bin probability zero is not a probability forecast: the Markov row with pair scoring names a few bins per slot, and a simulating row gives zero to a bin no simulation reached. Such a row is marked (`probability_forecast` false, with its count of zero bins), gets no log-score and no log-score interval, and is never the reference. It is read on its daily exact hit rate minus that of the column frequencies' ticket, with the same paired interval (`vs_frequency_exact`). One zero bin is enough, so a simulating row can change between the two readings from week to week. The Controls page names these rows. Reports before 22 December 2026 carry no mark.
-- Every difference to GARCH, to uniform and to the column frequencies carries a 95% paired bootstrap interval over game days. *Adds information beyond GARCH* means the interval's lower bound is above zero.
-- The days are resampled in runs of consecutive days (a circular moving-block bootstrap), because the daily score differences are serially dependent. The block follows the game's cadence, read from the median gap between scored dates: 10 days for a daily game, 4 for a week game, 2 for a month game, never more than the square root of the days scored. The record states it as `bootstrap_block`.
+- Every difference to GARCH, to uniform and to the column frequencies carries a 95% paired interval over game days. *Adds information beyond GARCH* means the interval's lower bound is above zero.
+- The interval is Student's t on the means of blocks of consecutive days (`block_interval`), because the daily score differences are serially dependent and there are few blocks. On made-up series without a difference it reads *better* in 2.2% to 3.0% of cases, against the 2.5% it states; under strong serial dependence (0.3) it is still a little too narrow. Until 28 December 2026 the blocks were resampled (a bootstrap), which read *better* in 3.0% to 4.6%. The block follows the game's cadence, read from the median gap between scored dates: 10 days for a daily game, 4 for a week game, 2 for a month game, never more than the square root of the days scored. The record states it as `bootstrap_block`, with `interval_method`.
 - Three baselines are scored the same way: `random` (1/K per bin), `column_frequency` (each position's bin counts over the earlier game days, add-one smoothing) and `global_frequency` (the same counts pooled).
 - A row is credited beyond the frequencies only when its intervals against uniform and against the column frequencies are both above zero (`vs_baselines`). On non-stationary data the frequencies can score below uniform, and a row about as good as uniform then beats them without knowing anything. A report whose column frequencies score below uniform carries `frequency_below_uniform`, and the Controls page marks it as a weak bar.
 - Each report states, per interval column, how many model rows were held against it (the reference included), how many read better, and how many better readings chance alone gives at 2.5% a comparison (`comparisons`). The verdicts are not adjusted for the number of rows. The Controls page shows that chance figure next to the rows above uniform and the frequencies; for that combined column it is an upper bound, since a row needs two intervals above zero.
@@ -526,7 +529,7 @@ The RL row of a market game sizes positions instead of building a ticket (`src/R
 ```
 python3 MarketRows.py                              # crypto and shares, newest 250 game days
 python3 MarketRows.py -g crypto -d 60 --market-only
-python3 MarketRows.py --root /elsewhere/checkout --seed 1
+python3 MarketRows.py --root /elsewhere/checkout
 ```
 
 It takes `process.lock`. It runs as the last job of the Sunday controls plan with `-g crypto,shares,cryptoweek,sharesweek -d 250`.

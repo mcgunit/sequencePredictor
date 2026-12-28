@@ -210,6 +210,10 @@ CALIBRATION_MIN_ROWS = 20
 CALIBRATION_SLOPE_FLOOR = 1e-4
 
 
+# how many of the stored rows bandwidth() compares with each other
+BANDWIDTH_ROWS = 600
+
+
 def _logit(p):
     p = float(np.clip(p, 1e-12, 1.0 - 1e-12))
     return float(np.log(p / (1.0 - p)))
@@ -341,6 +345,17 @@ class _DecisionRankedSvm:
     def predict(self, X):
         return np.where(self.decision_function(X) > 0, self.classes_[1], self.classes_[0])
 
+    def bandwidth(self):
+        """
+        {"width": the encoding scale or gamma, "median_kernel": the median kernel value between two different rows the
+        SVM keeps} (2026-12-28): how much two rows overlap, 0.5-0.8 at the decided widths and under 0.2 at the ones
+        that were blind. A help for reading an artifact, not a verdict - the planted check is that. Read from what
+        the fitted model holds, so an artifact of any age answers.
+        """
+        width, kernel = self._kernel_sample(BANDWIDTH_ROWS)
+        pairs = kernel[np.triu_indices(len(kernel), 1)]
+        return {"width": width, "median_kernel": float(np.median(pairs)) if len(pairs) else None}
+
 
 def ranking_scores(model, X):
     """
@@ -424,6 +439,30 @@ def _balanced_subsample_indices(y, max_samples, rng):
 
 
 # ---------------------------------------------------------------------------
+# The kernel width (decided 2026-12-28)
+#
+# The encoding scale is the bandwidth of the quantum rows. At 1.0 and above two
+# training rows hardly overlap (the median fidelity is under 0.2), every row is
+# only like itself, and the classifier cannot carry a relation from the fitted
+# days to a new one. Until 28 Dec 2026 the default was 1.0 and the served values
+# 0.25-2.0: with outcomes redrawn from known scores on the score tables of all
+# eleven games (two kinds of linear and two of non-linear signal), the kernel
+# recovered 0.41 of the AUC the signal holds at 1.0 and 0.82 at 0.2, the VQC
+# 0.39 and 0.79 (one linear, one non-linear signal); so the silence of these rows until then says nothing about
+# the draws. No fair draw can tell a tuner so - without a signal every width
+# scores the same - and therefore the width is a decided value, not a tuning
+# result. The RBF control had the same fault in a milder form (gamma 0.05
+# recovers 0.82, sklearn's "scale" 0.79, 0.25 0.75, 1.54 0.55): 0.05 is its
+# default, which reads the planted tables as the quantum kernel at 0.2 does, so
+# the control differs by the kernel and not by the width.
+# _self_check_planted holds the defaults to it.
+# ---------------------------------------------------------------------------
+
+ENCODING_SCALE_DEFAULT = 0.2
+SVM_GAMMA_DEFAULT = 0.05
+
+
+# ---------------------------------------------------------------------------
 # Feature map
 # ---------------------------------------------------------------------------
 
@@ -439,7 +478,7 @@ class QuantumFeatureMap:
     joblib artifacts TrainMetaLearner persists.
     """
 
-    def __init__(self, n_qubits=4, encoding_layers=2, encoding_scale=1.0):
+    def __init__(self, n_qubits=4, encoding_layers=2, encoding_scale=ENCODING_SCALE_DEFAULT):
         self.n_qubits = int(n_qubits)
         self.encoding_layers = int(encoding_layers)
         self.encoding_scale = float(encoding_scale)
@@ -472,7 +511,7 @@ class QuantumKernelClassifier(_DecisionRankedSvm):
     only numpy/sklearn attributes, so joblib round-trips work.
     """
 
-    def __init__(self, n_qubits=4, encoding_layers=2, encoding_scale=1.0, C=1.0,
+    def __init__(self, n_qubits=4, encoding_layers=2, encoding_scale=ENCODING_SCALE_DEFAULT, C=1.0,
                  max_train_samples=2000, random_state=0):
         self.n_qubits = int(n_qubits)
         self.encoding_layers = int(encoding_layers)
@@ -516,6 +555,10 @@ class QuantumKernelClassifier(_DecisionRankedSvm):
         feats = _reduce_features(self._scaler, self._pca, np.asarray(X, dtype=float), self.n_qubits)
         return self._feature_map.encode(feats)
 
+    def _kernel_sample(self, rows):
+        states = self._train_states[:rows]
+        return self.encoding_scale, _quantum_kernel(states, states)
+
     def decision_function(self, X):
         # in blocks of rows: the kernel against up to maxTrainSamples training
         # states is a complex (rows x samples) matrix, and the calibration
@@ -547,10 +590,10 @@ class RbfKernelClassifier(_DecisionRankedSvm):
     for an RBF. Same picklable sklearn-style API.
     """
 
-    def __init__(self, n_features=4, gamma="scale", C=1.0, max_train_samples=2000, random_state=0):
+    def __init__(self, n_features=4, gamma=SVM_GAMMA_DEFAULT, C=1.0, max_train_samples=2000, random_state=0):
         self.n_features = int(n_features)
-        # "scale" is sklearn's 1 / (n_features * X.var()); a number is the
-        # tuned width
+        # a number (SVM_GAMMA_DEFAULT, or the tuned width), or sklearn's
+        # "scale" = 1 / (n_features * X.var()), the default until 28 Dec 2026
         self.gamma = gamma if isinstance(gamma, str) else float(gamma)
         self.C = float(C)
         self.max_train_samples = int(max_train_samples)
@@ -574,6 +617,15 @@ class RbfKernelClassifier(_DecisionRankedSvm):
         self._svc.fit(feats[keep], y[keep])
         self.classes_ = self._svc.classes_
         return self
+
+    def _kernel_sample(self, rows):
+        # the support vectors are the only rows an RBF SVC keeps; sklearn resolves "scale" into _gamma
+        stored = self._svc.support_vectors_
+        stored = stored[np.linspace(0, len(stored) - 1, min(rows, len(stored))).astype(int)]
+        gamma = float(self._svc._gamma)
+        square = np.sum(stored ** 2, axis=1)
+        distance = np.maximum(square[:, None] + square[None, :] - 2.0 * stored @ stored.T, 0.0)
+        return gamma, np.exp(-gamma * distance)
 
     def decision_function(self, X):
         feats = _reduce_features(self._scaler, self._pca, np.asarray(X, dtype=float), self.n_features)
@@ -602,7 +654,7 @@ class VariationalQuantumClassifier:
     API as QuantumKernelClassifier.
     """
 
-    def __init__(self, n_qubits=4, num_layers=2, encoding_scale=1.0,
+    def __init__(self, n_qubits=4, num_layers=2, encoding_scale=ENCODING_SCALE_DEFAULT,
                  learning_rate=0.05, epochs=80, batch_size=128, random_state=0):
         self.n_qubits = int(n_qubits)
         self.num_layers = int(num_layers)
@@ -833,7 +885,7 @@ def fit_quantum_kernel(X, y, params=None):
     bestParams keys (all optional, defaults in parentheses):
         quantumKernel_nQubits          -> n_qubits          (4)
         quantumKernel_encodingLayers   -> encoding_layers   (2)
-        quantumKernel_encodingScale    -> encoding_scale    (1.0)
+        quantumKernel_encodingScale    -> encoding_scale    (0.2, ENCODING_SCALE_DEFAULT)
         quantumKernel_C                -> C                 (1.0)
         quantumKernel_maxTrainSamples  -> max_train_samples (2000)
     """
@@ -841,7 +893,7 @@ def fit_quantum_kernel(X, y, params=None):
     model = QuantumKernelClassifier(
         n_qubits=int(params.get("quantumKernel_nQubits", 4)),
         encoding_layers=int(params.get("quantumKernel_encodingLayers", 2)),
-        encoding_scale=float(params.get("quantumKernel_encodingScale", 1.0)),
+        encoding_scale=float(params.get("quantumKernel_encodingScale", ENCODING_SCALE_DEFAULT)),
         C=float(params.get("quantumKernel_C", 1.0)),
         max_train_samples=int(params.get("quantumKernel_maxTrainSamples", 2000)),
     )
@@ -856,7 +908,7 @@ def fit_quantum_vqc(X, y, params=None):
     bestParams keys (all optional, defaults in parentheses):
         quantumVqc_nQubits       -> n_qubits      (4)
         quantumVqc_numLayers     -> num_layers    (2)
-        quantumVqc_encodingScale -> encoding_scale (1.0)
+        quantumVqc_encodingScale -> encoding_scale (0.2, ENCODING_SCALE_DEFAULT)
         quantumVqc_learningRate  -> learning_rate (0.05)
         quantumVqc_epochs        -> epochs        (80)
         quantumVqc_batchSize     -> batch_size    (128)
@@ -865,7 +917,7 @@ def fit_quantum_vqc(X, y, params=None):
     model = VariationalQuantumClassifier(
         n_qubits=int(params.get("quantumVqc_nQubits", 4)),
         num_layers=int(params.get("quantumVqc_numLayers", 2)),
-        encoding_scale=float(params.get("quantumVqc_encodingScale", 1.0)),
+        encoding_scale=float(params.get("quantumVqc_encodingScale", ENCODING_SCALE_DEFAULT)),
         learning_rate=float(params.get("quantumVqc_learningRate", 0.05)),
         epochs=int(params.get("quantumVqc_epochs", 80)),
         batch_size=int(params.get("quantumVqc_batchSize", 128)),
@@ -880,14 +932,14 @@ def fit_classical_svm(X, y, params=None):
 
     bestParams keys (all optional, defaults in parentheses):
         classicalSvm_nFeatures        -> n_features        (4, the quantum rows' qubit count)
-        classicalSvm_gamma            -> gamma             ("scale"; a number when tuned)
+        classicalSvm_gamma            -> gamma             (0.05, SVM_GAMMA_DEFAULT; "scale" is still taken)
         classicalSvm_C                -> C                 (1.0)
         classicalSvm_maxTrainSamples  -> max_train_samples (2000)
     """
     params = params or {}
     model = RbfKernelClassifier(
         n_features=int(params.get("classicalSvm_nFeatures", 4)),
-        gamma=params.get("classicalSvm_gamma", "scale"),
+        gamma=params.get("classicalSvm_gamma", SVM_GAMMA_DEFAULT),
         C=float(params.get("classicalSvm_C", 1.0)),
         max_train_samples=int(params.get("classicalSvm_maxTrainSamples", 2000)),
     )
@@ -1008,7 +1060,94 @@ def _self_check():
     print("quantum kernel row and its classical control reduce features identically")
 
     _self_check_decision_ranking(rng, X_toy, y_toy, control, quantum, trained, X)
+    from threadpoolctl import threadpool_limits
+    with threadpool_limits(1):                              # small matrices: more BLAS threads only slow it down
+        _self_check_planted()
     print("QuantumModels self-check OK")
+
+
+# The correlations of the nine base-model columns of the lotto score table (26 Dec 2026), rounded: what the PCA of a
+# real table works on, so the planted check below runs on real-like columns without a real table.
+REAL_LIKE_CORRELATION = np.array([
+    [1.00, 0.74, 0.74, 0.31, 0.24, 0.67, 0.00, 0.13, 0.33],
+    [0.74, 1.00, 0.37, 0.16, 0.12, 0.73, -0.02, 0.06, 0.15],
+    [0.74, 0.37, 1.00, 0.40, 0.27, 0.41, -0.04, 0.14, 0.37],
+    [0.31, 0.16, 0.40, 1.00, 0.74, 0.56, 0.02, 0.06, 0.42],
+    [0.24, 0.12, 0.27, 0.74, 1.00, 0.69, 0.02, 0.04, 0.39],
+    [0.67, 0.73, 0.41, 0.56, 0.69, 1.00, 0.01, 0.07, 0.33],
+    [0.00, -0.02, -0.04, 0.02, 0.02, 0.01, 1.00, -0.07, -0.09],
+    [0.13, 0.06, 0.14, 0.06, 0.04, 0.07, -0.07, 1.00, 0.07],
+    [0.33, 0.15, 0.37, 0.42, 0.39, 0.33, -0.09, 0.07, 1.00],
+])
+# the share of the planted column's own AUC (above 0.5) a row must recover, and what a blind one stays under
+PLANTED_FOUND = 0.70
+PLANTED_BLIND = 0.60
+
+
+def planted_reading(fit, column, seed=0, days=140, numbers=45, drawn=6, strength=0.8):
+    """
+    A held-out reading of `fit(X, y)` on a real-like table whose winning numbers are drawn from one column's scores
+    (2026-12-28): (the row's AUC, the column's own AUC). The columns stay as they are, only the outcomes are redrawn -
+    shifting one column instead would put the signal where the PCA drops it. column None: nothing planted, the
+    outcomes are fair and the second number is 0.5. The first 60% of the days are fitted, the rest is scored.
+    """
+    from sklearn.metrics import roc_auc_score
+
+    rng = np.random.default_rng(seed)
+    values, vectors = np.linalg.eigh(REAL_LIKE_CORRELATION)
+    X = rng.normal(size=(days, numbers, len(values))) @ (vectors * np.sqrt(np.clip(values, 0.0, None))).T
+    signal = strength * X[..., column] if column is not None else np.zeros((days, numbers))
+    top = np.argsort(-(signal + rng.gumbel(size=(days, numbers))), axis=1)[:, :drawn]
+    y = np.zeros((days, numbers), dtype=int)
+    np.put_along_axis(y, top, 1, axis=1)
+    cut = int(days * 0.6)
+    model = fit(X[:cut].reshape(-1, X.shape[2]), y[:cut].ravel())
+    truth = roc_auc_score(y[cut:].ravel(), signal[cut:].ravel()) if column is not None else 0.5
+    return float(roc_auc_score(y[cut:].ravel(), ranking_scores(model, X[cut:].reshape(-1, X.shape[2])))), float(truth)
+
+
+def planted_recovery(fit, columns=(0, 4), seeds=(0, 1), **table):
+    """The mean share of the planted column's AUC above 0.5 that `fit` recovers, over the columns and the seeds."""
+    readings = [planted_reading(fit, column, seed, **table) for column in columns for seed in seeds]
+    return float(np.mean([(found - 0.5) / (truth - 0.5) for found, truth in readings]))
+
+
+def _self_check_planted():
+    """
+    The rows find a signal that is there and nothing where there is none (2026-12-28, "The kernel width" above): on
+    a real-like table with the winning numbers drawn from one column's scores, both quantum rows and the RBF control
+    at their DEFAULTS recover at least PLANTED_FOUND of it, and the widths served until then (1.0 and 2.0 for the
+    kernel, 1.0 for the VQC, gamma 1.54 for the control) stay under PLANTED_BLIND. On fair outcomes every row reads
+    about 0.5. bandwidth() tells the two apart without a plant.
+    """
+    # the VQC gets four epochs on fewer days, not the served 60: the width decides, not the training length
+    short = {"quantumVqc_epochs": 4}
+    rows = {
+        "quantum kernel": (fit_quantum_kernel, {}, "quantumKernel_encodingScale", (1.0, 2.0), {}),
+        "VQC": (fit_quantum_vqc, short, "quantumVqc_encodingScale", (1.0,), {"columns": (0,), "days": 100}),
+        "RBF control": (fit_classical_svm, {}, "classicalSvm_gamma", (1.54,), {}),
+    }
+    for name, (fit, params, key, old_widths, table) in rows.items():
+        found = planted_recovery(lambda X, y: fit(X, y, params), **table)
+        assert found >= PLANTED_FOUND, f"{name}: the default width recovers {found:.2f} of a planted column"
+        old = [planted_recovery(lambda X, y: fit(X, y, {**params, key: width}), **table) for width in old_widths]
+        assert max(old) < PLANTED_BLIND, f"{name}: the check does not see a blind width: {old}"
+        fair = float(np.mean([planted_reading(lambda X, y: fit(X, y, params), None, seed, days=table.get("days", 140))[0]
+                              for seed in ((0, 1) if name == "VQC" else range(4))]))
+        # 1,800-2,520 scored rows a table, 240-336 of them drawn: the mean of 2-4 AUCs has a standard error of 0.01
+        assert abs(fair - 0.5) < 0.04, f"{name}: reads {fair:.3f} on fair outcomes"
+        print(f"planted column: {name} recovers {found:.2f} of it at the default width, "
+              + ", ".join(f"{share:.2f} at {width}" for share, width in zip(old, old_widths)) + f"; {fair:.3f} on fair outcomes")
+
+    X = np.random.default_rng(2).normal(size=(900, 9))
+    y = (np.arange(900) % 8 == 0).astype(int)
+    for fit, key, default, wide in ((fit_quantum_kernel, "quantumKernel_encodingScale", ENCODING_SCALE_DEFAULT, 2.0),
+                                    (fit_classical_svm, "classicalSvm_gamma", SVM_GAMMA_DEFAULT, 3.0)):
+        now, old = fit(X, y).bandwidth(), fit(X, y, {key: wide}).bandwidth()
+        assert now["width"] == default and old["width"] == wide, (now, old)
+        assert now["median_kernel"] > 0.5 and old["median_kernel"] < 0.2, (key, now, old)
+    assert abs(fit_classical_svm(X, y, {"classicalSvm_gamma": "scale"}).bandwidth()["width"] - 0.25) < 0.15
+    print("bandwidth(): two rows overlap by more than 0.5 at the default widths, by less than 0.2 at the old ones")
 
 
 def _self_check_decision_ranking(rng, X_toy, y_toy, control, quantum, vqc, X_vqc):

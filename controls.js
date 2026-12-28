@@ -176,11 +176,13 @@ function loadDiscrimination(dir, game) {
 }
 
 // The statuses a record reads (admin.js q2Of, the readings' Q2 state): RandomnessDiscrimination.STATUSES.
-const Q2_STATUSES = ['above', 'above band, not shuffled', 'within', 'too few draws', 'failed'];
+const Q2_STATUSES = ['above', 'above band, not shuffled', 'within', 'cannot be decided', 'too few draws', 'failed'];
 const Q2_LABELS = {
   above: 'ABOVE both controls',
-  'above band, not shuffled': 'above the band, but no better than the shuffled control',
+  // not clearly above it is no proof that the order carries nothing (2026-12-28)
+  'above band, not shuffled': 'above the band, not clearly above the shuffled control',
   within: 'within the null band',
+  'cannot be decided': 'cannot be decided: no score could have passed the bound',
   'too few draws': 'too few draws',
   failed: 'failed: a comparison scored fewer than 2 seeds',
 };
@@ -192,6 +194,10 @@ const Q2_LABELS = {
 // its flags, with one rule of version 2 applied to it too: too few draws under FEW_WINDOWS held-out windows, a property
 // of the history and not of the run - so the 25 Oct 2026 eurodreams "above" on 150 windows reads "too few draws". A
 // record without a window count falls back to its own flag, or to the band rule it was written under (0.8 or more).
+// 2026-12-28: a score stops at 1, so a shuffled bound of 1 or more decides nothing - crypto's stood at 1.009 on 27 Dec
+// and its record read "above band, not shuffled". A record written before that day has its status read so here too; one
+// written since carries it (RandomnessDiscrimination.py, verdict version 5 for the market games).
+const boundOutOfReach = (status, shuffledBound) => status === 'above band, not shuffled' && num(shuffledBound) !== null && num(shuffledBound) >= 1;
 function describeDiscrimination(record) {
   const v = record.verdict;
   const version = num(v.version) || 1;
@@ -205,6 +211,7 @@ function describeDiscrimination(record) {
   if (version >= 2) {
     // a status this reader does not know is no reading: never a clean "within"
     status = Q2_STATUSES.includes(v.status) ? v.status : 'failed';
+    if (boundOutOfReach(status, v.shuffled_threshold)) status = 'cannot be decided';
   } else {
     const tooFew = windowsTest !== null ? windowsTest < fewWindows
       : (v.too_few_draws === undefined ? (threshold !== null && threshold >= 0.8) : Boolean(v.too_few_draws));
@@ -221,7 +228,20 @@ function describeDiscrimination(record) {
     window: record.window, repetitions: record.repetitions, draws: record.draws,
     quantum: Boolean(record.quantum), generatedAt: record.generated_at || null,
     label: Q2_LABELS[status],
+    // the scale the means and bounds were worked out on (version 5: 'logit', given back as AUCs)
+    scale: v.scale === 'logit' ? 'logit' : 'auc',
+    direct: sizeClusterOf(record),
   };
+}
+// The direct test beside Q2 on a market game (RandomnessDiscrimination.size_cluster_test, 2026-12-28): whether the size
+// of moves clusters from one day or week to the next. size: that correlation, less what a slow drift alone gives; sees:
+// the size the test finds in 80% of histories this long. Known volatility clustering: a fact shown beside Q2, never a
+// signal, and nothing about up or down. null on a lottery game and on a record from before.
+function sizeClusterOf(record) {
+  const tests = record && record.direct_tests && Array.isArray(record.direct_tests.tests) ? record.direct_tests.tests : [];
+  const t = tests.find((x) => x && String(x.name).startsWith('size of moves'));
+  if (!t || num(t.size) === null || num(t.p) === null) return null;
+  return { clusters: t.clusters === true, size: num(t.size), p: num(t.p), sees: num(t.smallest_detected), alpha: num(t.alpha), draws: num(t.draws), block: num(t.block) };
 }
 
 // --- irrelevant-feature control ---------------------------------------------
@@ -280,5 +300,5 @@ function describeFeatureControl(record) {
   };
 }
 
-module.exports = { MODES, FEW_WINDOWS, Q2_STATUSES, FRESH_STATES, PICK3_METRIC, loadNullControls, nullBand, describeChance, loadDiscrimination, describeDiscrimination,
+module.exports = { MODES, FEW_WINDOWS, Q2_STATUSES, FRESH_STATES, PICK3_METRIC, loadNullControls, nullBand, describeChance, loadDiscrimination, describeDiscrimination, boundOutOfReach,
   VARIANT_LABELS, loadFeatureControl, describeFeatureControl };

@@ -21,7 +21,7 @@ from src.DataLoader import DataLoader
 from src.XGBoost import XGBoostPredictor, XGBoostMultiLabelPredictor
 from src.LightGBM import LightGBMPredictor, LightGBMMultiLabelPredictor
 from src.CatBoost import CatBoostPredictor, CatBoostMultiLabelPredictor
-from src.BoostingBase import apply_boosting_params, unread_suffixes, BOOSTING_PARAM_SUFFIXES
+from src.BoostingBase import apply_boosting_params, unread_suffixes, ticket_read, BOOSTING_PARAM_SUFFIXES
 from src.TuningScore import score_rows, attrs_for_trial, describe
 from src.TuningGate import challenge, make_defaults, prune_keno_flags, evaluate_reference
 import src.TuningResult as tres
@@ -422,7 +422,7 @@ DEFAULT_TRIALS = 8
 TRIALS = {}
 
 # The knobs this change fixes, by key suffix. The reset tool (src/ResetServedParams.py) reads FIXED_PARAMS below.
-FIXED_SUFFIXES = {"Subsample": 1.0, "ColsampleByTree": 1.0, "MinChildWeight": 1.0, "RegLambda": 1.0, "TopK": 16}
+FIXED_SUFFIXES = {"Subsample": 1.0, "ColsampleByTree": 1.0, "MinChildWeight": 1.0, "RegLambda": 1.0}
 
 
 def trials_for(strategy_name, game, asked=None):
@@ -441,21 +441,29 @@ def suggest_boosting_params(trial, prefix, game=None):
 
     Built per row and game since 2026-12-22: a knob the row does not read there (BoostingBase.unread_suffixes) is
     not suggested, so it is neither searched nor written back as a tuned value. The knobs a row does read are the
-    same for the three libraries - the point of running three libraries over two formulations is to compare them,
-    which only means anything if each was given the same search space - with two exceptions: CatBoost's depth on
-    the positional games stops at 7 (its symmetric trees cost 2^depth; median minutes per trial by depth 1-6: 1-4,
-    7: 9, 8: 24, 9: 61), and CatBoost has no MinChildWeight (unread).
+    same for the three libraries. Their ranges were too until 2026-12-28; now a corner in which one row keeps clearly
+    less of a planted rule is out for that row and stays for the others: on fair draws such a point scores like any
+    other, so the gate cannot tell. The figures below are the share a row's ticket keeps of what knowing the rule gives.
 
     Ranges (the default search criteria above):
       Estimators      100-300 in steps of 50; keno 50-150 (bins at or below 100 read 0.09-0.11 standard errors
-                      lower elsewhere; keno's fit time grows with it and bought no score)
-      LearningRate    0.01-0.1, log (above 0.1 read 0.06-0.11 standard errors lower)
+                      lower elsewhere; keno's fit time grows with it and bought no score). CatBoostMultiLabel on keno
+                      100-150 (2026-12-28; a weak rule: 0.11 at 50 trees and 0.01, 0.54 at 100 and 0.032)
+      LearningRate    0.01-0.1, log (above 0.1 read 0.06-0.11 standard errors lower). Since 2026-12-28 both CatBoost
+                      rows on the set games from 0.03: CatBoost learns less per tree there, and trees x rate has to
+                      be about 3 (on Pick3 and Joker+ it reads the rule in full at 100 trees and 0.01); and
+                      XGBoostMultiLabel and LightGBMMultiLabel to 0.05: under a weak rule their lowest corner keeps
+                      the most of it and the top the least (keno 0.63 against 0.29, lotto 0.50 against 0.24)
       Maxdepth        2-6 on the set games (flat over 1-10), 3-10 on the positional games (64% of their trials and
-                      the best bin sat at 7-10; depth 1-2 read 0.4 lower), 1-4 on keno (5-6 read 0.6-1.1 lower)
+                      the best bin sat at 7-10; depth 1-2 read 0.4 lower), 1-4 on keno (5-6 read 0.6-1.1 lower).
+                      Keno's per-position rows from 2 since 2026-12-28 (at 50 trees and 0.01 XGBoost and LightGBM
+                      keep 0.47 and 0.41 of a strong rule at depth 1, 0.66 and 0.62 at depth 2).
+                      CatBoost on the positional games stops at 7 (its symmetric trees cost 2^depth; median minutes
+                      per trial by depth 1-6: 1-4, 7: 9, 8: 24, 9: 61)
       PreviousDraws   1-30; keno 1-20 (the 1-2 bin read highest; keno's fit time grows with it)
       Subsample, ColsampleByTree, MinChildWeight, RegLambda
-                      fixed at 1.0 as one-value ranges (their bins were flat)
-      TopK            fixed at 16, per-position rows on set games only
+                      fixed at 1.0 as one-value ranges (their bins were flat); CatBoost has no MinChildWeight (unread)
+      TopK            not searched since 2026-12-28: no row reads it any more
       ForceNested, SubsetMode, SubsetTemperature
                       keno only. ForceNested true is SubsetMode top by another name: the list stays [True, False]
                       here so that a served true is still scored by the gate, and a run holds it to false through
@@ -469,23 +477,22 @@ def suggest_boosting_params(trial, prefix, game=None):
     keno = "keno" in str(game or "").lower()
     positional = helpers.is_positional_game(game)
     unread = unread_suffixes(prefix, game)
-    catboost = prefix.startswith("catBoost")
+    catboost, multilabel = prefix.startswith("catBoost"), prefix.endswith("Ml")
     key = lambda suffix: f"{prefix}{suffix}"
+    trees = (100 if catboost and multilabel else 50, 150) if keno else (100, 300)
+    rate = (0.03 if catboost and not positional else 0.01, 0.05 if multilabel and not catboost else 0.1)
     if keno:
-        depth = (1, 4)
+        depth = (1 if multilabel else 2, 4)
     elif positional:
         depth = (3, 7 if catboost else 10)
     else:
         depth = (2, 6)
     params = {
-        key("Estimators"): trial.suggest_int(key("Estimators"), 50, 150, step=50) if keno
-        else trial.suggest_int(key("Estimators"), 100, 300, step=50),
-        key("LearningRate"): trial.suggest_float(key("LearningRate"), 0.01, 0.1, log=True),
+        key("Estimators"): trial.suggest_int(key("Estimators"), trees[0], trees[1], step=50),
+        key("LearningRate"): trial.suggest_float(key("LearningRate"), rate[0], rate[1], log=True),
         key("Maxdepth"): trial.suggest_int(key("Maxdepth"), depth[0], depth[1]),
         key("PreviousDraws"): trial.suggest_int(key("PreviousDraws"), 1, 20 if keno else 30, step=1),
     }
-    if "TopK" not in unread:
-        params[key("TopK")] = trial.suggest_int(key("TopK"), FIXED_SUFFIXES["TopK"], FIXED_SUFFIXES["TopK"])
     if "ForceNested" not in unread:
         params[key("ForceNested")] = trial.suggest_categorical(key("ForceNested"), [True, False])
     for suffix in ("Subsample", "ColsampleByTree", "MinChildWeight", "RegLambda"):
@@ -630,9 +637,12 @@ def knob_distribution(knob):
                                                   step=knob.get("step"), log=bool(knob.get("log")))
 
 
-def stored_conflict(study_name, storage_url, knobs):
+def stored_conflict(study_name, storage_url, knobs, ticket=None):
     """
-    None when the stored study (or none) can take these knobs, else the first reason it cannot. Optuna refuses a
+    None when the stored study (or none) can take these knobs, else the first reason it cannot. A completed trial that
+    scored another ticket than `ticket` (BoostingBase.ticket_read; stamped on every trial since 2026-12-28) is one: the
+    per-position rows' set-game tickets are read another way since then, and the two scores do not belong in one study.
+    Otherwise Optuna refuses a
     parameter whose scale changed (SubsetTemperature: linear until 2026-12-22, log since) or whose list changed
     (ForceNested held to false) in a study that holds it under the other: every trial would fail on its first
     suggest. Each knob is held against the newest stored trial that has it.
@@ -641,6 +651,9 @@ def stored_conflict(study_name, storage_url, knobs):
         study = optuna.load_study(study_name=study_name, storage=make_storage(storage_url))
     except KeyError:
         return None
+    for t in study.get_trials(deepcopy=False, states=(optuna.trial.TrialState.COMPLETE,)):
+        if t.user_attrs.get("ticket") != ticket:
+            return f"trial {t.number} scored the row's earlier ticket"
     pending = {knob["key"]: knob_distribution(knob) for knob in knobs}
     for t in reversed(study.get_trials(deepcopy=False)):
         for name in [name for name in pending if name in t.distributions]:
@@ -685,6 +698,18 @@ CATBOOST_BORDER_COUNT = 254
 # percentile (0 disables pruning) - set from the CLI in __main__.
 REFIT_EVERY = 7
 REFIT_BLOCKS = 5  # the block count the budget, threads and parallelism were calibrated for
+# Whether the refit blocks are counted from the oldest draw instead of the newest (BoostingBase.setRefitEvery): the
+# backtest record sets it (BacktestRecord.py), so that a past month keeps its tickets when new draws come in.
+REFIT_ANCHORED = False
+
+
+def refit_block(days):
+    """
+    The draws that share one fit in a window of `days`: REFIT_BLOCKS blocks, never shorter than a week. One rule for
+    this tuner's window and for a backtest of the same length (RunBacktest.py, 2026-12-28: it kept 7 where the gate
+    fits every 18 of its 90 draws, and pick3 LightGBM read 0.18 there against the gate's 0.26 at the same settings).
+    """
+    return max(7, -(-int(days) // REFIT_BLOCKS))
 # Optuna's PercentilePruner(p) KEEPS the top p percent: on a maximising study it
 # compares a trial's best partial score with the (100 - p)th percentile of the
 # completed trials at that step and prunes below it (optuna 4.3.0,
@@ -815,6 +840,9 @@ def make_boosting_objective(model_class, prefix, backtest_name):
         cost = fit_cost(prefix, params)
         trial.set_user_attr("fit_cost", cost)
         trial.set_user_attr("budget_tag", BUDGET_TAG)
+        ticket = ticket_read(prefix, dataset_name)
+        if ticket:
+            trial.set_user_attr("ticket", ticket)   # which ticket this score is of (stored_conflict)
         # A FixedTrial (a TuningGate reference: the served parameters being
         # re-scored) has no study and gets no cost gate - it is what Predictor
         # serves and refits every day, so it is evaluated once regardless.
@@ -846,7 +874,7 @@ def make_boosting_objective(model_class, prefix, backtest_name):
         # per worker and thrashes the box on these tiny fits, the same
         # pathology as the serve-path fix in Predictor.py. The cadence's
         # saving is the fewer fits, not per-fit parallelism.
-        model.setRefitEvery(REFIT_EVERY)
+        model.setRefitEvery(REFIT_EVERY, anchored=REFIT_ANCHORED)
         cores, blocks, num_workers = plan_workers(days_to_rebuild)
         # CatBoost genuinely scales with threads on this data (one fit: 4
         # threads = 3.1x faster) and is the slow library, so with fewer
@@ -967,8 +995,8 @@ def _fixed_params():
 # ranges of suggest_boosting_params, row by row and game by game (the self-check holds the two together).
 # src/ResetServedParams.py resets a served value that differs: values selected by a search that could tell nothing
 # apart, e.g. the MinChildWeight 5.33 that left vikinglotto's XGBoostMultiLabel half constant. Per game since
-# 2026-12-23: a key the row does not read on a game (TopK on a multi-label row or a positional game, MinChildWeight
-# on CatBoost) is not fixed there but dropped from the file (prune_unread_keys). ForceNested is not here: a served
+# 2026-12-23: a key the row does not read on a game (MinChildWeight on CatBoost; TopK on every row since
+# 2026-12-28) is not fixed there but dropped from the file (prune_unread_keys). ForceNested is not here: a served
 # true is the "top" read-out, and setting it to false alone would hand such a keno row to its stored SubsetMode and
 # temperature - it is replaced together with them when a challenger wins.
 FIXED_PARAMS = _fixed_params()
@@ -1329,7 +1357,19 @@ def _self_check_search():
     lotto, keno, pick3 = space("XGBoost", "lotto"), space("XGBoost", "keno"), space("XGBoost", "pick3")
     assert box(lotto["Estimators"]) == (100, 300, 50, False) and box(keno["Estimators"]) == (50, 150, 50, False), lotto["Estimators"]
     assert all(box(s["LearningRate"]) == (0.01, 0.1, None, True) for s in (lotto, keno, pick3)), lotto["LearningRate"]
-    assert box(lotto["Maxdepth"])[:2] == (2, 6) and box(keno["Maxdepth"])[:2] == (1, 4) and box(pick3["Maxdepth"])[:2] == (3, 10)
+    assert box(lotto["Maxdepth"])[:2] == (2, 6) and box(keno["Maxdepth"])[:2] == (2, 4) and box(pick3["Maxdepth"])[:2] == (3, 10)
+    #    ... and per row since 2026-12-28, without the corners in which that row keeps the least of a planted rule: keno's
+    #    per-position rows from depth 2, CatBoost from rate 0.03 on the set games (its multi-label row on keno from 100 trees); the low
+    #    corner of the other two multi-label rows stays - it is their best one - and their rate stops at 0.05
+    for name, strategy in STRATEGIES.items():
+        for game in GAME_CONFIG:
+            if strategy.get("games") and game not in strategy["games"]:
+                continue
+            here, cat, ml = space(name, game), name.startswith("CatBoost"), name.endswith("MultiLabel")
+            assert box(here["LearningRate"])[:2] == (0.03 if cat and not helpers.is_positional_game(game) else 0.01, 0.05 if ml and not cat else 0.1), (name, game, here["LearningRate"])
+            assert box(here["Estimators"])[:2] == ((100 if cat and ml else 50, 150) if game == "keno" else (100, 300)), (name, game)
+            assert game != "keno" or box(here["Maxdepth"])[:2] == (1 if ml else 2, 4), (name, here["Maxdepth"])
+            assert not (cat and ml) or here["Estimators"]["low"] * here["LearningRate"]["low"] >= 3 - 1e-9, "trees x rate"
     assert box(space("CatBoost", "pick3")["Maxdepth"])[:2] == (3, 7) and box(space("CatBoost", "jokerplus")["Maxdepth"])[:2] == (3, 7) \
         and box(space("CatBoost", "lotto")["Maxdepth"])[:2] == (2, 6), "CatBoost's depth stops at 7 on the positional games"
     assert box(lotto["PreviousDraws"])[:2] == (1, 30) and box(keno["PreviousDraws"])[:2] == (1, 20) and box(pick3["PreviousDraws"])[:2] == (1, 30)
@@ -1337,17 +1377,15 @@ def _self_check_search():
     # 2. fixed knobs are one-value ranges (never a missing suggest call where the row reads the knob), RegLambda on
     #    its log scale as before; FIXED_PARAMS names them under every row's prefix
     for suffix, value in FIXED_SUFFIXES.items():
-        if suffix != "TopK":
-            assert box(lotto[suffix])[:2] == (value, value), (suffix, lotto[suffix])
-    assert box(lotto["TopK"])[:2] == (16, 16) and lotto["TopK"]["kind"] == "int" and lotto["RegLambda"].get("log") is True
+        assert box(lotto[suffix])[:2] == (value, value), (suffix, lotto[suffix])
+    assert lotto["RegLambda"].get("log") is True
     #    ... per game, and exactly the one-value number ranges of the rows' spaces (2026-12-23): a key a row does not
     #    read on a game is not fixed there
     sets, every = list(NON_POSITIONAL_GAMES), list(GAME_CONFIG)
-    assert len(FIXED_PARAMS) == 25 and FIXED_PARAMS["xgBoostMlMinChildWeight"] == {game: 1.0 for game in sets} \
-        and FIXED_PARAMS["catBoostTopK"] == {game: 16 for game in sets} == FIXED_PARAMS["xgBoostTopK"] \
+    assert len(FIXED_PARAMS) == 22 and FIXED_PARAMS["xgBoostMlMinChildWeight"] == {game: 1.0 for game in sets} \
         and FIXED_PARAMS["lightGbmSubsample"] == {game: 1.0 for game in every} \
-        and not any(suffix in key for key in FIXED_PARAMS for suffix in ("ForceNested", "MlTopK", "catBoostMinChildWeight", "catBoostMlMinChildWeight")), FIXED_PARAMS
-    assert all(type(value) is (int if key.endswith("TopK") else float) for key, games in FIXED_PARAMS.items() for value in games.values()), \
+        and not any(suffix in key for key in FIXED_PARAMS for suffix in ("ForceNested", "TopK", "catBoostMinChildWeight", "catBoostMlMinChildWeight")), FIXED_PARAMS
+    assert all(type(value) is float for key, games in FIXED_PARAMS.items() for value in games.values()), \
         "the values as a bestParams file holds them (the reset tool tells 1 from 1.0)"
     fixed_in_spaces = {}
     for name, strategy in STRATEGIES.items():
@@ -1368,12 +1406,12 @@ def _self_check_search():
             assert not suffixes & unread_suffixes(prefix, game), (name, game, suffixes & unread_suffixes(prefix, game))
             # everything the row reads is in it - BorderCount apart, a run-level setting that is never searched
             assert suffixes == {s_ for s_, _, _ in BOOSTING_PARAM_SUFFIXES} - unread_suffixes(prefix, game) - {"BorderCount"}, (name, game, suffixes)
-    assert "TopK" not in space("XGBoostMultiLabel", "lotto") and "TopK" not in pick3 and "TopK" in keno
+    assert not any("TopK" in space(name, game) for name, games in search_spaces().items() for game in games), "no row reads TopK since 2026-12-28"
     assert not {"ForceNested", "SubsetMode", "SubsetTemperature"} & set(lotto) and {"ForceNested", "SubsetMode", "SubsetTemperature"} <= set(keno)
     assert "MinChildWeight" not in space("CatBoost", "lotto") and "MinChildWeight" in space("LightGBM", "lotto")
     assert len(space("XGBoostMultiLabel", "lotto")) == 8 and len(space("CatBoost", "pick3")) == 7
-    #    ... and the knobs a row reads are the same for the three libraries (CatBoost: no MinChildWeight, depth 3-7 on
-    #    the positional games)
+    #    ... and the knobs a row reads are the same for the three libraries (CatBoost: no MinChildWeight), with the
+    #    same ranges but CatBoost's rate, its depth on the positional games and its multi-label row's trees on keno
     for game in GAME_CONFIG:
         for trio in (("XGBoost", "LightGBM", "CatBoost"), ("XGBoostMultiLabel", "LightGBMMultiLabel", "CatBoostMultiLabel")):
             if STRATEGIES[trio[0]].get("games") and game not in STRATEGIES[trio[0]]["games"]:
@@ -1382,7 +1420,8 @@ def _self_check_search():
             for other in trio[1:]:
                 theirs = space(other, game)
                 for suffix in set(first) & set(theirs):
-                    if other.startswith("CatBoost") and suffix == "Maxdepth" and helpers.is_positional_game(game):
+                    if other.startswith("CatBoost") and (suffix == "LearningRate" or (suffix == "Maxdepth" and helpers.is_positional_game(game))
+                                                         or (suffix == "Estimators" and game == "keno" and other.endswith("MultiLabel"))):
                         continue
                     strip = lambda knob: {k: v for k, v in knob.items() if k != "key"}
                     assert strip(first[suffix]) == strip(theirs[suffix]), (game, other, suffix)
@@ -1413,15 +1452,18 @@ def _self_check_search():
     served = copy.deepcopy(old_file)
     assert sorted(prune_unread_keys(served, "lotto")) == sorted(
         [f"{p}{s_}" for p in ("xgBoost", "lightGbm", "catBoost", "xgBoostMl", "lightGbmMl", "catBoostMl") for s_ in ("ForceNested", "SubsetMode", "SubsetTemperature")]
-        + ["xgBoostMlTopK", "lightGbmMlTopK", "catBoostMlTopK", "catBoostMinChildWeight", "catBoostMlMinChildWeight"])
-    assert served["catBoostBorderCount"] == 254 and served["xgBoostTopK"] == 16 and served["markovOrder"] == 2 \
+        + [f"{p}TopK" for p in ("xgBoost", "lightGbm", "catBoost", "xgBoostMl", "lightGbmMl", "catBoostMl")]
+        + ["catBoostMinChildWeight", "catBoostMlMinChildWeight"])
+    assert served["catBoostBorderCount"] == 254 and served["xgBoostMaxdepth"] == 3 and served["markovOrder"] == 2 \
         and served["weightedEnsembleSubsetTemperature"] == 0.5 and "tuningGate" in served
     served = copy.deepcopy(old_file)
     assert sorted(prune_unread_keys(served, "pick3")) == sorted(
         [f"{p}{s_}" for p in ("xgBoost", "lightGbm", "catBoost") for s_ in ("ForceNested", "SubsetMode", "SubsetTemperature", "TopK")]
         + ["catBoostMinChildWeight"]) and "xgBoostMlTopK" in served, "the multi-label rows are not run on pick3: their keys are left alone"
     served = copy.deepcopy(old_file)
-    assert sorted(prune_unread_keys(served, "keno")) == ["catBoostMinChildWeight", "catBoostMlMinChildWeight", "catBoostMlTopK", "lightGbmMlTopK", "xgBoostMlTopK"]
+    assert sorted(prune_unread_keys(served, "keno")) == sorted(
+        [f"{p}TopK" for p in ("xgBoost", "lightGbm", "catBoost", "xgBoostMl", "lightGbmMl", "catBoostMl")]
+        + ["catBoostMinChildWeight", "catBoostMlMinChildWeight"])
 
     # 5. the fixed design: eight points by default, the same on every call, every value on its knob's grid, each knob
     #    spread over its range (a Latin hypercube), the same configurations for the three libraries where the
@@ -1442,7 +1484,7 @@ def _self_check_search():
     assert sorted(p["xgBoostMaxdepth"] for p in design_points("xgBoost", "pick3", 8)) == list(range(3, 11)), "3-10: each depth once"
     rates = sorted(p["xgBoostLearningRate"] for p in points)
     assert 0.01 < rates[0] < 0.0134 and 0.075 < rates[-1] < 0.1 and all(1.25 < b_ / a_ < 1.42 for a_, b_ in zip(rates, rates[1:])), rates
-    assert all(p["xgBoostTopK"] == 16 and p["xgBoostMinChildWeight"] == p["xgBoostSubsample"] == p["xgBoostRegLambda"] == 1.0 for p in points)
+    assert all(p["xgBoostMinChildWeight"] == p["xgBoostSubsample"] == p["xgBoostRegLambda"] == 1.0 for p in points)
     for name, strategy in STRATEGIES.items():
         prefix = strategy["objective"].prefix
         for game in GAME_CONFIG:
@@ -1455,10 +1497,13 @@ def _self_check_search():
                     knob_distribution(knobs[key_])            # a distribution Optuna takes ...
                     assert knob_distribution(knobs[key_])._contains(knob_distribution(knobs[key_]).to_internal_repr(value)), (key_, value)
     unprefixed = lambda prefix, game, n: [{k[len(prefix):]: v for k, v in p.items()} for p in design_points(prefix, game, n)]
-    shared = lambda rows: [{k: v for k, v in p.items() if k not in ("TopK", "MinChildWeight")} for p in rows]
+    shared = lambda rows: [{k: v for k, v in p.items() if k not in ("MinChildWeight", "LearningRate")} for p in rows]
     assert shared(unprefixed("xgBoost", "lotto", 8)) == shared(unprefixed("catBoostMl", "lotto", 8)) == shared(unprefixed("lightGbm", "lotto", 8)), \
-        "one set of configurations for a game's six rows"
+        "one set of configurations for a game's six rows, the rate apart (2026-12-28): each row's own range, the same place in it"
     assert unprefixed("xgBoost", "keno", 8) == unprefixed("lightGbm", "keno", 8)
+    #    keno's design holds no point any more in those corners (two of its eight had depth 1)
+    assert all(p[f"{q}Maxdepth"] >= 2 for q in ("xgBoost", "lightGbm", "catBoost") for p in design_points(q, "keno", 16)) \
+        and all(p["catBoostMlEstimators"] * p["catBoostMlLearningRate"] >= 3 for p in design_points("catBoostMl", "keno", 16))
     #    more trials go on into the next block, fewer take the first points; a run's own --ranges move the design
     assert design_points("xgBoost", "lotto", 12)[:8] == points and design_points("xgBoost", "lotto", 3) == points[:3]
     later = design_points("xgBoost", "lotto", 16)[8:]
@@ -1479,6 +1524,10 @@ def _self_check_search():
     assert all(sorted(int(8 * u) for u in column) == list(range(8)) for column in columns.values()), "each stratum once per knob"
     worst = max(abs(rank_correlation(columns[a_], columns[b_])) for i, a_ in enumerate(DESIGN_SEARCHED) for b_ in DESIGN_SEARCHED[i + 1:])
     assert worst <= 0.3, worst
+
+    #    the refit block of a window, one rule for the gate and for a backtest (2026-12-28), and what the record of the
+    #    backtests asks for reaches the model
+    assert [refit_block(days) for days in (1, 31, 35, 36, 90, 360)] == [7, 7, 7, 8, 18, 72] and REFIT_ANCHORED is False
 
     # 6. the points reach a study queued, not sampled: a sampler that refuses to be asked, the objective's own
     #    suggest calls under the run's ranges - the trials' parameters are the design's, in order
@@ -1668,6 +1717,17 @@ def _self_check_search():
             assert stored_conflict("nope_XGBoost", storage, row_space("xgBoost", "lotto")) is None, "no study: nothing to conflict with"
             assert stored_conflict("lotto_XGBoost", storage, row_space("xgBoost", "lotto")) is None, \
                 "a narrower range, another step, a one-value range: a stored study takes them"
+            #    ... unless they scored another ticket (2026-12-28): a set game's per-position rows start fresh even
+            #    with --continue-history; pick3's ticket and the multi-label rows' did not change
+            assert (ticket_read("xgBoost", "lotto"), ticket_read("catBoost", "keno")) == ("inclusion", "inclusion") \
+                and ticket_read("xgBoost", "pick3") is ticket_read("lightGbm", "jokerplus") is ticket_read("xgBoostMl", "lotto") is None
+            assert "earlier ticket" in stored_conflict("lotto_XGBoost", storage, row_space("xgBoost", "lotto"), ticket_read("xgBoost", "lotto"))
+            stamped = open_study("euromillions_XGBoost", storage, quiet=True)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                stamped.optimize(lambda trial: STRATEGIES["XGBoost"]["objective"](trial, "euromillions", "/nonexistent", GAME_CONFIG["euromillions"], 30, None), n_trials=1)
+            assert stamped.trials[0].user_attrs.get("ticket") == "inclusion" \
+                and stored_conflict("euromillions_XGBoost", storage, row_space("xgBoost", "euromillions"), "inclusion") is None, stamped.trials[0].user_attrs
             conflict = stored_conflict("keno_LightGBMMultiLabel", storage, row_space("lightGbmMl", "keno"))
             assert conflict and ("ForceNested" in conflict or "SubsetTemperature" in conflict), conflict
             #    without the fresh start the design's first trial fails on its first changed knob ...
@@ -1860,7 +1920,7 @@ if __name__ == "__main__":
               else "History: every study of this run starts fresh - its earlier trials are archived and removed first")
         CATBOOST_BORDER_COUNT = int(args.catboost_border_count)
         REFIT_EVERY = max(1, int(args.refit_every)) if args.refit_every is not None \
-            else max(7, -(-daysToRebuild // REFIT_BLOCKS))
+            else refit_block(daysToRebuild)
         PRUNE_PERCENTILE = max(0.0, float(args.prune_percentile))
         PARALLEL_TRIALS = max(0, int(args.parallel_trials))
         MEMORY_RESERVE_GB = max(0.0, float(args.memory_reserve_gb))
@@ -1981,7 +2041,8 @@ if __name__ == "__main__":
                         # archived and removed before it is opened; a run that keeps its history still does so for
                         # a study whose stored trials cannot take this run's ranges (stored_conflict)
                         conflict = stored_conflict(studyName, optunaDatabase,
-                                                   row_space(strategy["objective"].prefix, dataset_name, ASKED_RANGES)) \
+                                                   row_space(strategy["objective"].prefix, dataset_name, ASKED_RANGES),
+                                                   ticket_read(strategy["objective"].prefix, dataset_name)) \
                             if args.continue_history else None
                         if conflict:
                             print(f"{studyName}: its stored trials cannot take this run's ranges ({conflict}) - "
@@ -2085,6 +2146,10 @@ if __name__ == "__main__":
                             # best of this run's design points; the row's name finds its record of the run before
                             n_trials=len(designPoints), row=display_name)
                         print(outcome["summary"])
+                        # what the record's scores are of (2026-12-28), so a backtest is only set beside a gate that
+                        # refitted as often and read the same ticket (RunBacktest.gate_of, the Backtests page)
+                        outcome["record"]["refit_every"] = REFIT_EVERY
+                        outcome["record"]["ticket"] = ticket_read(prefix, dataset_name)
                         existingData.setdefault("tuningGate", {})[display_name] = outcome["record"]
                         if outcome["params"] is not None:
                             existingData.update(outcome["params"])

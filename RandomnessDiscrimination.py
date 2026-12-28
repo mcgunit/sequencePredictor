@@ -34,7 +34,11 @@ suite:
                           are reordered and their bins re-cut causally, so
                           the bin frequencies move a little (total variation
                           0.006-0.035 over this script's window): the series
-                          breaks there (src/ControlHistories.py).
+                          breaks there (src/ControlHistories.py). Since
+                          28 Dec 2026 they are reordered on either side of
+                          the first held-out draw, never across it: a drift
+                          of the bin mix between the two parts then counts
+                          as a marginal, as it does on the real side.
 
 Interpretation, from the README's own list: performance above chance can come
 from historical rule changes, changed number ranges, sorted-versus-drawn
@@ -76,8 +80,19 @@ then
     "within" rules out, and all it rules out.
 Q2 stays the omnibus check. The exact direct tests on the same draws (number
 counts, repeats from the previous draw, gaps, pairs, per-slot counts, lag-1
-transitions) are the next research build; their results will sit beside Q2's
-in the record (direct_tests, a hook until then).
+transitions) are the next research build for the lottery games; their results
+will sit beside Q2's in the record (direct_tests).
+
+THE MARKET GAMES since 28 Dec 2026 (pipeline 3, verdict version 5; the
+lottery games stay on pipeline 2 and version 4, number for number). The bound
+of the shuffled control was mean + k sd on a score that stops at 1.0: on
+crypto it stood at 1.0088, so no data could have read "above" and the label
+was the bound's, not the days'. The bounds are now worked out on the logit of
+the score, and a bound no score can pass reads "cannot be decided" (for every
+game). "Above band, not shuffled" says that the real days are not clearly
+above the same days reordered; it does NOT say that their order carries
+nothing. What a market is known to have - large and small moves in clusters -
+is tested directly beside it (size_cluster_test).
 """
 
 import argparse
@@ -88,6 +103,7 @@ import statistics
 import sys
 import time
 from datetime import datetime
+from functools import partial
 
 import numpy as np
 from scipy.stats import norm, t as student_t
@@ -116,6 +132,18 @@ FEW_WINDOWS = int(Q2_RULES["few_windows"])
 # field is pipeline 1 (per-number counts only, the first window - 1 held-out windows per class sharing draws with the
 # training windows). --reanalyze re-reads an old record's AUCs under the current verdict rule and leaves its pipeline 1.
 PIPELINE_VERSION = 2
+# The market games' own (2026-12-28): 3 = the shuffled control reordered on either side of the first held-out draw
+# (ControlHistories.control_market, split) and the two quantum models at MARKET_QUANTUM_SCALE. The lottery games stay
+# on 2, so their records stay comparable; a market record of pipeline 3 is not compared with an older one.
+MARKET_PIPELINE_VERSION = 3
+# The quantum models' encoding scale, passed explicitly (2026-12-28) so that a change of the served default never moves
+# this experiment unseen: 1.0 is what every pipeline-2 record and SMALLEST_DETECTED ran on. The markets take 0.2, the
+# value decided for the served rows that day, with their new pipeline: planted signals in the market score tables were
+# told apart far better there (0.66-0.68 against 0.53-0.58). The lottery games follow at their own next pipeline.
+QUANTUM_SCALE = 1.0
+MARKET_QUANTUM_SCALE = 0.2
+# The share of the windows held out: the newest quarter, for both classes
+HOLDOUT = 0.25
 # The draws back a window's repeats are counted over: the draw before, two back, three back
 ORDER_LAGS = 3
 
@@ -228,13 +256,25 @@ def dataset(game, window, positive, negative, draws_kept):
         # src/ControlHistories.control_draws - shuffling the whole history
         # and then taking its tail samples every era the game ever had, which
         # silently breaks the one property the shuffled control must keep.
-        _, all_draws = control_draws(game, kind, seed, recent=draws_kept)
+        # a market's shuffled control is reordered inside the training part and inside the held-out part (2026-12-28)
+        parts = (lambda count: first_heldout_draw(count, window)) if kind == "shuffled" and helpers.is_market_game(game) else None
+        _, all_draws = control_draws(game, kind, seed, recent=draws_kept, split=parts)
         return all_draws
 
     return dataset_of(game, window, history(*positive), history(*negative))
 
 
-def chronological_split(X, y, order, holdout=0.25, purge=0):
+def first_heldout_draw(draws, window, holdout=HOLDOUT):
+    """The index of the first draw a held-out window reads, of `draws` draws cut in windows of `window` (chronological_split's cut): 743 of 1000 at window 10."""
+    return int((draws - window) * (1 - holdout)) + 1
+
+
+def pipeline_of(game):
+    """The pipeline a record of this game is made by today."""
+    return MARKET_PIPELINE_VERSION if helpers.is_market_game(game) else PIPELINE_VERSION
+
+
+def chronological_split(X, y, order, holdout=HOLDOUT, purge=0):
     """
     The newest `holdout` of the windows are the test set, for both classes.
 
@@ -251,7 +291,7 @@ def chronological_split(X, y, order, holdout=0.25, purge=0):
     return X[train], y[train], X[test], y[test]
 
 
-def split_shape(order, window, features, holdout=0.25):
+def split_shape(order, window, features, holdout=HOLDOUT):
     """
     The record's shape for one comparison. windows_train: the training side of the cut, both classes together, as
     it always was (the admin pages work the draws a record used out of windows_train + windows_test); windows_purged
@@ -268,7 +308,7 @@ def split_shape(order, window, features, holdout=0.25):
 
 
 # --- the model suite ----------------------------------------------------------
-def classifiers(skip_quantum=False, seed=0):
+def classifiers(skip_quantum=False, seed=0, quantum_scale=QUANTUM_SCALE):
     suite = {
         "logistic": lambda: make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000)),
         # scored on its decision function (21 Dec 2026, score_of): libsvm's probability=True Platt fit (internal CV over
@@ -281,12 +321,13 @@ def classifiers(skip_quantum=False, seed=0):
     }
     if not skip_quantum:
         # The same two quantum variants the meta-learner rows use
-        # (src/QuantumModels.py), on their defaults: this is a comparison of
-        # families, not a tuning contest - and tuning the suite on the
-        # question it is meant to answer is how a null result turns into a
-        # false positive.
-        suite["quantum_kernel"] = lambda: _Factory(fit_quantum_kernel)
-        suite["quantum_vqc"] = lambda: _Factory(fit_quantum_vqc)
+        # (src/QuantumModels.py), on their defaults but for the encoding
+        # scale, which the pipeline fixes (QUANTUM_SCALE, 2026-12-28): this
+        # is a comparison of families, not a tuning contest - and tuning the
+        # suite on the question it is meant to answer is how a null result
+        # turns into a false positive.
+        suite["quantum_kernel"] = lambda: _Factory(partial(fit_quantum_kernel, params={"quantumKernel_encodingScale": quantum_scale}))
+        suite["quantum_vqc"] = lambda: _Factory(partial(fit_quantum_vqc, params={"quantumVqc_encodingScale": quantum_scale}))
     return suite
 
 
@@ -343,10 +384,11 @@ def run_comparison(game, name, window, seed, draws_kept, skip_quantum):
     positive = (positive[0], positive[1] + seed)
     negative = (negative[0], negative[1] + seed)
     X, y, order = dataset(game, window, positive, negative, draws_kept)
-    return compare(X, y, order, window, seed, skip_quantum)
+    return compare(X, y, order, window, seed, skip_quantum,
+                   MARKET_QUANTUM_SCALE if helpers.is_market_game(game) else QUANTUM_SCALE)
 
 
-def compare(X, y, order, window, seed, skip_quantum):
+def compare(X, y, order, window, seed, skip_quantum, quantum_scale=QUANTUM_SCALE):
     """
     One comparison on a table already built: the chronological split with its purge, the suite, each model's
     score. (results per classifier, the shape). The one path for the control histories (run_comparison) and the
@@ -354,7 +396,7 @@ def compare(X, y, order, window, seed, skip_quantum):
     """
     X_train, y_train, X_test, y_test = chronological_split(X, y, order, purge=max(0, int(window) - 1))
     results = {}
-    for label, build in classifiers(skip_quantum, seed).items():
+    for label, build in classifiers(skip_quantum, seed, quantum_scale).items():
         started = time.time()
         try:
             results[label] = score(build(), X_train, y_train, X_test, y_test)
@@ -407,17 +449,39 @@ BAND_COVERAGE = float(norm.cdf(2.0))   # 0.97725: the one-sided coverage "+ 2 sd
 #   the pipeline   the record's pipeline (PIPELINE_VERSION) and, for a game shape power_table has measured at the
 #                  record's window and draws, the smallest planted bias this experiment sees (smallest_detected).
 VERDICT_VERSION = 4
+# Version 5 (2026-12-28), for the market games' pipeline-3 records only - a SERIES BREAK for them; every lottery record
+# and every older market record is read by version 4, unchanged but for the status below:
+#   the scale      both bounds and all three means on the logit of the seeds' scores, given back as AUCs. A score that
+#                  stops at 1 has no normal bound near its end: crypto's shuffled seeds, 0.827 +/- 0.060, gave
+#                  1.0088. A seed's score is clipped at SCORE_TOP first, or a single 1.0 would carry the mean and the
+#                  spread: the held-out side holds about 25 windows a class that share no draw, so a step of its AUC
+#                  is 1/625 and half of one 0.0008.
+# For every version since that day: a bound at or above the highest score there is cannot be passed by any data. A
+# record held against one reads "cannot be decided" - never "not shuffled", which would be the bound's answer. A real
+# mean inside a null band that could have been passed still reads "within".
+MARKET_VERDICT_VERSION = 5
+SCORE_TOP = 1 - 1e-3
 # The margin on the shuffled control's bound (version 3, 22 Nov 2026). The bound is worked out from 20 shuffled seeds
 # and moves from run to run by about its own standard error: crypto's real mean stood at 0.951-0.953 for three weeks
 # while its bound moved 0.943 -> 0.929 -> 0.957, and the label went above -> above -> not shuffled on that alone.
 # "Above the shuffled control" now means past the bound by this many of the bound's standard errors.
 SHUFFLED_MARGIN_SE = 2.0
-STATUSES = ("above", "above band, not shuffled", "within", "too few draws", "failed")
+STATUSES = ("above", "above band, not shuffled", "within", "cannot be decided", "too few draws", "failed")
 
 
 def folded_auc(auc):
     """0.5 + |AUC - 0.5|: how far a model's ranking of the held-out windows is from chance, whichever way round."""
     return 0.5 + abs(float(auc) - 0.5)
+
+
+def logit(score):
+    """A folded score (0.5 to 1) on the logit scale, clipped at SCORE_TOP: 0 at chance, 6.9 at the top."""
+    clipped = min(float(score), SCORE_TOP)
+    return math.log(clipped / (1 - clipped))
+
+
+def from_logit(value):
+    return 1 / (1 + math.exp(-value))
 
 
 def band_factor(n):
@@ -467,6 +531,13 @@ def compute_verdict(record, few_windows=FEW_WINDOWS):
         inverted[name] = int(wrong_way)
         return values
 
+    # version 5: a market record of pipeline 3 is read on the logit scale; everything else as version 4 read it
+    pipeline = record.get("pipeline") if isinstance(record.get("pipeline"), int) else 1
+    on_logit = bool(helpers.is_market_game(record.get("game"))) and pipeline >= MARKET_PIPELINE_VERSION
+    version = MARKET_VERDICT_VERSION if on_logit else VERDICT_VERSION
+    to_scale, to_auc = (logit, from_logit) if on_logit else (float, float)
+    top = to_scale(SCORE_TOP) if on_logit else 1.0
+
     def mean_sd(values):
         return (statistics.fmean(values), statistics.stdev(values)) if len(values) >= 2 else (None, None)
 
@@ -488,15 +559,14 @@ def compute_verdict(record, few_windows=FEW_WINDOWS):
     window = int(window) if isinstance(window, int) and window > 0 else None
     independent = round(windows_test / window, 1) if windows_test is not None and window else None
     few_independent = round(int(few_windows) / window, 1) if window else None
-    pipeline = record.get("pipeline") if isinstance(record.get("pipeline"), int) else 1
     failed = min(len(real_values), len(null_values), len(shuffled_values)) < 2
 
     real_mean = real_sd = null_mean = null_sd = shuffled_mean = shuffled_sd = None
     band_k = shuffled_k = threshold = threshold_se = shuffled_threshold = shuffled_plain = shuffled_se = None
-    above_band = survives = False
+    above_band = survives = undecidable = False
     if not failed:
         (real_mean, real_sd), (null_mean, null_sd), (shuffled_mean, shuffled_sd) = (
-            mean_sd(real_values), mean_sd(null_values), mean_sd(shuffled_values))
+            mean_sd([to_scale(v) for v in values]) for values in (real_values, null_values, shuffled_values))
         n_null = len(null_values)
         band_k = band_factor(n_null)
         threshold = null_mean + band_k * null_sd
@@ -510,11 +580,23 @@ def compute_verdict(record, few_windows=FEW_WINDOWS):
         shuffled_threshold = shuffled_plain + SHUFFLED_MARGIN_SE * shuffled_se
         above_band = real_mean > threshold
         survives = real_mean > shuffled_threshold
+        # no data could have passed the bound that decides (the block above, MARKET_VERDICT_VERSION)
+        undecidable = threshold >= top or (above_band and shuffled_threshold >= top)
+        if on_logit:
+            # back to AUCs for the record: means and bounds through the scale, the errors as half the distance one
+            # standard error covers there; the spreads are the seeds' own, as the page draws them
+            half = lambda at, error: (to_auc(at + error) - to_auc(at - error)) / 2
+            threshold_se, shuffled_se = half(threshold, threshold_se), half(shuffled_plain, shuffled_se)
+            real_mean, null_mean, shuffled_mean, threshold, shuffled_plain, shuffled_threshold = (
+                to_auc(v) for v in (real_mean, null_mean, shuffled_mean, threshold, shuffled_plain, shuffled_threshold))
+            real_sd, null_sd, shuffled_sd = (statistics.stdev(v) for v in (real_values, null_values, shuffled_values))
 
     if too_few:
         status = "too few draws"
     elif failed:
         status = "failed"
+    elif undecidable:
+        status = "cannot be decided"
     elif above_band and survives:
         status = "above"
     elif above_band:
@@ -523,9 +605,11 @@ def compute_verdict(record, few_windows=FEW_WINDOWS):
         status = "within"
 
     return {
-        "version": VERDICT_VERSION,
+        "version": version,
         "status": status,
         "metric": "best 0.5 + |AUC - 0.5| of the classifier suite, per repetition",
+        # the scale the means and the bounds were worked out on (version 5: the logit, given back as AUCs)
+        "scale": "logit" if on_logit else "auc",
         # the record's pipeline (1 = counts only, no purge: a record from before 22 Dec 2026 re-read by --reanalyze)
         "pipeline": pipeline,
         "real_max_of_suite_mean": number(real_mean), "real_max_of_suite_sd": number(real_sd),
@@ -545,6 +629,8 @@ def compute_verdict(record, few_windows=FEW_WINDOWS):
         "per_seed_real": [round(v, 4) for v in real_values],
         "per_seed_null": [round(v, 4) for v in null_values],
         "per_seed_shuffled": [round(v, 4) for v in shuffled_values],
+        # a bound no score can pass decided nothing: the status is then "cannot be decided"
+        "undecidable": bool(undecidable),
         "above_null_band": bool(above_band),
         "survives_marginals_control": bool(survives),
         "too_few_draws": bool(too_few),
@@ -557,10 +643,10 @@ def compute_verdict(record, few_windows=FEW_WINDOWS):
         # windows or pipeline)
         "smallest_detected": smallest_detected(record.get("game"), window, record.get("draws"), pipeline,
                                                record.get("quantum"), windows_test),
-        "rule": (f"a seed is read on its best 0.5 + |AUC - 0.5| over the suite; above = the real mean above the null "
+        "rule": (f"a seed is read on its best 0.5 + |AUC - 0.5| over the suite{', on the logit scale' if on_logit else ''}; above = the real mean above the null "
                  f"band's {BAND_COVERAGE:.1%} bound for one fair run (null mean "
                  f"+ k sd, k from the seed count: 2.19 at 20) and above the shuffled control's bound (shuffled mean + "
-                 f"k sd, the same way, plus {SHUFFLED_MARGIN_SE:g} standard errors of that bound); too few draws under {int(few_windows)} held-out windows, fixed by the history "
+                 f"k sd, the same way, plus {SHUFFLED_MARGIN_SE:g} standard errors of that bound); cannot be decided when a bound it is held against is not under the highest score there is; too few draws under {int(few_windows)} held-out windows, fixed by the history "
                  f"before the run; failed when a comparison scored fewer than 2 seeds"),
         "power_rule": (f"too few draws under {int(few_windows)} held-out windows at stride 1, both classes together"
                        + (f" - {few_independent:g} windows that share no draw" if few_independent is not None else "")
@@ -851,23 +937,72 @@ def smallest_detected_line(found):
             + ". A weaker one would read within too.")
 
 
-# --- the direct tests: a hook ---------------------------------------------------
+# --- the direct tests ----------------------------------------------------------
+# The one direct test built so far (2026-12-28), for the market games: does the SIZE of moves cluster from one day (or
+# week) to the next? The size of a move is |bin - 4.5|, 0.5 in the middle bins and 4.5 in the outer two; the statistic
+# is the lag-1 product of the standardised sizes, averaged over the days and the slots - a correlation. Q2 could not
+# show this on crypto (its bar stood above 1.0) while it is plainly there: it is the volatility clustering every market
+# has and GARCH models. It says nothing about up or down, and it is no signal: the Signals card names it in a note and
+# raises no notification.
+#   whole days are reordered, so what the coins or shares do together on a day stays together and is not taken for order
+#   inside blocks of CLUSTER_BLOCK days only, so a slow drift from calm to wild months is in the shuffles too and is not
+#     sold as day-to-day order (shares: z 3.4 against free shuffles, 1.4 inside the blocks)
+#   the statistic's share that the shuffles have too is taken off its size
+# False alarms and what it sees, measured on made-up days: _self_check_cluster.
+CLUSTER_BLOCK = 50
+CLUSTER_PERMUTATIONS = 4000
+CLUSTER_ALPHA = 0.01
+CLUSTER_SEED = 20261228
+
+
+def size_cluster_test(draws, block=CLUSTER_BLOCK, permutations=CLUSTER_PERMUTATIONS, seed=CLUSTER_SEED):
+    """
+    The clustering test on a market game's bins (days x slots, oldest first). Returns {name, statistic, expected, size,
+    p, p_holm, smallest_detected, alpha, clusters, draws, block, permutations}: size = the statistic minus its mean over
+    the shuffles; p = the one-sided share of the shuffles at least as large, the real order counted in; clusters = p
+    under CLUSTER_ALPHA; smallest_detected = the size this test finds in 80% of histories this long at that level, from
+    its own shuffles' spread. p_holm is p: a family of one. None on fewer than two blocks of draws. The seed is fixed:
+    the same days read the same.
+    """
+    sizes = np.abs(np.asarray(draws, dtype=float) - 4.5)
+    if sizes.ndim != 2 or len(sizes) < 2 * block:
+        return None
+    days, spread = len(sizes), sizes.std(axis=0)
+    # a slot whose moves are all of one size has no order to test
+    standard = (sizes - sizes.mean(axis=0))[:, spread > 0] / spread[spread > 0]
+    if not standard.shape[1]:
+        return None
+    rng = np.random.default_rng(seed)
+    # blocks counted from the newest day: a block cut short, if there is one, is the oldest
+    which = (days - 1 - np.arange(days)) // block
+    products = lambda z: float((z[1:] * z[:-1]).mean())
+    observed = products(standard)
+    shuffled = np.array([products(standard[np.lexsort((rng.random(days), -which))]) for _ in range(int(permutations))])
+    p = float((1 + np.sum(shuffled >= observed)) / (1 + len(shuffled)))
+    seen = float((norm.ppf(1 - CLUSTER_ALPHA) + norm.ppf(DETECT_SHARE)) * shuffled.std(ddof=1))
+    return {"name": "size of moves, one step to the next", "statistic": round(observed, 4), "expected": round(float(shuffled.mean()), 4),
+            "size": round(observed - float(shuffled.mean()), 4), "p": round(p, 5), "p_holm": round(p, 5),
+            "smallest_detected": round(seen, 4), "alpha": CLUSTER_ALPHA, "clusters": bool(p < CLUSTER_ALPHA),
+            "draws": days, "block": int(block), "permutations": len(shuffled)}
+
+
 def direct_tests(game, draws_kept):
     """
-    HOOK - not built. The exact direct tests on the same draws Q2 reads are the next research build (the roadmap's
-    randomness tests and forward ledger); this is where their results will sit beside Q2's: run_game stores what
-    this returns as record["direct_tests"], next to record["verdict"].
+    The direct tests on the draws Q2 reads, kept as record["direct_tests"] next to record["verdict"]:
+    {"version": 1, "tests": [size_cluster_test], "family": "holm"} for a market game (2026-12-28), None for a lottery
+    game - and in every record written before - which every reader must take as "not available".
 
     Q2 is an omnibus check with little power (SMALLEST_DETECTED): one draw in ten keeping two numbers of the draw
-    before reads "within" here while counting those repeats gives z = 6.5. The planned family, per game, each test
-    with its own fair-draw null and its own planted positive control, Holm over the family:
+    before reads "within" here while counting those repeats gives z = 6.5. The planned family for the lottery games, each
+    test with its own fair-draw null and its own planted positive control, Holm over the family:
       number counts (chi-square), repeats from the previous draw, gaps between a number's appearances, pair counts,
       and for the positional games per-slot counts and lag-1 transitions.
-    The shape to return when built: {"version": 1, "tests": [{"name", "statistic", "p", "p_holm", "smallest_detected"},
-    ...], "family": "holm"}. Until then None: a record without direct tests, which every reader must take as "not
-    available" - as it must for every record written before this field existed.
     """
-    return None
+    if not helpers.is_market_game(game):
+        return None
+    _, draws = control_draws(game, "real", 0, recent=draws_kept)
+    test = size_cluster_test(main_numbers(game, draws))
+    return {"version": 1, "tests": [test] if test else [], "family": "holm"}
 
 
 def _self_check():
@@ -896,7 +1031,8 @@ def _self_check():
         v = compute_verdict(rec, few_windows=few)
         json.dumps(v, allow_nan=False)   # never NaN, whatever failed
         assert v["version"] == VERDICT_VERSION and v["status"] in STATUSES and v["few_windows"] == few, v
-        if v["status"] not in ("too few draws", "failed"):
+        assert v["scale"] == "auc" and (v["status"] == "cannot be decided") <= v["undecidable"], v
+        if v["status"] not in ("too few draws", "failed", "cannot be decided"):
             # the status is the flags', and the flags are the numbers'
             assert v["status"] == ("above" if v["above_null_band"] and v["survives_marginals_control"] else
                                    "above band, not shuffled" if v["above_null_band"] else "within"), v
@@ -962,7 +1098,9 @@ def _self_check():
     # are the least that give a bound, and a wide one (k 17.1)
     v = verdict(record([0.62, 0.64], [0.6, 0.6], [0.5, 0.5]))
     assert v["null_threshold"] == 0.6 and v["null_threshold_se"] == 0.0 and v["shuffled_threshold"] == 0.5 and v["status"] == "above", v
-    assert verdict(record([0.62, 0.64], [0.6, 0.6], [0.5, 0.52]))["status"] == "above band, not shuffled"
+    # two seeds a little apart put the shuffled bound past 1: no data could have passed it (2026-12-28; "not shuffled" before)
+    v = verdict(record([0.62, 0.64], [0.6, 0.6], [0.5, 0.52]))
+    assert v["shuffled_threshold"] > 1 and v["status"] == "cannot be decided", v
     # a real mean that only touches the bound has not cleared it
     assert verdict(record([0.6, 0.6], [0.6, 0.6], [0.5, 0.5]))["status"] == "within"
     # the seed counts main() accepts: 2 to 999 per game, the market games' own count included
@@ -972,13 +1110,17 @@ def _self_check():
     # the record keeps the rule it was judged by, by default controlRules.json's
     assert compute_verdict(record(real20, null20, shuffled20))["few_windows"] == FEW_WINDOWS
     _self_check_version_4(record, verdict, real20, null20, shuffled20)
+    _self_check_market_verdict(record)
+    _self_check_reanalyze(record, real20, null20, shuffled20)
+    clustered = _self_check_cluster()
     _self_check_svm_scored_on_decision()
     _self_check_features_and_split()
     seen = _self_check_planted()
     print("RandomnessDiscrimination self-check OK: k from the seed count (5.227 / 2.433 / 2.193), too few draws by the "
           "windows, both bounds, a failed suite never reads within; the rbf_svm is scored on its decision function; "
           "a seed is read on its best |AUC - 0.5|; a window carries its repeats from the draws before and no fitted "
-          f"window shares a draw with a scored one; planted positive control on the lotto shape: {seen}")
+          f"window shares a draw with a scored one; planted positive control on the lotto shape: {seen}; a bound no score can pass "
+          f"reads cannot be decided, a market's bounds are worked out on the logit scale; the size of moves: {clustered}")
     print("  smallest planted bias seen in 80% of planted histories (power_table, measured "
           f"{SMALLEST_DETECTED['measured']}, window {SMALLEST_DETECTED['window']}, newest {SMALLEST_DETECTED['draws']} "
           "draws) - what a 'within' rules out, and all it rules out:")
@@ -1062,8 +1204,153 @@ def _self_check_version_4(record, verdict, real20, null20, shuffled20):
     assert verdict(no_flag)["smallest_detected"] is None, "a record that does not say its suite gets no figure"
     assert verdict(record([0.58] * 20, null20, shuffled20, windows=300))["smallest_detected"] is None, "fewer held-out windows than measured"
     assert smallest_detected_line(None) == ""
-    # the direct tests' place beside the verdict: a hook, None until the next research build
+    # the direct tests beside the verdict: the market games' only, None for a lottery game until their own build
     assert direct_tests("lotto", 1000) is None and "Holm" in direct_tests.__doc__
+
+
+def _self_check_market_verdict(record):
+    """
+    Verdict version 5 (2026-12-28) on hand-made records: a bound no score can pass is no reading, a market's bounds on
+    the logit scale stay under the top, and nothing of it touches a lottery record.
+    """
+    assert MARKET_VERDICT_VERSION == 5 and MARKET_PIPELINE_VERSION == 3 and pipeline_of("lotto") == 2 and pipeline_of("pick3") == 2
+    assert all(pipeline_of(game) == 3 for game in ("crypto", "shares", "cryptoweek", "sharesweek"))
+    assert abs(logit(0.5)) < 1e-12 and logit(1.0) == logit(SCORE_TOP) and abs(from_logit(logit(0.83)) - 0.83) < 1e-12
+    # crypto on 27 Dec 2026: 20 shuffled seeds of 0.827 +/- 0.060 put the version-4 bound at 1.009. A suite that tells
+    # the real days apart without one error still read "above band, not shuffled": the label was the bound's
+    z = np.random.RandomState(1).standard_normal(20)
+    z = (z - z.mean()) / z.std(ddof=1)
+    shuffled, null = [float(v) for v in 0.827 + 0.060 * z], [float(v) for v in 0.60 + 0.035 * z[::-1]]
+    crypto = {**record([1.0] * 20, null, shuffled), "game": "crypto"}
+    old = compute_verdict({**crypto, "pipeline": 2})
+    assert old["version"] == 4 and old["shuffled_threshold"] > 1 and old["above_null_band"], old
+    assert old["status"] == "cannot be decided" and old["undecidable"] and not old["survives_marginals_control"], old
+    # the same rule for a lottery record; a real mean inside a band that could have been passed is still within
+    assert compute_verdict({**crypto, "game": "lotto", "pipeline": 2})["status"] == "cannot be decided"
+    inside = compute_verdict({**crypto, "pipeline": 2, "runs": {**crypto["runs"], "real_vs_synthetic": record([0.6] * 20, null, null)["runs"]["real_vs_synthetic"]}})
+    assert inside["status"] == "within" and not inside["undecidable"], inside
+    # a null band that reaches the top decides nothing either (3 seeds far apart, k 5.2)
+    assert compute_verdict(record([0.99] * 3, [0.6, 0.75, 0.9], [0.6, 0.61, 0.6]))["status"] == "cannot be decided"
+    # pipeline 3: the bound is worked out on the logit scale, stays under the top and can be passed
+    new = compute_verdict({**crypto, "pipeline": 3})
+    json.dumps(new, allow_nan=False)
+    assert new["version"] == 5 and new["scale"] == "logit" and new["status"] == "above" and new["pipeline"] == 3, new
+    assert 0.92 < new["shuffled_threshold_plain"] < new["shuffled_threshold"] < 0.98 and "logit" in new["rule"], new
+    on_scale = [logit(v) for v in shuffled]
+    by_hand = statistics.fmean(on_scale) + 2.1934 * statistics.stdev(on_scale)
+    assert abs(new["shuffled_threshold_plain"] - from_logit(by_hand)) < 1e-3, (new["shuffled_threshold_plain"], from_logit(by_hand))
+    assert abs(new["shuffled_max_of_suite_sd"] - 0.060) < 1e-4 and 0 < new["null_threshold_se"] < 0.05, "the spread is the seeds' own"
+    # its status is its printed numbers', at the real crypto values too: 0.921 is under that bound, and says no more
+    real = compute_verdict({**crypto, "pipeline": 3, "runs": {**crypto["runs"], "real_vs_synthetic": record([0.921] * 20, null, null)["runs"]["real_vs_synthetic"]}})
+    assert real["status"] == "above band, not shuffled" and real["null_threshold"] < real["real_max_of_suite_mean"] < real["shuffled_threshold"], real
+    # one shuffled seed at 1.0 is clipped, not infinite; shuffled seeds that all reach the top leave nothing to pass
+    clipped = compute_verdict({**crypto, "pipeline": 3, "runs": {**crypto["runs"], "shuffled_vs_synthetic": record([0.5], null, shuffled[1:] + [1.0])["runs"]["shuffled_vs_synthetic"]}})
+    assert clipped["shuffled_threshold"] < 1 and not math.isnan(clipped["shuffled_threshold"]), clipped
+    full = compute_verdict({**crypto, "pipeline": 3, "runs": {**crypto["runs"], "shuffled_vs_synthetic": record([0.5], null, [1.0] * 20)["runs"]["shuffled_vs_synthetic"]}})
+    assert full["status"] == "cannot be decided", full
+    # too few draws and a failed suite come first, on this scale too
+    assert compute_verdict({**crypto, "pipeline": 3, "shape": {"windows_test": 112}})["status"] == "too few draws"
+    assert compute_verdict({**crypto, "pipeline": 3, "runs": {}})["status"] == "failed"
+    assert set(MEANING) == set(STATUSES) and "not temporal" not in MEANING["above band, not shuffled"]
+    # the split of the market's shuffled control is the split of the windows, and only the shuffled control gets it
+    assert first_heldout_draw(1000, 10) == 743
+    order = np.concatenate([np.arange(991), np.arange(991)])
+    _, _, held, _ = chronological_split(order[:, None].astype(float), order, order)
+    assert held.min() == 743, "the first held-out window starts at that draw"
+    asked = []
+    kept = globals()["control_draws"]
+    globals()["control_draws"] = lambda game, kind, seed, recent=None, split=None: (asked.append((game, kind, split and split(1000))), (None, planted_draws("pick3", "fair", 0, seed, 60)))[1]
+    try:
+        for game in ("crypto", "pick3"):
+            for kind in ("shuffled", "real"):
+                try:
+                    dataset(game, 10, (kind, 0), ("synthetic", 0), 1000)
+                except (KeyError, IndexError):
+                    pass      # the stand-in draws have pick3's three slots, crypto has five: only the calls are read
+    finally:
+        globals()["control_draws"] = kept
+    assert [a for a in asked if a[1] != "synthetic"] == [("crypto", "shuffled", 743), ("crypto", "real", None), ("pick3", "shuffled", None), ("pick3", "real", None)], asked
+    # the quantum models run at the pipeline's scale, whatever the served default is
+    scales = []
+    kept = globals()["fit_quantum_kernel"], globals()["fit_quantum_vqc"]
+    globals()["fit_quantum_kernel"] = globals()["fit_quantum_vqc"] = lambda X, y, params=None: scales.append(params)
+    try:
+        for scale in (QUANTUM_SCALE, MARKET_QUANTUM_SCALE):
+            for label in ("quantum_kernel", "quantum_vqc"):
+                classifiers(False, 0, scale)[label]().fit(None, None)
+    finally:
+        globals()["fit_quantum_kernel"], globals()["fit_quantum_vqc"] = kept
+    assert scales == [{"quantumKernel_encodingScale": 1.0}, {"quantumVqc_encodingScale": 1.0},
+                      {"quantumKernel_encodingScale": 0.2}, {"quantumVqc_encodingScale": 0.2}], scales
+
+
+def _self_check_reanalyze(record, real20, null20, shuffled20):
+    """--reanalyze on a folder of its own: every record keeps its pipeline and is read by the version that belongs to it."""
+    import contextlib
+    import io
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        for name, over in (("lotto", {}), ("crypto", {"game": "crypto", "pipeline": 3, "direct_tests": {"version": 1, "tests": []}}),
+                           ("shares", {"game": "shares"})):
+            with open(os.path.join(folder, f"{name}-w10.json"), "w") as handle:
+                json.dump({**record(real20, null20, shuffled20), **over}, handle)
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert reanalyze(folder) == 0
+        read = {}
+        for name in ("lotto", "crypto", "shares"):
+            with open(os.path.join(folder, f"{name}-w10.json")) as handle:
+                read[name] = json.load(handle)
+        # an older market record stays a version-4 reading: it is not compared with a pipeline-3 one
+        assert {name: (r["pipeline"], r["verdict"]["version"]) for name, r in read.items()} == {"lotto": (2, 4), "crypto": (3, 5), "shares": (2, 4)}, read
+        assert read["crypto"]["direct_tests"] == {"version": 1, "tests": []} and read["lotto"]["verdict"]["status"] == "above"
+
+
+def made_up_moves(days, slots, rng, repeat=0.0, together=False, drift=False):
+    """
+    Market bins without any direction (days x slots), for the clustering test's own checks. repeat: the share of days
+    whose moves keep the size of the day before (each with a new direction). together: every slot moves by the same size
+    on a day, as coins do. drift: the outer bins grow steadily likelier over the history, day-to-day order apart.
+    """
+    size = rng.integers(0, 5, size=(days, 1 if together else slots))
+    if drift:
+        # from mostly small to mostly large moves over the whole history
+        lean = np.linspace(-1, 1, days)[:, None]
+        size = np.clip(np.floor(5 * rng.random(size.shape) ** np.exp(-0.8 * lean)), 0, 4).astype(int)
+    size = np.broadcast_to(size, (days, slots)).copy()
+    for t in np.flatnonzero(rng.random(days) < repeat):
+        if t:
+            size[t] = size[t - 1]
+    up = rng.random((days, slots)) < 0.5
+    return np.where(up, 5 + size, 4 - size)
+
+
+def _self_check_cluster(histories=120):
+    """
+    size_cluster_test on made-up days: a planted clustering is found, days without order are not called clustered - with
+    the slots moving on their own, moving together, and on a slow drift. A few hundred shuffles a history (seconds); the
+    rates of the build are in the comment.
+    """
+    rng = np.random.default_rng(28)
+    moves = made_up_moves(1000, 5, rng, repeat=0.3)
+    found = size_cluster_test(moves, permutations=500)
+    assert found["clusters"] and 0.2 < found["size"] < 0.4 and found["p"] == found["p_holm"] < 0.01, found
+    assert found == size_cluster_test(moves, permutations=500), "the same days read the same"
+    # the direction is not read: every move turned round gives the same figures
+    assert size_cluster_test(9 - moves, permutations=500) == found
+    assert size_cluster_test(moves[:99]) is None and size_cluster_test(np.full((200, 5), 4)) is None
+    alarms = {}
+    for name, how in (("apart", {}), ("together", {"together": True}), ("drifting", {"drift": True, "together": True})):
+        alarms[name] = sum(size_cluster_test(made_up_moves(1000, 5, rng, **how), permutations=200)["clusters"] for _ in range(histories))
+        # 1% of 120 is 1.2; six or more has a chance of 0.2%
+        assert alarms[name] <= 5, (name, alarms)
+    # the drift is what the blocks are for: shuffled freely, the same histories read as clustered
+    drifting = [made_up_moves(1000, 5, rng, drift=True) for _ in range(10)]
+    assert sum(size_cluster_test(m, block=500, permutations=200)["clusters"] for m in drifting) >= 5
+    # smallest_detected is what it says: histories with that clustering planted are found about 80% of the time
+    sees = size_cluster_test(made_up_moves(1000, 5, rng, together=True), permutations=500)["smallest_detected"]
+    seen = sum(size_cluster_test(made_up_moves(1000, 5, rng, repeat=sees, together=True), permutations=200)["clusters"] for _ in range(60)) / 60
+    assert 0.6 <= seen <= 0.95, (sees, seen)
+    return f"a planted clustering is found, days in random order ring in {sum(alarms.values())} of {3 * histories} histories, a size of {sees:.2f} seen in {seen:.0%}"
 
 
 def _self_check_features_and_split():
@@ -1140,7 +1427,9 @@ def _self_check_planted(seeds=(1, 2, 3, 4, 5, 6)):
     assert serial["shape"]["windows_purged"] == 18 and serial["shape"]["features"] == 48 and v["pipeline"] == PIPELINE_VERSION
     frequency = planted_record("lotto", "frequency", 2.0, list(seeds), null_runs=cache)
     f = frequency["verdict"]
-    assert f["status"] == "above band, not shuffled" and f["above_null_band"], verdict_line(frequency)
+    # never "above", whichever of the two the shuffled bound gives: on six seeds (k 2.86) it can lie past 1 (2026-12-28)
+    assert f["status"] in ("above band, not shuffled", "cannot be decided") and f["above_null_band"], verdict_line(frequency)
+    assert (f["status"] == "cannot be decided") == (f["shuffled_threshold"] >= 1) and not f["survives_marginals_control"], verdict_line(frequency)
     assert f["shuffled_max_of_suite_mean"] > f["null_threshold"], "a frequency bias survives the reordering"
     assert f["null_max_of_suite_mean"] == v["null_max_of_suite_mean"], "one null band for both plants"
     # the negative control: a third fair history against the same fair ones stays under the bound
@@ -1187,7 +1476,7 @@ def run_game(game, window, draws, seeds, skip_quantum):
     the run goes on, rather than an assert costing the rest of the Sunday's games over metadata (27 Oct 2026).
     """
     record = {"game": game, "window": window, "draws": draws,
-              "repetitions": len(seeds), "seeds": seeds, "quantum": not skip_quantum, "pipeline": PIPELINE_VERSION,
+              "repetitions": len(seeds), "seeds": seeds, "quantum": not skip_quantum, "pipeline": pipeline_of(game),
               "generated_at": datetime.now().isoformat(timespec="seconds"), "runs": {}}
     for name in COMPARISONS:
         per_seed = []
@@ -1208,8 +1497,13 @@ def run_game(game, window, draws, seeds, skip_quantum):
             spread = f" +/- {statistics.stdev(aucs):.3f}" if len(aucs) > 1 else ""
             print(f"    {label:<20} AUC {statistics.fmean(aucs):.3f}{spread}")
     record["verdict"] = compute_verdict(record)
-    # the exact direct tests beside Q2's verdict: a hook until the next research build (None = not available)
-    record["direct_tests"] = direct_tests(game, draws)
+    # the direct tests beside Q2's verdict: the market games' clustering of the size of moves (None = not available)
+    try:
+        record["direct_tests"] = direct_tests(game, draws)
+    except Exception as exc:
+        # an hour of Q2 is not lost over it: the record says there is none
+        record["direct_tests"] = None
+        print(f"  the direct test failed: {type(exc).__name__}: {exc}")
     return record
 
 
@@ -1235,8 +1529,11 @@ MEANING = {
               "not a negative result, no result.",
     "within": "no evidence: the real comparison does not clear the bound one run on two histories known to be "
               "identical in law stays under. That rules out only what this experiment can see (smallest_detected).",
-    "above band, not shuffled": "not temporal: the real draws reordered keep the same separation, so whatever is "
-                                "being detected is a marginal or a rule, not next-draw dependence.",
+    "above band, not shuffled": "the real draws differ from fair ones, but not clearly more than the same draws "
+                                "reordered: frequencies or a rule explain it, and whether the order adds to it this "
+                                "test cannot tell.",
+    "cannot be decided": "a bound the real draws were held against is not under the highest score there is, so no "
+                         "data could have passed it: no result, neither for nor against an order.",
     "above": "above both controls. Before calling this evidence, check the README's list: rule changes in the "
              "window, range changes, sorted-versus-drawn order, missing or duplicated records, and the synthetic "
              "generator itself.",
@@ -1294,6 +1591,10 @@ def main():
         print(f"  -> {verdict['status']}: {MEANING[verdict['status']]}")
         if verdict["status"] == "within" and verdict.get("smallest_detected"):
             print(f"     {smallest_detected_line(verdict['smallest_detected'])}")
+        for test in (record["direct_tests"] or {}).get("tests", []):
+            print(f"  direct test, {test['name']}: {'clusters' if test['clusters'] else 'no clustering shown'}, size "
+                  f"{test['size']:+.3f} (p {test['p']:.4f}, seen from {test['smallest_detected']:.3f} on, blocks of "
+                  f"{test['block']}, {test['draws']} draws) - says nothing about up or down")
     print(f"\nRecords written to {os.path.relpath(RESULT_DIR)}/")
     return 0
 

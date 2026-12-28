@@ -214,6 +214,10 @@ writeServed(served0);
     && after.tuningGate['GNN Model'].applied.hyperopt === r.id && after.tuningGate['GNN Model'].applied.changedSince[0] === 'gnn_dropout', 'the gate record says it was applied by hand, against the gate');
   ok(hyperopts.readRecord(root, r.id).applied.by === 'tester', 'the hyperopt record says so');
   ok(hyperopts.apply(root, r.id, { what: 'challenger' }, 'tester', t0, { lockHolder: () => null }).status === 409, 'applied once only');
+  // the row trains from new weights once, as after a manual value on Parameters (28 Dec 2026)
+  const overridesOf = () => JSON.parse(fs.readFileSync(path.join(root, 'config', 'paramOverrides.json'), 'utf-8')).games;
+  ok(/GNN trains from new weights on the next lottery run \(06:00\)/.test(a.message) && overridesOf().lotto.fresh['GNN Model'] === t0.toISOString()
+    && Object.keys(overridesOf().lotto.fresh).length === 1, `an applied deep-learning setting asks for fresh weights: ${a.message}`);
   ok(Object.keys(hyperopts.viewOf(root, hyperopts.readRecord(root, r.id), state, { full: true }).apply).length === 0, 'and nothing more to apply');
 
   // a gate that replaced: its parameters are applied as the tuner would have written them
@@ -225,6 +229,34 @@ writeServed(served0);
   ok(hyperopts.apply(root, r2.id, { what: 'challenger' }, 'tester', t0, { lockHolder: () => null }).status === 409, 'and not as "against the gate"');
   a = hyperopts.apply(root, r2.id, { what: 'gate' }, 'tester', t0, { lockHolder: () => null });
   ok(a.ok && readServed().gnn_gcnUnits === 96 && readServed().tuningGate['GNN Model'].decision === 'replaced' && readServed().tuningGate['GNN Model'].reason === 'beats both', 'the gate\'s result is written with its own record');
+
+  // which rows an Apply trains from new weights: those whose served settings change, and no other (28 Dec 2026)
+  {
+    const froot = path.join(tmp, 'freshapply');
+    fs.mkdirSync(path.join(froot, 'config'), { recursive: true });
+    const lstmServed = { yearsOfHistory: 10, lstm_units: 32, windowSize: 12, learningRate: 0.001, labelSmoothing: 0.05, optimizer_type: 'adagrad' };
+    let n = 0;
+    const applied = (values, manual = null) => {
+      n += 1;
+      fs.writeFileSync(path.join(froot, 'bestParams_lotto.json'), JSON.stringify(lstmServed));
+      fs.writeFileSync(path.join(froot, 'config', 'paramOverrides.json'), JSON.stringify({ version: 1, games: manual ? { lotto: { overrides: manual } } : {} }));
+      const rec = hyperopts.start(froot, { game: 'lotto', model: 'lstm_model', aim: 'skill' }, 'tester', W, new Date(Date.UTC(2026, 11, 28, 12, 0, n)));
+      fs.writeFileSync(path.join(froot, 'config', 'hyperopts', `${rec.id}.result.json`), JSON.stringify({ studies: { 'lotto-lstm_model-skill': {
+        status: 'done', decision: 'replaced', reason: 'r', params: values, record: { decision: 'replaced', reason: 'r' } } } }));
+      fs.writeFileSync(path.join(froot, 'config', 'hyperopts', `${rec.id}.json`), JSON.stringify({ ...hyperopts.readRecord(froot, rec.id), status: 'done' }));
+      const res = hyperopts.apply(froot, rec.id, { what: 'gate' }, 'tester', t0, { lockHolder: () => null });
+      const game = JSON.parse(fs.readFileSync(path.join(froot, 'config', 'paramOverrides.json'), 'utf-8')).games.lotto || {};
+      return { res, fresh: Object.keys(game.fresh || {}).sort().join(', '), overrides: game.overrides };
+    };
+    let f = applied({ learningRate: 0.0005, lstm_units: 32 });
+    ok(f.res.ok && f.fresh === 'LSTM Base Model, LSTM Smoothed Model' && /LSTM Base, LSTM Smoothed train from new weights/.test(f.res.message), `the LSTM study's settings are two rows': ${f.res.message}`);
+    f = applied({ labelSmoothing: 0.02 });
+    ok(f.fresh === 'LSTM Smoothed Model' && /LSTM Smoothed trains from new weights/.test(f.res.message), 'the smoothing is read by one of them');
+    f = applied({ learningRate: 0.001, lstm_units: 32, optimizer_type: 'adam', batchSize: hyperopts.defaultOf('lstm_model', 'batchSize') });
+    ok(f.res.ok && f.fresh === '' && !/new weights/.test(f.res.message), `the values served already, a key nothing reads and a code default written out: nothing retrains: ${f.res.message}`);
+    f = applied({ learningRate: 0.0005 }, { learningRate: { value: 0.002, rows: ['LSTM Base Model', 'LSTM Smoothed Model'] } });
+    ok(f.res.ok && f.fresh === '' && f.overrides.learningRate.value === 0.002, 'a manual value hides the applied one: nothing changes for the row, and the manual value stays');
+  }
 
   // cancel and stop
   const r3 = hyperopts.start(root, { game: 'keno', model: 'lstm_model' }, 'tester', W, new Date('2026-11-11T12:00:02Z'));
@@ -280,19 +312,16 @@ writeServed(served0);
       'the rows\' code versions and the shapes\' values are src/PlantedControl\'s (25 Dec 2026)');
     ok(JSON.stringify(pyRows.setRows) === JSON.stringify(hyperopts.PLANTED_SET_NETWORK) && JSON.stringify(pyRows.setGames) === JSON.stringify(hyperopts.SET_GAMES),
       'the rows that are another network on the set games are src/PlantedControl\'s');
-    // the page keeps the same list by display name, for a row that has no control yet
-    const plantedPage = fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', 'planted.tsx'), 'utf-8');
-    const pageList = (name) => ((plantedPage.match(new RegExp(`^const ${name} = \\[(.*)\\];$`, 'm')) || [])[1] || '').split(', ').map((x) => x.replace(/'/g, ''));
-    ok(JSON.stringify(pageList('SET_NETWORK_ROWS')) === JSON.stringify(hyperopts.PLANTED_SET_NETWORK.map((m) => hyperopts.PLANTED_ROWS[m][0])) && JSON.stringify(pageList('SET_GAMES')) === JSON.stringify(hyperopts.SET_GAMES),
-      `the Models page names the same rows and games: ${pageList('SET_NETWORK_ROWS')}`);
+    ok(hyperopts.PLANTED_CODE.gnn_model && hyperopts.PLANTED_CODE.unified_lstm_tcn_model && !('lstm_model' in hyperopts.PLANTED_CODE), 'the versions are the marks in the rows\' own modules (2026-12-28); the LSTM rows have none');
     ok(hyperopts.defaultOf('tcn_model', 'tcn_windowSize') === 4 && hyperopts.defaultOf('gnn_model', 'gnn_numGcnLayers') === 1 && hyperopts.defaultOf('unified_lstm_tcn_model', 'unifiedLstmTcn_windowSize') === 12
       && hyperopts.defaultOf('transformer_model', 'transformer_windowSize') === 30 && hyperopts.defaultOf('lstm_model', 'windowSize') === 10 && hyperopts.defaultOf('tcn_model', 'windowSize') === undefined,
     'a row\'s code default: its own, else the shared one; the LSTM rows\' bare keys');
 
+    const ultCode = { codeVersion: hyperopts.PLANTED_CODE.unified_lstm_tcn_model };
     const control = (over = {}) => ({
       version: 1, at: '2026-12-23T10:00:00+00:00', model: 'unified_lstm_tcn_model', row: 'UnifiedLstmTcn Model', shape: 'pick3', mode: 'ladder', status: 'blind', passed: false, blind: true,
       weakest: null, strongest: 0.5, cross: null, null: null, seedCount: 3, days: 2, epochs: 60, trainSeconds: 240, device: 'gpu', seconds: 1500, validationShare: 0.2,
-      settings: { unifiedLstmTcn_windowSize: 60, unifiedLstmTcn_learningRate: 0.0003, unifiedLstmTcn_dropout: 0.3, unifiedLstmTcn_batchSize: 32 }, atDefault: ['batchSize', 'dropout'],
+      settings: { unifiedLstmTcn_windowSize: 60, unifiedLstmTcn_learningRate: 0.0003, unifiedLstmTcn_dropout: 0.3, unifiedLstmTcn_batchSize: 32, ...ultCode }, atDefault: ['batchSize', 'dropout'],
       label: 'blind at these settings', of: 'gate', game: 'pick3', cells: [{ plant: 'lag1', rho: 0.5, learns: 0, seeds: 3, passed: false, recovered: 0.002, achievable: 0.6257 }], ...over,
     });
     const seen = (over = {}) => control({ status: 'passed', passed: true, blind: false, weakest: 0.2, label: 'sees a planted signal down to rho 0.2',
@@ -306,21 +335,25 @@ writeServed(served0);
     ok(!hyperopts.plantedCurrent(control({ model: 'nope' }), servedPick3) && !hyperopts.plantedCurrent(null, servedPick3) && !hyperopts.plantedCurrent({ model: 'tcn_model' }, servedPick3), 'no record, an unknown row, no settings: never current');
 
     // the version of a row's code (25 Dec 2026): a control of the network before the change is not the served row's
+    const ofLstm = (settings) => control({ model: 'lstm_model', settings: { windowSize: 10, ...settings } });
     for (const [model, row, key, window] of [['gnn_model', 'GNN', 'gnn_windowSize', 12], ['transformer_model', 'Transformer', 'transformer_windowSize', 30], ['tcn_model', 'TCN', 'tcn_windowSize', 4]]) {
       const code = hyperopts.PLANTED_CODE[model];
       const of = (settings) => control({ model, settings: { [key]: window, ...settings } });
       ok(code && hyperopts.plantedCurrent(of({ codeVersion: code }), {}) && !hyperopts.plantedCurrent(of({}), {}) && !hyperopts.plantedCurrent(of({ codeVersion: '2026-01-01' }), {})
-        && !hyperopts.plantedCurrent(control({ settings: { ...control().settings, codeVersion: code } }), servedPick3), 'a control of another version of the code, or of none, is stale; so is a version on a row that has none');
+        && hyperopts.plantedCurrent(ofLstm({}), {}) && !hyperopts.plantedCurrent(ofLstm({ codeVersion: code }), {}), 'a control of another version of the code, or of none, is stale; so is a version on a row that has none');
       const v = (r, current) => hyperopts.plantedView(r, current).outdated;
       const on = hyperopts.plantedView(of({ codeVersion: code }), true, 'keno');
       ok(on.current === false && on.outdated === 'network' && on.label === hyperopts.PLANTED_STALE && hyperopts.plantedView(of({ codeVersion: code }), true, 'pick3').current === true
-        && hyperopts.plantedView(control(), true, 'keno').current === true, `the ${row}'s control does not speak for a set game, where it is another network; other rows' do`);
+        && hyperopts.plantedView(ofLstm({}), true, 'keno').current === true, `the ${row}'s control on Pick3's draws does not speak for a set game, where it is another network; the LSTM's does`);
+      // on the game's own shape it does (2026-12-28)
+      const own = hyperopts.plantedView({ ...of({ codeVersion: code }), shape: 'keno', words: 'sees it' }, true, 'keno');
+      ok(own.current === true && own.outdated === null && own.words === 'sees it' && own.shape === 'keno', `the ${row}'s control on Keno's own shape speaks for Keno`);
       ok(v(of({}), false) === 'code' && v(of({ codeVersion: code, [key]: 6 }), false) === 'settings' && v(of({ codeVersion: code }), true) === null, 'the view says which of the two changed');
     }
     // the reader's words (25 Dec 2026): Python's reader_words on the record; a record from before them reads the same from its cells
     {
       const cases = [control(), seen(), seen({ weakest: 0.1, cells: seen().cells.map((c) => ({ ...c, passed: true })) }), seen({ null: false }),
-        seen({ weakest: 0.05, cells: [{ plant: 'lag1', rho: 0.05, learns: 3, seeds: 3, passed: true }, { plant: 'lag1', rho: 0.025, learns: 0, seeds: 3, passed: false }] }), seen({ shape: 'lotto6' }), seen({ shape: 'joker6' })];
+        seen({ weakest: 0.05, cells: [{ plant: 'lag1', rho: 0.05, learns: 3, seeds: 3, passed: true }, { plant: 'lag1', rho: 0.025, learns: 0, seeds: 3, passed: false }] }), seen({ shape: 'custom' }), seen({ shape: 'joker6' })];
       const py = JSON.parse(execFileSync('python3', ['-c', 'import json, sys; from src import PlantedControl as p; print(json.dumps([p.reader_words(r) for r in json.load(sys.stdin)]))'],
         { cwd: path.join(__dirname, '..'), encoding: 'utf-8', input: JSON.stringify(cases), stdio: ['pipe', 'pipe', 'ignore'] }));
       ok(JSON.stringify(cases.map(hyperopts.plantedWords)) === JSON.stringify(py) && py[1] === 'sees a digit that follows the previous one 28% of the time instead of 10%, not 19%'
@@ -344,7 +377,7 @@ writeServed(served0);
     // ... until a control of the served settings is run by hand (python3 -m src.PlantedControl --game pick3 --model ... --record)
     fs.writeFileSync(path.join(proot, hyperopts.PLANTED_FILE), JSON.stringify({ version: 1, controls: {
       'pick3/unified_lstm_tcn_model': seen({ at: '2026-12-23T12:00:00+00:00', of: 'served', settings: { ...control().settings, unifiedLstmTcn_windowSize: 10 } }),
-      'pick3/gnn_model': control({ model: 'gnn_model', status: 'error', passed: null, blind: null }), 'lotto/autoencoder_model': seen({ model: 'autoencoder_model', settings: { autoencoder_windowSize: 4 } }) } }));
+      'pick3/gnn_model': control({ model: 'gnn_model', status: 'error', passed: null, blind: null }), 'lotto/autoencoder_model': seen({ model: 'autoencoder_model', shape: 'lotto', settings: { autoencoder_windowSize: 4, ...(hyperopts.PLANTED_CODE.autoencoder_model ? { codeVersion: hyperopts.PLANTED_CODE.autoencoder_model } : {}) } }) } }));
     rows = hyperopts.plantedRows(proot, 'pick3');
     ok(rows['UnifiedLstmTcn Model'].current && rows['UnifiedLstmTcn Model'].passed && !rows['UnifiedLstmTcn Model'].blind && rows['UnifiedLstmTcn Model'].weakest === 0.2
       && rows['UnifiedLstmTcn Model'].label === 'sees a planted signal down to rho 0.2' && rows['UnifiedLstmTcn Model'].of === 'served' && !('GNN Model' in rows),
@@ -355,12 +388,38 @@ writeServed(served0);
       `every game with a control (the Autoencoder's at its code default window): ${JSON.stringify(Object.keys(all))}`);
     fs.rmSync(path.join(proot, 'config', 'paramOverrides.json'));
 
+    // the boosting rows' control (2026-12-28): Python makes and stores the record, the page's view reads it as current while its
+    // settings are served - a key the file does not hold at the code default - and stale after a change
+    {
+      const table = JSON.parse(execFileSync('python3', ['-c', `import json, sys
+from src import BoostingBase as b, PlantedControl as p
+root = sys.argv[1]
+served = {"catBoostEstimators": 50, "catBoostMaxdepth": 2}
+made = b.boosting_row_control("keno", "CatBoost Model", served=served, log=lambda *_: None,
+                              runner=lambda plant, rho, seed: ([6, 5] * 60 if plant == "null" else [12, 11] * 60, None if plant == "null" else [12, 13] * 60, 9))
+p.save_record(root, "keno", made)
+json.dump(served, open(root + "/bestParams_keno.json", "w"))
+defaults = {suffix: value for suffix, _, value in b.BOOSTING_PARAM_SUFFIXES if suffix in b.CONTROL_SUFFIXES}
+print("TABLE" + json.dumps({"rows": {v[2]: [k, v[2]] for k, v in b.CONTROL_ROWS.items()}, "defaults": defaults, "code": b.CONTROL_CODE, "status": made["status"], "tilt": made["tilt"]}))`, proot],
+      { cwd: path.join(__dirname, '..'), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).split('TABLE')[1]);
+      ok(JSON.stringify(table.rows) === JSON.stringify(hyperopts.BOOST_ROWS) && JSON.stringify(table.code) === JSON.stringify(hyperopts.BOOST_CODE)
+        && Object.keys(table.defaults).every((k) => table.defaults[k] === hyperopts.BOOST_DEFAULTS[k]) && Object.keys(table.defaults).length === Object.keys(hyperopts.BOOST_DEFAULTS).length,
+      `the boosting rows, their versions and their defaults are src/BoostingBase's: ${JSON.stringify(table)}`);
+      const cat = hyperopts.plantedAll(proot).keno['CatBoost Model'];
+      ok(table.status === 'passed' && cat.current && cat.passed && cat.shape === 'keno' && /^sees a number that follows one of the previous draw/.test(cat.words) && cat.cells.some((x) => x.plant === 'tilt' && x.passed),
+        `a recorded boosting control reaches the Models page: ${JSON.stringify(cat)}`);
+      const changed = (values) => { fs.writeFileSync(path.join(proot, 'bestParams_keno.json'), JSON.stringify(values)); return hyperopts.plantedRows(proot, 'keno')['CatBoost Model']; };
+      ok(changed({ catBoostEstimators: 50, catBoostMaxdepth: 2, catBoostLearningRate: 0.1, catBoostTopK: 9 }).current === true
+        && changed({ catBoostEstimators: 20, catBoostMaxdepth: 2 }).outdated === 'settings', 'a default written out changes nothing, another number of trees does');
+      fs.rmSync(path.join(proot, 'bestParams_keno.json'));
+    }
+
     // a study's view carries the control of what the run would write, and Apply keeps it only when it ran at what is written
     pfile({ ...servedPick3 });
     const s1 = hyperopts.start(proot, { game: 'pick3', model: 'unified_lstm_tcn_model', aim: 'skill' }, 'tester', W, new Date('2026-12-23T12:00:00Z'));
     const key = 'pick3-unified_lstm_tcn_model-skill';
     const done = (over) => fs.writeFileSync(path.join(proot, 'config', 'hyperopts', `${s1.id}.result.json`), JSON.stringify({ studies: { [key]: { status: 'done', ...over } } }));
-    const kept = control({ of: 'challenger', settings: { unifiedLstmTcn_windowSize: 20, unifiedLstmTcn_learningRate: 0.0003, unifiedLstmTcn_dropout: 0.5, unifiedLstmTcn_batchSize: 32 } });
+    const kept = control({ of: 'challenger', settings: { unifiedLstmTcn_windowSize: 20, unifiedLstmTcn_learningRate: 0.0003, unifiedLstmTcn_dropout: 0.5, unifiedLstmTcn_batchSize: 32, ...ultCode } });
     // the gate kept what is served: the record carries the served settings' control (here: the blind one of window 60), this run's best trial's is beside it
     done({ decision: 'kept', reason: 'inside the margin', params: null, challengerParams: { unifiedLstmTcn_windowSize: 20, unifiedLstmTcn_dropout: 0.5 }, planted: kept,
       record: { decision: 'kept', reason: 'inside the margin', planted_control: control(), planted_challenger: kept } });
@@ -377,7 +436,7 @@ writeServed(served0);
     // the gate served the defaults back and the best trial is applied against it: the run's control was of the defaults
     pfile({ ...servedPick3 });
     const s2 = hyperopts.start(proot, { game: 'pick3', model: 'unified_lstm_tcn_model', aim: 'skill' }, 'tester', W, new Date('2026-12-23T12:00:01Z'));
-    const ofGate = seen({ of: 'gate', settings: { unifiedLstmTcn_windowSize: 12, unifiedLstmTcn_learningRate: 0.0003, unifiedLstmTcn_dropout: 0.3, unifiedLstmTcn_batchSize: 32 } });
+    const ofGate = seen({ of: 'gate', settings: { unifiedLstmTcn_windowSize: 12, unifiedLstmTcn_learningRate: 0.0003, unifiedLstmTcn_dropout: 0.3, unifiedLstmTcn_batchSize: 32, ...ultCode } });
     fs.writeFileSync(path.join(proot, 'config', 'hyperopts', `${s2.id}.result.json`), JSON.stringify({ studies: { [key]: { status: 'done', decision: 'reverted', reason: 'the defaults score above what is served',
       params: { unifiedLstmTcn_windowSize: 12 }, challengerParams: { unifiedLstmTcn_windowSize: 4, unifiedLstmTcn_dropout: 0.1 }, planted: ofGate, record: { decision: 'reverted', planted_control: ofGate } } } }));
     fs.writeFileSync(path.join(proot, 'config', 'hyperopts', `${s2.id}.json`), JSON.stringify({ ...hyperopts.readRecord(proot, s2.id), status: 'done' }));

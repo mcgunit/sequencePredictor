@@ -336,7 +336,7 @@ function RandomnessDrawer({ game, meta, onClose }: { game: string; meta: Randomn
               </Scroll>
             </Section>
           ) : null}
-          <Section title="Q2 randomness" aside={d.q2 ? <Chip kind={d.q2.status === 'above' ? 'hi' : d.q2.status === 'too few draws' ? 'dim' : 'flat'}>{d.q2.status}</Chip> : null}>
+          <Section title="Q2 randomness" aside={d.q2 ? <Chip kind={d.q2.status === 'above' ? 'hi' : d.q2.status === 'too few draws' || d.q2.status === 'cannot be decided' ? 'dim' : 'flat'}>{d.q2.status}</Chip> : null}>
             {d.q2 ? (
               <p className="line">
                 {/* k: the record's own, from its seed count (rule 2, 1 Nov 2026 on); 2 under the old rule */}
@@ -345,6 +345,7 @@ function RandomnessDrawer({ game, meta, onClose }: { game: string; meta: Randomn
                 {d.q2.bandK !== null ? fixed(d.q2.bandK, 2) : d.q2.rule >= 2 ? DASH : '2'} sd) · shuffled {fixed(d.q2.shuffled)}
                 {d.q2.shuffledThreshold !== null ? `, bound ${fixed(d.q2.shuffledThreshold)}` : ''} · {d.q2.seeds ?? DASH} seeds · {d.q2.windowsTest ?? DASH} test windows
                 {d.q2.fewWindows ? ` (under ${d.q2.minWindows ?? DASH}: too few draws)` : ''}
+                {d.q2.status === 'cannot be decided' ? ' · cannot be decided: no score could have passed the bound' : ''}
                 {d.q2.status === 'failed' ? ' · failed: a comparison scored under 2 seeds' : ''} · {stamp(d.q2.at)}
               </p>
             ) : (

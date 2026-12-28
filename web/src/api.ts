@@ -753,7 +753,19 @@ export interface Q0 {
   bandUnreadable: boolean; // no band: a NullControls record is there but did not load
 }
 // failed: a comparison scored fewer than 2 seeds, so the run has no band (never read as within)
-export type Q2Status = 'above' | 'within' | 'too few draws' | 'above band, not shuffled' | 'failed';
+// cannot be decided (2026-12-28): a bound the real mean was held against is not under the highest score there is
+export type Q2Status = 'above' | 'within' | 'too few draws' | 'above band, not shuffled' | 'cannot be decided' | 'failed';
+// a market game's direct test beside Q2 (2026-12-28): does the size of moves cluster from one day or week to the next. size:
+// that correlation, less what a slow drift alone gives; sees: the size it finds in 80% of histories this long. No signal
+export interface SizeCluster {
+  clusters: boolean;
+  size: number;
+  p: number;
+  sees: number | null;
+  alpha: number | null;
+  draws: number | null;
+  block: number | null;
+}
 export interface Q2 {
   status: Q2Status;
   rule: number; // the verdict version it was read under: 1 = mean + 2 sd of 3 seeds (to 25 Oct 2026), 2 = bounds from the seed count
@@ -772,6 +784,7 @@ export interface Q2 {
   drawsUsed: number | null; // the draws the windows actually came from (short histories use fewer)
   quantum: boolean;
   at: string | null;
+  direct: SizeCluster | null; // null: a lottery game, or a record from before 2026-12-28
 }
 export interface FcVariant {
   key: string; // lr gb qk qv svm
@@ -993,6 +1006,7 @@ export interface Q2Full extends Q2 {
   sees: Q2Sees | null; // what a "within" rules out (rule 4; null: not measured for this game)
   aboveBand: boolean;
   survivesShuffled: boolean;
+  scale: 'logit' | 'auc'; // what the means and bounds were worked out on (rule 5: the logit, given back as AUCs)
 }
 export interface FcVariantFull {
   key: string;
@@ -1125,6 +1139,13 @@ export interface ModelsGameSummary {
 }
 // A deep-learning row's newest learning check (src/LearningCheck.py, 25 Oct 2026): 'counts-only' is the "no better
 // than the frequencies" label; the losses are cross-entropy summed over the heads, without the L2 term. A label only.
+export interface InputReading {
+  z: number;
+  reads: boolean;
+  rowHit: number;
+  countsHit: number;
+  draws: number;
+}
 export interface LearningCheck {
   verdict: 'learns' | 'counts-only' | 'unchecked'; // unchecked: the row trains on every draw (validation share 0)
   valLoss: number | null;
@@ -1139,6 +1160,10 @@ export interface LearningCheck {
   // the smallest pattern a perfect reader could show on these windows: a value that follows the previous one on `chance`
   // of the draws instead of `fair` (positional games with about equally likely values only; null elsewhere)
   bestCase: { rho: number; chance: number; fair: number } | null;
+  // the second reading on the set games (2026-12-28): whether the numbers the row leans towards are the ones drawn, z over
+  // `draws` windows (reads: above 3), with the shares of the drawn numbers in the row's own top and in the most frequent
+  // numbers. null on the positional games and for a check of before
+  inputReading: InputReading | null;
   date: string | null; // the day file that carries it: the newest draw the check's data runs to
   // 'training' (20 Dec 2026): a row with validation share 0 read on all its training windows - 'counts-only' (its
   // loss there not below the training frequencies') or 'unchecked', never 'learns'; its numbers are in training (null
@@ -1215,6 +1240,7 @@ export interface TrainingRecord {
   restored: boolean;
   validationShare: number | null;
   date: string | null;
+  challenge: 'fresh' | 'stored' | null; // the run also tried a fresh start: whose weights were kept (2026-12-28)
 }
 export interface MultiPick {
   draw: number;
@@ -2016,7 +2042,7 @@ function q0Of(v: unknown): Q0 {
     bandUnreadable: bool(r.bandUnreadable),
   };
 }
-const Q2_STATUS: Q2Status[] = ['above', 'within', 'too few draws', 'above band, not shuffled', 'failed'];
+const Q2_STATUS: Q2Status[] = ['above', 'within', 'too few draws', 'above band, not shuffled', 'cannot be decided', 'failed'];
 // a status this page does not know is no reading: 'failed', never a clean 'within'
 const q2StatusOf = (v: unknown): Q2Status => (Q2_STATUS.includes(v as Q2Status) ? (v as Q2Status) : 'failed');
 function q2SeesOf(v: unknown): Q2Sees | null {
@@ -2024,6 +2050,12 @@ function q2SeesOf(v: unknown): Q2Sees | null {
   const s = o(v);
   const kind = (x: unknown) => (has(x) ? { smallest: opt(o(x).smallest), unit: str(o(x).unit) } : null);
   return { share: opt(s.share), measured: ostr(s.measured), frequency: kind(s.frequency), serial: kind(s.serial) };
+}
+function sizeClusterOf(v: unknown): SizeCluster | null {
+  const r = o(v);
+  const size = opt(r.size);
+  const p = opt(r.p);
+  return size === null || p === null ? null : { clusters: bool(r.clusters), size, p, sees: opt(r.sees), alpha: opt(r.alpha), draws: opt(r.draws), block: opt(r.block) };
 }
 function q2Of(v: unknown): Q2 | null {
   if (!has(v)) return null;
@@ -2046,6 +2078,7 @@ function q2Of(v: unknown): Q2 | null {
     drawsUsed: opt(r.drawsUsed),
     quantum: bool(r.quantum),
     at: ostr(r.at),
+    direct: sizeClusterOf(r.direct),
   };
 }
 function fcOf(v: unknown): Fc | null {
@@ -2254,7 +2287,7 @@ function normControlsGame(raw: unknown, game: string): ControlsGameView {
       seedsScored: has(x.seedsScored) ? { real: opt(o(x.seedsScored).real), null: opt(o(x.seedsScored).null), shuffled: opt(o(x.seedsScored).shuffled) } : null,
       perSeed: { real: nums(ps.real), null: nums(ps.null), shuffled: nums(ps.shuffled) },
       independentWindows: opt(x.independentWindows), sees: q2SeesOf(x.sees),
-      aboveBand: bool(x.aboveBand), survivesShuffled: bool(x.survivesShuffled),
+      aboveBand: bool(x.aboveBand), survivesShuffled: bool(x.survivesShuffled), scale: x.scale === 'logit' ? 'logit' : 'auc',
     };
   }
   const fcBase = fcOf(r.fc);
@@ -2340,7 +2373,7 @@ function trainingRecordOf(v: unknown): TrainingRecord | null {
   return {
     epochs: opt(t.epochs), cumulativeEpochs: total, runs: opt(t.runs), freshStart: ostr(t.freshStart), countedFrom: ostr(t.countedFrom),
     fittedThrough: ostr(t.fittedThrough), warmStart: bool(t.warmStart), liveWeights: t.liveWeights !== false, restored: bool(t.restored),
-    validationShare: opt(t.validationShare), date: ostr(t.date),
+    validationShare: opt(t.validationShare), date: ostr(t.date), challenge: t.challenge === 'fresh' || t.challenge === 'stored' ? t.challenge : null,
   };
 }
 // {key: number} when every key holds a number, else null
@@ -2348,6 +2381,11 @@ function numbersOf<K extends string>(v: unknown, keys: K[]): Record<K, number> |
   const r = o(v);
   const out = keys.map((k) => [k, opt(r[k])] as const);
   return has(v) && out.every(([, x]) => x !== null) ? (Object.fromEntries(out) as Record<K, number>) : null;
+}
+function inputReadingOf(v: unknown): InputReading | null {
+  const n = numbersOf(v, ['z', 'rowHit', 'countsHit', 'draws']);
+  const reads = o(v).reads;
+  return n && typeof reads === 'boolean' ? { ...n, reads } : null;
 }
 function learningCheckOf(v: unknown): LearningCheck | null {
   const l = o(v);
@@ -2358,7 +2396,7 @@ function learningCheckOf(v: unknown): LearningCheck | null {
   return {
     verdict: l.verdict, valLoss: opt(l.valLoss), baselineLoss: opt(l.baselineLoss), margin: opt(l.margin), sameTicket: opt(l.sameTicket),
     inputBlind: bool(l.inputBlind), windows: opt(l.windows), date: ostr(l.date),
-    spread: numbersOf(l.spread, ['max', 'mean']), bestCase: numbersOf(l.bestCase, ['rho', 'chance', 'fair']),
+    spread: numbersOf(l.spread, ['max', 'mean']), bestCase: numbersOf(l.bestCase, ['rho', 'chance', 'fair']), inputReading: inputReadingOf(l.inputReading),
     basis, training: basis === 'training' && l.training ? trainingCheckOf(l.training) : null,
   };
 }
@@ -3495,7 +3533,10 @@ export type Backtest = {
     // what a deep-learning backtest's tuning.hits counts: euro of profit (keno, pick3, Joker+) or matching numbers
     hitsUnit: 'eur' | 'hits';
     // aim: the deep-learning gate's (variety is another score than a backtest's); null for the other gates
-    gate: { date: string | null; windowDays: number | null; incumbent: number | null; default: number | null; decision: string | null; aim: string | null } | null;
+    // sameFit: a boosting gate that shared its fits and read its ticket as this backtest did (28 Dec 2026)
+    gate: { date: string | null; windowDays: number | null; incumbent: number | null; default: number | null; decision: string | null; aim: string | null; sameFit: boolean } | null;
+    // a boosting backtest: how many draws share one fit (null: another row, or a record from before 28 Dec 2026)
+    refitEvery: number | null;
     days: BacktestDay[]; values: Record<string, ParamValue>; worker: string | null; triedUnused: string[];
   } | null;
 };
@@ -3597,7 +3638,8 @@ function normBacktest(v: unknown): Backtest {
       ? {
           score: opt(r.score), tuning: o(r.tuning), lockboxWithheld: num(r.lockboxWithheld, 0), fromDefault: strs(r.fromDefault), hitsUnit: r.hitsUnit === 'eur' ? 'eur' : 'hits',
           dayCount: Array.isArray(r.days) ? r.days.length : num(r.dayCount, 0), through: ostr(r.through),
-          gate: g ? { date: ostr(g.date), windowDays: opt(g.windowDays), incumbent: opt(g.incumbent), default: opt(g.default), decision: ostr(g.decision), aim: ostr(g.aim) } : null,
+          gate: g ? { date: ostr(g.date), windowDays: opt(g.windowDays), incumbent: opt(g.incumbent), default: opt(g.default), decision: ostr(g.decision), aim: ostr(g.aim), sameFit: g.sameFit !== false } : null,
+          refitEvery: opt(r.refitEvery),
           days: arr(r.days as unknown[]).filter(has).map(dayOf),
           values: o(r.values), worker: ostr(r.worker), triedUnused: strs(r.triedUnused),
         }

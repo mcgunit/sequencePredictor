@@ -1,7 +1,12 @@
 import ctypes
+import datetime
+import hashlib
+import importlib
 import json
+import math
 import multiprocessing
 import os, sys
+import time
 import numpy as np
 import joblib
 from concurrent.futures import ThreadPoolExecutor
@@ -19,8 +24,20 @@ if src_dir not in sys.path:
     sys.path.append(src_dir)
 
 from Helpers import Helpers
+from DeepLearningDecode import ranked_numbers
 
 helpers = Helpers()
+
+# How the per-position rows' ticket on a set game is read (2026-12-28): the numbers with the highest inclusion
+# probability, most probable first (PerPositionBoostingPredictor._build_ticket). The tuner stamps it on its trials and
+# on the gate's record, so a score of the ticket before it (each position's own most probable value, repeats refilled)
+# is never set beside one of this ticket.
+TICKET_READ = "inclusion"
+
+
+def ticket_read(prefix, game):
+    """TICKET_READ for a row whose ticket is read that way on `game`, None for one whose ticket did not change."""
+    return None if str(prefix).endswith("Ml") or helpers.is_positional_game(str(game or "").lower()) else TICKET_READ
 
 
 # Maps a bestParams/Optuna key suffix to the setter that consumes it, and the
@@ -64,8 +81,9 @@ def unread_suffixes(prefix, game):
     live knobs of 12, pick3's CatBoost 7, and the others were written back as tuned (catBoostMlTopK,
     xgBoostMlSubsetTemperature on lotto).
 
-    - TopK: read by the per-position rows only, and there only to refill slots whose argmax picks collide
-      (_build_ticket) - a positional game keeps its picks as they are, and a multi-label row ranks by probability.
+    - TopK: by no row on any game since 2026-12-28. It ranked the numbers that refilled a set game's colliding picks;
+      the per-position rows read that ticket from the inclusion probabilities now (_build_ticket). It stays in
+      BOOSTING_PARAM_SUFFIXES so that a run drops it from the files it writes and older records can still be read.
     - ForceNested, SubsetMode, SubsetTemperature: read in generate_best_subset, which runs for keno sub-selections.
     - MinChildWeight on CatBoost: passed as min_data_in_leaf, which the default symmetric trees ignore (two fits
       that differ only in it give identical probabilities).
@@ -73,9 +91,7 @@ def unread_suffixes(prefix, game):
     The self-check proves each on small fits, so a model change that makes one of them live fails there first.
     """
     prefix, text = str(prefix), str(game or "").lower()
-    unread = set()
-    if prefix.endswith("Ml") or helpers.is_positional_game(text):
-        unread.add("TopK")
+    unread = {"TopK"}
     if "keno" not in text:
         unread.update(("ForceNested", "SubsetMode", "SubsetTemperature"))
     if prefix.startswith("catBoost"):
@@ -221,6 +237,7 @@ class BoostingPredictorBase:
         # Tuning-only speed knob (see setRefitEvery): 1 = refit for every
         # requested day (production behavior).
         self.refit_every = 1
+        self.refit_anchored = False
         self._day_key = None
         self._day_state = None
         # Fit cache keyed by _fit_signature, a few entries deep: special-column
@@ -256,12 +273,12 @@ class BoostingPredictorBase:
         Dec 2026). Default 1: one after the other, in the calling thread. Asked for by the memorise rows of the
         daily run only (Predictor.py runBoostingMemoriseRow), where keno's XGBoost took 2,250 s. The fits are
         independent and each keeps num_threads library threads, so the models are the same to the byte (the
-        self-check) - which is why this is not in _fit_signature. Not measured on CatBoost.
+        self-check) - which is why this is not in _fit_signature. CatBoost: the same on one small history (28 Dec 2026).
         """
         self.parallel_fits = max(1, int(fits))
 
     def setBorderCount(self, borderCount): self.border_count = max(1, min(65535, int(borderCount)))
-    def setRefitEvery(self, days):
+    def setRefitEvery(self, days, anchored=False):
         """
         Refit cadence for walk-forward evaluation: with k > 1 the days
         skipRows 1..k share ONE fit trained on the data before the oldest of
@@ -272,8 +289,15 @@ class BoostingPredictorBase:
         boosted ensemble for each of the 31 evaluated days is the entire cost
         of a trial while lottery data does not drift over a month; production
         (Predictor.py) leaves it at 1.
+
+        anchored (2026-12-28, the backtest record): the blocks are counted from the oldest draw of the history instead
+        of from the newest one. A day with n draws before it is fitted on the first n - n % k of them, so its ticket
+        depends on the draws before it alone. Counted from the newest draw, every new draw moves the blocks and a past
+        month gets other tickets with the same settings (pick3 CatBoost's November 2026: -120 EUR on the data of
+        23 Dec, +41 EUR on that of 26 Dec). The tuner keeps the plain count: its window ends on the newest draw anyway.
         """
         self.refit_every = max(1, int(days))
+        self.refit_anchored = bool(anchored)
 
     def setLengtOfDraw(self, lengthOfDraw):
         self.lengthOfDraw = int(lengthOfDraw)
@@ -426,6 +450,20 @@ class BoostingPredictorBase:
         for name, value in snapshot.items():
             setattr(self, name, value)
 
+    def _day_draws(self, skipRows, skipLastColumns, specialColumnCount, years_back):
+        """
+        The draws before one day. Cached per day because run()/score_numbers()/score_positions() are called back to
+        back for the same day.
+        """
+        dayKey = (self.dataPath, skipRows, skipLastColumns, specialColumnCount, years_back)
+        if self._day_key != dayKey or self._day_state is None:
+            dayNumbers, _ = self.load_numbers(
+                skipRows=skipRows, skipLastColumns=skipLastColumns,
+                years_back=years_back, specialColumnCount=specialColumnCount)
+            self._day_key = dayKey
+            self._day_state = [[int(n) for n in draw] for draw in dayNumbers]
+        return self._day_state
+
     def _ensure_fitted(self, skipRows, skipLastColumns, specialColumnCount, years_back):
         """
         Loads + fits, or returns the previous (draws, window) if this exact
@@ -438,7 +476,12 @@ class BoostingPredictorBase:
         # Block-aligned fit slice (see setRefitEvery): skipRows 1..k -> k,
         # k+1..2k -> 2k, ... ; skipRows 0 (today) and k == 1 are unchanged.
         k = self.refit_every
-        fitSkip = skipRows if (k <= 1 or skipRows <= 0) else ((skipRows + k - 1) // k) * k
+        if k > 1 and self.refit_anchored:
+            # counted from the oldest draw: the draws before this day alone say where its block starts
+            before = len(self._day_draws(skipRows, skipLastColumns, specialColumnCount, years_back))
+            fitSkip = skipRows + (before % k if before >= 2 * k else 0)
+        else:
+            fitSkip = skipRows if (k <= 1 or skipRows <= 0) else ((skipRows + k - 1) // k) * k
 
         key = self._fit_signature(fitSkip, skipLastColumns, specialColumnCount, years_back)
         cached = self._fit_cache.get(key)
@@ -472,19 +515,11 @@ class BoostingPredictorBase:
             return self._fit_state
 
         # The fit came from an older block: the prediction features must still
-        # come from THIS day's draws (the window ends the draw before the
-        # day). Cached per day because run()/score_numbers()/score_positions()
-        # are called back to back for the same day.
-        dayKey = (self.dataPath, skipRows, skipLastColumns, specialColumnCount, years_back)
-        if self._day_key != dayKey or self._day_state is None:
-            dayNumbers, _ = self.load_numbers(
-                skipRows=skipRows, skipLastColumns=skipLastColumns,
-                years_back=years_back, specialColumnCount=specialColumnCount)
-            if len(dayNumbers) == 0:
-                return None
-            self._day_key = dayKey
-            self._day_state = ([[int(n) for n in draw] for draw in dayNumbers], self._fit_state[1])
-        return self._day_state
+        # come from THIS day's draws (the window ends the draw before the day).
+        dayDraws = self._day_draws(skipRows, skipLastColumns, specialColumnCount, years_back)
+        if len(dayDraws) == 0:
+            return None
+        return dayDraws, self._fit_state[1]
 
     # --- SUBSETS ---
     def generate_best_subset(self, number_scores, ticket_numbers, nSubset):
@@ -640,74 +675,73 @@ class PerPositionBoostingPredictor(BoostingPredictorBase):
         return window
 
     def _training_hits(self, draws, window, days):
-        """Per slot: on how many of the training draws at `days` its most probable number is the one drawn there."""
-        X = np.array([np.asarray(draws[day - window:day], dtype=float).flatten() for day in days])
-        hits = []
-        for pos, model in enumerate(self.models):
-            picks = np.argmax(model.predict_proba(X), axis=1)
-            hits.append(sum(self._decode(pick) == int(draws[day][pos]) for pick, day in zip(picks, days)))
+        """
+        Per slot: on how many of the training draws at `days` the row's ticket holds the number drawn there. A
+        positional game: the slot's own pick. A set game (2026-12-28, with the ticket): anywhere in the ticket, since
+        the row plays the numbers and not the slots; the slot only says which of a sorted draw's numbers is lost.
+        """
+        hits = [0] * len(self.models)
+        for (ticket, _), day in zip(self._read_days(draws, window, days), days):
+            held = set(ticket)
+            for pos in range(len(hits)):
+                hits[pos] += int((int(draws[day][pos]) in held) if self.sorted_prediction else ticket[pos] == int(draws[day][pos]))
         return hits, [len(days)] * len(hits)
+
+    def _read_days(self, draws, window, days):
+        """The row's own read-out (ticket, number scores) for the days at `days`, one prediction pass per position."""
+        X = np.array([np.asarray(draws[day - window:day], dtype=float).flatten() for day in days])
+        by_position = np.array([np.asarray(model.predict_proba(X)) for model in self.models])
+        return [self._read(by_position[:, row]) for row in range(len(days))]
 
     def _position_probabilities(self, draws, window):
         """Per-position class-probability matrix, shape (lengthOfDraw, num_classes)."""
         features = np.asarray(draws[-window:], dtype=float).flatten().reshape(1, -1)
         return np.array([model.predict_proba(features)[0] for model in self.models])
 
-    def _average_confidence(self, position_probabilities, top_k=None):
-        """
-        {number: average probability} across draw positions. With top_k set,
-        only each position's top_k most probable numbers contribute (the tuned
-        read-out run() uses); without it every number gets a score, which
-        score_numbers() needs so the meta-learner sees the full range.
-        """
+    def _average_confidence(self, position_probabilities):
+        """{number: average probability} across the draw positions: score_numbers(), the whole range for the meta-learner."""
         totals = defaultdict(lambda: {"total": 0.0, "count": 0})
 
         for probs in position_probabilities:
-            indices = np.argsort(probs)[-top_k:][::-1] if top_k else range(len(probs))
-            for index in indices:
+            for index in range(len(probs)):
                 number = self._decode(index)
                 totals[number]["total"] += float(probs[index])
                 totals[number]["count"] += 1
 
         return {number: value["total"] / value["count"] for number, value in totals.items()}
 
-    def _build_ticket(self, position_probabilities, ranked_candidates):
+    def _build_ticket(self, position_probabilities, inclusion):
         """
         Positional games (sorted_prediction=False) keep the per-position argmax
         in drawn order, duplicates included - a valid result there.
 
-        Every other game needs lengthOfDraw *distinct* numbers: the
-        per-position argmax alone routinely collides (several positions picking
-        the same number), silently shrinking the real ticket. Collisions are
-        refilled from the next-best candidates by average confidence.
+        A set game (2026-12-28): the lengthOfDraw numbers with the highest
+        inclusion probability, most probable first - the read-out of the
+        deep-learning rows (src/DeepLearningDecode.decode_ticket, whose ranking
+        this is) and of the score every other reader of the row already used
+        (the keno sub-selections, lotto's extra numbers, the votes). Until then
+        it was each sorted position's own most probable value with collisions
+        refilled: a number spread over several positions was never played, and a
+        row that had learned a rule lost a good part of it at the ticket (one lag
+        rule, 28 Dec 2026, share of what knowing the rule gives: keno LightGBM
+        0.28 against 0.50 now, lotto's 0.39 against 0.55, its CatBoost 0.17
+        against 0.28).
+
+        A special-only fit (stars, dream number, viking) is ranked the same way
+        within its own range: one special is that position's most probable
+        value, two stars are two different ones.
         """
-        picks = [self._decode(int(np.argmax(probs))) for probs in position_probabilities]
-
         if not self.sorted_prediction:
-            return picks
-
-        ticket, used = [], set()
-        for number in picks:
-            if number not in used:
-                ticket.append(number)
-                used.add(number)
-
-        for number in ranked_candidates:
-            if len(ticket) >= self.lengthOfDraw:
-                break
-            if number not in used:
-                ticket.append(number)
-                used.add(number)
-
-        return sorted(ticket)
+            return [self._decode(int(np.argmax(probs))) for probs in position_probabilities]
+        return ranked_numbers(inclusion)[:self.lengthOfDraw]
 
     def _inclusion_probabilities(self, position_probabilities):
         """
         {number: probability summed over the draw positions} - the chance the
         row gives a number of being drawn at all (the positions of a sorted
         draw are disjoint events for one number). Every position's classifier
-        covers the whole class range, so this is _average_confidence without
-        top_k times the position count: the same ranking, on the 0-1 scale
+        covers the whole class range, so this is _average_confidence times the
+        position count: the same ranking, on the 0-1 scale
         the subset temperature was tuned against (the averaged score is one
         twentieth of it on keno, which would make the tuned softmax read-out
         a near-uniform sample at every temperature in its 0.05-2.0 range).
@@ -718,33 +752,22 @@ class PerPositionBoostingPredictor(BoostingPredictorBase):
                 totals[self._decode(index)] += float(probability)
         return dict(totals)
 
-    def _predict(self, draws, window):
+    def _read(self, position_probabilities):
         """
-        (ticket, number_scores). The ticket is the per-position argmax,
-        collisions refilled by the tuned top_k average confidence (see
-        _build_ticket). The returned scores - what run() slices the keno
-        subsets from - are the inclusion probabilities
-        (_inclusion_probabilities). The top_k average measures how peaked
-        the positions that like a number are, and on a sorted draw the
-        first and last positions are always the most peaked (order
-        statistics), so until 8 Oct 2026 the keno subsets of these rows
-        were led by 1, 70 and their neighbours on most days ([1, 3, 4, 67,
-        70] for XGBoost, [2, 3, 68, 69, 70] for CatBoost on 8 Oct 2026).
-        For keno the stored TopK values were tuned when that average was
-        also the subset read-out (the keno objective scores the subsets
-        alone); after this change they only refill argmax collisions, and
-        the Saturday gate re-scores them like for like. See
-        Helpers.score_numbers_from_prediction.
+        (ticket, number_scores) from one day's probabilities. The scores -
+        what run() slices the keno sub-selections from - are the inclusion
+        probabilities (_inclusion_probabilities), and since 2026-12-28 a set
+        game's ticket is the head of the same list (_build_ticket). Until 8 Oct
+        2026 the sub-selections came from an average over each position's top_k
+        numbers, which measures how peaked the positions are: the first and
+        last of a sorted draw always are, and most days were led by 1, 70 and
+        their neighbours. See Helpers.score_numbers_from_prediction.
         """
-        position_probabilities = self._position_probabilities(draws, window)
-        number_scores = self._average_confidence(position_probabilities, top_k=self.top_k)
         inclusion = self._inclusion_probabilities(position_probabilities)
-        ranked = sorted(number_scores, key=number_scores.get, reverse=True)
-        # The refill pool is the top_k candidates first, then every other number by inclusion: with a small top_k
-        # (1 for keno and eurodreams LightGBM, 4 for vikinglotto XGBoost) the top_k pool alone could hold fewer
-        # distinct numbers than the ticket needs, and the ticket came out short (17-19 of keno's 20; 5 of 6) - 13 Oct 2026
-        ranked += [n for n in sorted(inclusion, key=inclusion.get, reverse=True) if n not in number_scores]
-        return self._build_ticket(position_probabilities, ranked), inclusion
+        return self._build_ticket(position_probabilities, inclusion), inclusion
+
+    def _predict(self, draws, window):
+        return self._read(self._position_probabilities(draws, window))
 
     def _score(self, draws, window):
         return self._average_confidence(self._position_probabilities(draws, window))
@@ -856,6 +879,17 @@ class MultiLabelBoostingPredictor(BoostingPredictorBase):
         Per number: of the training draws at `days` that hold it, how many have it in the ticket of the most
         probable numbers. Not the classifiers' own yes/no accuracy: a constant answers "no" and is right 6 times in 7.
         """
+        hits, tries = [0] * len(self.labels), [0] * len(self.labels)
+        for (ticket, _), day in zip(self._read_days(draws, window, days), days):
+            held = set(ticket)
+            for number in draws[day]:
+                index = self._encode(number)
+                tries[index] += 1
+                hits[index] += int(int(number) in held)
+        return hits, tries
+
+    def _read_days(self, draws, window, days):
+        """The row's own read-out (ticket, number scores) for the days at `days`, one prediction pass per number."""
         X = np.array([self._multi_hot(draws[day - window:day]) for day in days])
         probabilities = np.zeros((len(days), len(self.labels)))
         for index, model in enumerate(self.models):
@@ -864,15 +898,8 @@ class MultiLabelBoostingPredictor(BoostingPredictorBase):
                 continue
             classes = list(getattr(model, "classes_", [0, 1]))
             if 1 in classes:
-                probabilities[:, index] = model.predict_proba(X)[:, classes.index(1)]
-        hits, tries = [0] * len(self.labels), [0] * len(self.labels)
-        for row, day in enumerate(days):
-            ticket = set(np.argsort(-probabilities[row], kind="stable")[:self.lengthOfDraw].tolist())
-            for number in draws[day]:
-                index = self._encode(number)
-                tries[index] += 1
-                hits[index] += int(index in ticket)
-        return hits, tries
+                probabilities[:, index] = np.asarray(model.predict_proba(X))[:, classes.index(1)]
+        return [self._read({self._decode(index): float(p) for index, p in enumerate(row)}) for row in probabilities]
 
     def _number_probabilities(self, draws, window):
         features = self._multi_hot(draws[-window:]).reshape(1, -1)
@@ -892,7 +919,9 @@ class MultiLabelBoostingPredictor(BoostingPredictorBase):
         return scores
 
     def _predict(self, draws, window):
-        number_scores = self._number_probabilities(draws, window)
+        return self._read(self._number_probabilities(draws, window))
+
+    def _read(self, number_scores):
         ranked = sorted(number_scores, key=number_scores.get, reverse=True)
         ticket = ranked[:self.lengthOfDraw]
         return (sorted(ticket) if self.sorted_prediction else ticket), number_scores
@@ -901,12 +930,312 @@ class MultiLabelBoostingPredictor(BoostingPredictorBase):
         return self._number_probabilities(draws, window)
 
 
+# --- the planted control of the boosting rows (2026-12-28) ----------------------------------------------------------
+# Whether a row, at the settings it is served with, can see a dependency at all - what src/PlantedControl.py does for
+# the deep-learning rows, in the same record format, so the pages can show it beside the row. A row that cannot see a
+# strong planted rule scores on the real draws like any other, and its silence says nothing about them: eurodreams'
+# CatBoost was served 80 trees at rate 0.014 and depth 1, keno's LightGBM 20 at 0.0125 and depth 1, and the weekend
+# gate kept both, because on fair draws a near-constant row costs nothing.
+#
+# The histories have the game's own shape and length (CONTROL_SHAPES; the main numbers only, no star, dream number,
+# viking or sign). Per seed: one fit on that history with the row's own fit(), then the row's own ticket on the
+# CONTROL_TEST draws after it, without a refit. The plants:
+#   lag1   each number of a draw comes back one higher in the next with probability rho (PlantedControl.planted_history):
+#          the ladder 0.5, 0.2, 0.1, down to the first that fails
+#   tilt   as many numbers as are drawn are CONTROL_TILT times as likely as the others in every draw (on a positional
+#          game one digit per position): no order, only frequencies
+#   null   fair draws: no reading may come from them
+# edge: the row's hits above chance as a share of what a player who knows the rule gets above chance (1 = all of it, 0 =
+# a random ticket), with its standard error over the draws of all seeds. On fair draws nobody has a gain, so there the
+# scale is the strongest lag-1 plant's. A cell is passed when the hits over all its seeds are CONTROL_Z standard errors
+# above chance and the edge is CONTROL_EDGE or more: over so many draws a trace of the rule is already significant, and
+# a row that keeps a twentieth of a rule this strong is of no use as a detector. Fair draws raise an alarm at CONTROL_Z,
+# whatever the edge (one control in 740 by chance). `learns` counts the seeds that pass on their own - the count the
+# deep-learning rows' record has - and decides nothing here: 300 draws of one seed are few for the tilt.
+CONTROL_SHAPES = {     # the main numbers' draws a game's row is fitted on (28 Dec 2026, src/Helpers.load_data)
+    "lotto": {"kind": "set", "positions": 6, "classes": 45, "first": 1, "draws": 1591},
+    "euromillions": {"kind": "set", "positions": 5, "classes": 50, "first": 1, "draws": 2010},
+    "eurodreams": {"kind": "set", "positions": 6, "classes": 40, "first": 1, "draws": 328},
+    "vikinglotto": {"kind": "set", "positions": 6, "classes": 48, "first": 1, "draws": 318},
+    "keno": {"kind": "set", "positions": 20, "classes": 70, "first": 1, "draws": 6285},
+    "pick3": {"kind": "positional", "positions": 3, "classes": 10, "first": 0, "draws": 7964},
+    "jokerplus": {"kind": "positional", "positions": 6, "classes": 10, "first": 0, "draws": 5168},
+}
+CONTROL_VERSION = 1
+CONTROL_STRENGTHS = (0.5, 0.2, 0.1)
+CONTROL_SEEDS = (1, 2, 3)
+CONTROL_TEST = 300
+CONTROL_TILT = 2.0
+CONTROL_Z = 3.0
+CONTROL_EDGE = 0.10
+CONTROL_MODES = ("strongest", "ladder", "full")
+CONTROL_BLIND = "blind at these settings"
+# The version of what a row does with its settings, kept among a control's settings (PlantedControl.ROW_CODE): the
+# per-position rows' ticket changed on 2026-12-28, and a control made before such a change is not current.
+CONTROL_CODE = {prefix: "2026-12-28" for prefix in ("xgBoost", "lightGbm", "catBoost")}
+CONTROL_CODE_KEY = "codeVersion"
+# display name -> (module, class, bestParams prefix)
+CONTROL_ROWS = {
+    "XGBoost Model": ("XGBoost", "XGBoostPredictor", "xgBoost"),
+    "XGBoostMultiLabel Model": ("XGBoost", "XGBoostMultiLabelPredictor", "xgBoostMl"),
+    "LightGBM Model": ("LightGBM", "LightGBMPredictor", "lightGbm"),
+    "LightGBMMultiLabel Model": ("LightGBM", "LightGBMMultiLabelPredictor", "lightGbmMl"),
+    "CatBoost Model": ("CatBoost", "CatBoostPredictor", "catBoost"),
+    "CatBoostMultiLabel Model": ("CatBoost", "CatBoostMultiLabelPredictor", "catBoostMl"),
+}
+# the settings a fit is made with (the sub-selection knobs change no ticket and are not part of a control)
+CONTROL_SUFFIXES = ("Estimators", "LearningRate", "Maxdepth", "PreviousDraws", "Subsample", "ColsampleByTree",
+                    "MinChildWeight", "RegLambda")
+
+
+def _planted_control():
+    """src/PlantedControl.py (standard library only at import), whichever way this module was loaded."""
+    try:
+        from src import PlantedControl
+    except ImportError:  # run from src/
+        import PlantedControl
+    return PlantedControl
+
+
+def control_row(row):
+    """(display name, module, class, prefix) of a boosting row named by its display name or its prefix."""
+    for name, (module, cls, prefix) in CONTROL_ROWS.items():
+        if row in (name, prefix):
+            return name, module, cls, prefix
+    raise ValueError(f"{row} is not a boosting row")
+
+
+def control_settings(game, row, served=None):
+    """
+    ({bestParams key: value} a control of the row is made at, the keys taken from the code default): the settings its
+    fit reads on `game`, from the served parameters (bestParams with the manual overrides in place).
+    """
+    prefix = control_row(row)[3]
+    served = served if isinstance(served, dict) else {}
+    unread = unread_suffixes(prefix, game)
+    defaults = {suffix: default for suffix, _, default in BOOSTING_PARAM_SUFFIXES}
+    keys = {f"{prefix}{suffix}": defaults[suffix] for suffix in CONTROL_SUFFIXES if suffix not in unread}
+    return {key: served.get(key, default) for key, default in keys.items()}, sorted(key for key in keys if key not in served)
+
+
+def _control_stamp(prefix, settings):
+    """The settings as a record keeps them: with the version of what the row does with them, for a row that has one."""
+    return {**settings, **({CONTROL_CODE_KEY: CONTROL_CODE[prefix]} if prefix in CONTROL_CODE else {})}
+
+
+def boosting_control_current(record, game, served):
+    """Whether a control record still describes what is served on `game`: its settings are the served ones (the code
+    default for a key the file does not hold) and it was made with today's code of the row."""
+    try:
+        prefix = control_row((record or {}).get("model"))[3]
+    except (AttributeError, ValueError):
+        return False
+    kept, now = record.get("settings"), _control_stamp(prefix, control_settings(game, prefix, served)[0])
+    if record.get("shape") != game or not isinstance(kept, dict) or set(kept) != set(now):
+        return False
+    return all(kept[key] == value or (isinstance(value, (int, float)) and isinstance(kept[key], (int, float))
+                                      and abs(float(kept[key]) - float(value)) <= 1e-12 * max(1.0, abs(float(value))))
+               for key, value in now.items())
+
+
+def _tilted_history(shape, seed, draws, tilt=CONTROL_TILT):
+    """(draws oldest first, the numbers favoured - per position on a positional shape): the plant 'tilt'."""
+    rng = np.random.default_rng([int(seed), 71, shape["positions"], shape["classes"]])
+    positions, classes = shape["positions"], shape["classes"]
+    if shape["kind"] == "positional":
+        favoured = rng.integers(0, classes, size=positions)
+        weights = np.ones((positions, classes))
+        weights[np.arange(positions), favoured] = tilt
+        out = np.stack([rng.choice(classes, size=draws, p=w / w.sum()) for w in weights], axis=1)
+    else:
+        favoured = rng.permutation(classes)[:positions]
+        weights = np.ones(classes)
+        weights[favoured] = tilt
+        out = np.sort(np.argsort(-(rng.gumbel(size=(draws, classes)) + np.log(weights)), axis=1)[:, :positions], axis=1)
+    return out + shape["first"], [int(v) + shape["first"] for v in favoured]
+
+
+def _follow_share(shape, rho):
+    """How often a planted number comes at strength rho (1 / classes, or positions / classes on a set, without one)."""
+    k, n = shape["positions"], shape["classes"]
+    if shape["kind"] == "positional":
+        return rho + (1.0 - rho) / n
+    others = sum(math.comb(k - 1, c) * rho ** c * (1.0 - rho) ** (k - 1 - c) * (k - c) / (n - c) for c in range(k))
+    return rho + (1.0 - rho) * others
+
+
+def _control_seed(module, cls, prefix, settings, shape, plant, rho, seed, test):
+    """One history: (the row's hits, the hits of a player who knows the rule or None) on each of the `test` draws after it."""
+    draws = shape["draws"] + test
+    favoured = None
+    if plant == "tilt":
+        history, favoured = _tilted_history(shape, seed, draws)
+    else:
+        history = _planted_control().planted_history(shape, plant, rho, seed, draws)
+    history = [[int(v) for v in draw] for draw in history]
+    try:
+        backend = importlib.import_module(module)
+    except ImportError:
+        backend = importlib.import_module(f"src.{module}")
+    model = getattr(backend, cls)()
+    apply_boosting_params(model, settings, prefix)
+    positional = shape["kind"] == "positional"
+    model.setSortedPrediction(not positional)
+    model.setSaveModels(False)
+    # side by side, one library thread each: the same models as one after the other, CatBoost's too (28 Dec 2026)
+    threads = str(os.environ.get("OMP_NUM_THREADS") or "")
+    model.setParallelFits(min(int(threads) if threads.isdigit() and int(threads) > 0 else 4, parallel_fit_width()))
+    first, classes = shape["first"], shape["classes"]
+    window = model.fit(history[:shape["draws"]], unique_labels=list(range(first, first + classes)))
+    days = list(range(shape["draws"], draws))
+    count = (lambda ticket, drawn: sum(a == b for a, b in zip(ticket, drawn))) if positional else (lambda ticket, drawn: len(set(ticket) & set(drawn)))
+    tickets = [ticket for ticket, _ in model._read_days(history, window, days)]
+    mine = [count(ticket, history[day]) for ticket, day in zip(tickets, days)]
+    knows = None
+    if plant == "lag1":
+        knows = [count([(v - first + 1) % classes + first for v in history[day - 1]], history[day]) for day in days]
+    elif plant == "tilt":
+        knows = [count(favoured, history[day]) for day in days]
+    return mine, knows, len({tuple(ticket) for ticket in tickets})
+
+
+def _edge(hits, chance, gain):
+    """(edge, its standard error, z of the hits against chance) for per-draw hits; gain: what knowing the rule gives a draw."""
+    values = np.asarray(hits, dtype=float) - chance
+    se = float(np.std(values, ddof=1)) / math.sqrt(len(values)) if len(values) > 1 else 0.0
+    mean = float(np.mean(values))
+    z = mean / se if se > 0 else 0.0 if mean == 0 else math.copysign(99.0, mean)
+    return mean / gain, se / gain, z
+
+
+def _control_cell(run, plant, rho, seeds, chance, scale=None):
+    """One plant at one strength: run(plant, rho, seed) -> _control_seed's answer. scale: the gain fair draws are read on."""
+    cell = {"plant": plant, "rho": float(rho), "seeds": len(seeds), "learns": 0, "passed": None, "errors": []}
+    mine, knows, edges, tickets = [], [], [], []
+    runs = []
+    for seed in seeds:
+        try:
+            runs.append(run(plant, rho, seed))
+        except Exception as error:   # noqa: BLE001 - a failed fit is said on the cell, never read as 'blind'
+            cell["errors"].append(f"{type(error).__name__}: {error}"[:200])
+    for hits, known, distinct in runs:
+        mine += hits
+        knows += known or []
+        tickets.append(distinct)
+    if not mine:
+        return cell
+    gain = (float(np.mean(knows)) - chance) if knows else scale
+    for hits, known, _ in runs:
+        own = (float(np.mean(known)) - chance) if known else scale
+        edge, _, z = _edge(hits, chance, own)
+        edges.append(round(edge, 3))
+        cell["learns"] += int(z >= CONTROL_Z and (plant == "null" or edge >= CONTROL_EDGE))
+    edge, se, z = _edge(mine, chance, gain)
+    cell.update(edge=round(edge, 3), edgeSe=round(se, 3), z=round(z, 1), hits=round(float(np.mean(mine)), 3),
+                chanceHits=round(chance, 3), ruleHits=round(float(np.mean(knows)), 3) if knows else None,
+                draws=len(mine), edges=edges, tickets=tickets)
+    if plant == "null":
+        cell["passed"] = False if z >= CONTROL_Z else None if cell["errors"] else True
+    else:
+        # most of the seeds have to have run: what is left without them is no verdict (PlantedControl.undecided)
+        enough = len(runs) >= _planted_control().needed(len(seeds))
+        cell["passed"] = enough and z >= CONTROL_Z and edge >= CONTROL_EDGE
+    return cell
+
+
+def control_words(record, shape):
+    """What a control showed, in the reader's terms, or None without a verdict."""
+    if record.get("status") not in ("passed", "blind"):
+        return None
+    share = lambda rho: f"{100.0 * _follow_share(shape, rho):.0f}%"
+    fair = f"{100.0 * (1 if shape['kind'] == 'positional' else shape['positions']) / shape['classes']:.0f}%"
+    what = "a digit that follows the previous one" if shape["kind"] == "positional" else "a number that follows one of the previous draw"
+    lag = [cell for cell in record["cells"] if cell["plant"] == "lag1"]
+    if record["blind"]:
+        return f"does not see {what}, even {share(lag[0]['rho'])} of the time instead of {fair}"
+    text = f"sees {what} {share(record['weakest'])} of the time instead of {fair}"
+    if record["failedAt"] is not None:
+        text += f", not {share(record['failedAt'])}"
+    elif not any(not cell["passed"] for cell in lag):
+        text += " (nothing weaker was tried)"
+    if record["null"] is False:
+        text += "; it also scored above chance on fair draws, so this is no proof"
+    return text
+
+
+def boosting_row_control(game, row, served=None, mode="full", seeds=CONTROL_SEEDS, strengths=CONTROL_STRENGTHS,
+                         test=CONTROL_TEST, draws=None, log=print, runner=None):
+    """
+    The planted control of one boosting row on one game at the settings it is served with (see above). row: its display
+    name or bestParams prefix; served: the game's bestParams with the manual overrides in place (PlantedControl
+    .served_settings), None for the code defaults. mode:
+      strongest  the lag-1 plant at the strongest strength only
+      ladder     the lag-1 plant down the strengths, to the first that fails
+      full       the ladder, the tilt and the fair draws (the default: it takes seconds to minutes a row)
+    Returns a record as src/PlantedControl.run_control's: version, at, model (the prefix), row, shape (the game: its own
+    draws' shape), status passed | blind | error, passed, blind, weakest, strongest, failedAt, null, label, words,
+    settings, settingsKey, atDefault, cells - and of its own `tilt` (seen or not) and, in every cell, the edge with its
+    standard error (edge, edgeSe), z, the hits a draw beside chance's and the rule's, and the edge per seed. draws and
+    test shorten the histories (self-checks: such a record is no verdict on the row); runner(plant, rho, seed) stands in for the fits.
+    """
+    name, module, cls, prefix = control_row(row)
+    if game not in CONTROL_SHAPES:
+        raise ValueError(f"{game} has no shape of its own here")
+    if prefix.endswith("Ml") and CONTROL_SHAPES[game]["kind"] == "positional":
+        raise ValueError(f"{game} does not run {name}")
+    if mode not in CONTROL_MODES:
+        raise ValueError(f"mode is one of {', '.join(CONTROL_MODES)}")
+    shape = {**CONTROL_SHAPES[game], "name": game, **({"draws": int(draws)} if draws else {})}
+    settings, defaulted = control_settings(game, prefix, served)
+    k, n = shape["positions"], shape["classes"]
+    chance = k / n if shape["kind"] == "positional" else k * k / n
+    run = runner or (lambda plant, rho, seed: _control_seed(module, cls, prefix, settings, shape, plant, rho, seed, int(test)))
+    seeds, started, cells = [int(s) for s in seeds], time.time(), []
+
+    def cell(plant, rho, scale=None):
+        done = _control_cell(run, plant, rho, seeds, chance, scale)
+        cells.append(done)
+        if done.get("edge") is not None:
+            said = {"null": {True: "clean", False: "FALSE ALARM", None: "no reading"}}.get(plant, {True: "seen", False: "not seen"})[done["passed"]]
+            log(f"Planted control ({name}, {game}, {plant}{f' rho {rho:g}' if plant == 'lag1' else ''}): edge {done['edge']:.3f} +- {done['edgeSe']:.3f}, "
+                f"z {done['z']:.1f}, seeds {done['edges']} - {said}")
+        if done["errors"]:
+            log(f"Planted control ({name}, {game}, {plant}): {done['errors'][0]}")
+        return done
+
+    ladder = sorted((float(v) for v in strengths), reverse=True)
+    top = cell("lag1", ladder[0])
+    if top["passed"] and mode != "strongest":
+        for rho in ladder[1:]:
+            if not cell("lag1", rho)["passed"]:
+                break
+    if mode == "full":
+        cell("tilt", 0.0)
+        scale = (top["ruleHits"] - chance) if top.get("ruleHits") else k * (_follow_share(shape, ladder[0]) - chance / k)
+        cell("null", 0.0, scale)
+    pc = _planted_control()
+    kept = _control_stamp(prefix, settings)
+    record = {"version": CONTROL_VERSION, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+              "model": prefix, "row": name, "shape": game, "draws": shape["draws"], "testDraws": int(test),
+              "seedCount": len(seeds), "seedList": seeds, "device": "cpu", "settings": kept,
+              "settingsKey": hashlib.sha1(json.dumps([prefix, game, kept], sort_keys=True).encode("utf-8")).hexdigest()[:12],
+              "atDefault": defaulted, "cells": cells, "seconds": round(time.time() - started, 1)}
+    # the verdict is PlantedControl's own reading of the lag-1 ladder and the fair draws
+    record.update({key: value for key, value in pc.summary(cells, mode).items() if key not in ("cross", "lag5")})
+    tilt = next((c for c in cells if c["plant"] == "tilt"), None)
+    record["tilt"] = None if tilt is None or pc.undecided(tilt) else bool(tilt["passed"])
+    record["label"] = CONTROL_BLIND if record["blind"] else pc.label(record)
+    record["words"] = control_words(record, shape)
+    return record
+
+
 def _self_check():
     """
     What unread_suffixes says, held against the models on small fits (2026-12-22):  python3 -m src.BoostingBase
     A knob listed as unread changes no ticket, no score and no sub-selection of that row; a model change that makes
     one of them live fails here, and the tuner's search space (built from the same table) has to follow.
-    Then (25 Dec 2026) the fits side by side (setParallelFits) and training_check.
+    Then (25 Dec 2026) the fits side by side (setParallelFits) and training_check, and (2026-12-28) the per-position
+    rows' ticket on a set game, the anchored refit blocks and the planted control of the boosting rows.
     """
     import random
     import threading
@@ -919,11 +1248,11 @@ def _self_check():
     # 1. the table
     every = {suffix for suffix, _, _ in base.BOOSTING_PARAM_SUFFIXES}
     subset = {"ForceNested", "SubsetMode", "SubsetTemperature"}
-    assert base.unread_suffixes("xgBoost", "lotto") == subset | {"BorderCount"}
+    assert base.unread_suffixes("xgBoost", "lotto") == subset | {"BorderCount", "TopK"}
     assert base.unread_suffixes("xgBoostMl", "lotto") == subset | {"BorderCount", "TopK"}
-    assert base.unread_suffixes("lightGbm", "keno") == {"BorderCount"} and base.unread_suffixes("lightGbmMl", "keno") == {"BorderCount", "TopK"}
+    assert base.unread_suffixes("lightGbm", "keno") == {"BorderCount", "TopK"} and base.unread_suffixes("lightGbmMl", "keno") == {"BorderCount", "TopK"}
     assert base.unread_suffixes("xgBoost", "pick3") == subset | {"BorderCount", "TopK"} == base.unread_suffixes("lightGbm", "jokerplus")
-    assert base.unread_suffixes("catBoost", "lotto") == subset | {"MinChildWeight"}
+    assert base.unread_suffixes("catBoost", "lotto") == subset | {"MinChildWeight", "TopK"}
     assert base.unread_suffixes("catBoostMl", "keno") == {"MinChildWeight", "TopK"} and base.unread_suffixes("catBoost", "pick3") == subset | {"MinChildWeight", "TopK"}
     assert all(base.unread_suffixes(prefix, game) <= every for prefix in ("xgBoost", "catBoostMl") for game in ("lotto", "keno", "pick3"))
     assert base.unread_suffixes("xgBoost", None) == base.unread_suffixes("xgBoost", "lotto"), "no game named: a set game that is not keno"
@@ -941,7 +1270,7 @@ def _self_check():
             getattr(model, setter)(value)
         return model
 
-    # 2. TopK: not read by a multi-label row, nor by a per-position row on a positional game
+    # 2. TopK: read by no row (2026-12-28; until then it refilled a per-position row's colliding picks on a set game)
     for cls in (XGBoostMultiLabelPredictor, LightGBMMultiLabelPredictor, CatBoostMultiLabelPredictor):
         model = small(cls)
         window = model.fit(set_draws)
@@ -957,11 +1286,66 @@ def _self_check():
         low = model._predict(digit_draws, window)
         model.setTopK(30)
         assert model._predict(digit_draws, window) == low and len(low[0]) == 3, f"{cls.__name__}: TopK changed a positional ticket"
-    #    ... and it is read where the space keeps it: the ranking that refills a set game's colliding picks
+    for cls in (XGBoostPredictor, LightGBMPredictor, CatBoostPredictor):
+        model = small(cls)
+        window = model.fit(set_draws)
+        tickets = []
+        for top_k in (1, 3, 30):
+            model.setTopK(top_k)
+            tickets.append(model._predict(set_draws, window))
+        assert tickets[0] == tickets[1] == tickets[2], f"{cls.__name__}: TopK changed a set game's ticket"
+
+    # 2b. the per-position rows' ticket on a set game (2026-12-28): the numbers with the highest inclusion probability,
+    #     most probable first. 8 is no position's most probable number and has 0.3 at each of three: until then the
+    #     ticket was 2, 5, 9 and two refilled ones, and 8 was not in it
     model = small(XGBoostPredictor)
-    window = model.fit(set_draws)
-    probabilities = model._position_probabilities(set_draws, window)
-    assert model._average_confidence(probabilities, top_k=1) != model._average_confidence(probabilities, top_k=16)
+    model.lengthOfDraw, model.labels = 3, list(range(1, 11))
+    hand = np.full((3, 10), 0.02)
+    for pos, peak in enumerate((2, 5, 9)):
+        hand[pos, peak - 1], hand[pos, 7] = 0.35, 0.30
+    hand[1, 1] += 0.05                                                             # 2 is ahead of 5 and 9
+    ticket, inclusion = model._read(hand)
+    assert ticket[:2] == [8, 2] and len(set(ticket)) == 3 and set(ticket) < {8, 2, 5, 9}, ticket
+    assert ticket == sorted(inclusion, key=lambda n: (-inclusion[n], n))[:3] and abs(inclusion[8] - 0.9) < 1e-9, "the head of the scores the row hands out"
+    average = model._average_confidence(hand)
+    assert all(abs(average[n] * 3 - inclusion[n]) < 1e-12 for n in inclusion), "score_numbers: the same ranking, on its own scale"
+    model.setForceNested(True)                                                     # keno: "top" is the head of the ticket
+    assert [model.generate_best_subset(inclusion, ticket, size) for size in (1, 2)] == [[8], [2, 8]]
+    model.setSortedPrediction(False)
+    assert model._read(hand)[0] == [2, 5, 9], "a positional game keeps each position's own pick, in drawn order"
+    #     the stars: two positions of their own range, never the same star twice; one special: its most probable value
+    stars = small(XGBoostPredictor)
+    stars.lengthOfDraw, stars.labels = 2, list(range(1, 13))
+    two = np.full((2, 12), 0.05)
+    two[:, 2] = 0.4
+    two[:, 8] = 0.15
+    assert stars._read(two)[0] == [3, 9], stars._read(two)[0]
+    stars.lengthOfDraw = 1
+    assert stars._read(two[:1])[0] == [3]
+    #     one pass over many days reads what a day read on its own does, for both formulations
+    for cls in (XGBoostPredictor, LightGBMMultiLabelPredictor, CatBoostPredictor):
+        model = small(cls)
+        window = model.fit(set_draws)
+        for day, (ticket, scores) in zip((30, 69), model._read_days(set_draws, window, [30, 69])):
+            alone, own = model._predict(set_draws[:day], window)
+            assert ticket == alone and all(abs(scores[n] - own[n]) < 1e-9 for n in own), (cls.__name__, day, ticket, alone)
+
+    # 2c. the refit blocks counted from the oldest draw (2026-12-28): a day's fit is the one on the draws before its
+    #     block's start whatever came in since; counted from the newest draw (the tuner's way) it moves with each
+    def blocks(total, anchored):
+        model, fitted, out = small(XGBoostPredictor), [], {}
+        model.load_numbers = lambda skipRows=0, **kwargs: (set_draws[:total][:total - skipRows], list(range(1, 21)))
+        model.fit = lambda draws, unique_labels=None: fitted.append(len(draws)) or 2
+        model.setRefitEvery(7, anchored=anchored)
+        for day in range(40, 60):                                                  # the days' own places in the history
+            draws, _ = model._ensure_fitted(total - day, 0, 0, None)
+            assert draws == set_draws[:day], "the features are the day's own draws"
+            out[day] = model._fit_key[2]                                           # the draws left out of the fit
+        return {day: total - skipped for day, skipped in out.items()}, fitted
+    first, fits = blocks(62, True)
+    assert first == {day: day - day % 7 for day in range(40, 60)} == blocks(63, True)[0] == blocks(69, True)[0] and fits == [35, 42, 49, 56], (first, fits)
+    assert blocks(62, False)[0] != blocks(63, False)[0], "the control: from the newest draw one more draw moves the blocks"
+    assert all(0 <= day - trained < 7 for total in (62, 63) for day, trained in blocks(total, False)[0].items())
 
     # 3. the subset knobs are read when sub-selections are asked for (keno), and only then
     asked = []
@@ -1089,13 +1473,82 @@ def _self_check():
     assert check["ok"] is False and check["lowest"] < 0.7 < check["accuracy"] and check["rounds"] == 1, f"a dead second range hides: {check}"
     assert model.models is active and model.lengthOfDraw == 1, "the check left another range's fit active"
     json.dumps(check)                                                             # it goes into the day file
+    #    on a set game it asks for the ticket the row plays (2026-12-28): a fit that knows its draws has every drawn
+    #    number in it, whichever position the number was drawn at; on a positional game the position's own pick counts
+    knows = small(XGBoostPredictor)
+    knows.lengthOfDraw, knows.labels, knows.models = 2, [1, 2, 3], [object(), object()]
+    knows._read_days = lambda draws, window, days: [([3, 1], {}) for _ in days]
+    assert knows._training_hits([[1, 3], [1, 3], [1, 2]], 1, [1, 2]) == ([2, 1], [2, 2])
+    knows.setSortedPrediction(False)
+    assert knows._training_hits([[1, 3], [3, 1], [3, 2]], 1, [1, 2]) == ([2, 1], [2, 2])
 
-    print("BoostingBase self-check OK: unread_suffixes holds on small fits - TopK changes no multi-label ticket and no "
-          "positional ticket (and is the refill ranking of a per-position row on a set game), the three subset knobs "
+    # 7. the planted control (2026-12-28), with stand-ins for the fits: the verdicts, the edge and its error
+    shape = base.CONTROL_SHAPES["lotto"]
+    fair = 6 * 6 / 45
+
+    def stand_in(share, fail=()):
+        """Hits of a row that gets `share` of what the rule gives, by plant."""
+        def run(plant, rho, seed):
+            if (plant, rho, seed) in fail:
+                raise MemoryError("no room")
+            draw = np.random.default_rng([seed, int(rho * 10), len(plant)])
+            gain = {"lag1": 4.0 * rho, "tilt": 0.6, "null": 0.0}[plant]
+            got = {**{("lag1", s_): share for s_ in (0.5, 0.2, 0.1)}, ("null", 0.0): 0.0, ("tilt", 0.0): share}[(plant, rho)]
+            return list(fair + got * gain + draw.normal(0, 0.8, 300)), (list(np.full(300, fair + gain)) if plant != "null" else None), 300
+        return run
+    quiet = lambda text: None
+    good = base.boosting_row_control("lotto", "LightGBM Model", {"lightGbmMaxdepth": 2}, runner=stand_in(0.6), log=quiet)
+    assert (good["status"], good["passed"], good["blind"], good["null"], good["tilt"], good["model"], good["shape"]) == ("passed", True, False, True, True, "lightGbm", "lotto"), good
+    assert [(c["plant"], c["rho"]) for c in good["cells"]] == [("lag1", 0.5), ("lag1", 0.2), ("lag1", 0.1), ("tilt", 0.0), ("null", 0.0)] and good["weakest"] == 0.1, good["cells"]
+    top, null = good["cells"][0], good["cells"][-1]
+    assert abs(top["edge"] - 0.6) < 4 * top["edgeSe"] and abs(top["edgeSe"] - 0.8 / math.sqrt(900) / 2.0) < 0.003 and top["learns"] == 3 and top["chanceHits"] == 0.8, top
+    assert abs(null["edge"]) < 4 * null["edgeSe"] and null["learns"] == 0 and null["passed"] is True and null["ruleHits"] is None, null
+    assert good["settings"]["lightGbmMaxdepth"] == 2 and "lightGbmEstimators" in good["atDefault"] and "lightGbmTopK" not in good["settings"] and good["settings"]["codeVersion"] == "2026-12-28"
+    assert good["words"] == "sees a number that follows one of the previous draw 21% of the time instead of 13% (nothing weaker was tried)", good["words"]
+    dull = base.boosting_row_control("lotto", "lightGbm", None, runner=stand_in(0.05), log=quiet)
+    assert dull["status"] == "blind" and dull["label"] == base.CONTROL_BLIND and [c["plant"] for c in dull["cells"]] == ["lag1", "tilt", "null"] and dull["tilt"] is False, dull
+    assert dull["words"].startswith("does not see a number that follows one of the previous draw, even"), dull["words"]
+    broken = base.boosting_row_control("lotto", "lightGbm", None, mode="strongest", runner=stand_in(0.6, {("lag1", 0.5, 1), ("lag1", 0.5, 2)}), log=quiet)
+    assert broken["status"] == "error" and broken["blind"] is None and broken["words"] is None and "MemoryError" in broken["cells"][0]["errors"][0], broken
+    alarm = base.boosting_row_control("lotto", "lightGbm", None, log=quiet, runner=lambda plant, rho, seed: stand_in(0.6)("lag1", 0.5, seed) if plant == "null" else stand_in(0.6)(plant, rho, seed))
+    assert alarm["null"] is False and "no proof" in alarm["words"], alarm["words"]
+    #    current: the served settings and today's code; a control of another game, of other settings or of the ticket
+    #    before is not
+    served = {"lightGbmMaxdepth": 2, "xgBoostMaxdepth": 9, "lightGbmSubsetMode": "top"}
+    assert base.boosting_control_current(good, "lotto", served) and base.boosting_control_current(json.loads(json.dumps(good)), "lotto", {**served, "lightGbmEstimators": 200})
+    assert not base.boosting_control_current(good, "keno", served) and not base.boosting_control_current(good, "lotto", {**served, "lightGbmMaxdepth": 3})
+    assert not base.boosting_control_current({**good, "settings": {k: v for k, v in good["settings"].items() if k != "codeVersion"}}, "lotto", served)
+    assert not base.boosting_control_current(None, "lotto", served) and "codeVersion" not in base.boosting_row_control("lotto", "catBoostMl", None, runner=stand_in(0.6), log=quiet, mode="strongest")["settings"]
+    for wrong in (lambda: base.boosting_row_control("pick3", "xgBoostMl"), lambda: base.boosting_row_control("crypto", "xgBoost"), lambda: base.boosting_row_control("lotto", "Markov Model")):
+        try:
+            wrong()
+            raise AssertionError("a row the game does not run was accepted")
+        except ValueError:
+            pass
+    #    the plants: the share a planted number comes, and the favoured numbers of the tilt
+    planted = base._planted_control().planted_history({**shape, "name": "lotto"}, "lag1", 0.5, 3, 4000)
+    follows = np.mean([len({v % 45 + 1 for v in planted[t - 1]} & set(planted[t].tolist())) for t in range(1, 4000)]) / 6
+    assert abs(follows - base._follow_share(shape, 0.5)) < 0.01 and abs(base._follow_share(shape, 0.0) - 6 / 45) < 1e-9, (follows, base._follow_share(shape, 0.5))
+    tilted, favoured = base._tilted_history(shape, 3, 4000)
+    counts = np.bincount(tilted.ravel(), minlength=46)
+    assert len(favoured) == 6 and min(counts[favoured]) > max(np.delete(counts, [0] + favoured)) and all(len(set(row)) == 6 for row in tilted.tolist())
+    digits, picks = base._tilted_history(base.CONTROL_SHAPES["pick3"], 3, 4000)
+    assert [int(np.argmax(np.bincount(digits[:, pos]))) for pos in range(3)] == picks
+    #    and with real fits: a setting that can learn the rule passes, one that hardly moves off the counts is blind
+    fine = {"xgBoostEstimators": 60, "xgBoostLearningRate": 0.1, "xgBoostMaxdepth": 2, "xgBoostPreviousDraws": 1}
+    seen = base.boosting_row_control("eurodreams", "XGBoost Model", fine, seeds=(1,), strengths=(0.5,), log=quiet)
+    assert seen["status"] == "passed" and seen["null"] is True and seen["draws"] == 328, (seen["words"], seen["cells"])
+    flat = base.boosting_row_control("eurodreams", "XGBoost Model", {**fine, "xgBoostEstimators": 1, "xgBoostLearningRate": 0.001, "xgBoostMinChildWeight": 1e6}, seeds=(1,), strengths=(0.5,), log=quiet)
+    assert flat["status"] == "blind", flat["cells"]
+
+    print("BoostingBase self-check OK: unread_suffixes holds on small fits - TopK changes no ticket, the three subset knobs "
           "are read only when sub-selections are asked for (ForceNested true is the top read-out), CatBoost fits the "
           "same model at MinChildWeight 1 and 10; side by side the XGBoost and LightGBM fits are the same to the "
           "byte, in their order, a failed one is raised and OpenMP's settings stay; training_check tells a fit "
-          "that knows its draws from one that does not, in either range")
+          "that knows its draws from one that does not, in either range; a per-position row's ticket on a set game is the "
+          "head of its inclusion scores and each position's own pick on a positional one; refit blocks counted from the "
+          f"oldest draw stay when draws come in; the planted control passes a row that sees the rule (edge {seen['cells'][0]['edge']}) "
+          f"and calls one that cannot blind (edge {flat['cells'][0]['edge']})")
 
 
 if __name__ == "__main__":

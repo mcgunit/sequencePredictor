@@ -34,9 +34,26 @@ const kinds = (g) => g.signals.map((s) => s.kind).join();
   ok(few.checked.length === 2 && few.notChecked.includes('autoencoder (not judged yet)') && few.notChecked.some((x) => /too few live results/.test(x)) && few.notChecked.some((x) => /Q2 \(too few draws\)/.test(x)), 'what could not be checked is named with why');
   ok(of({ watch: watch([], { canRing: [], q2: null }), errors: ['q2'] }).notChecked.some((x) => /Q2 \(could not be read\)/.test(x)), 'a record that did not load is said');
   const market = signals.gameSignals(parts({ game: 'crypto', market: true, watch: watch([], { canRing: ['q2'], tests: null }) }));
+  // 2026-12-28: the market-rows report is not read here, and says where to look; a lottery game says nothing of either
+  ok(market.notChecked.includes('size of moves (no test yet)') && market.notChecked.includes('market rows (see the Market rows card)')
+    && !of().notChecked.some((x) => /market rows|size of moves/.test(x)), `a market names what this card does not read: ${market.notChecked.join()}`);
   ok(!market.notChecked.some((x) => /number counts/.test(x)) && market.drawsSee === null, 'a market has no fair draw to count against: that check is not missing there');
   const note = of({ watch: watch([], { q2: { status: 'above band, not shuffled', real: 0.9, threshold: 0.7 } }) });
   ok(note.state === 'none' && note.notes.length === 1 && /not clearly more than the same days in another order/.test(note.notes[0]), 'Q2 told by frequencies alone: no signal, and not kept quiet either');
+  ok(/Whether their order adds to it, Q2 cannot tell\.$/.test(note.notes[0]) && !/not to their order/.test(note.notes[0]), 'and it draws no conclusion about the order, which this test did not show');
+  // a bound no score can pass: no check, never "nothing found by Q2"
+  const undecided = of({ watch: watch([], { canRing: ['window', 'ae'], q2: { status: 'cannot be decided', real: 0.92, threshold: 0.68 } }) });
+  ok(undecided.state === 'none' && !undecided.checked.includes('Q2') && undecided.notChecked.includes('Q2 (cannot be decided)') && undecided.notes.join() === 'Q2: the real days differ from fair ones. Whether their order adds to it could not be decided: no score could have passed its bar.',
+    `a bound out of reach is not a check, and what it did show is said: ${undecided.notes.join()}`);
+  ok(/^Q2: whether the real days differ from fair ones could not be decided/.test(of({ watch: watch([], { canRing: [], q2: { status: 'cannot be decided', real: 0.7, threshold: 1 } }) }).notes[0]), 'nor is the null band read when that is what is out of reach');
+  // the size of moves on a market (2026-12-28): a note, no signal, no pattern chip, no notification - and never on a lottery game
+  const clusters = { clusters: true, size: 0.0913, p: 0.00025, sees: 0.064 };
+  const moves = signals.gameSignals(parts({ game: 'crypto', market: true, watch: watch([], { canRing: ['q2'], tests: null, q2: { status: 'above band, not shuffled', direct: clusters } }) }));
+  ok(moves.state === 'none' && moves.signals.length === 0 && moves.checked.includes('size of moves') && moves.notes.length === 2
+    && /size of moves clusters from one day to the next \(0\.09, p < 0\.001\)\. It says nothing about up or down\.$/.test(moves.notes[1]), `known clustering is a note: ${moves.notes.join(' / ')}`);
+  const calm = signals.gameSignals(parts({ game: 'shares', market: true, watch: watch([], { canRing: ['q2'], tests: null, q2: { status: 'within', direct: { ...clusters, clusters: false, p: 0.07 } } }) }));
+  ok(calm.notes.length === 0 && calm.checked.includes('size of moves'), 'tested and not shown: checked, nothing claimed');
+  ok(of({ watch: watch([], { q2: { status: 'within', direct: clusters } }) }).notes.length === 0, 'on a lottery game nothing is said of it');
 }
 
 // --- a deep-learning row that learns ---------------------------------------------------------------------------------
@@ -58,6 +75,17 @@ const kinds = (g) => g.signals.map((s) => s.kind).join();
   const alarm = { 'GNN Model': { current: true, passed: true, fair: false, weakest: 0.1, words: 'sees x', shape: 'pick3', row: 'GNN Model' } };
   const doubted = of({ learning: [dl('GNN Model', 'learns')], planted: alarm });
   ok(/no proof/.test(doubted.signals[0].why) && doubted.rowsSee.state === 'unknown', 'a row that also sees one in fair draws: said, and it is no instrument');
+}
+
+// --- a set game's row that reacts to the last draws though its loss does not show it (2026-12-28) ------------------------
+{
+  const reading = { z: 4.32, reads: true, rowHit: 0.301, countsHit: 0.284, draws: 700 };
+  const g = of({ game: 'keno', unit: 'draws', learning: [dl('GNN Model', 'counts-only', { inputReading: reading }), dl('LSTM Base Model', 'counts-only', { inputReading: { ...reading, z: 2.9, reads: false } })] });
+  ok(g.state === 'lead' && kinds(g) === 'reads' && g.signals[0].row === 'GNN Model' && /^GNN reacts to the draws before \(z 4\.3\)$/.test(g.signals[0].words), `to be confirmed, with its z: ${g.signals.map((s) => s.words).join()}`);
+  ok(/30\.1% of the drawn ones, the most frequent numbers 28\.4%/.test(g.signals[0].why) && /no second proof/.test(g.signals[0].why), `and with what it is worth: ${g.signals[0].why}`);
+  ok(kinds(of({ learning: [dl('GNN Model', 'learns', { inputReading: reading })] })) === 'learns', 'a row its loss already shows is named once');
+  ok(of({ learning: [dl('GNN Model', 'learns', { basis: 'training', inputReading: reading })] }).state === 'none' && of({ learning: [dl('GNN Model', 'counts-only', { inputReading: { ...reading, z: null } })] }).state === 'none',
+    'not on its training draws, and not without its z');
 }
 
 // --- a row's hits -------------------------------------------------------------------------------------------------
@@ -103,13 +131,15 @@ const kinds = (g) => g.signals.map((s) => s.kind).join();
 {
   const c = (row, weakest, extra = {}) => ({ row, current: true, passed: true, blind: false, fair: true, weakest, shape: 'pick3', words: `sees a digit at ${weakest}`, ...extra });
   const planted = { a: c('A Model', 0.5), b: c('B Model', 0.2), d: c('D Model', 0.2), e: c('E Model', 0.1, { current: false }) };
-  const r = signals.rowsSee(planted, 'pick3');
+  const r = signals.rowsSee(planted, ['pick3']);
   ok(r.state === 'seen' && r.words === 'a digit at 0.2' && r.rows.join() === 'B Model,D Model' && r.ownShape === true, 'the weakest a current control passed at, and every row that did; an outdated one does not count');
   ok(signals.rowsSee(planted, null).ownShape === false, 'on another game\'s shape it says so');
   ok(signals.rowsSee({ a: { row: 'A Model', current: true, passed: false, blind: true, fair: true } }, null).state === 'blind', 'only blind rows: blind');
   ok(signals.rowsSee({ a: c('A Model', 0.1, { passed: false }) }, null).state === 'unknown', 'a control that did not pass shows no sight');
   ok(of({ planted }).rowsSee.ownShape === true && of({ game: 'keno', planted }).rowsSee.ownShape === false && of({ learning: [dl('GNN Model', 'learns')], planted: { 'GNN Model': { current: false, fair: false } } }).signals[0].why.includes('no proof') === false,
     'Pick3 has its own shape, Keno has not; an outdated control says nothing about a row');
+  ok(of({ game: 'keno', planted: { a: c('XGBoost Model', 0.1, { shape: 'keno' }) } }).rowsSee.ownShape === true && of({ game: 'jokerplus', planted: { a: c('XGBoost Model', 0.1, { shape: 'jokerplus' }) } }).rowsSee.ownShape === true,
+    'a control on a game\'s own size of draws says so on every number game, whichever family of rows made it');
   ok(signals.rowsSee({}, null).state === 'unknown' && signals.rowsSee({ e: c('E Model', 0.1, { current: false }) }, null).state === 'unknown', 'no current control: not known, never blind');
 }
 
@@ -171,6 +201,17 @@ try {
   signals.announce(learns('GNN Model'), { root: tmp, notify: () => null, now: t + 202 * DAY });
   signals.announce(learns('GNN Model'), { root: tmp, notify, now: t + 203 * DAY });
   ok(sent.length === 1, 'a note that could not be kept is raised by the next run');
+
+  // a row that reacts is told once and stays to be confirmed however many days in a row it reads so (2026-12-28)
+  const root4 = path.join(tmp, 'reads');
+  const reacts = () => signals.view([parts({ game: 'keno', learning: [dl('GNN Model', 'counts-only', { inputReading: { z: 4.3, reads: true, rowHit: 0.3, countsHit: 0.28, draws: 700 } })] })], { store: signals.load(root4) });
+  sent.length = 0;
+  for (let d = 0; d <= 20; d += 1) signals.announce(reacts(), { root: root4, notify, now: t + d * DAY });
+  ok(sent.length === 1 && sent[0].title === 'Keno: a possible signal' && reacts().confirmed === 0 && reacts().leads === 1, 'twenty days in a row: one note, never confirmed');
+  // the known clustering of a market tells nobody anything
+  sent.length = 0;
+  signals.announce(signals.view([parts({ game: 'crypto', market: true, watch: watch([], { canRing: ['q2'], tests: null, q2: { status: 'cannot be decided', direct: { clusters: true, size: 0.09, p: 0.0003 } } }) })]), { root: root4, notify, now: t });
+  ok(sent.length === 0, 'the size of moves raises no notification');
 
   // confirmed is a new signal of its own; many at once stay one note a game
   const fresh = { state: 'confirmed', verdictLength: 104, mean: 0.45, null: 0.3, p: 0.003 };

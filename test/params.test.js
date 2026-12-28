@@ -223,13 +223,19 @@ params.GAMES.forEach((game) => {
 // num_lstm_layers, num_bidirectional_layers and useFinalLSTMLayer sat there too. src/LSTM.py reads none of them:
 // "Stored but not read", no manual value, and a manual value set before is listed as having no effect - its removal
 // retrains nothing.
+const DEAD_STATISTICAL = ['markovSubsetSelectionMode', 'markovMcPairDecayFactor', 'poissonMonteCarloNumberOfSimulations', 'poissonMarkovNumberOfSimulations',
+  'markovBayesianDecayRate', 'markovBayesianLambdaDecay', 'markovBayesianNgramOrder'];
+const DEAD_BOOSTING = ['xgBoostTopK', 'lightGbmTopK', 'catBoostTopK', 'xgBoostMlTopK', 'lightGbmMlTopK', 'catBoostMlTopK'];
 {
   const DEAD = ['optimizer_type', 'l2Regularization', 'bidirectional_lstm_units', 'num_lstm_layers', 'num_bidirectional_layers', 'useFinalLSTMLayer'];
   DEAD.forEach((k) => ok(typeof params.UNREAD[k] === 'string' && /^not read/.test(params.UNREAD[k]), `${k}: stored but not read`));
   // the predictor's side of the same list (src/ParamOverrides.NOT_READ: no "manual" label on the rows, "no effect" in the log)
   const po = fs.readFileSync(path.join(__dirname, '..', 'src', 'ParamOverrides.py'), 'utf-8');
   const notRead = [...(po.match(/^NOT_READ = \(([\s\S]*?)\)$/m) || ['', ''])[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
-  ok(JSON.stringify(notRead.sort()) === JSON.stringify([...DEAD].sort()), `src/ParamOverrides.NOT_READ is the same six keys: ${notRead.join(', ')}`);
+  ok(JSON.stringify(notRead.sort()) === JSON.stringify([...DEAD, ...DEAD_STATISTICAL, ...DEAD_BOOSTING].sort())
+    && DEAD_BOOSTING.every((k) => /^not read/.test(params.UNREAD[k])), `src/ParamOverrides.NOT_READ is the same nineteen keys: ${notRead.join(', ')}`);
+  const onSets = [...(po.match(/^NOT_READ_ON_SETS = \(([\s\S]*?)\)$/m) || ['', ''])[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+  ok(onSets.length === 4 && JSON.stringify(onSets.sort()) === JSON.stringify(Object.keys(params.UNREAD_ON_SETS).sort()), `and NOT_READ_ON_SETS the same four: ${onSets.join(', ')}`);
   const lstmPy = fs.readFileSync(path.join(__dirname, '..', 'src', 'LSTM.py'), 'utf-8');
   const outOfFingerprint = [...(lstmPy.match(/^UNREAD_FINGERPRINT_KEYS = \(([\s\S]*?)\)$/m) || ['', ''])[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
   ok(DEAD.filter((k) => k !== 'optimizer_type' && k !== 'l2Regularization').every((k) => outOfFingerprint.includes(k))
@@ -261,6 +267,40 @@ params.GAMES.forEach((game) => {
   const left = JSON.parse(fs.readFileSync(path.join(root, params.OVERRIDES_FILE), 'utf-8')).games.pick3;
   ok(r.ok && /had no effect and nothing retrains/.test(r.message) && !/new weights/.test(r.message) && !left.overrides.optimizer_type && !(left.fresh || {})['LSTM Base Model'],
     `its removal asks for no fresh retrain (${r.message})`);
+  fs.rmSync(root, { recursive: true, force: true });
+}
+
+// --- the statistical settings no row reads, and the kind of a setting stored as 1.0 (28 Dec 2026) -------------------
+{
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'params-kinds-'));
+  const at = new Date('2026-12-28T10:00:00Z');
+  // as production's files read since the reset of 23 Dec 2026: 1.0 and 0.0 in the file, 1 and 0 once parsed
+  const text = `{"markovAlpha": 0.4, "markovSoftMaxTemperature": 0.7, "markovPairDecayFactor": 0.5, "markovPairScoringWeight": 0.0, "markovRecencyWeight": 1.0,
+    "markovOrder": 1, "markovSubsetSelectionMode": "softmax", "markovMcPairDecayFactor": 0.3, "markovMcRecencyWeight": 1.0, "poissonMonteCarloWeightFactor": 1.0,
+    "poissonMonteCarloNumberOfSimulations": 300, "poissonMarkovNumberOfSimulations": 100, "markovBayesianDecayRate": 0.3, "markovBayesianLambdaDecay": 0.01,
+    "markovBayesianNgramOrder": 2, "xgBoostSubsample": 1.0, "xgBoostRegLambda": 1.0, "xgBoostMaxdepth": 6, "autoencoder_labelSmoothing": 0.0, "ownThing": 3, "catBoostBorderCount": 254}`;
+  ['lotto', 'keno', 'pick3'].forEach((g) => fs.writeFileSync(path.join(root, `bestParams_${g}.json`), text));
+  const set = (game, key, value) => params.setOverride(root, game, key, value, null, 'x', at);
+  // stats-4: a fraction is accepted where the search space of any tuner and game says float; a whole number stays one
+  ['xgBoostSubsample', 'xgBoostRegLambda', 'markovRecencyWeight', 'markovMcRecencyWeight', 'markovPairScoringWeight', 'autoencoder_labelSmoothing'].forEach((k) => {
+    const game = params.UNREAD_ON_SETS[k] ? 'pick3' : 'lotto';
+    const r = set(game, k, 0.85);
+    ok(r.ok, `${game} ${k} takes 0.85 though the file holds a whole value (${r.message})`);
+  });
+  ['markovOrder', 'xgBoostMaxdepth', 'catBoostBorderCount'].forEach((k) => ok(/whole number/.test(set('lotto', k, 1.5).message), `${k} 1.5 stays refused`));
+  const card = params.gameView(root, 'lotto').groups.flatMap((g) => g.cards).find((c) => c.id === 'xgboost-model');
+  ok(card.params.find((p) => p.key === 'xgBoostSubsample').type === 'float' && card.params.find((p) => p.key === 'xgBoostMaxdepth').type === 'int', 'and the page is told the same kind');
+  // stats-5: the settings no row reads are "stored but not read", refuse a manual value and count as no manual setting
+  const ON_SETS = Object.keys(params.UNREAD_ON_SETS);
+  [['keno', [...DEAD_STATISTICAL, ...ON_SETS]], ['pick3', DEAD_STATISTICAL]].forEach(([game, dead]) => {
+    const view = params.gameView(root, game);
+    ok(JSON.stringify(view.unread.map((u) => u.key).sort()) === JSON.stringify([...dead].sort()) && view.unread.every((u) => /^not read/.test(u.note)),
+      `${game}: not read are ${view.unread.map((u) => u.key).join(', ')}`);
+    dead.forEach((k) => ok(/cannot be overridden here: it is stored but not read/.test(set(game, k, 0.5).message), `${game} ${k}: no manual value`));
+  });
+  ON_SETS.forEach((k) => ok(set('pick3', k, 0.5).ok, `${k} is read on Pick3 and can be set there`));
+  ok(!params.unreadOn('crypto', 'markovPairDecayFactor') && params.unreadOn('vikinglotto', 'markovPairDecayFactor')
+    && !params.unreadOn('crypto', 'markovPairScoringWeight') && params.unreadOn('lotto', 'markovPairScoringWeight'), 'a market game scores pairs, a set game does not');
   fs.rmSync(root, { recursive: true, force: true });
 }
 

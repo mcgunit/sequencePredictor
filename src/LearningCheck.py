@@ -56,6 +56,23 @@ losses:
                 each), when the values are not about equally likely (_best_case), when no rho gets there and under
                 MIN_WINDOWS windows. It says what these windows could show, never what this row can: that is the
                 planted control's (src/PlantedControl.py)
+  inputReading  a second reading on the set games (2026-12-28), beside the verdict and never deciding it. The loss charges
+                a row for every probability it moves without need, so a row that clearly reads its input can still read
+                counts-only there: nine rows trained on made-up draws with a strong rule all did. This one asks
+                only whether the numbers a row leans towards are the ones drawn. Per validation window from the second on: the sum
+                over the drawn numbers of (the row's inclusion probability minus its own mean over the EARLIER windows);
+                z is the mean of that over its standard error, the windows being separate draws. Centred on the row
+                ITSELF, not on the counts: an output that ignores its input gives exactly 0, so draws whose frequencies
+                drift cannot set it off, as they do set off a comparison with the counts' numbers. On the earlier
+                windows only: a mean over all of them holds the later outputs, which have read the draw that is scored,
+                and on fair draws gave a row that leans away from the last 30 draws' numbers a z of +4 on EuroDreams' 66
+                windows and one that leans towards them -4. reads: z above READS_Z (3). On 166 trainings on fair Keno-
+                and Lotto-shaped draws (five networks) 0 got there. rowHit and countsHit are the shares of the drawn numbers in the
+                row's own top numbers and in the training frequencies' top numbers: the size of the effect, not the
+                test. draws: the windows read. A pass says that the row reads its input, not that it earns anything;
+                it is a claim to be confirmed on new draws (consecutive days share nearly all their windows, so the
+                same z the next day confirms nothing). Main numbers only. Null on the positional games, where the loss
+                has the power, and under MIN_WINDOWS windows
 
 With fewer than MIN_WINDOWS validation windows (21 Dec 2026) nothing is read: the verdict is 'unchecked' with
 reason FEW_WINDOWS_REASON, inputBlind false and the numbers above kept. On 1-2 windows (sharesmonth's strict
@@ -193,6 +210,11 @@ NEAR_SE = 2.0
 # ticket line cannot be resolved (one window is more than 5%) and the counts' standard errors are too wide to call
 # anything near them. The same on the validation windows since 21 Dec 2026 (check_predictions), with this reason:
 FEW_WINDOWS_REASON = "too few validation windows"
+# the second reading's bar (2026-12-28): z above 3 - with about 35 rows and games on the set games roughly 0.05 false
+# passes per independent look
+READS_Z = 3.0
+# an inclusion probability that moves less than this over the windows is the float noise of one constant output
+STILL = 1e-6
 # the loss rule's allowance (20 Dec 2026): float noise only - an output equal to the frequencies sits on the bar
 LOSS_TOLERANCE = 1e-9
 
@@ -252,6 +274,44 @@ def _spread(outputs):
     return {"max": round(largest, 6), "mean": round(max(0.0, total / cells), 6)}
 
 
+def is_set_draw(targets):
+    """Whether targets (draws, positions) are sets of distinct numbers: two or more positions and not one repeated value
+    in any draw (three digits repeat one in 28% of the draws, five of a market's ten bins in 70%)."""
+    targets = np.asarray(targets, dtype=int)
+    if targets.ndim != 2 or targets.shape[1] < 2 or not len(targets):
+        return False
+    ordered = np.sort(targets, axis=1)
+    return not np.any(ordered[:, 1:] == ordered[:, :-1])
+
+
+def input_reading(probs, train_targets, val_targets):
+    """
+    The second reading of a set game's main head (2026-12-28, inputReading in the module text): {"z", "reads", "rowHit",
+    "countsHit", "draws"}, or None on a positional game and under MIN_WINDOWS windows. probs (windows, positions, K),
+    the targets 0-based.
+    """
+    train_targets, val_targets = np.asarray(train_targets, dtype=int), np.asarray(val_targets, dtype=int)
+    if len(val_targets) < MIN_WINDOWS or not is_set_draw(np.concatenate([train_targets, val_targets])):
+        return None
+    probs = np.asarray(probs, dtype=float)
+    windows, size, num_classes = probs.shape
+    inclusion = (probs / probs.sum(axis=-1, keepdims=True)).sum(axis=1)
+    drawn = np.zeros((windows, num_classes))
+    np.put_along_axis(drawn, val_targets, 1.0, axis=1)
+    # what the row said before each draw, never after it: on fair draws every term then has mean 0
+    before = np.cumsum(inclusion, axis=0)[:-1] / np.arange(1, windows)[:, None]
+    leaning = ((inclusion[1:] - before) * drawn[1:]).sum(axis=1)
+    error = leaning.std(ddof=1) / np.sqrt(windows - 1)
+    moves = (inclusion.max(axis=0) - inclusion.min(axis=0)).max() > STILL
+    z = float(leaning.mean() / error) if moves and error > 0 else 0.0
+    own = np.zeros_like(drawn)
+    np.put_along_axis(own, np.argsort(-inclusion, axis=1, kind="stable")[:, :size], 1.0, axis=1)
+    counts = np.bincount(train_targets.ravel(), minlength=num_classes)[:num_classes]
+    top = np.argsort(-counts, kind="stable")[:size]
+    return {"z": round(z, 2), "reads": bool(z > READS_Z), "rowHit": round(float((own * drawn).sum() / drawn.sum()), 4),
+            "countsHit": round(float(drawn[:, top].sum() / drawn.sum()), 4), "draws": int(windows)}
+
+
 def _best_case(heads, bar, margin):
     """
     The smallest lag-1 pattern a perfect reader could show under this bar (25 Dec 2026, bestCase in the module text),
@@ -267,8 +327,7 @@ def _best_case(heads, bar, margin):
     sizes = []
     for train_targets, val_targets, num_classes, smoothing in heads:
         targets = np.concatenate([np.asarray(train_targets, dtype=int), np.asarray(val_targets, dtype=int)])
-        ordered = np.sort(targets, axis=1)
-        if targets.shape[1] > 1 and not np.any(ordered[:, 1:] == ordered[:, :-1]):
+        if is_set_draw(targets):
             return None
         shares = class_frequencies(train_targets, num_classes)
         logs = np.log(np.where(shares > 0, shares, 1.0))
@@ -340,6 +399,8 @@ def check_predictions(heads):
         # two facts beside the verdict (25 Dec 2026): neither is read by the rule above
         "spread": _spread(outputs),
         "bestCase": _best_case(sizes, floor, margin) if windows >= MIN_WINDOWS else None,
+        # the second reading on the set games (2026-12-28), of the main head: beside the verdict as well
+        "inputReading": input_reading(outputs[0], *sizes[0][:2]),
     }
     if windows < MIN_WINDOWS:
         # too few windows to read (21 Dec 2026): the hindsight margin and the 95% ticket line cannot be resolved -
@@ -482,7 +543,7 @@ def training_line(label, result):
 def facts_line(result):
     """What the log line says of the two facts of 25 Dec 2026: how far the probabilities move, and the smallest pattern
     these windows could show at all."""
-    spread, best = result.get("spread"), result.get("bestCase")
+    spread, best, reading = result.get("spread"), result.get("bestCase"), result.get("inputReading")
     said = ""
     if spread:
         said += (f"; a probability moves by at most {spread['max']:.4f} between two windows, {spread['mean']:.4f} on average"
@@ -490,6 +551,10 @@ def facts_line(result):
     if best:
         said += (f"; a perfect reader needs, at every position, a value that follows the previous one on {best['chance']:.1%} of the draws "
                  f"instead of {best['fair']:.1%} to clear the bar half the time")
+    if reading:
+        said += (f"; {'reacts to the last draws, to be confirmed' if reading['reads'] else 'no reaction to the last draws shown'} "
+                 f"(z {reading['z']:+.1f} over {reading['draws']} draws, bar {READS_Z:g}; its own top numbers held "
+                 f"{reading['rowHit']:.1%} of the drawn ones, the most frequent numbers {reading['countsHit']:.1%})")
     return said
 
 
@@ -507,6 +572,47 @@ def _split_heads(outputs, main_digits):
     if not isinstance(outputs, (list, tuple)):
         outputs = [outputs]
     return list(outputs[:2])
+
+
+# the memorise rows' check (2026-12-28): windows read, spread evenly over the training windows, and the share a row gives
+# back in its worst position to have memorised - the boosting twins' two numbers (src/BoostingBase.py TRAINING_CHECK_DRAWS
+# and MEMORISED_FROM), repeated so that this module loads no boosting library
+MEMORISED_WINDOWS = 256
+MEMORISED_FROM = 0.9
+
+
+def memorised_share(model, X, targets, epochs=None, sample=MEMORISED_WINDOWS):
+    """
+    How much of its own training draws a "<row> · Memorise" network gives back (2026-12-28), as the boosting twins say
+    of themselves (src/BoostingBase.py training_check, 25 Dec 2026): several did not memorise and nothing on the row
+    said so. X and targets are what train_model got: the training windows and the one-hot targets, one array or a dict
+    per output. A window whose special target is masked (all zero) is not read there. None without windows, else
+      accuracy  the share of the drawn values that are the network's most probable value of their position
+      lowest    the same in the worst position
+      counts    the share that playing each position's most frequent value every time gives back on the same windows
+      epochs    the epochs it trained
+      ok        lowest is MEMORISED_FROM or more
+    """
+    heads = list(targets.values()) if isinstance(targets, dict) else [targets]
+    if X is None or not len(X):
+        return None
+    rows = np.linspace(0, len(X) - 1, min(len(X), int(sample))).astype(int)
+    outputs = _split_heads(model.predict(np.asarray(X)[rows], verbose=0), None)
+    hits, frequent, tries = [], [], []
+    for output, target in zip(outputs, heads):
+        target = np.asarray(target)
+        kept, drawn = target[rows].sum(axis=-1) > 0, target[rows].argmax(axis=-1)
+        top = target.sum(axis=0).argmax(axis=-1)
+        hits += list(((np.asarray(output).argmax(axis=-1) == drawn) & kept).sum(axis=0))
+        frequent += list(((top[None, :] == drawn) & kept).sum(axis=0))
+        tries += list(kept.sum(axis=0))
+    shares = [h / t for h, t in zip(hits, tries) if t]
+    if not shares:
+        return None
+    total = float(sum(tries))
+    return {"accuracy": round(float(sum(hits)) / total, 3), "lowest": round(float(min(shares)), 3),
+            "counts": round(float(sum(frequent)) / total, 3), "epochs": None if epochs is None else int(epochs),
+            "ok": bool(min(shares) >= MEMORISED_FROM)}
 
 
 def _training_check(model, X_train, train_targets, main_digits, label, served, offset):
@@ -582,6 +688,7 @@ def learning_check(model, X_val, train_targets, val_targets, main_digits, label=
 
 if __name__ == "__main__":
     import json
+    import os
 
     failures = []
 
@@ -766,6 +873,76 @@ if __name__ == "__main__":
     check(check_predictions([(np.full((200, 4, 5), 0.2), bins[:800], bins[800:], s)])["bestCase"] is None, "skewed values: none")
     check(check_predictions([(np.broadcast_to(prior, (train_n, positions, K)), train, train, s)])["bestCase"] is None, "no margin: none")
     check("NaN" not in json.dumps([collapsed, leans, both, few(prior, 1)], allow_nan=False), "valid JSON")
+
+    # 7d. the second reading on the set games (2026-12-28). A row that reads a rule the loss does not reward: made-up
+    #     draws of 20 out of 70 where the numbers of the draw before are likelier, and an output that leans to them but
+    #     carries so much noise of its own that its loss stays above the frequencies'
+    def set_history(lift, draws, seed, size=20, numbers=70, drift=0.0):
+        r = np.random.default_rng([seed, 28])
+        own = r.normal(0, drift, numbers) if drift else np.zeros(numbers)
+        out = np.zeros((draws, size), dtype=int)
+        last = np.sort(r.choice(numbers, size, replace=False))
+        for t in range(draws):
+            score = r.gumbel(size=numbers) + (own * (t >= draws * 0.8))   # the numbers' own chances change at the split
+            score[last] += lift
+            last = out[t] = np.sort(np.argsort(-score)[:size])
+        return out
+
+    def set_output(draws, first, lean, noise, seed):
+        """a row's (windows, 20, 70) output: every position the same tilt over the numbers, towards the last draw's"""
+        r = np.random.default_rng([seed, 29])
+        tilt = r.normal(0, noise, (len(draws) - first, 70)) if noise else np.zeros((len(draws) - first, 70))
+        for w, t in enumerate(range(first, len(draws))):
+            tilt[w, draws[t - 1]] += lean
+        flat = np.exp(tilt) / np.exp(tilt).sum(axis=1, keepdims=True)
+        return np.repeat(flat[:, None], 20, axis=1)
+
+    ruled = set_history(1.0, 1500, 1)
+    reader = check_predictions([(set_output(ruled, 1200, 0.25, 0.5, 1), ruled[1:1200], ruled[1200:], 0.0)])
+    ir = reader["inputReading"]
+    check(reader["verdict"] == "counts-only" and ir["reads"] is True and ir["z"] > READS_Z and ir["draws"] == 300
+          and ir["rowHit"] > ir["countsHit"], f"a row that reads its input while its loss reads counts-only: {reader}")
+    # the same rule and an output that does not look at it, or looks at nothing: no reading; one constant output is 0
+    aside = check_predictions([(set_output(ruled, 1200, 0.0, 0.5, 2), ruled[1:1200], ruled[1200:], 0.0)])["inputReading"]
+    check(aside["reads"] is False and abs(aside["z"]) < READS_Z, f"an output that moves without reading: {aside}")
+    # drift: the numbers' own chances change where the validation windows begin. A constant output that happens to lean
+    # to today's numbers beats the counts' numbers on them, and still reads exactly 0
+    moved = set_history(0.0, 1500, 3, drift=0.6)
+    lucky = smoothed_frequencies(moved[1200:], 70, 0.5)
+    blind_set = check_predictions([(np.broadcast_to(lucky, (300, 20, 70)), moved[:1200], moved[1200:], 0.0)])["inputReading"]
+    check(blind_set["z"] == 0.0 and blind_set["reads"] is False and blind_set["rowHit"] > blind_set["countsHit"] + 0.02,
+          f"an output that ignores its input reads 0 under drift, whatever it hits: {blind_set}")
+    # by hand: the statistic on a small case, and fair draws read as often as a z does
+    p, v = set_output(ruled, 1475, 0.3, 0.3, 4), ruled[1475:]
+    inc, hit = p.sum(axis=1), np.eye(70)[v].sum(axis=1)
+    per = [sum((inc[t, j] - inc[:t, j].mean()) * hit[t, j] for j in range(70)) for t in range(1, 25)]
+    check(input_reading(p, ruled[:1475], v)["z"] == round(float(np.mean(per) / (np.std(per, ddof=1) / np.sqrt(24))), 2), "worked by hand")
+    fair_z = [input_reading(set_output(h, 300, 0.3, 0.3, i), h[:300], h[300:])["z"] for i, h in
+              ((i, set_history(0.0, 500, 100 + i)) for i in range(120))]
+    print(f"inputReading on 120 fair histories: mean z {np.mean(fair_z):+.2f}, SD {np.std(fair_z, ddof=1):.2f}, "
+          f"above 2: {sum(z > 2 for z in fair_z)}, above 3: {sum(z > 3 for z in fair_z)}")
+    check(0.8 < np.std(fair_z, ddof=1) < 1.25 and sum(z > READS_Z for z in fair_z) <= 2, "z is a z on fair draws")
+    # a row that leans to, or away from, the numbers of the last 30 draws, on EuroDreams' size and fair draws: no lean
+    # shows either way (centred on the mean over all windows: z about -4 and +4)
+    def counting(sign, seed, windows=66, span=30, numbers=40):
+        h = set_history(0.0, 328, 500 + seed, size=6, numbers=numbers)
+        seen = np.cumsum(np.eye(numbers)[h].sum(axis=1), axis=0)
+        recent = np.stack([seen[t - 1] - seen[t - 1 - span] for t in range(328 - windows, 328)]) / span
+        lean = np.exp(sign * recent)
+        return input_reading(np.repeat((lean / lean.sum(axis=1, keepdims=True))[:, None], 6, axis=1), h[:-windows], h[-windows:])["z"]
+    for sign in (1, -1):
+        leans_z = [counting(sign, seed) for seed in range(60)]
+        check(abs(np.mean(leans_z)) < 0.5 and sum(z > READS_Z for z in leans_z) <= 2, f"lean {sign} on fair draws: mean z {np.mean(leans_z):+.2f}")
+    # a positional game, and too few windows: no reading; a second head does not enter it
+    check(collapsed["inputReading"] is None and few(prior, 5)["inputReading"] is None, "a positional game keeps the loss alone")
+    check(input_reading(p[:19], ruled[:1475], v[:19]) is None and input_reading(p[:20], ruled[:1475], v[:20]) is not None,
+          "under 20 windows nothing is read")
+    stars = rng.integers(0, 12, size=(1500, 1))
+    with_star = check_predictions([(set_output(ruled, 1200, 0.25, 0.5, 1), ruled[1:1200], ruled[1200:], 0.0),
+                                   (np.full((300, 1, 12), 1 / 12), stars[1:1200], stars[1200:], 0.0)])
+    check(with_star["inputReading"] == ir, "the main numbers only")
+    check("reacts to the last draws" in facts_line(reader) and "no reaction" in facts_line({"inputReading": aside}), facts_line(reader))
+    json.dumps([reader, blind_set], allow_nan=False)
 
     # 8. the check on the training draws (20 Dec 2026): a row with no validation windows. The fake row reads its
     #    input: X is the window's index, the output that window's row of a fixed table
@@ -970,6 +1147,33 @@ if __name__ == "__main__":
     check(training(third)["training"]["countsAgree"] == [round(1 - np.mean(np.arange(n) % 3 == 2), 3), 1.0, 1.0],
           f"countsAgree, worked by hand: {training(third)['training']['countsAgree']}")
     json.dumps([skewed, training(q)])
+
+    # 9. the memorise rows' share (2026-12-28): a network that knows its draws, one that sits on the frequencies, one that
+    #    fails in one position only, and a masked special window that is not read
+    onehot = np.eye(K)[fair]
+    known = memorised_share(TableModel(Loss(0.0), memo), X_all, onehot, epochs=90)
+    check(known == {"accuracy": 1.0, "lowest": 1.0, "counts": known["counts"], "epochs": 90, "ok": True} and 0.05 < known["counts"] < 0.2,
+          f"a network that memorised: {known}")
+    flat_row = memorised_share(TableModel(Loss(0.0), fall), X_all, onehot, epochs=8)
+    check(flat_row["accuracy"] == flat_row["counts"] and flat_row["ok"] is False, f"a network on the frequencies: {flat_row}")
+    part_row = np.array(memo)
+    part_row[:, 2] = fall[:, 2]
+    one_bad = memorised_share(TableModel(Loss(0.0), part_row), X_all, onehot)
+    check(one_bad["ok"] is False and one_bad["accuracy"] > 0.6 and one_bad["lowest"] < 0.2 and one_bad["epochs"] is None, f"one position not known: {one_bad}")
+    signs = np.eye(12)[ztr]
+    signs[: n // 2] = 0.0
+    never = np.eye(12)[np.where(np.arange(n)[:, None] < n // 2, 11, ztr)]
+    both_heads = memorised_share(TableModel(None, memo, never), X_all, {"main_output": onehot, "special_output": signs})
+    check(both_heads["accuracy"] == 1.0 and both_heads["ok"] is True, f"masked windows of the special head are not read: {both_heads}")
+    check(memorised_share(TableModel(Loss(0.0), memo), X_all[:0], onehot[:0]) is None, "no windows: nothing")
+    json.dumps([known, both_heads])
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "BoostingBase.py")) as handle:
+            source = handle.read()
+        check(f"TRAINING_CHECK_DRAWS = {MEMORISED_WINDOWS}\n" in source and f"MEMORISED_FROM = {MEMORISED_FROM}\n" in source,
+              "the memorise rows of both families are read alike")
+    except OSError as error:
+        check(False, str(error))
 
     for message in failures:
         print("FAIL:", message)

@@ -2,6 +2,168 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 28 December 2026
+
+Not live on this date: see [Deploying the build of 28 December](#deploying-the-build-of-28-december). No changed page has been seen in a browser.
+
+### A third code audit: what the instruments could not see
+
+*Pages: [models](models.md), [tuning](tuning.md), [research](research.md), [markets](markets.md), [operations](operations.md), [roadmap](roadmap.md)*
+
+**Found.** 28 findings, each reproduced by a second, sceptical pass: 24 stood in whole or in part, one was refuted, three were known or deliberate. A second round on the open points added causes, given below, and found two defects in the backtests. Most are of one kind: a row or a check that could not have shown a signal, so its silence said nothing.
+
+**What must not be read as evidence any more:**
+
+- the quantum rows' results up to the retrain that follows this build, on any game;
+- the zeros of `RL Position Model` on cryptomonth, and to a large part on cryptoweek;
+- *counts-only* of the two unified rows on Keno, and of any deep-learning row on a set game where only the loss was read;
+- the RL ticket's results on Pick3;
+- the three CatBoost rows below, for anything but frequencies.
+
+None of the measurements below says that the real draws hold a signal. They say what a row would have noticed. All of them are on made-up signals.
+
+### The kernel width hid most of a signal from the quantum rows
+
+*Page: [research](research.md#feature-encoding)*
+
+**Found.** The encoding scale was served at 0.25 to 2.0, mostly at 1.0 or more. With a signal planted in the real score tables of all eleven games the kernel recovers 0.41 of it at 1.0 and 0.82 at 0.2, the VQC 0.39 and 0.79. The classical control had the same fault in a milder form (0.55 at gamma 1.54, 0.82 at 0.05). The entry of 28 September 2026 already noted that this setting matters more than any other. The tuner could not find it: without a signal every width scores the same, the best region was no design point, and the gate's fallback was itself 1.0.
+
+**Decided.** The width is a decided value, not a tuning result: 0.2 on every game, gamma 0.05. The search is 0.1, 0.2, 0.4 and 0.75, and 0.01, 0.05, 0.2 and 0.5. The self-check plants a signal and fails when a default no longer sees it.
+
+**Not a defect.** Pick3's second slot came out with an inverted calibration. The slope is -0.003 with a standard error of 0.196, and on re-dealt days 18% to 47% of fits come out inverted. Nothing changed.
+
+### The per-position boosting rows threw part of a rule away at the ticket
+
+*Pages: [models](models.md#gradient-boosting-srcboostingbasepy), [tuning](tuning.md), [scoring](scoring.md)*
+
+**Built.** On the five set games `XGBoost Model`, `LightGBM Model` and `CatBoost Model` play the numbers with the highest probability summed over the positions, as the deep-learning rows do. Until now each position played its own pick and repeats were refilled.
+
+**Measured** (share of what knowing a planted rule gives, two seeds, old to new ticket on the same fits):
+
+| | XGBoost | LightGBM | CatBoost |
+|---|---|---|---|
+| Lotto | 0.63 to 0.76 | 0.58 to 0.72 | 0.27 to 0.37 |
+| EuroMillions | 0.72 to 0.83 | 0.68 to 0.79 | 0.34 to 0.39 |
+| EuroDreams | 0.25 to 0.31 | 0.24 to 0.28 | 0.16 to 0.25 |
+| Vikinglotto | 0.20 to 0.24 | 0.17 to 0.20 | 0.11 to 0.17 |
+| Keno | 0.54 to 0.75 | 0.55 to 0.75 | 0.14 to 0.32 |
+
+On fair draws 14 of 15 pairs are within 1.6 standard errors of no difference. One, EuroDreams XGBoost, is 0.08 hits a draw lower (z -3.2); a pair that far off comes up in about 2% of such tables by chance. Run again on 18,000 other fair draws the new ticket was 0.01 hits a draw higher: chance.
+
+**A planted control for the boosting rows.** 3 of the 36 served rows were blind to order while they still saw frequencies: `CatBoost Model` on EuroDreams, Vikinglotto and Keno. The reset gives them settings that see it (0.20, 0.16 and 0.34). Keno's CatBoost goes to 100 trees at a look-back of 4: that kept more of the planted rule than 50 trees at the old look-back of 43 (0.34 against 0.26, three seeds each), and a fit takes 146 s against 529 s, where the settings served before took 165 s. Search corners in which a row keeps the least of a rule are out of its range. `TopK` is read by no row any more.
+
+**Backtests.** A backtest now shares its fits as the gate does. The backtest record counts its blocks from the oldest draw: until now a past month could change when new draws came in (Pick3 CatBoost, November 2026: -120 EUR on the data to 23 December, +41 EUR on that to 26 December). Its months are all made anew once.
+
+### Three more networks read a draw as numbers, not as the average of a window
+
+*Page: [models](models.md#unifiedlstmtcn--unifiedlstmgrutcn-srcunifiedlstmtcnpy-srcunifiedlstmgrutcnpy)*
+
+**Found.** On Keno-shaped draws with a strong planted rule the two unified rows answered with the most frequent numbers (0 of 2 seeds each), and the Autoencoder showed a trace.
+
+**Built.** The way of reading that the Transformer and the TCN got on 25 and 26 December, and, in the two unified rows, a learning rate that rises over the first five epochs of a fresh start. A run that goes on from stored weights does not rise: with 8 epochs a day the slow start every morning held the row back (Pick3's 28% rule, four days in a row: the reading was higher without it in 8 of 9 pairs). The Autoencoder keeps a short code of every draw besides the newest one: its layers reach only a draw or two back.
+
+**Measured.** At the code defaults the top 20 numbers hold 41-42% (UnifiedLstmTcn), 43% (UnifiedLstmGruTcn) and 34-35% (Autoencoder) of the drawn Keno numbers, against 28-29% for the most frequent ones and 59% for knowing the rule. Pick3's 28% pattern, as served: UnifiedLstmTcn and the Autoencoder learn it in 2 of 3 seeds each (0 of 3 before); UnifiedLstmGruTcn reads it in 3 of 3, but its loss stays above the counts. No false alarm in 62 trainings on fair draws.
+
+**Limits.** With the served settings several of these rows stay blind on Keno, Lotto, EuroMillions and Vikinglotto, so the reset gives those rows settings at which more of the rule was seen, mostly the code defaults. One of them stays blind there: UnifiedLstmTcn on Vikinglotto's own length (318 draws, 2 of 6 seeds; 0 of 6 at the settings served before). On EuroDreams UnifiedLstmTcn saw nothing at the two settings tried. Joker+ and the markets were not tried.
+
+**Rejected.** Normalising before the attention: it cured the collapse, but the rows heard much less at normal rates. For the Autoencoder, the newest draw alone (deaf to a rule from five draws back) and every draw's whole state side by side (learned the 28% pattern in 0 of 3).
+
+### A second reading for the set games
+
+*Pages: [models](models.md#learning-check-srclearningcheckpy), [research](research.md#signals)*
+
+**Found.** Nine trainings on made-up Keno and Lotto draws with a strong rule all read *counts-only*: the loss charges a row for every probability it moves without need.
+
+**Built.** The learning check also asks whether the numbers a row leans towards are the ones drawn next. All nine now pass; of 166 trainings on fair draws none does. Each window is compared with the row's earlier outputs only: the first form averaged over all windows and gave rows that lean away from recent numbers a false pass in most fair histories of EuroDreams and Vikinglotto. Such a row carries *reacts to the last draws, to be confirmed*, also on the Signals card. The planted control uses the reading and has the set games' own shapes. On the Keno shape, TCN, Transformer and GNN see probability 0.3 in 3 of 3 seeds, where the loss alone saw it in none.
+
+### The deep-learning rows' daily training
+
+*Page: [models](models.md)*
+
+- **One rule for the validation windows.** Six rows were served on other windows than the tuner and the backtest read. Now all read one window per held-back draw. **Decided:** when that gives fewer than 20 windows, nothing is held back and the row trains on every draw (cryptomonth).
+- **A fresh challenger.** A few rows stood 0.01 to 0.05 nats above the plain frequencies for weeks, because the warm-start guard never compares with a fresh start. After seven such runs in a row a row now tries one, at most once in 30 days. The guard's own rule stands: it blocked no better epoch in 20 of 20 decisions. In a rehearsal on crypto four rows tried one: one kept the fresh weights (2.26 against 2.81), three the stored ones. It has not been run on the production weights. A run killed during the try does not try again the next morning.
+- **Memorise rows that did not memorise.** They ran on their row's own learning rate and batch. They now train at 0.001 and 64 and store the share of their training draws they give back. Keno's LSTM still does not memorise (14%, the most frequent values 10%), nor does the Autoencoder fully.
+- **Apply asks for fresh weights** when a hyperopt changes a deep-learning row's settings. Until now such settings might never reach the served row.
+
+### Both RL rows train from zeros every day
+
+*Pages: [models](models.md#ticket-construction-rl-ticket-model-srcrlticketmodelpy), [markets](markets.md#rl-position-model), [tuning](tuning.md)*
+
+**Found.** The RL ticket trained on from a stored policy that never forgot. On Pick3 it had saturated: with a signal planted in the other rows' tickets it hit 0.158 of its digits over 40 days, against 0.425 for a policy that starts blank (chance 0.10). `RL Position Model` could take no position on cryptomonth whatever the calls were worth, because its risk aversion worked on plain money.
+
+**Built.** Both train from zeros on a fixed seed. The RL ticket is the mean of five policies, the position's money counts in units of the game's own spread. On crypto the reward is as it was. On cryptomonth a planted call of correlation 0.1 to 1.0 now gets a size of 0.36 to 0.58, where it got 0.
+
+**Read with care.** With calls that carry nothing cryptomonth still gets a mean size of about 0.3: the coins rose over the training months. No gate covers the month games, so the row carries that warning.
+
+**Tried and dropped.** For the position row, zeros with one retrain's 30 steps: worse than the warm start. For the ticket, a fixed seed alone: repeatable, but mostly the seed.
+
+### The statistical rows
+
+*Pages: [models](models.md#statistical-models-src), [tuning](tuning.md)*
+
+- **Equal digits and bins.** Markov's pair term scored them at half their chance. On the crypto week game the ticket now holds 3.15 equal pairs of bins instead of 2.16, where the weeks hold 3.20. The hits do not measurably change (0.608 against 0.607 a draw, standard error 0.07). Only Joker+, crypto and the crypto week game serve a pair weight.
+- **Joker+ Markov** goes from order 3 to 1. On a planted rule (probability 0.3) order 1 gains 0.206 nats and order 3 0.114.
+- **Steadier inputs for the trained rows.** Laplace's scores are now exact, and MarkovMonteCarlo votes over 64,000 tickets on EuroMillions. Two seeds of one day shared 39% to 64% of a trained row's EuroMillions ticket; now 80% to 100%. That is reproducibility, not a gain in hits.
+- **PoissonMarkov · Memorise** never got the memorise settings for its Markov part.
+- **Council rows** may write their digits as one run (`934`). On Pick3 and Joker+ a first answer in that form is now kept, where it was refused and asked again: 38 of 1,288 stored answers.
+- **Parameters** takes a fraction for a setting stored as 1.0 again, and lists the settings no row reads apart.
+
+### Markets
+
+*Pages: [research](research.md#the-verdict), [markets](markets.md)*
+
+- **Q2 could not read *above* on crypto.** Its bound stood at 1.009 and a score stops at 1. The bounds are now worked out on a logit scale, the shuffled control is reordered in two parts, and a bound out of reach reads *cannot be decided*. On the data of this date, 20 seeds: crypto *above band, not shuffled*, shares *within*, the two week games *too few draws*. A planted order was found in 4 of 4 histories on shares and 1 of 4 on crypto.
+- **"Not to their order" was wrong.** Q2 cannot tell, and a direct test shows that the size of crypto's moves clusters (p 0.0003). That is known volatility clustering, no signal, and says nothing about up or down.
+- **The market rows' intervals were too narrow.** A worthless row read *better* in 3.0% to 4.6% of cases instead of 2.5%. With Student's t on blocks it is 2.2% to 3.0%. On the report of 27 December four verdicts become *no difference* on crypto and one on cryptoweek, among them GARCH against the column frequencies on crypto (+0.024 [-0.002, +0.050]). Chronos and XGBoost were not recomputed.
+- **The crypto trader's stop** was read overnight at a level the reader had not been told yet. The replay on the production record is unchanged.
+- **A missing share session** is named in the log and in `--check`; Easter is no gap any more. The production store misses none.
+- **Chronos** does not see a noisy rule from one label to another. No change that was tried helps; the limit is now on [models](models.md#how-a-forecast-is-made).
+
+### What was left as it is
+
+- Keno's random reference with six separate tickets: deliberate, under 0.1 of a month in ten.
+- One qubit per base column: not built, on the [roadmap](roadmap.md).
+- Chronos' run time in the market report: inherent to one series per label.
+- RL Position's warm start as the cause of its zeros: refuted. The cause is the scale above.
+
+### Series breaks and settings
+
+**Series break.** The row test restarts the rows below on the day after the first file made by the new code. Hits before and after are not one series.
+
+| Games | Rows |
+|---|---|
+| Every game | the two unified rows, Autoencoder, TCN, Transformer, GNN, SubsetEnsemble, the two quantum rows, ClassicalSVM |
+| Set games, also | XGBoost, LightGBM, CatBoost, Hybrid, MetaLearner, MetaLearnerV2, RL Ticket, WeightedEnsemble |
+| Pick3, also | RL Ticket |
+| Joker+, also | Markov, MetaLearner, MetaLearnerV2 |
+| Crypto and the crypto week game, also | Markov, WeightedEnsemble, RL Position, MetaLearner, MetaLearnerV2 |
+| Crypto month game, also | the two LSTM rows |
+
+- Each only where the game runs the row. The Memorise rows changed too; they have no row test.
+- The Q2 records of the markets and the intervals of the market rows report break as well.
+- The tuned vote counts its days anew from this build (`METHODS_SINCE`). It had five at most, and the plain vote is served everywhere.
+
+**Reset.** 110 served values in 9 files, each listed with its reason by `src/ResetServedParams.py`. The learning rates of the RL rows on Pick3, Lotto, crypto and shares go back to the default because they were chosen under the old rule: a clean start, not a measured gain.
+
+**Rehearsed** on copies of the production data for all thirteen games, with 8 to 12 s a training: every row was made. For part of the games also with the old settings, weights and artifacts in place, and on artifacts of a short retrain. On the production card with the real budgets Keno and Pick3 trained all their deep-learning rows, and Lotto, Joker+, EuroMillions and crypto the three new networks, with at most 2.2 GB in use. It shows that the code runs, not how well the rows predict. The full retrain and a whole morning in one run were not rehearsed.
+
+### Deploying the build of 28 December
+
+*Page: [operations](operations.md#order-of-a-deploy)*
+
+1. After the evening shares run: `touch config/scheduler.disabled`, wait until `process.lock` is free.
+2. Back up `bestParams_*.json`, `db.sqlite3`, `data/models` and `data/database/rowChance.json`.
+3. Bring the code in; `npm run build:web`.
+4. `python3 -m src.ResetServedParams`: 110 values in 9 files expected, fewer when a tuner wrote in the meantime. Then `--write`, then the dry run again: 0 values. Commit the files. This comes before the first run, because the three networks start from fresh weights in it.
+5. Push, remove `config/scheduler.disabled`, restart the server.
+6. Start *Weekly retrain: meta-learner* with *Run now*. Every score table is collected again: 5.5 to 6 hours by estimate, Keno about 4 of them. Start it early in the evening: the retrain holds `process.lock`, so the crypto run of 00:05 UTC and the lottery runs of 06:00 wait for it instead of starting on time. A game whose retrain failed or was stopped keeps serving its old artifacts, and the break of its quantum, VQC and SVM rows is then set by hand (`RowChance.set_series_break`).
+7. The next morning: every game has all its rows, the three networks show the method 2026-12-28, and `rowChance.json` names *build of 28 Dec 2026*. By measured parts Keno takes about 54 minutes instead of 52 (52 again from the second day on) and Joker+ about 38 instead of 33 (35 from the second day on). The daily backtest record makes its months anew and uses up to its 2 hours on the first mornings; until a row is done its months are those of the earlier ticket.
+8. When convenient, on the server: the [planted controls](operations.md#the-planted-control-by-hand) with `--record`, so that the pages show what each row can see.
+
+No study needs archiving, and no old policy or weights file needs deleting.
+
+**Open after this build:** see [roadmap](roadmap.md#what-the-planted-controls-do-not-cover-yet).
+
 ## 27 December 2026
 
 The TCN Base build of 26 December went live on this date at 11:52, the Signals card at 13:02. *Home says what runs* is not live.

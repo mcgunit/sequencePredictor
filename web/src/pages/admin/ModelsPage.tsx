@@ -9,7 +9,7 @@ import { Card, Scroll } from '../../components/admin/Card';
 import Chip from '../../components/admin/Chip';
 import { Failed, Loading, PageHead } from '../../components/admin/States';
 import ModelsDrawer, { LearningTag } from './ModelsDrawer';
-import { PlantedProvider } from './planted';
+import { PlantedProvider, REACTS, reacts } from './planted';
 import { GameButton, GroupRow, chanceLine, freshText, isMarketGame, pText, recordText, sinceValue, topWhose, valueCell } from './bits';
 
 // /admin/models: the Best model per game card of the old History page, one row per game, with its top five (a
@@ -138,7 +138,8 @@ function BestGroup({ name, games, onOpen }: { name: string; games: ModelsGameSum
         const cardText = t && t.family ? `${t.under} of ${t.family} rows under 5% · ≈${fixed(t.expected, 1)} by chance` : '';
         // the top five rows whose newest learning check reads no better than the frequencies; a row read on its training
         // draws (validation share 0, 20 Dec 2026) is marked so
-        const flagged = g.top.filter((n) => g.learning[n]?.verdict === 'counts-only');
+        const flagged = g.top.filter((n) => g.learning[n]?.verdict === 'counts-only' && !reacts(g.learning[n]));
+        const reacting = g.top.filter((n) => reacts(g.learning[n]));
         const learns = g.top.filter((n) => g.learning[n]?.verdict === 'learns');
         const flaggedName = (n: string) => `${short(n)}${g.learning[n]?.basis === 'training' ? ' (training draws)' : ''}`;
         return (
@@ -168,6 +169,7 @@ function BestGroup({ name, games, onOpen }: { name: string; games: ModelsGameSum
               <span className="sub show-1col">
                 top 5: {g.top.map(short).join(', ') || DASH} ({topWhose(g)})
                 {learns.length ? ` · sees a pattern, to be confirmed: ${learns.map(short).join(', ')}` : ''}
+                {reacting.length ? ` · ${REACTS}: ${reacting.map(short).join(', ')}` : ''}
                 {flagged.length ? ` · no better than the frequencies: ${flagged.map(flaggedName).join(', ')}` : ''}
               </span>
             </td>

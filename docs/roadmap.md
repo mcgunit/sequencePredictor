@@ -9,7 +9,7 @@ This page lists what is open or partly open in the project: for each item, what 
 | Lottery | best-combination search on profit; tuners and meta-learners on profit; lotto multi-pick (item 10); positional soft vote (item 7); Council rows on the market games (item 12); the backtest record for the rows it does not cover yet (item 13) |
 | Markets | item 11: the paper trader's record, a tuner for its rules, the month games in the tuning and the controls; item 4: Bolero tiers, the order-book review, sentiment feeds, the first shares tuning reading, the RL Position Model's objective |
 | Users' side | a beginners' page |
-| Research | the next research build: exact randomness tests and a forward ledger; item 6: Q2 extensions, Q3, Q4; dead deep-learning settings; the deep-learning tuner's lockbox; a planted control for the set games; the control readings; an experiment: tuning the Council's row models (item 14); two newer foundation rows, Chronos-3 and Timestral (item 18); a neural network of Transformers (item 19) |
+| Research | the next research build: exact randomness tests and a forward ledger; item 6: Q2 extensions, Q3, Q4; dead deep-learning settings; the deep-learning tuner's lockbox; what the planted controls do not cover yet; the trained rows' inputs; the control readings; an experiment: tuning the Council's row models (item 14); two newer foundation rows, Chronos-3 and Timestral (item 18); a neural network of Transformers (item 19) |
 | Platform | item 8: notifications to a chat app (Telegram or similar), low priority; item 9: day files to SQLite; cleanup |
 
 ## Research-first execution order (22 December 2026)
@@ -120,6 +120,8 @@ This priority overlay **does not renumber, remove or replace any existing roadma
 - The quantum rows, the ensembles, the meta-learners, the RL rows and the Council rows: no backtest replays them yet.
 - The market games.
 
+**Decided.** Keno's random reference draws its six ticket sizes apart, while a row's are parts of one ranking. It stays so: measured, it moves the reference by less than 0.1 of a month in ten.
+
 ## Markets
 
 ### 4. Same models for crypto and shares
@@ -129,7 +131,9 @@ This priority overlay **does not renumber, remove or replace any existing roadma
 **Remains.**
 
 - **First shares tuning reading.** Read the tuning of the five Euronext shares under the fixed designs (from 26 December 2026, every four weeks): which rows the gates replaced, and whether the tuned rows differ from their defaults.
-- **The RL Position Model's objective.** Its score rises when the model bets less, whatever the seed. The narrower search does not change that; the objective needs another form, for example money against the same exposure.
+- **The RL Position Model's objective.** The scale is done (28 December 2026): the risk aversion counts in units of the game's own spread, so the month games can get a size at all. What stays: the tuner's score rises when the model bets less, whatever the seed. The objective needs another form, for example money against the same exposure.
+- **The month games' sizes.** They are in the day files only. No tuning gate compares them with never betting and no page shows them; a page that does has to print the row's `positionsNote`.
+- **The market rows report takes long on the DL360** since Chronos reads one series per label. More threads (`CHRONOS_THREADS`, 4 by default) may shorten it; not measured.
 - **Bolero costs above 1,000 EUR a trade.** `BOLERO_TIERS` in `src/MarketSettle.py` holds tiers up to 2,500 EUR and a rate per started 10,000 EUR above that, but the tiers above 1,000 EUR are not checked against Bolero's tariff sheet. They only matter for a sale after a large rise.
 - **Order-book review.** One review of the crypto order-book variant after 60 live day orders or on 31 Jan 2027, whichever is later (`REVIEW_RULE` in `src/MarketOrders.py`). A day on which the plan waits has no order, so the count may grow slowly.
 - **Sentiment feeds.** Sentiment signals (CryptoPanic, LunarCrush, QuantMuse) as meta-learner features, not as predictors. Not built.
@@ -161,7 +165,7 @@ This priority overlay **does not renumber, remove or replace any existing roadma
 
 ### Next research build: exact randomness tests and a forward ledger
 
-**Built.** What it starts from: the daily fair-count tests, the exact null of the row test, the synthetic and shuffled histories, and a planted control that says what Q2 can see ([research](research.md)). The weekly Q2 record has an empty place for the results (`RandomnessDiscrimination.direct_tests`).
+**Built.** What it starts from: the daily fair-count tests, the exact null of the row test, the synthetic and shuffled histories, and a planted control that says what Q2 can see ([research](research.md)). The weekly Q2 record has a place for the results (`RandomnessDiscrimination.direct_tests`), empty for the lottery games; for the market games it holds one direct test, on the clustering of the size of moves.
 
 **Why.** Q2 is a broad check with little power: a Lotto draw in ten that keeps two numbers of the draw before reads *within*, while counting those repeats gives z = 6.5. Exact tests use every stored draw against a known law, so they give the most evidence a draw can give. The answer wanted is not *random* or *not random*, but **how perfect the draw is: an upper bound on any bias**.
 
@@ -215,17 +219,21 @@ The design of the track, the controls and how to read them are in [research](res
 | Phase | State | Remains |
 |---|---|---|
 | Q0 classical controls | built | the dead LSTM settings (below) |
-| Q1 quantum meta-learning | built | nothing in code; the comparison of the quantum rows with their classical control is read from the ranking over time |
+| Q1 quantum meta-learning | built | one qubit per base-model column (below); the comparison of the quantum rows with their classical control is read from the ranking over time, from the retrain of the build of 28 December 2026 on: before it the kernel width hid most of a signal |
 | Q2 randomness discrimination | built with a planted control, runs weekly | other window lengths and feature families; a rule-change map; the planted control for the designs not measured |
 | Q3 direct quantum scoring | not built | all of it |
 | Q4 candidate search | not built | all of it |
 | Negative-control suite | built | reading the results |
+
+**Q1: one qubit per column.** The rows reduce nine or so base-model columns to four components. A planted signal carried by one of some columns is then recovered at about 0.7 instead of 0.9 ([research](research.md#feature-encoding)). A qubit per column would keep all of it, at a larger state and a new width to decide.
 
 **Q2: randomness discrimination, extensions.** `RandomnessDiscrimination.py` compares windows of real draws with synthetic fair histories. Open:
 
 - Other window lengths (the `-w` flag exists; the scheduled run uses 10 draws) and other feature families than the counts and the repeats from the last three draws.
 - The planted control for other windows, and for a history near the line of 250 test windows (25 that share no draw), where nothing is measured. For Keno a serial plant that scales with its 20 numbers.
 - A rule-change map: synthetic histories with the exact rules of each period. A synthetic history reproduces today's rules over the whole calendar, so a longer window over a rule change differs for that reason alone. Only the era start per game (`Helpers.GAME_ERA_START`) is applied.
+- The lottery games' quantum models run at encoding scale 1.0, where they see little; they move to 0.2 with that pipeline's next change, so its series breaks once.
+- Crypto's order: a planted order was found in 1 of 4 histories only.
 - Repeating the experiment across several chronological splits, next to the several synthetic seeds it already uses.
 
 **Q3: direct quantum scoring.** The quantum meta-learner rows already emit a per-number probability and reuse ticket construction, special columns, Keno subsets, the Backtester and the pages. Q3 adds:
@@ -254,11 +262,23 @@ The design of the track, the controls and how to read them are in [research](res
 
 **Remains.** Its validation split is the last 20% of each retrain's history, which contains the lockbox period; the gate records say so. Open: score on validation windows that leave the lockbox out, like the other tuners.
 
-### A planted control for the set games
+### What the planted controls do not cover yet
 
-**Built.** `src/PlantedControl.py` trains a deep-learning row on a history with a known dependency and says whether the row can see it at its settings ([models](models.md)). It covers the shapes of Pick3 and Joker+; the other games are checked on the Pick3 shape.
+**Built.** `src/PlantedControl.py` trains a deep-learning row on a history with a known dependency and says whether the row can see it at its settings ([models](models.md#planted-control-srcplantedcontrolpy)). Since 28 December 2026 the set games have their own shapes, a second reading of the learning check shows what the loss hides there, and the boosting rows have a control of their own.
 
-**Remains.** On a Lotto-shaped history (1,040 draws) no row passes: the learning check's margin on about 200 validation windows is wider than what the rows gain. A *counts-only* reading on a set game is therefore weak evidence at any setting. Open: a Keno shape (3,600 draws, 20 numbers) or a check with more power.
+**Remains.**
+
+- Recording a control for every served row, on the server and overnight. Until then the pages say that what a row can see is not known.
+- The special numbers: stars, dream number, viking and sign are in no plant.
+- The LSTM rows on the set games: checked on the Pick3 shape only.
+- The market games: no shape of their own, so what the deep-learning rows see there is not known.
+- `UnifiedLstmTcn Model` on EuroDreams saw nothing at the two settings tried, and on Vikinglotto it is blind at the defaults the reset gives it (2 of 6 seeds). Its *counts-only* on both says nothing.
+- A page that shows whether a memorise row memorised, and the kernel width of an artifact (`bandwidth()`). Both are stored or can be read; no page has them.
+
+### The trained rows' inputs
+
+- **RL Ticket's rank feature.** `meanRank` is a number's place in the ticket sorted by size, so in practice its size. A policy that finds weight on it leans to small or large numbers: in one trial run its 20 Keno numbers were all 34 or lower. It has to become the place in the other row's own ranking, or go.
+- **MarkovMonteCarlo's vote on Lotto.** 1,000 simulated tickets leave some chance in the column that the trained rows read: two seeds share 79% to 100% of their tickets, and 93% to 100% with 16,000. Raising it breaks the series of those rows on Lotto once more.
 
 ### Control readings
 
@@ -327,7 +347,7 @@ The item tests newer technology against the same controls and is not an expected
 
 ### 19. A neural network of Transformers (NNT), with smaller steps first
 
-**Built.** Step 1, the better `Transformer Model` row: [models](models.md#long-range-temporal-context-transformer-model-srctransformermodelpy), and the same change in the `TCN Base Model` row: [models](models.md#tcn-srctcnpy). No deep-learning row reads the drawn values as quantities any more. Of the NNT itself nothing. What it is, how far the row is from it and what the paper does not show: [research](research.md#candidate-method-a-neural-network-of-transformers-nnt).
+**Built.** Step 1, the better `Transformer Model` row: [models](models.md#long-range-temporal-context-transformer-model-srctransformermodelpy), and the same change in the `TCN Base Model` row ([models](models.md#tcn-srctcnpy)), the two unified rows and the Autoencoder. No deep-learning row reads the drawn values as quantities any more. Of the NNT itself nothing. What it is, how far the row is from it and what the paper does not show: [research](research.md#candidate-method-a-neural-network-of-transformers-nnt).
 
 **What.** Find out whether a grid of small Transformer cells that share one block and exchange their states can see a rule with a memory (a running total, a parity) that no row in use can see. The smaller step came first, because it is cheaper, and because an NNT compared with a weak Transformer would look better than it is.
 

@@ -50,10 +50,10 @@ const kindWord = (kind: unknown) => (kind === 'skill_vs_counts' ? 'skill' : kind
 const scoreOf = (excess: number | null) => (excess === null ? DASH : fixed(excess === 0 ? 0 : -excess, 4));
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 // A gate score is shown only where it is on this backtest's scale (8 Dec 2026): the same window size, and not the
-// deep-learning gate's variety score.
+// deep-learning gate's variety score; for a boosting row also as many draws to a fit and the same ticket (28 Dec 2026).
 const comparable = (b: Backtest) => {
   const g = b.result ? b.result.gate : null;
-  return g && g.incumbent !== null && g.windowDays === b.days && g.aim !== 'variety' ? g : null;
+  return g && g.incumbent !== null && g.windowDays === b.days && g.aim !== 'variety' && g.sameFit ? g : null;
 };
 // A deep-learning backtest's ticket variety (8 Dec 2026), from the record's tuning: how many different tickets its
 // retrains gave, and whether the gate's rule calls the row input-blind (the same ticket whatever it is shown).
@@ -947,6 +947,10 @@ const SCORE_HELP = (
   <>
     <p>The score is the mean over the scored draws minus one standard error, as the gate scores. The lockbox draws are backtested but never scored or shown.</p>
     <p>The weekend gate&apos;s scores of the served values and the defaults show when the gate scored the same window size; the window moves with each new draw.</p>
+    <p>
+      <b>One fit for N draws</b>: here and in the weekend gate a boosting row is not fitted again for every draw; the served row is. Its tickets can therefore differ from the
+      ones it was served with.
+    </p>
   </>
 );
 const AGAINST_HELP = (
@@ -1295,6 +1299,7 @@ function DrawerBody({ b, group, groupBusy, groupError, groupRetry, served, gpu, 
           <p className="line mut">
             {cap(drawsText(r.dayCount))} scored
             {r.lockboxWithheld ? ` · ${drawsText(r.lockboxWithheld, 'lockbox ')} backtested, not scored or shown` : ''}
+            {r.refitEvery !== null ? ` · one fit for ${r.refitEvery} draws` : ''}
           </p>
           {gateLine('Weekend gate')}
         </Section>

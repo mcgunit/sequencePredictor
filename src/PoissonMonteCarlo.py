@@ -57,8 +57,10 @@ class PoissonMonteCarlo():
     position below one spread over several, and moved with the weight factor.
 
     setNumOfSimulations is accepted and not read. recent_weight_factor multiplies every rate of the window alike
-    (the window is cut before the weights apply): it changes no ticket, no order and no subset, only the scale of
-    score_numbers (PoissonMarkov divides that out).
+    (the window is cut before the weights apply): it changes no ticket, no order and no subset. On a set game nothing
+    reads it since 2026-12-28 - it used to scale score_numbers, the column the trained rows read as it is, so a
+    value set by hand gave them another ticket until their next retrain. On a positional game it still bends
+    score_positions' 1 - exp(-rate) a little.
     """
 
     def __init__(self):
@@ -162,7 +164,8 @@ class PoissonMonteCarlo():
         seed = zlib.crc32(repr([[int(n) for n in draw] for draw in window]).encode("utf-8"))
         order = np.random.default_rng(seed).permutation(len(self._labels))
         self._tie_rank = {self._labels[int(at)]: rank for rank, at in enumerate(order)}
-        # the score: the sum of the number's rates over the positions = factor x its appearances / window. From the
+        # the score: the sum of the number's rates over the positions = its appearances / window, without the weight
+        # factor on a set game (2026-12-28; a positional game's single special column keeps it). From the
         # whole count, not summed rate by rate: two numbers seen equally often must score exactly alike, so that
         # _rank_key and not the last bit of a float sum decides between them
         appearances = defaultdict(int)
@@ -170,10 +173,11 @@ class PoissonMonteCarlo():
             for num in draw:
                 appearances[int(num)] += 1
         scores = defaultdict(float)
+        factor = 1.0 if self.sorted_prediction else float(self.recent_weight_factor)
         for num in self._labels:
-            scores[num] = float(self.recent_weight_factor) * appearances.get(num, 0) / float(len(window))
+            scores[num] = factor * appearances.get(num, 0) / float(len(window))
         for num, seen in appearances.items():          # a number outside the history's range cannot be, but is kept
-            scores.setdefault(num, float(self.recent_weight_factor) * seen / float(len(window)))
+            scores.setdefault(num, factor * seen / float(len(window)))
         self._last_number_scores = scores
         return window
 
@@ -227,7 +231,7 @@ class PoissonMonteCarlo():
     def score_numbers(self, skipRows=0, skipLastColumns=0, specialColumnCount=0):
         """
         Per-number score for stacking and for the row's "· Sampled" ticket: the sum of the number's rates over the
-        positions, i.e. the weight factor times its share of the window's draws (2026-12-22; until then the count
+        positions, i.e. its share of the window's draws (2026-12-22, and without the weight factor on a set game since 2026-12-28; until then the count
         of num_simulations Bernoulli(1 - exp(-lambda)) draws per position and number, another sample than the one
         the ticket came from, on the scale of the simulation count). Every number of the
         history's range is present; one never drawn in the window scores 0.
@@ -314,7 +318,7 @@ def _self_check():
         tickets.add(tuple(ticket))
         numbers_played.add(tuple(sorted(ticket)))
         share = {v: sum(v in draw for draw in lotto[-100:]) / 100.0 for v in range(1, 46)}
-        assert all(abs(scores[v] - factor * share[v]) < 1e-12 for v in share), "the score is the factor times the window share"
+        assert all(abs(scores[v] - share[v]) < 1e-12 for v in share), "the score is the window share, whatever the weight factor"
         assert len(set(ticket)) == 6 and all(1 <= v <= 45 for v in ticket), ticket
         assert [scores[v] for v in ticket] == sorted((scores[v] for v in ticket), reverse=True), "most-probable-first"
         assert set(scores) == set(range(1, 46)), "every number of the range is scored"

@@ -45,7 +45,26 @@ live run, a routine gap fill of missed days trains its older days from fresh wei
 What a run did is on the row as last_training_record (Predictor.py stores it in the day file's row entry as
 "trainingRecord"; the Models drawer shows it): epochs, cumulativeEpochs, freshStart, countedFrom, runs, fittedThrough,
 warmStart (it started from stored weights), liveWeights (false: trained in a temporary folder, nothing stored),
-restored (the guard put the loaded weights back) and validationShare.
+restored (the guard put the loaded weights back), validationShare (0 as well when the draws were too few to hold any back) and, on a run that tried a fresh start, challenge
+({"kept": "fresh" or "stored", "stored" / "fresh": each one's cross-entropy without L2}).
+
+The fresh challenger (2026-12-28). The warm-start guard keeps loaded weights that no epoch of the day beats, and asks
+nothing about how good they are: a few rows stood 0.01 to 0.05 nats above the plain frequencies for weeks. Restarting
+every such row would not do - some land just as high from a fresh start, and would start again for ever. So:
+
+  aboveCounts   in the stamp: the runs in a row whose learning check read the row's validation cross-entropy WITHOUT the
+                L2 term (src/LearningCheck.py valLoss) more than ABOVE_MARGIN nats above that of the training frequencies.
+                A run that reads less, or has no such reading (under 20 validation windows, a validation share of 0),
+                starts the count again
+  challenged    in the stamp: the newest draw of the run that last tried a fresh start. Written once before the second
+                training as well (mark_tried, with the stored weights' own newest draw): a process killed in the middle
+                of it saves nothing, and would else try, and be killed, again the next morning
+
+At CHALLENGE_AFTER such runs in a row, and not within CHALLENGE_REST_DAYS of the last try, the next run trains once more
+from fresh weights on the same budget after its own training, and keeps whichever of the two has the lower cross-entropy
+without L2 (Helpers.challenge_with_fresh_weights). When the fresh ones win, the stamp starts again with them. A try costs
+one more training budget, which Predictor.dlChildDeadline allows for. The guard's own comparison, with the L2 term on
+both sides, is as it was. A past run trains in a temporary folder without a stamp and never tries.
 
 The training schedule itself is unchanged (training on every draw was chosen knowingly, 15 Dec 2026): this is the
 record of it and the guard for rebuilt days.
@@ -60,10 +79,14 @@ import json
 import os
 import shutil
 import tempfile
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 STAMP_SUFFIX = ".stamp.json"
 WEIGHTS_SUFFIX = ".weights.h5"
+# the fresh challenger (2026-12-28, module text): nats above the frequencies, runs in a row, days between two tries
+ABOVE_MARGIN = 0.01
+CHALLENGE_AFTER = 7
+CHALLENGE_REST_DAYS = 30
 TEMP_PREFIX = "dl-past-run-"
 
 
@@ -96,6 +119,44 @@ def read(model_path):
     except (OSError, ValueError):
         return None
     return stamp if isinstance(stamp, dict) else None
+
+
+def above_counts(check):
+    """Whether a run's learning check read the row above the frequencies by more than ABOVE_MARGIN, both losses without
+    the L2 term; False without a reading on 20 validation windows or more."""
+    if not isinstance(check, dict) or check.get("basis") == "training" or check.get("verdict") not in ("learns", "counts-only"):
+        return False
+    own, counts = check.get("valLoss"), check.get("baselineLoss")
+    return all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (own, counts)) and own - counts > ABOVE_MARGIN
+
+
+def challenge_due(stamp):
+    """Whether the run that continues from these weights tries a fresh start as well (2026-12-28, module text)."""
+    stamp = stamp if isinstance(stamp, dict) else {}
+    if (_count(stamp.get("aboveCounts")) or 0) < CHALLENGE_AFTER:
+        return False
+    last, through = day_key(stamp.get("challenged")), day_key(stamp.get("fittedThrough"))
+    if not last or not through:
+        return not last
+    return (date.fromisoformat(through) - date.fromisoformat(last)).days >= CHALLENGE_REST_DAYS
+
+
+def mark_tried(model_path):
+    """
+    Called before a fresh start is trained (2026-12-28, module text): the stored weights' stamp names their own newest draw
+    as challenged, so a run that dies during the try does not try again within CHALLENGE_REST_DAYS. The weights and the
+    rest of the stamp stay; a run that ends writes its own stamp over it (record). Never raises.
+    """
+    stamp = read(model_path)
+    if not stamp or not day_key(stamp.get("fittedThrough")):
+        return
+    try:
+        tmp = stamp_path(model_path) + ".tmp"
+        with open(tmp, "w") as outfile:
+            json.dump(dict(stamp, challenged=day_key(stamp["fittedThrough"])), outfile, indent=2)
+        os.replace(tmp, stamp_path(model_path))
+    except OSError as error:
+        print(f"Failed to mark the fresh start of {model_path}: {error}")
 
 
 def is_past_run(stamp, has_weights, newest, skip_rows=0):
@@ -224,9 +285,15 @@ def record(row, model, model_path, history):
     state = state if isinstance(state, dict) else {}
     newest = state.get("newest")
     epochs = epochs_of(history)
-    warm = bool(getattr(model, "_loaded_weights_from", None))
+    # the fresh challenger of this run, when it tried one (2026-12-28): "kept" says whose weights these are
+    challenge = getattr(model, "_challenge", None)
+    challenge = challenge if isinstance(challenge, dict) else None
+    fresh_won = bool(challenge) and challenge.get("kept") == "fresh"
+    loaded = bool(getattr(model, "_loaded_weights_from", None))
+    warm = loaded and not fresh_won
     restored = warm and bool(getattr(model, "_warm_start_restored", False))
-    before = state.get("stamp") if warm and isinstance(state.get("stamp"), dict) else None
+    stored = state.get("stamp") if loaded and isinstance(state.get("stamp"), dict) else {}
+    before = stored if warm else None
     if not warm:
         # a fresh initialisation: no stored weights, another architecture or weights version, a fresh retrain asked
         # on Admin > Parameters, a memorise row, or a past run
@@ -242,6 +309,10 @@ def record(row, model, model_path, history):
         if stamp["freshStart"] is None:
             # weights from before the stamp: their fresh start is not known, the count starts with this run
             stamp["countedFrom"] = day_key((before or {}).get("countedFrom")) or newest
+    stamp["aboveCounts"] = (_count((before or {}).get("aboveCounts")) or 0) + 1 if above_counts(getattr(row, "last_learning_check", None)) else 0
+    challenged = newest if challenge else day_key(stored.get("challenged"))
+    if challenged:
+        stamp["challenged"] = challenged
     stamp["epochs"] = epochs
     stamp["savedAt"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     try:
@@ -259,8 +330,13 @@ def record(row, model, model_path, history):
     result["liveWeights"] = not state.get("past", False)
     if restored:
         result["restored"] = True
+    if challenge:
+        result["challenge"] = dict(challenge)
     if isinstance(share, (int, float)) and not isinstance(share, bool):
-        result["validationShare"] = float(share)
+        # what this run held back, not what the row is set to: with too few draws to hold any back (2026-12-28,
+        # src/ValidationSplit.py) it trained on every draw, without a guard, as with a share of 0
+        unheld = (getattr(row, "last_learning_check", None) or {}).get("basis") == "training"
+        result["validationShare"] = 0.0 if unheld else float(share)
     row.last_training_record = result
     return result
 
@@ -274,17 +350,16 @@ def saved_live(row):
 # --- self-check -------------------------------------------------------------------------------------------------
 
 def _self_check():
-    from datetime import date
-
     class History:
         def __init__(self, epochs):
             self.history = {"loss": [1.0] * epochs, "val_loss": [1.0] * epochs}
 
     class Model:
         """Stands in for a Keras model: what the weights loader and the guard leave on it."""
-        def __init__(self, loaded=None, restored=False):
+        def __init__(self, loaded=None, restored=False, challenge=None):
             self._loaded_weights_from = loaded
             self._warm_start_restored = restored
+            self._challenge = challenge
 
     class Row:
         """A deep-learning row as far as the stamp goes: run() loads, begins, 'trains' and saves like the seven rows."""
@@ -305,7 +380,7 @@ def _self_check():
                 raise RuntimeError("non-finite weights")
             with open(model_path + WEIGHTS_SUFFIX, "w") as handle:
                 handle.write(f"weights through {newest_draw(dates)}")
-            return record(self, Model(loaded, restored), model_path, History(epochs))
+            return record(self, Model(loaded, restored, getattr(self, "tried", None)), model_path, History(epochs))
 
     days = [date(2026, 12, d) for d in range(1, 21)]
     with tempfile.TemporaryDirectory() as root:
@@ -391,6 +466,64 @@ def _self_check():
         with open(stamp_path(oldPath), "w") as handle:
             handle.write("{ cut off")
         assert read(oldPath) is None and is_past_run(read(oldPath), True, "2026-12-22", 1) and not is_past_run(read(oldPath), True, "2026-12-22", 0)
+
+    # the fresh challenger (2026-12-28): the runs above the frequencies are counted in the stamp, a try is due at seven in
+    # a row and not again within 30 days
+    def reading(gap, **more):
+        return {"verdict": "counts-only", "valLoss": 2.3 + gap, "baselineLoss": 2.3, "windows": 700, **more}
+    assert above_counts(reading(0.011)) and not above_counts(reading(0.009)) and not above_counts(None)
+    with tempfile.TemporaryDirectory() as root:   # 0.2 asked for, nothing held back (cryptomonth): the record says 0
+        row = Row(os.path.join(root, "tcn_model"))
+        row.validationShare = 0.2
+        for check, said in ((reading(0.0), 0.2), ({"verdict": "unchecked", "basis": "training"}, 0.0), (None, 0.2)):
+            row.last_learning_check = check
+            row.run("cryptomonth", [date(2026, 11, 30)])
+            assert row.last_training_record["validationShare"] == said, (check, row.last_training_record)
+    assert not above_counts(reading(0.5, verdict="unchecked")) and not above_counts(reading(0.5, basis="training"))
+    with tempfile.TemporaryDirectory() as root:
+        folder = os.path.join(root, "tcn_model")
+        path = model_file(folder, "lotto")
+        row = Row(folder)
+        start = date(2026, 1, 1).toordinal()
+        history = [date.fromordinal(start + i) for i in range(80)]
+
+        def daily(upto, gap, challenge=None, **more):
+            row.last_learning_check = reading(gap) if gap is not None else None
+            row.tried = challenge
+            row.run("lotto", history[:upto], **more)
+            return read(path)
+        for n in range(1, 7):
+            assert daily(n, 0.02)["aboveCounts"] == n and not challenge_due(read(path)), n
+        assert daily(7, 0.02)["aboveCounts"] == 7 and challenge_due(read(path)) and "challenged" not in read(path)
+        for broken in (0.005, None):    # a run nearer to the frequencies, or without a reading, starts the count again
+            assert daily(8 if broken else 16, broken)["aboveCounts"] == 0 and not challenge_due(read(path))
+            for n in range(9, 16) if broken else range(17, 24):
+                daily(n, 0.02)
+            assert challenge_due(read(path))
+        # a run killed during the try leaves the weights and the count as they were, and is not due again for 30 days
+        before_try = read(path)
+        mark_tried(path)
+        assert read(path) == dict(before_try, challenged=before_try["fittedThrough"]) and not challenge_due(read(path))
+        assert challenge_due(dict(read(path), fittedThrough=day_key(history[52]))) and mark_tried(os.path.join(root, "none")) is None
+        with open(stamp_path(path), "w") as handle:
+            json.dump(before_try, handle)
+        # the try lost: the weights and their count go on, the next try waits 30 days
+        lost = daily(24, 0.02, {"kept": "stored", "stored": 2.32, "fresh": 2.33}, restored=True)
+        assert lost["challenged"] == day_key(history[23]) and lost["freshStart"] == "2026-01-01" and lost["aboveCounts"] == 8
+        assert row.last_training_record["challenge"]["kept"] == "stored" and row.last_training_record["restored"] is True
+        assert row.last_training_record["warmStart"] is True and not challenge_due(lost)
+        for n in range(25, 54):
+            assert not challenge_due(daily(n, 0.02)), n
+        assert "challenge" not in row.last_training_record
+        assert challenge_due(daily(54, 0.02)) and read(path)["challenged"] == day_key(history[23])
+        # the try won: the stamp starts again with the fresh weights, and the rest period holds all the same
+        won = daily(55, 0.02, {"kept": "fresh", "stored": 2.32, "fresh": 2.305}, epochs=30)
+        assert won["freshStart"] == won["challenged"] == day_key(history[54]) and won["cumulativeEpochs"] == 30 and won["runs"] == 1
+        assert row.last_training_record["warmStart"] is False and row.last_training_record["challenge"]["kept"] == "fresh"
+        for n in range(56, 65):
+            daily(n, 0.02)
+        assert read(path)["aboveCounts"] == 10 and not challenge_due(read(path)) and read(path)["cumulativeEpochs"] == 75
+        assert not challenge_due(None) and not challenge_due({}) and not challenge_due({"aboveCounts": True})
 
     # a past run whose process was killed leaves its folder behind: the sweep removes the old ones with this module's
     # prefix and nothing else - not a recent one (a run may be training in it), not another folder, not a file

@@ -9,7 +9,9 @@ pages read it through backtestRecord.js: "profit in 3 of 10 backtested months; a
 
   the backtest    the weekend tuner's own evaluation of the row with the served settings (RunBacktest.py: the tuned
                   file with the manual overrides), walked over whole months instead of the newest days. Each draw is
-                  fitted on the history before it.
+                  fitted on the history before it. The boosting rows are fitted once for every REFIT_EVERY draws and
+                  not for every one as they are served (REFIT_EVERY below): the row's entry says so (`refitEvery`),
+                  and so does the page.
   the months      the ten newest complete calendar months outside the lockbox (its days stay shut).
   kept            a month backtested with the settings a row still runs on is not backtested again: a normal week
                   adds the month that ended and the rows whose settings changed. A row whose settings changed is
@@ -55,8 +57,17 @@ SLOW_SECONDS = 6600
 # Markov rows' per-number mass on the set games and the code defaults of the settings a file does not hold all changed
 # on 21-23 Dec 2026, and months backtested before that are another method's. An entry of an older method is backtested
 # anew, all its months, as if its settings had changed; the entries from before this number carry none. Raise it when
-# the code of a covered row changes what it plays.
-METHOD = 2
+# the code of a covered row changes what it plays. 3 (2026-12-28): the per-position boosting rows' tickets on the set
+# games, the boosting rows' refit blocks (REFIT_EVERY) and the statistical rows' changes of the same day.
+METHOD = 3
+# The draws that share one fit of a boosting row (2026-12-28). A block starts at every REFIT_EVERY-th draw of the
+# game's history, counted from the oldest one (BoostingBase.setRefitEvery, anchored), so a draw's ticket depends on the
+# draws before it and a month stays what it was when new draws come in. Until then the blocks were counted from the
+# newest draw: one draw more and pick3 CatBoost's November 2026 went from -120 to +41 EUR. A fit for every draw, as the
+# row is served, would be right and is not affordable after a change of METHOD: keno's XGBoost row alone took the
+# DL360 2.8 hours on 27 Dec 2026, a month a process at six fits at most, so about 14 at one fit a draw; the other
+# boosting rows together would take it about 5 on its 20 processes, where they take under one.
+REFIT_EVERY = 7
 WORKER_DIR = "worker"   # data/backtestRecord/worker/: the files copied back from the CPU worker's weekly run
 CATBOOST_SHARE = 8        # run_parallel: the threads a CatBoost month gets at most (HyperoptBoost.CATBOOST_MAX_THREADS)
 TASK_SECONDS = 48 * 3600   # run_parallel: one row's month has no limit worth the name
@@ -124,6 +135,11 @@ def served_now(values, from_default, params):
         elif key not in (from_default or []):
             return False   # it had a tuned or manual value then, and has none now
     return True
+
+
+def refit_note(rb, row):
+    """{"refitEvery": draws} for a boosting row's entry: how many draws share a fit in its months; {} for another row."""
+    return {"refitEvery": REFIT_EVERY} if row in rb.BOOSTING_ROWS else {}
 
 
 def stands(entry, params):
@@ -230,6 +246,8 @@ def backtest_span(root, game, row, first, last, params, seconds):
     tuner.TRIAL_TIMEOUT_SECONDS = max(60, int(seconds))
     if SIDE_BY_SIDE and hasattr(tuner, "CATBOOST_MAX_THREADS"):
         tuner.CATBOOST_MAX_THREADS = max(1, int(SIDE_BY_SIDE))   # the processors are shared by the months beside this one
+    if hasattr(tuner, "REFIT_ANCHORED"):
+        tuner.REFIT_EVERY, tuner.REFIT_ANCHORED = REFIT_EVERY, True
     patch_backtester(tuner)
     SPAN.clear()
     SPAN.update(first=first, last=last, results=[], names=[], dates=[])
@@ -391,7 +409,7 @@ def run_game(root, game, months, lockbox, only_rows=None, deadline=None, sims=No
             left += 1
         record["rows"][row] = {"method": METHOD, "values": values, "fromDefault": from_default, "plays": plays or entry.get("plays") or [],
                                "months": {m: all_months[m] for m in months if m in all_months},
-                               "testedAt": now_iso(), "seconds": round(time.time() - started)}
+                               "testedAt": now_iso(), "seconds": round(time.time() - started), **refit_note(rb, row)}
         # the marks of the run before are of these settings only when the settings are the same
         mark(row, record["rows"][row], (entry.get("tunedOn") if entry.get("values") == values else None) or {})
         log(f"  {game} {row}: {len(missing)} month(s) backtested in {round(time.time() - started)} s - {said(record['rows'][row])}")
@@ -565,7 +583,7 @@ def run_parallel(root, games, workers, only_rows=None, today=None, sims=None, la
                 entry = {"method": METHOD, "values": values, "fromDefault": parts[0]["fromDefault"], "plays": sorted(plays, key=lambda p: (len(p), p)),
                          "months": {m: all_months[m] for m in months if m in all_months}, "testedAt": now_iso(),
                          "seconds": sum(p.get("seconds", 0) for p in parts) + (entry.get("seconds") or 0 if entry.get("months") else 0),
-                         "worker": True}
+                         "worker": True, **refit_note(rb, row)}
                 mark_row(root, game, row, entry, *marked[game], before)
             if failed.get(key):
                 entry = {**entry, "error": "; ".join(failed[key])[:500], "errorAt": now_iso(), "method": METHOD}
@@ -643,10 +661,63 @@ def _special_range_check():
     print("BacktestRecord special range check OK: random vikings from today's 1-5, stale random months simulated again")
 
 
+def _refit_check():
+    """
+    A boosting month does not depend on the day it is backtested (2026-12-28): the same month of Pick3 on a history that
+    ends one draw later gives the same tickets. The control: with the blocks counted from the newest draw (METHOD 2)
+    the tickets differ. A few years of the history and small fits: seconds.
+    """
+    import contextlib
+    import io
+    import shutil
+    import HyperoptBoost as boost
+    import RunBacktest as rb
+
+    saved = {key: getattr(boost, key) for key in ("REFIT_EVERY", "REFIT_ANCHORED", "LOCKBOX", "SERVED_KENO_SUBSETS", "TRIAL_TIMEOUT_SECONDS")}
+    scratch = tempfile.mkdtemp(prefix="backtest-record-refit-")
+    try:
+        params = {"lightGbmEstimators": 10, "lightGbmLearningRate": 0.1, "lightGbmMaxdepth": 3, "lightGbmPreviousDraws": 2}
+
+        def tickets(cut, anchored=True):
+            """{day: ticket} of Pick3's November 2026 on the draws up to `cut`."""
+            root = os.path.join(scratch, f"{cut}-{anchored}")
+            folder = os.path.join(root, "data", "trainingData", "pick3")
+            os.makedirs(folder, exist_ok=True)
+            for year in (2024, 2025, 2026):
+                name = f"pick3-gamedata-NL-{year}.csv"
+                with open(os.path.join(ROOT, "data", "trainingData", "pick3", name), encoding="utf-8") as handle:
+                    head, *lines = handle.read().splitlines()
+                with open(os.path.join(folder, name), "w", encoding="utf-8") as handle:
+                    handle.write("\n".join([head] + [line for line in lines if line[:10] <= cut]) + "\n")
+            set_block = [base for base in boost.LightGBMPredictor.__mro__ if "setRefitEvery" in base.__dict__][0]
+            plain = set_block.setRefitEvery
+            if not anchored:
+                set_block.setRefitEvery = lambda self, days, anchored=False: plain(self, days)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rows, name, dates, _, _ = backtest_span(root, "pick3", "LightGBM Model", "2026-11-01", "2026-11-30", params, 600)
+            finally:
+                set_block.setRefitEvery = plain
+            return {dates[row["index"]]: tuple(row[f"{name}_prediction"]) for row in rows}
+
+        first, later = tickets("2026-12-15"), tickets("2026-12-16")
+        assert len(first) == 30 and first == later, [(day, first[day], later[day]) for day in first if first[day] != later.get(day)]
+        assert boost.REFIT_ANCHORED is True and boost.REFIT_EVERY == REFIT_EVERY
+        moved = [tickets("2026-12-15", False), tickets("2026-12-16", False)]
+        assert moved[0] != moved[1], "the control: counted from the newest draw the month's tickets depend on the day"
+        assert refit_note(rb, "LightGBM Model") == {"refitEvery": 7} and refit_note(rb, "Markov Model") == {}
+    finally:
+        for key, value in saved.items():
+            setattr(boost, key, value)
+        shutil.rmtree(scratch, ignore_errors=True)
+    print("BacktestRecord refit check OK: a boosting month's tickets are the same one draw later; counted from the newest draw they were not")
+
+
 def _self_check():
     """Two cheap rows of Pick3 on a copy of its history: a first run, a kept second run, a changed setting."""
     import shutil
     _special_range_check()
+    _refit_check()
     scratch = tempfile.mkdtemp(prefix="backtest-record-")
     try:
         for part in (os.path.join("data", "trainingData", "pick3"),):

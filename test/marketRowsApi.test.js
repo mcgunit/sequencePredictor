@@ -77,6 +77,6 @@ for (const page of ['ControlsPage.tsx', 'WeekPage.tsx']) {
 ok(fs.readFileSync(web('src', 'pages', 'admin', 'ControlsPage.tsx'), 'utf-8').includes('r.comparisons?.vsBaselines?.chanceBetter'),
   'ControlsPage.tsx: the chance figure comes from the comparisons the server passes');
 const drawer = fs.readFileSync(web('src', 'pages', 'admin', 'ControlsDrawer.tsx'), 'utf-8');
-ok(drawer.includes('bootstrap blocks of ${r.bootstrapBlock}'), 'ControlsDrawer.tsx: the Market rows header line names the bootstrap block');
+ok(drawer.includes('intervals over blocks of ${r.bootstrapBlock}'), 'ControlsDrawer.tsx: the Market rows header line names the interval\'s block');
 
 console.log(`marketRowsApi.test.js: ${checks} checks OK`);

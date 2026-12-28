@@ -867,11 +867,19 @@ function triedTable(tried) {
 // The gate record's aim beside a result's gate scores (3 Dec 2026): a deep-learning gate may have scored variety,
 // which is another score than a backtest's. A record written before RunBacktest.gate_of kept the aim gets it from
 // the gate record of the same date in the settings file.
+// sameFit (28 Dec 2026): a boosting row's score also depends on how many draws share a fit and on how its ticket is
+// read, so the gate's scores stand beside it only when both are the same. A record from before then holds neither: a
+// backtest fitted every 7 draws whatever its window, the gate every fifth of its window (7 at least).
+const gateBlock = (days) => Math.max(7, Math.ceil((Number(days) || 0) / 5));
 function withGateAim(root, view) {
-  const g = view && view.result && view.result.gate;
-  if (!g || g.aim !== undefined) return view;
-  const now = ((readJsonFile(path.join(root, `bestParams_${view.game}.json`)) || {}).tuningGate || {})[view.row];
-  return { ...view, result: { ...view.result, gate: { ...g, aim: now && now.date === g.date ? (now.aim || null) : null } } };
+  const r = view && view.result;
+  const g = r && r.gate;
+  if (!g) return view;
+  const now = g.aim === undefined ? ((readJsonFile(path.join(root, `bestParams_${view.game}.json`)) || {}).tuningGate || {})[view.row] : null;
+  const aim = g.aim === undefined ? (now && now.date === g.date ? (now.aim || null) : null) : g.aim;
+  const sameFit = !BOOSTING.includes(view.row)
+    || ((r.refitEvery || 7) === (g.refitEvery || gateBlock(g.windowDays)) && (r.ticket || null) === (g.ticket || null));
+  return { ...view, result: { ...r, gate: { ...g, aim, sameFit } } };
 }
 function readJsonFile(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf-8')); } catch (e) { return null; }

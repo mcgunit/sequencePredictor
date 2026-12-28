@@ -656,9 +656,10 @@ def process_single_history_entry(args):
 
     # Perform training. The entry's own draw stays hidden: its ticket is the forecast of that draw, and the loss,
     # the learning check and the tickets' total (src/BacktestBook.py) are all read against it. Deliberately not
-    # src/RebuildWindow.skip_rows, which is for a day file's ticket for the NEXT draw.
+    # src/RebuildWindow.skip_rows, which is for a day file's ticket for the NEXT draw. The validation windows are the
+    # row's own, the ones it is served on (2026-12-28, src/ValidationSplit.py: one rule for every row).
     latest_raw_predictions, unique_labels = modelToUse.run(
-        name, skipLastColumns, skipRows=len(historyData)-historyIndex, years_back=years_back, strict_val=False,
+        name, skipLastColumns, skipRows=len(historyData)-historyIndex, years_back=years_back,
         specialColumnCount=specialColumnCount)
 
     # Set by run() on every model in MODEL_REGISTRY: the best val_loss across epochs (on the record only - it
@@ -725,8 +726,8 @@ def planted_target(outcome, challenger_params):
 def planted_control_of(model_type, game, served, target, of, mode, train_seconds=None, log=print, run=None):
     """
     The control's record for the gate's record (src/PlantedControl.brief, with "of" and "game"), or None when it is
-    off, there is nothing to check, or the row is another network on this game than on the control's draws (26 Dec 2026,
-    src/PlantedControl.SET_NETWORK: the pages would not show its verdict). `served` is the game's bestParams and `target` the values laid over it: the
+    off or there is nothing to check. A row that is another network on the set games is checked there on the game's own
+    shape (2026-12-28, src/PlantedControl.shape_for; none was run for it until then). `served` is the game's bestParams and `target` the values laid over it: the
     control trains the row as it would be served with them. A run with a smaller --train-seconds than production's gives
     the control production's (2026-12-23): under a few seconds every row reads blind, whatever its settings. It never
     raises: a control that could not be run is a record that says so ("status": "error"), and the study's result
@@ -734,16 +735,13 @@ def planted_control_of(model_type, game, served, target, of, mode, train_seconds
     """
     if mode == "off" or not target:
         return None
-    if planted.other_network(game, model_type, planted.shape_for(game)):
-        log(f"Planted control of {model_type} on {game}: not run, the row is another network here than on the control's draws")
-        return None
     try:
         merged = dict(served or {})
         merged.update(target)
         params, defaulted = planted.row_params(model_type, merged)
         device = "cpu" if os.environ.get("CUDA_VISIBLE_DEVICES") == "-1" else "gpu"
         record = (run or planted.run_control)(
-            model_type, params, shape=planted.shape_for(game), mode=mode,
+            model_type, params, shape=planted.shape_for(game, model_type), mode=mode,
             train_seconds=max(int(train_seconds), dlt.TRAIN_SECONDS) if train_seconds else None,
             device=device, jobs=PLANTED_JOBS if device == "cpu" else 1, at_default=defaulted, log=log)
         out = planted.brief(record)
@@ -1083,6 +1081,7 @@ def predict(name, model_type ,dataPath, modelPath, file, skipLastColumns=0, maxR
             verdicts = []
             sameTickets = []
             dayWindows = []   # each day's validation window count (src/DeepLearningTuning.day_windows, 21 Dec 2026)
+            readings = []     # each day's second reading on a set game (dlt.day_reading, 2026-12-28)
             tickets = []
             for args in argsList:
                 dayFile, val_loss, check = process_single_history_entry(args)
@@ -1094,7 +1093,8 @@ def predict(name, model_type ,dataPath, modelPath, file, skipLastColumns=0, maxR
                 # the validation sameTicket only: a check on the training draws (validation share 0, 20 Dec 2026)
                 # keeps its in-sample numbers under "training", out of the variety score
                 sameTickets.append(check.get("sameTicket") if isinstance(check, dict) else None)
-                dayWindows.append(dlt.day_windows(check))
+                dayWindows.append(dlt.day_windows(check, modelParams.get("validationShare", 0.2)))
+                readings.append(dlt.day_reading(check))
                 try:
                     with open(dayFile) as dayHandle:
                         tickets.append(json.load(dayHandle).get("newPrediction"))
@@ -1120,7 +1120,7 @@ def predict(name, model_type ,dataPath, modelPath, file, skipLastColumns=0, maxR
             # hitsPairing: the pairing of this very total, said by the code that made it - the parent that stamps
             # the record may have been loaded from an older file (a run that pulls, a deploy during a run)
             # dates: the draws these lists are about, for a caller that read the history itself (RunBacktest).
-            return profit, avg_val_loss, dayExcess, dayLosses, verdicts, {"sameTickets": sameTickets, "tickets": tickets, "windows": dayWindows,
+            return profit, avg_val_loss, dayExcess, dayLosses, verdicts, {"sameTickets": sameTickets, "tickets": tickets, "windows": dayWindows, "readings": readings,
                                                                           "dates": [str(entry[0])[:10] for entry in historyData],
                                                                           "hitsPairing": backtestBook.PAIRING}
         else:
@@ -1525,12 +1525,12 @@ def _self_check_search():
         assert calls.pop()[2]["train_seconds"] == capped, "a quick try's budget would make any row read blind"
     assert planted_control_of("gnn_model", "pick3", {}, {"gnn_windowSize": 4}, "gate", "off", run=control) is None
     assert planted_control_of("gnn_model", "pick3", {}, None, None, "ladder", run=control) is None and len(calls) == 1
-    # a row that is another network on the set games gets no control there; the other rows, and that row on a
-    # positional or market game, do (26 Dec 2026)
+    # a row that is another network on the set games is checked there on the game's own shape (2026-12-28; it got no
+    # control until then); the other rows, and that row on a positional or market game, as before
     for row in planted.SET_NETWORK:
-        assert planted_control_of(row, "lotto", {}, {"x": 1}, "gate", "ladder", log=quiet, run=control) is None and len(calls) == 1, row
-    assert planted_control_of("autoencoder_model", "lotto", {}, {"x": 1}, "gate", "ladder", log=quiet, run=control) and len(calls) == 2
-    assert planted_control_of("tcn_model", "crypto", {}, {"x": 1}, "gate", "ladder", log=quiet, run=control) and len(calls) == 3
+        assert planted_control_of(row, "lotto", {}, {"x": 1}, "gate", "ladder", log=quiet, run=control) and calls.pop()[2]["shape"] == "lotto", row
+    assert planted_control_of("lstm_model", "lotto", {}, {"x": 1}, "gate", "ladder", log=quiet, run=control) and calls.pop()[2]["shape"] == "pick3"
+    assert planted_control_of("tcn_model", "crypto", {}, {"x": 1}, "gate", "ladder", log=quiet, run=control) and calls.pop()[2]["shape"] == "pick3"
 
     # on the gate's record: the control of what is served once the record is written
     of_gate = dict(record, of="gate")
@@ -1898,6 +1898,7 @@ if __name__ == "__main__":
                         # no day scored, every check under 20 validation windows (21 Dec 2026): said, not a silent -inf
                         print(f"{dataset_name}-{model_type} trial {getattr(trial, 'number', 'reference')}: {tuning['reason']} - scored -inf")
                     tuning["hits_pairing"] = dayVariety.get("hitsPairing")
+                    dlt.with_readings(tuning, dayVariety.get("readings"))   # on the record only (2026-12-28)
                     trial.set_user_attr("tuning", attrs_for_trial(tuning))
                     return tuning["score"]
 

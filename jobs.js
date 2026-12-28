@@ -376,7 +376,7 @@ const JOBS = [
     name: 'Weekly controls: market rows under a proper score',
     description: 'Backtests the market rows - GARCH, the Regime HMM and its two ablations - with the positional base rows over the '
                + 'newest 250 game days of crypto, shares and their week games, and scores every row by the mean log-score of the probability it gave '
-               + 'the bin that then happened, with a paired bootstrap interval against GARCH: the reading that decides whether regimes '
+               + 'the bin that then happened, with a paired 95% interval against GARCH: the reading that decides whether regimes '
                + 'add anything beyond volatility, before any hit rate or paper P&L is read (MarketRows.py, about ten minutes per '
                + 'market; the verdicts on the Controls page).',
     script: 'MarketRows.py', args: ['-g', 'crypto,shares,cryptoweek,sharesweek', '-d', '250'], log: 'marketRows.log', plan: CONTROLS_PLAN,

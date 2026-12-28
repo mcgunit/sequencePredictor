@@ -17,7 +17,8 @@ from src.DataLoader import DataLoader
 from src.Helpers import Helpers
 from src.HyperoptRunner import open_study, fail_stale_running_trials, optimize_study, install_sigterm_handler
 from src.ModelFactory import BASE_MODEL_NAMES, build_models, expected_model_names, prepare_foundation_scores
-from src.QuantumModels import fit_quantum_kernel, fit_quantum_vqc, fit_classical_svm, ranking_scores
+from src.QuantumModels import (fit_quantum_kernel, fit_quantum_vqc, fit_classical_svm, ranking_scores,
+                               ENCODING_SCALE_DEFAULT, SVM_GAMMA_DEFAULT)
 from src.Lockbox import load as load_lockbox, split_rows as lockbox_split, describe as describe_lockbox
 from src.TuningGate import challenge, make_defaults, evaluate_reference
 from src import TuningResult as tres
@@ -35,9 +36,9 @@ from src.TuningScore import score_bets_by_day, attrs_for_trial, day_series
 from HyperoptStatistics import GAME_CONFIG
 from src.MarketData import PERIOD_MARKETS
 # The fixed design and the seed average (2026-12-22) are the RL tuner's: one implementation for the two tuners whose
-# trials are seed-averaged (run_history: every study of a run starts fresh; DESIGN_STAMP: a study from before the
+# trials are seed-averaged (run_history: every study of a run starts fresh; its DESIGN_STAMP: a study from before the
 # default search starts fresh even in a run that continues).
-from HyperoptRLTicket import (DESIGN_STAMP, design_points, drop_waiting, enqueue_design, requeue_stopped, run_history,
+from HyperoptRLTicket import (design_points, drop_waiting, enqueue_design, requeue_stopped, run_history,
                               run_ranges, seed_average)
 from TrainMetaLearner import (
     build_training_table, load_meta_score_table, save_meta_score_table, meta_table_kind, meta_table_start_index,
@@ -132,13 +133,16 @@ def print_intro():
 #
 # - A FIXED DESIGN: one searched knob per row on four values (row_design), the same points every run, enqueued
 #   instead of sampled - a configuration is then scored on new draws run after run, the one way a weak effect can
-#   add up. The encoding scale is 0.5-2.0 in steps of 0.5 on the five set games (0.25 read lowest on lotto and
-#   keno); on Pick3, Joker+ and the market games its range stays 0.1-2.0 by 0.05 until the grid check has been run
-#   there (pick3 serves 0.45 and 0.25, and those games' old trials scored the SVM's argmin: they say nothing), and
-#   the four points are spread over that range. The RBF gamma stays the log float it was - a list would refuse the
-#   served keno 0.025 and pick3 0.011 - and its grid (0.1, 0.25, 1, 3: both ends of 0.01-10 read lowest) is the
-#   design's. -t above the design's size adds sampled trials behind it, -t below takes its first points; a point
-#   outside this run's own --ranges is left out.
+#   add up. The encoding scale is 0.1-0.75 by 0.05 on every game since 28 Dec 2026, the points 0.1, 0.2, 0.4 and
+#   0.75, around the decided 0.2; the RBF gamma 0.01-1 (log), the points 0.01, 0.05, 0.2 and 0.5, around 0.05. Until
+#   then the scale was 0.5-2.0 on the five set games and spread over 0.1-2.0 elsewhere (0.1, 0.75, 1.35, 2.0), the
+#   gamma 0.01-10 (0.1, 0.25, 1, 3): from scale 1.0 up the kernel recovers about 0.4 of a planted signal or less
+#   and from gamma 1 up the control 0.6 or less, and the best region was never tried by the kernel ("The kernel
+#   width" in src/QuantumModels.py). The choice came from real holdouts ("0.25 read lowest on lotto and keno"), and
+#   those cannot tell a width: without a signal every width scores the same but for luck, and one that would show a
+#   weak signal does not beat the gate's margin. The planted self-check of src/QuantumModels.py is what holds the
+#   widths now, not this search. -t above the design's size adds sampled trials behind it, -t below takes its first
+#   points; a point outside this run's own --ranges is left out.
 # - FIXED_PARAMS: the knobs no longer searched, each a one-value range in its suggest call (never a removed call:
 #   Predictor would go on serving the stale key while the gate scored the code default). The two lists (the kernel
 #   rows' maxTrainSamples, the VQC's batch size) keep their values in the call and are held to one through the
@@ -155,14 +159,15 @@ def print_intro():
 # - Four trials per study (trials_for), -d 300 as before; -t and -d override them for a run.
 # - A fresh history (run_history): every study of a run starts fresh, its earlier trials archived and removed
 #   first (src/StudyArchive.ensure) - after 21 Dec they are on another ranking and window anyway, and a fixed
-#   design reads none. --continue-history keeps them, except in a study from before DESIGN_STAMP: the held lists
-#   cannot continue in a stored study (Optuna refuses a changed list).
-ENCODING_SCALE_LOW = 0.1
-ENCODING_SCALE_HIGH = 2.0
-ENCODING_SCALE_STEP = 0.05
-SET_GAME_ENCODING_SCALE = (0.5, 2.0, 0.5)
+#   design reads none. --continue-history keeps them, except in a study from before QUANTUM_DESIGN_STAMP: the held
+#   lists cannot continue in a stored study (Optuna refuses a changed list), and trials of the old widths would steer
+#   the sampled ones back to them (28 Dec 2026).
+ENCODING_SCALE_RANGE = (0.1, 0.75, 0.05)      # low, high, step
+SVM_GAMMA_RANGE = (0.01, 1.0)                 # log
+ENCODING_SCALE_DESIGN = (0.1, 0.2, 0.4, 0.75)
+SVM_GAMMA_DESIGN = (0.01, 0.05, 0.2, 0.5)
 DESIGN_SIZE = 4
-SVM_GAMMA_DESIGN = (0.1, 0.25, 1.0, 3.0)
+QUANTUM_DESIGN_STAMP = "20261228T105449Z"
 SEEDS = (0, 1, 2)
 FIXED_PARAMS = {
     "quantumKernel_encodingLayers": 2, "quantumKernel_C": 1.0, "quantumKernel_maxTrainSamples": 2000,
@@ -176,38 +181,20 @@ DESIGN_KEYS = {"quantum_kernel": "quantumKernel_encodingScale", "quantum_vqc": "
                "classical_svm": "classicalSvm_gamma"}
 
 
-def encoding_scale_range(game=None):
-    """(low, high, step) of both quantum rows' encoding scale: 0.5-2.0 by 0.5 on a set game, 0.1-2.0 by 0.05 on a
-    positional one (Pick3, Joker+, the market games) and when no game is named."""
-    if game is not None and not helpers.is_positional_game(game):
-        return SET_GAME_ENCODING_SCALE
-    return ENCODING_SCALE_LOW, ENCODING_SCALE_HIGH, ENCODING_SCALE_STEP
-
-
-def spread_values(low, high, count, step=None):
-    """`count` values from low to high, both ends among them, evenly apart and each on the step's grid - no draw."""
-    values = []
-    for i in range(count):
-        value = low + (high - low) * i / (count - 1) if count > 1 else low
-        if step:
-            value = low + round((value - low) / step) * step
-        value = round(float(value), 10)
-        if value not in values:
-            values.append(value)
-    return values
+def quantum_history(asked, continue_history=False, now=None):
+    """run_history for these studies: --continue-history keeps no trial from before QUANTUM_DESIGN_STAMP."""
+    history = run_history(asked, continue_history, now)
+    history[""] = sarchive.latest(history[""], QUANTUM_DESIGN_STAMP)
+    return history
 
 
 def row_design(variant_name, game):
     """
-    The fixed design of a row on a game: [{key: value}] over its one searched knob (DESIGN_KEYS) - the gamma grid of
-    the RBF control, DESIGN_SIZE values spread over the game's encoding-scale range for the two quantum rows (0.5,
-    1.0, 1.5, 2.0 on a set game; 0.1, 0.75, 1.35, 2.0 elsewhere). The same list on every call.
+    The fixed design of a row: [{key: value}] over its one searched knob (DESIGN_KEYS), the encoding scale of the two
+    quantum rows and the gamma of the RBF control. The same list on every call and, since 28 Dec 2026, on every game.
     """
-    key = DESIGN_KEYS[variant_name]
-    if variant_name == "classical_svm":
-        return [{key: value} for value in SVM_GAMMA_DESIGN]
-    low, high, step = encoding_scale_range(game)
-    return [{key: value} for value in spread_values(low, high, DESIGN_SIZE, step)]
+    values = SVM_GAMMA_DESIGN if variant_name == "classical_svm" else ENCODING_SCALE_DESIGN
+    return [{DESIGN_KEYS[variant_name]: value} for value in values]
 
 
 def trials_for(variant_name, game, asked=None):
@@ -232,14 +219,13 @@ def suggest_quantum_kernel(trial, game=None):
     to read and turns a future widening into a one-list change here.
 
     Since 2026-12-22 (the default search's comment above) the encoding scale
-    (the kernel bandwidth, see README) is the one searched knob - 0.5-2.0 by
-    0.5 on a set game, 0.1-2.0 by 0.05 elsewhere (encoding_scale_range; the
-    range of 28 Sept 2026) - and layers, C and the sample cap are fixed: C and
-    layers read within 0.008-0.06 hits across their levels on all five set
+    (the kernel bandwidth, see README) is the one searched knob -
+    ENCODING_SCALE_RANGE on every game since 28 Dec 2026 - and layers, C and
+    the sample cap are fixed: C and layers read within 0.008-0.06 hits across their levels on all five set
     games, the sample cap showed no direction and 4000 costs 2.5x. The cap's
     list keeps its three values here; a trial is held to 2000 (HELD).
     """
-    low, high, step = encoding_scale_range(game)
+    low, high, step = ENCODING_SCALE_RANGE
     return {
         "quantumKernel_nQubits": trial.suggest_categorical("quantumKernel_nQubits", [4]),
         "quantumKernel_encodingLayers": _one(trial, "int", "quantumKernel_encodingLayers"),
@@ -259,7 +245,7 @@ def suggest_quantum_vqc(trial, game=None):
     slower for nothing) are fixed. epochs keeps its step of 30 and the batch
     size its list of three (held to 128, HELD), for a run that widens them.
     """
-    low, high, step = encoding_scale_range(game)
+    low, high, step = ENCODING_SCALE_RANGE
     return {
         "quantumVqc_nQubits": trial.suggest_categorical("quantumVqc_nQubits", [4]),
         "quantumVqc_numLayers": _one(trial, "int", "quantumVqc_numLayers"),
@@ -275,17 +261,16 @@ def suggest_classical_svm(trial, game=None):
     Search space for the quantum kernel's classical control
     (RbfKernelClassifier), same key-name contract. nFeatures mirrors the
     quantum rows' nQubits and stays 4 so the two rows keep reducing to the
-    same width; gamma is the RBF width (sklearn's "scale" default is about
-    1 / n_features on standardised features, so 0.25 sits inside the range).
-    Since 2026-12-22 gamma is the one searched knob: its range and log scale
-    are as they were (0.01-10; the served keno 0.025 and pick3 0.011 are
-    inside it) and the trials take the design's four values (SVM_GAMMA_DESIGN);
+    same width; gamma is the RBF width. Since 2026-12-22 gamma is the one
+    searched knob, on the design's four values (SVM_GAMMA_DESIGN), and since
+    28 Dec 2026 its range ends at 1 instead of 10: above it the row recovers
+    about half of a planted signal or less;
     C (within 0.013-0.054 hits across its levels) and the sample cap (no
     direction; 0.6 / 1.6 / 5.3 s) are fixed, the same on every game.
     """
     return {
         "classicalSvm_nFeatures": trial.suggest_categorical("classicalSvm_nFeatures", [4]),
-        "classicalSvm_gamma": trial.suggest_float("classicalSvm_gamma", 0.01, 10.0, log=True),
+        "classicalSvm_gamma": trial.suggest_float("classicalSvm_gamma", *SVM_GAMMA_RANGE, log=True),
         "classicalSvm_C": _one(trial, "float", "classicalSvm_C", log=True),
         "classicalSvm_maxTrainSamples": trial.suggest_categorical("classicalSvm_maxTrainSamples", [1000, 2000, 4000]),
     }
@@ -304,18 +289,18 @@ def row_suggest(suggest_func, game, ranges=None):
 # the defaults are served back when they beat both. QUANTUM_DEFAULTS is what
 # fit_quantum_kernel / fit_quantum_vqc / fit_classical_svm serve when
 # bestParams_<game>.json has none of their keys (src/QuantumModels.py), the
-# "default" reference. classicalSvm_gamma's code default is sklearn's "scale"
-# (1 / (n_features x the features' variance)), which a FixedTrial cannot hold
-# for a float parameter, so 0.25 - "scale" on four standardised components of
-# unit variance - stands in for it; the two differ by the PCA components'
-# variance, a reference, not the served value. quantumVqc_epochs 80 is off
-# the study's 30-step grid; FixedTrial uses it as it is.
+# "default" reference. The three widths are decided values (28 Dec 2026, "The
+# kernel width" in src/QuantumModels.py). Until then the scales were 1.0, and a
+# revert served that back; classicalSvm_gamma was sklearn's "scale", for which
+# 0.25 stood in here because a FixedTrial holds no text for a float parameter.
+# quantumVqc_epochs 80 is off the study's 30-step grid; FixedTrial uses it as
+# it is.
 QUANTUM_DEFAULTS = {
-    "quantum_kernel": {"quantumKernel_nQubits": 4, "quantumKernel_encodingLayers": 2, "quantumKernel_encodingScale": 1.0,
+    "quantum_kernel": {"quantumKernel_nQubits": 4, "quantumKernel_encodingLayers": 2, "quantumKernel_encodingScale": ENCODING_SCALE_DEFAULT,
                        "quantumKernel_C": 1.0, "quantumKernel_maxTrainSamples": 2000},
-    "quantum_vqc": {"quantumVqc_nQubits": 4, "quantumVqc_numLayers": 2, "quantumVqc_encodingScale": 1.0,
+    "quantum_vqc": {"quantumVqc_nQubits": 4, "quantumVqc_numLayers": 2, "quantumVqc_encodingScale": ENCODING_SCALE_DEFAULT,
                     "quantumVqc_learningRate": 0.05, "quantumVqc_epochs": 80, "quantumVqc_batchSize": 128},
-    "classical_svm": {"classicalSvm_nFeatures": 4, "classicalSvm_gamma": 0.25, "classicalSvm_C": 1.0,
+    "classical_svm": {"classicalSvm_nFeatures": 4, "classicalSvm_gamma": SVM_GAMMA_DEFAULT, "classicalSvm_C": 1.0,
                       "classicalSvm_maxTrainSamples": 2000},
 }
 # the served rows the gate's records are written under (bestParams["tuningGate"][row])
@@ -827,8 +812,7 @@ def study_name(dataset_name, variant_name):
 def search_spaces():
     """
     {row: {game: [knob]}}: each variant's search space on each game as a run without --ranges / --choices searches it
-    (the encoding scale differs by game since 2026-12-22; a fixed knob is a one-value range, a held list shows the
-    value it is held to), and under '' (all three rows) the three together.
+    (a fixed knob is a one-value range, a held list shows the value it is held to), and under '' (all three rows) the three together.
     """
     rows = {name: {game: sranges.probe(row_suggest(suggest, game)) for game in GAME_CONFIG} for name, _, suggest in VARIANTS}
     rows[""] = {game: [knob for name, _, _ in VARIANTS for knob in rows[name][game]] for game in GAME_CONFIG}
@@ -1059,9 +1043,6 @@ def tune_variant(dataset_name, variant_name, fit_func, suggest_func, studyName, 
     # count is the table's: the holdout - window_days - is cut from the days left and holds none of them, unlike
     # a row tuner's window, which the withheld days are counted out of. The record says which.
     outcome["record"]["lockbox_withheld_from"] = "table"
-    if variant_name == "classical_svm":
-        # what the "default" reference was scored with, since it is not what an untuned row serves (see QUANTUM_DEFAULTS)
-        outcome["record"]["default_note"] = "classicalSvm_gamma 0.25 stands in for sklearn's \"scale\" in the default reference, and is served on a revert"
     existingData.setdefault("tuningGate", {})[VARIANT_ROWS[variant_name]] = outcome["record"]
     if outcome["params"] is not None:
         existingData.update(outcome["params"])
@@ -1354,9 +1335,11 @@ def _self_check_design():
     """
     The default search of 2026-12-22 (FIXED_PARAMS' comment), no backtest:
     python3 -c 'import HyperoptQuantum; HyperoptQuantum._self_check_design()'
-    - the tables: the encoding scale 0.5-2.0 by 0.5 on the five set games and 0.1-2.0 by 0.05 elsewhere, gamma the
-      log float it was, every other knob one value; four design points per row, the same list on every call; -t
-      over the count; a run's own --ranges / --choices open a knob again;
+    - the tables: the encoding scale 0.1-0.75 by 0.05 and gamma 0.01-1 (log) on every game (28 Dec 2026), every other
+      knob one value; four design points per row, the same list on every call; -t over the count; a run's own
+      --ranges / --choices open a knob again;
+    - the decided widths (28 Dec 2026): each is a design point, the gate's default reference, what the fits of
+      src/QuantumModels.py take without parameters and what TrainMetaLearner fits an untuned game's artifact with;
     - seeded_models on the three real classifiers (small tables): the copy fitted with seed k is the model the class
       gives with random_state k, the first fit stays the factory's own, and the seeds do differ;
     - a trial is the mean of its seeds (a stand-in with a random_state): the seeds' scores, the seed-averaged days
@@ -1364,7 +1347,7 @@ def _self_check_design():
       value the old objective gave, on the real RBF classifier; the positional objectives the same (Pick3's slot
       bound, a market's P&L);
     - the gate's reference: what is served outside a held list (a sample cap of 4000), a one-value range (C 37,
-      120 epochs) or the narrowed scale (0.45) is fitted as it is, on every seed - in the code, a narrowed list
+      120 epochs) or the narrowed scale (1.3) is fitted as it is, on every seed - in the code, a narrowed list
       raises in the gate's FixedTrial;
     - two runs of tune_game on a scratch root: a study from before the design (a trial on the old list) is archived
       and started fresh even when asked to continue; the default run starts fresh again and scores the same four
@@ -1380,22 +1363,20 @@ def _self_check_design():
     from src.QuantumModels import QuantumKernelClassifier, VariationalQuantumClassifier, RbfKernelClassifier
 
     # 1. the tables and the design
-    set_games = [g for g in GAME_CONFIG if not helpers.is_positional_game(g)]
-    assert sorted(set_games) == ["eurodreams", "euromillions", "keno", "lotto", "vikinglotto"], set_games
     spaces = search_spaces()
     knob = lambda row, game, key: next(k for k in spaces[row][game] if k["key"] == key)
     for game in GAME_CONFIG:
-        wanted = {"low": 0.5, "high": 2.0, "step": 0.5} if game in set_games else {"low": 0.1, "high": 2.0, "step": 0.05}
+        wanted = {"low": 0.1, "high": 0.75, "step": 0.05}
         for row, key in (("quantum_kernel", "quantumKernel_encodingScale"), ("quantum_vqc", "quantumVqc_encodingScale")):
             found = knob(row, game, key)
             assert {k: found[k] for k in wanted} == wanted and found["kind"] == "float" and not found.get("log"), (game, found)
             points = [p[key] for p in row_design(row, game)]
-            assert points == ([0.5, 1.0, 1.5, 2.0] if game in set_games else [0.1, 0.75, 1.35, 2.0]), (game, points)
+            assert points == [0.1, 0.2, 0.4, 0.75], (game, points)
             # every point is on the range's own grid: a stored trial of it is one the sampler could have drawn
             assert all(abs((p - found["low"]) / found["step"] - round((p - found["low"]) / found["step"])) < 1e-9 for p in points)
         gamma = knob("classical_svm", game, "classicalSvm_gamma")
-        assert (gamma["kind"], gamma["low"], gamma["high"], gamma.get("log"), gamma.get("step")) == ("float", 0.01, 10.0, True, None), gamma
-        assert [p["classicalSvm_gamma"] for p in row_design("classical_svm", game)] == [0.1, 0.25, 1.0, 3.0]
+        assert (gamma["kind"], gamma["low"], gamma["high"], gamma.get("log"), gamma.get("step")) == ("float", 0.01, 1.0, True, None), gamma
+        assert [p["classicalSvm_gamma"] for p in row_design("classical_svm", game)] == [0.01, 0.05, 0.2, 0.5]
         for row in DESIGN_KEYS:
             assert row_design(row, game) == row_design(row, game) and trials_for(row, game) == 4 == DESIGN_SIZE \
                 and trials_for(row, game, 9) == 9, "the same points on every call; -t overrides the count"
@@ -1410,9 +1391,22 @@ def _self_check_design():
     # fixed at what an untuned row serves - but the VQC's epochs, fixed at 60 while the model's own default stays 80
     defaults = {key: value for row in QUANTUM_DEFAULTS.values() for key, value in row.items()}
     assert {key for key in FIXED_PARAMS if FIXED_PARAMS[key] != defaults[key]} == {"quantumVqc_epochs"}, FIXED_PARAMS
-    assert design_points(row_design("classical_svm", "lotto"), 2) == [{"classicalSvm_gamma": 0.1}, {"classicalSvm_gamma": 0.25}]
-    assert design_points(row_design("quantum_kernel", "lotto"), 9, {"quantumKernel_encodingScale": (1.0, 1.5)}) == \
-        [{"quantumKernel_encodingScale": 1.0}, {"quantumKernel_encodingScale": 1.5}], "a run's own range leaves the points outside it out"
+    assert design_points(row_design("classical_svm", "lotto"), 2) == [{"classicalSvm_gamma": 0.01}, {"classicalSvm_gamma": 0.05}]
+    assert design_points(row_design("quantum_kernel", "lotto"), 9, {"quantumKernel_encodingScale": (0.15, 0.5)}) == \
+        [{"quantumKernel_encodingScale": 0.2}, {"quantumKernel_encodingScale": 0.4}], "a run's own range leaves the points outside it out"
+    # the decided widths (28 Dec 2026) wherever a row is fitted without a tuned one
+    from TrainMetaLearner import meta_learner_variants
+    decided = {"quantumKernel_encodingScale": 0.2, "quantumVqc_encodingScale": 0.2, "classicalSvm_gamma": 0.05}
+    rng = np.random.RandomState(4)
+    X, y = rng.rand(60, 5), np.arange(60) % 3 == 0
+    trained = {variant[4]: variant[3] for variant in meta_learner_variants("lotto", {})}
+    for row, fit in (("quantum_kernel", fit_quantum_kernel), ("quantum_vqc", fit_quantum_vqc), ("classical_svm", fit_classical_svm)):
+        key = DESIGN_KEYS[row]
+        value = decided[key]
+        model = fit(X, y, {"quantumVqc_epochs": 1})
+        assert (model.gamma if row == "classical_svm" else model.encoding_scale) == value == QUANTUM_DEFAULTS[row][key], (row, key)
+        assert {key: value} in row_design(row, "lotto"), (row, key)
+        assert trained[row][key] == value, f"TrainMetaLearner fits an untuned game with {key} {trained[row][key]}, not the decided {value}"
     # a run's own --ranges / --choices open a fixed knob and a held list again
     opened = {k["key"]: k for k in sranges.probe(row_suggest(suggest_classical_svm, "lotto", sranges.parse(
         "classicalSvm_C,0.1,100", "classicalSvm_maxTrainSamples,2,1000,4000")))}
@@ -1557,7 +1551,7 @@ def _self_check_design():
     value, tuning, fits = score(served_svm)
     assert [seed for seed, _ in fits] == [0, 1, 2] and all(params == served_svm for _, params in fits), fits
     assert tuning["hits_mean"] == cfg["draw_size"] and tuning["seeds"] == 3 and abs(value - (cfg["draw_size"] + 0.01)) < 1e-9, tuning
-    served_vqc = {"quantumVqc_nQubits": 4, "quantumVqc_numLayers": 4, "quantumVqc_encodingScale": 0.45,
+    served_vqc = {"quantumVqc_nQubits": 4, "quantumVqc_numLayers": 4, "quantumVqc_encodingScale": 1.3,
                   "quantumVqc_learningRate": 0.007, "quantumVqc_epochs": 120, "quantumVqc_batchSize": 64}
     _, _, fits = score(served_vqc, suggest=suggest_quantum_vqc)
     assert len(fits) == 3 and all(params == served_vqc for _, params in fits), fits
@@ -1574,7 +1568,7 @@ def _self_check_design():
     with contextlib.redirect_stdout(io.StringIO()):
         enqueue_design(study, design_points(row_design("quantum_vqc", "keno"), 1))
     study.optimize(lambda t: float(len(row_suggest(suggest_quantum_vqc, "keno")(t))), n_trials=1)
-    assert study.trials[0].params == {"quantumVqc_nQubits": 4, "quantumVqc_numLayers": 2, "quantumVqc_encodingScale": 0.5,
+    assert study.trials[0].params == {"quantumVqc_nQubits": 4, "quantumVqc_numLayers": 2, "quantumVqc_encodingScale": 0.1,
                                       "quantumVqc_learningRate": 0.05, "quantumVqc_epochs": 60, "quantumVqc_batchSize": 128}, study.trials[0].params
 
     # 5. two runs of tune_game on a scratch root
@@ -1623,13 +1617,14 @@ def _self_check_design():
             archived = lambda name: sorted(glob.glob(os.path.join(root, "data", "hyperoptArchive", f"{name}-*.json.gz")))
             # the first run is asked to continue (--continue-history): the study from before the design is archived
             # and started fresh all the same
-            entries, trials = run("first.json", run_history(None, True))
+            assert run_history(None, True)[""] < QUANTUM_DESIGN_STAMP, "a study of the search of 22 Dec would continue on the old widths"
+            entries, trials = run("first.json", quantum_history(None, True))
             assert len(archived(svm)) == 1 and sarchive.read_archive(archived(svm)[0])["trialCount"] == 2 and not archived(kernel), archived(svm)
-            assert entries[svm]["history"]["archivedTrials"] == 2 and entries[svm]["history"]["from"] == DESIGN_STAMP, entries[svm].get("history")
-            assert open_study(svm, url, quiet=True).user_attrs.get(sarchive.ATTR) == DESIGN_STAMP
+            assert entries[svm]["history"]["archivedTrials"] == 2 and entries[svm]["history"]["from"] == QUANTUM_DESIGN_STAMP, entries[svm].get("history")
+            assert open_study(svm, url, quiet=True).user_attrs.get(sarchive.ATTR) == QUANTUM_DESIGN_STAMP
             assert budgets == [(kernel, 4, 180), (svm, 4, 180)], f"four trials, one fit's budget per seed: {budgets}"
             first = {}
-            for name, key, points in ((kernel, "quantumKernel_encodingScale", [0.5, 1.0, 1.5, 2.0]), (svm, "classicalSvm_gamma", [0.1, 0.25, 1.0, 3.0])):
+            for name, key, points in ((kernel, "quantumKernel_encodingScale", [0.1, 0.2, 0.4, 0.75]), (svm, "classicalSvm_gamma", [0.01, 0.05, 0.2, 0.5])):
                 entry, mine = entries[name], trials[name]
                 assert entry["status"] == "done" and entry["wanted"] == 4 and entry["days"] == 300 and entry["holdoutDays"] == 15, entry
                 assert [t.state.name for t in mine] == ["COMPLETE"] * 4 and [t.params[key] for t in mine] == points, [t.params for t in mine]
@@ -1651,8 +1646,8 @@ def _self_check_design():
 
             # the second run, the default: fresh again - the first run's trials are archived, the same four points
             # are scored, and on the same table they score the same
-            later = run_history(None)
-            assert later[""] > DESIGN_STAMP
+            later = quantum_history(None)
+            assert later[""] > QUANTUM_DESIGN_STAMP
             entries, trials = run("second.json", later)
             for name in (kernel, svm):
                 assert len(archived(name)) == (2 if name == svm else 1) and entries[name]["history"]["archivedTrials"] == 4, entries[name].get("history")
@@ -1764,17 +1759,17 @@ if __name__ == "__main__":
             '--continue-history', action='store_true',
             help='Keep the studies\' earlier trials. Default (22 Dec 2026): every study of a run starts fresh - its '
                  'trials are archived (data/hyperoptArchive/) and removed first; a run scores a fixed design, so '
-                 'nothing reads them. A study from before the 22 Dec 2026 search starts fresh even with this.')
+                 'nothing reads them. A study from before the 28 Dec 2026 search starts fresh even with this.')
         args = parser.parse_args()
 
         print_intro()
         RANGES = sranges.parse(args.ranges, args.choices)
         STUDY_TAG = args.study_tag or None
-        # every study of a run starts fresh unless --continue-history (run_history, 2026-12-22)
+        # every study of a run starts fresh unless --continue-history (quantum_history)
         ASKED_HISTORY = sarchive.asked(args)
-        HISTORY = run_history(ASKED_HISTORY, args.continue_history)
+        HISTORY = quantum_history(ASKED_HISTORY, args.continue_history)
         print("History: the earlier trials are kept (--continue-history), except in a study from before the "
-              f"22 Dec 2026 search ({DESIGN_STAMP})" if args.continue_history
+              f"28 Dec 2026 search ({QUANTUM_DESIGN_STAMP})" if args.continue_history
               else "History: every study of this run starts fresh - its earlier trials are archived and removed first")
         sranges.study_name("check", STUDY_TAG)
         if RANGES:

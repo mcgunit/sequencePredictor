@@ -143,7 +143,7 @@ A restart is needed to pick up: a new `web/dist`, a change to `.env`, a change t
 3. Bring the code into the checkout, and run `npm run build:web` when `web/` changed.
 4. Run the one-time steps, for example [the reset of served values](#resetting-served-values) and [the study archive](#archiving-studies-by-hand), and commit the changed `bestParams_*.json`.
 5. Push, remove `config/scheduler.disabled` and restart the server.
-6. When the base rows or their columns changed, start `trainMetaLearner` with *Run now*: the served meta-learners stay fitted on the old columns until then, and nothing checks for that.
+6. When the base rows or their columns changed, start `trainMetaLearner` with *Run now*: the served meta-learners stay fitted on the old columns until then, and nothing checks for that. A raised `META_TABLE_FORMAT` makes this run collect every table again, which takes hours.
 
 The dated rules of the market plan and the guarded week ([markets](markets.md)) are constants in the code. The followed record is computed again at every export, so a rule that is deployed after its date changes days already shown; its date is moved first.
 
@@ -198,7 +198,7 @@ Self-check: `python3 -m src.StudyArchive --self-check`, part of `npm test`.
 
 ### Resetting served values
 
-A tuner searches some settings and holds the others at a fixed value (`FIXED_PARAMS`). A value that an earlier search left in `bestParams_<game>.json` stays served until it is reset. `src/ResetServedParams.py` puts those settings back to the tuners' fixed values.
+A tuner searches some settings and holds the others at a fixed value (`FIXED_PARAMS`). A value that an earlier search left in `bestParams_<game>.json` stays served until it is reset. `src/ResetServedParams.py` puts those settings back to the tuners' fixed values, lowers a served value above the highest one its game searches, and writes the one-time values of a build, each listed with its reason, for 28 days after the build's date.
 
 ```
 python3 -m src.ResetServedParams                                             # dry run: every value it would change
@@ -206,7 +206,9 @@ python3 -m src.ResetServedParams --write                                     # a
 python3 -m src.ResetServedParams --tuner HyperoptStatistics --add-missing    # dry run, with the fixed settings a file lacks
 ```
 
-- `--tuner` names tuners, separated by commas. The default is `HyperoptStatistics`, `HyperoptBoost`, `HyperoptRLTicket`, `HyperoptEnsemble` and `HyperoptQuantum`. `HyperoptDeepLearning` takes part only when named, because another model size throws the trained weights away. `--game` limits the games and `--root` names another checkout.
+- `--tuner` names tuners, separated by commas. The default is `HyperoptStatistics`, `HyperoptBoost`, `HyperoptRLTicket`, `HyperoptEnsemble` and `HyperoptQuantum`. `HyperoptDeepLearning` takes part only when named, because another model size throws the trained weights away. The one-time values are written whatever `--tuner` names, the deep-learning ones among them.
+- One `--write` a build: a second one within the 28 days puts the one-time values back over what a tuner chose in between.
+- A manual value that hides a reset one is named in the output and stays. `--game` limits the games and `--root` names another checkout.
 - `--add-missing` is meant for `HyperoptStatistics`; for the other tuners it would also write settings on games that do not run those rows.
 - The gate's records and the manual overrides are not touched.
 - `--write` is refused (status 3) while a job holds `process.lock`, and holds the lock itself. Status 2 means that a tuner's table could not be read or that two tuners disagree; nothing is written then.
@@ -216,15 +218,17 @@ Self-check: `python3 -m src.ResetServedParams --self-check`, part of `npm test`.
 
 ### The planted control by hand
 
-`src/PlantedControl.py` trains a deep-learning row on a history with a planted signal and says whether the row can learn it ([models](models.md)). The deep-learning tuner runs it itself (`--planted-control off|strongest|ladder|full`, default `ladder`). By hand:
+`src/PlantedControl.py` trains a deep-learning or boosting row on a history with a planted signal and says whether the row can see it ([models](models.md#planted-control-srcplantedcontrolpy)). The deep-learning tuner runs it itself (`--planted-control off|strongest|ladder|full`, default `ladder`). By hand:
 
 ```
 python3 -m src.PlantedControl --game pick3 --model unified_lstm_tcn_model --record
+python3 -m src.PlantedControl --game keno --row "TCN Base Model" --record      # the row by its name on the pages
+python3 -m src.PlantedControl --game keno --row "CatBoost Model" --mode full --record
 python3 -m src.PlantedControl                                                # self-check, without TensorFlow
 python3 -m src.PlantedControl --train-check                                  # a short real training, about two minutes on a CPU
 ```
 
-- `--mode` (`strongest`, `ladder`, `full`) sets how many signal strengths are tried, `--jobs` how many seeds run side by side, `--device` `cpu` or `gpu`, and `--out` writes the result to a file. `--set name=value` tries another setting of the row.
+- `--mode` (`strongest`, `ladder`, `full`) sets how many signal strengths are tried, `--jobs` how many seeds run side by side, `--device` `cpu` or `gpu`, and `--out` writes the result to a file. `--set name=value` tries another setting of the row. A boosting row takes `--game`, `--mode`, `--seeds`, `--record` and `--out` only.
 - `--record` keeps the verdict in `config/plantedControls.json`, which the Models and Hyperopts pages read (`GET /api/admin/hyperopts?view=planted`). It needs `--game`, no `--set` and the full schedule, and keeps only the verdicts *passed* and *blind*.
 - Measured on this server's CPU with three seeds side by side: 17 minutes for `UnifiedLstmTcn` on two strengths; 23 minutes for TCN, 8 for GNN and 2 for the Autoencoder on the full ladder.
 
@@ -233,7 +237,7 @@ python3 -m src.PlantedControl --train-check                                  # a
 | Path | Content | In git |
 |---|---|---|
 | `data/hyperoptArchive/` | archived studies | no |
-| `config/plantedControls.json` | the planted control's verdict per game and deep-learning row | no |
+| `config/plantedControls.json` | the planted control's verdict per game and deep-learning or boosting row | no |
 | `data/models/<row>/model_<game>.keras.stamp.json` | the weights stamp: the newest draw the stored weights were trained on, and their epochs since the last fresh start (`src/WeightsStamp.py`) | yes |
 | `data/markets.sqlite3` | the market store, with the shares' dividends ([markets](markets.md)) | no |
 
@@ -536,7 +540,7 @@ Started when Sunday's lottery predictor finishes, in this order ([research](rese
 
 - The controls are measurements of the rows, never inputs to them, and take hours; that is why they have their own day instead of the tail of the chain.
 - The null band is monthly: it is queued only by the plan occurrence whose Sunday is day 1 to 7 of its month (`monthly` in `jobs.js`). A catch-up on Monday or Tuesday counts as the Sunday before. The scheduler log says when it is left out, dry run included.
-- The feature control reads the meta-learner table the Saturday chain caches and the market rows read the tuned market values, so the controls come after the chain. A table of an older format (`TrainMetaLearner.META_TABLE_FORMAT`, 5 since 23 December 2026) is refused, so a deploy between the Saturday chain and the Sunday control leaves that Sunday's feature control without games; the next chain writes new tables. A table collected under other label ranges than the game has now is refused the same way, for that game only.
+- The feature control reads the meta-learner table the Saturday chain caches and the market rows read the tuned market values, so the controls come after the chain. A table of an older format (`TrainMetaLearner.META_TABLE_FORMAT`, 6 since 28 December 2026) is refused, so a deploy between the Saturday chain and the Sunday control leaves that Sunday's feature control without games; the next chain writes new tables. A table collected under other label ranges than the game has now is refused the same way, for that game only.
 - When the plan's last job (`marketRows`) finishes, whatever its exit code, the week's reading is written to `data/readings/<sunday>.json`. On a week without a fresh band the reading carries the latest band with its own date.
 - On a first Sunday the three weekly controls start only after the band, so they and the reading land later.
 - This week (`/app/admin`) expects the band only of a first Sunday's weekend; on the others it lists it as not due, with the Sunday it runs next. The tuners are read the same way in a week without tuning. A step that carries `since` in `jobs.js` is expected only of the weekends from that day on.

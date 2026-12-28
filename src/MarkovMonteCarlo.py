@@ -20,7 +20,15 @@ class MarkovMonteCarlo:
     histories the voted ticket averaged 38.1 against 23.0 and held 45 on 88%
     of them (400 histories, the Lotto settings); run() and score_numbers()
     voted on two separate samples.
+
+    score_numbers gives the votes per VOTE_SCALE (1,000) simulated tickets
+    (2026-12-28), whatever the number simulated: the trained rows read this
+    column on the scale of 1,000 tickets, and more tickets make it steadier
+    without moving it. How many a game needs is
+    HyperoptStatistics.MARKOV_MC_SIMULATIONS.
     """
+
+    VOTE_SCALE = 1000.0
 
     def __init__(self, markov_model):
         self.model = markov_model
@@ -52,6 +60,11 @@ class MarkovMonteCarlo:
             ticket_size=ticket_size if ticket_size is not None else (self.model.draw_size or len(history_draws[0])),
             temperature=temperature if temperature is not None else self.model.softMaxTemperature
         )
+
+    def _scaled(self, votes):
+        """The votes per VOTE_SCALE simulated tickets: 1,000 simulations give the counts themselves."""
+        n = int(self.num_simulations)
+        return {number: count * self.VOTE_SCALE / n for number, count in votes.items()} if n > 0 else dict(votes)
 
     def _set_votes(self, history, ticket_size):
         """
@@ -134,8 +147,10 @@ class MarkovMonteCarlo:
     def score_numbers(self, skipRows=0, skipLastColumns=0, specialColumnCount=0):
         """
         Per-number score for stacking (Phase 1): the votes run() ranks its
-        ticket by, as {number: votes}. On a set game they are the very votes
-        of run() when the history and the settings are the same (_set_votes).
+        ticket by, as {number: votes per 1,000 simulated tickets} (_scaled).
+        On a set game they are the very votes of run() when the history and
+        the settings are the same (_set_votes) - never the chain's exact
+        scores, which are the Markov row's column.
         """
         numbers, _, _ = self.model.load_numbers(
             skipRows=skipRows,
@@ -151,7 +166,7 @@ class MarkovMonteCarlo:
 
         if self.model.sorted_prediction:
             _, votes = self._set_votes(history, len(numbers[-1]))
-            return votes
+            return self._scaled(votes)
 
         _, votes = self.generate_voted_ticket(
             history,
@@ -160,7 +175,7 @@ class MarkovMonteCarlo:
             temperature=self.model.softMaxTemperature
         )
 
-        return votes
+        return self._scaled(votes)
 
     def score_positions(self, skipRows=0, skipLastColumns=0, specialColumnCount=0):
         """
@@ -291,13 +306,32 @@ def _self_check():
     run_votes = dict(kr.model._last_number_scores)
     np.random.rand(7)                         # the stream moves on; the fit's votes do not
     votes = kr.score_numbers(skipRows=2)
-    assert votes == run_votes, "run() and score_numbers() read the same votes"
+    assert votes == {v: n * 1000.0 / 200 for v, n in run_votes.items()}, "run() and score_numbers() read the same votes"
     assert all(votes[x] >= votes[y] for x, y in zip(served, served[1:])), [votes[v] for v in served]
     assert min(votes[v] for v in served) >= max((n for v, n in votes.items() if v not in served), default=0)
     assert subsets[5] == served[:5] and subsets[10] == served[:10], subsets
     assert kr.score_numbers(skipRows=3) != votes, "another history is another fit"
     kr.setNumOfSimulations(300)
-    assert sum(kr.score_numbers(skipRows=2).values()) == 300 * 20, "another number of simulations is another vote"
+    revoted = kr.score_numbers(skipRows=2)
+    assert abs(sum(revoted.values()) - 1000 * 20) < 1e-6 and all(abs(v * 0.3 - round(v * 0.3)) < 1e-9 for v in revoted.values()) \
+        and revoted != votes, "another number of simulations is another vote, on the same scale"
+    kr.setNumOfSimulations(1000)
+    assert all(v == int(v) for v in kr.score_numbers(skipRows=2).values()), "1,000 simulations: the counts themselves"
+
+    # more simulated tickets make the vote depend less on the random state (2026-12-28): the same day voted twice
+    small = np.sort(np.array([g.choice(np.arange(1, 51), size=5, replace=False) for _ in range(1500)]), axis=1)
+
+    def two_seeds(simulations, top=50, size=5):
+        columns = []
+        for seed in (1, 2):
+            again = row(top, size, simulations=simulations); stub(again, small, top)
+            np.random.seed(seed)
+            scores = again.score_numbers()
+            columns.append([scores.get(v, 0.0) for v in range(1, top + 1)])
+        return float(np.corrcoef(columns)[0, 1])
+
+    few, many = two_seeds(1000), two_seeds(64000)
+    assert many > 0.98 and many > few + 0.05, (few, many)
 
     # a positional game keeps its per-slot vote: drawn order, repeats allowed, nothing cached
     d_rng = np.random.default_rng(9)
@@ -310,7 +344,7 @@ def _self_check():
 
     print(f"MarkovMonteCarlo self-check OK: uniform 6-of-45 histories give a voted ticket mean of {np.mean(means):.2f} +/- {se:.2f} "
           f"(23.0; mirrored histories {np.mean(flipped_means):.2f}), 45 on {top_held} of 80 tickets, the planted number leads the vote, "
-          f"score_numbers returns the served votes, subsets are the ticket's first numbers, positional vote unchanged")
+          f"score_numbers returns the served votes per 1,000 tickets (two seeds correlate at {few:.2f} with 1,000 of them, {many:.2f} with 64,000), subsets are the ticket's first numbers, positional vote unchanged")
 
 
 if __name__ == "__main__":

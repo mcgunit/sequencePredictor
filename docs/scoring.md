@@ -144,9 +144,9 @@ The ranking is each row's own `{number: score}`:
 | Vote rows | the weighted vote on the ranked scores of the other rows (see [models](models.md)) |
 | RL Ticket Model | the scores of its decode |
 
-For most rows the ticket is the top of this ranking: Markov, MarkovBayesian, MarkovBayesianEnhanced, PoissonMarkov and the deep-learning rows. MarkovMonteCarlo's ranking is the votes its ticket was served on.
+For most rows the ticket is the top of this ranking: Markov, MarkovBayesian, MarkovBayesianEnhanced, PoissonMarkov, the boosting rows and the deep-learning rows. MarkovMonteCarlo's ranking is the votes its ticket was served on.
 
-Some rows make their ticket per position and take only its order from the ranking. PoissonMonteCarlo and the per-position boosting rows pick the best number of each position, and their ranking pools the positions. The foundation rows do the same, and their ranking is a forecast per number. LaplaceMonteCarlo samples its ticket, and its ranking is a separate sample. For these a played number can rank below an unplayed one: the played numbers stay the ticket.
+Some rows make their ticket per position and take only its order from the ranking. PoissonMonteCarlo picks the best number of each position, and its ranking pools the positions. The foundation rows do the same, and their ranking is a forecast per number. LaplaceMonteCarlo samples its ticket, and its ranking is the exact expectation of that sampling. For these a played number can rank below an unplayed one: the played numbers stay the ticket.
 
 When the game has a meta-learner artifact (`data/models/<game>/meta_learner*.joblib`), the base rows' rankings come from the scoring that artifact needs anyway. Without one, `Predictor.py` computes them itself and says so in the log.
 

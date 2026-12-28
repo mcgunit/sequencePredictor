@@ -68,7 +68,12 @@ market's hour in Brussels time (EXEC_HOURS):
 
 The crypto stop is a standing stop order the reader places with the buy and
 moves when the card says so; it works around the clock, so it is read on the
-hourly bars before and after the day's decision.
+hourly bars before and after the day's decision. The hours before the
+decision are read against the order as it stood since the morning before: a
+new best close at 00:00 UTC raises the stop on the card, and the reader's
+order follows at 09:00. When the 09:00 price is already beyond the raised
+stop, the order fires as it is placed: booked at that price, not at the stop
+(2026-12-28; until then the raised stop was read, and booked, overnight).
 
 The record (trader_export): the decisions are written to the tracked file
 data/markets/<market>-trader.json by every daily run - what the trader said
@@ -533,6 +538,8 @@ def trade(days, signal, prices, rules, running=None, start=None):
     A day without an execution price changes nothing (nothing can be booked
     on it); the runs of day calls still read its call.
     """
+    # the standing orders the reader has overnight, (stop, take limit) as placed the morning before (2026-12-28)
+    placed = (None, None)
     rules_on = rules.on if isinstance(rules, RuleSchedule) else (lambda day, fixed=rules: fixed)
     runs = Runs()
     positions, position = [], None
@@ -544,18 +551,20 @@ def trade(days, signal, prices, rules, running=None, start=None):
         if reason in ("stop", "longest", "take"):
             runs.reset()       # the signal has to persist anew
 
-    def standing(day, span):
+    def orders():
+        """The open position's standing orders under today's rules: (stop, take limit), each None when there is none."""
+        level = stop_level(position, rules) if rules["intraday"] else None
+        return level, None if rules.get("take") is None else take_price(position["entry_price"], position["side"], rules["take"])
+
+    def standing(day, span, level, limit):
         """The standing orders over a (high, low) span of `day`: the stop (intraday rules only) and the take limit; the stop is read first."""
         if position is None or span is None:
             return
         side = position["side"]
-        level = stop_level(position, rules)
-        if level is not None and rules["intraday"] and ((side > 0 and span[1] <= level) or (side < 0 and span[0] >= level)):
+        if level is not None and ((side > 0 and span[1] <= level) or (side < 0 and span[0] >= level)):
             return close(day, level, "stop")
-        if rules.get("take") is not None:
-            limit = take_price(position["entry_price"], side, rules["take"])
-            if (side > 0 and span[0] >= limit) or (side < 0 and span[1] <= limit):
-                close(day, limit, "take")
+        if limit is not None and ((side > 0 and span[0] >= limit) or (side < 0 and span[1] <= limit)):
+            close(day, limit, "take")
 
     previous_close = previous_day = None
     for day in days:
@@ -570,7 +579,7 @@ def trade(days, signal, prices, rules, running=None, start=None):
         left_side = 0
         if position is not None:
             held = position
-            standing(day, prices.before(day))
+            standing(day, prices.before(day), *placed)
             if position is None:
                 left_side = held["side"]
         if position is not None and price is not None:
@@ -578,6 +587,12 @@ def trade(days, signal, prices, rules, running=None, start=None):
             if reason:
                 left_side = position["side"]
                 close(day, price, reason)
+            else:
+                level = orders()[0]
+                if level is not None and (price <= level if position["side"] > 0 else price >= level):
+                    # the stop the card says this morning is already behind the price: it fires as it is placed
+                    left_side = position["side"]
+                    close(day, price, "stop")
         # a day without its own day call opens nothing (2026-12-22): the run of earlier up calls is kept, but the
         # followed record can now say "no book ahead" for days on end, and a remembered run is not a call for today
         if position is None and price is not None and day_word is not None and (start is None or day >= start):
@@ -588,10 +603,11 @@ def trade(days, signal, prices, rules, running=None, start=None):
                 position = {"side": side, "entry": day, "entry_price": price, "held": 0, "best": price}
         if position is not None:
             position["held"] += 1
+            placed = orders()
             bought_today = position["entry"] == day
             # a share bought this morning has no standing order that can sell it the same day
             if rules["intraday"] or not bought_today:
-                standing(day, prices.after(day))
+                standing(day, prices.after(day), *placed)
         closed_at = prices.close(day)
         if closed_at is not None:
             previous_close = closed_at
@@ -1364,6 +1380,36 @@ def _self_check():
     r = run(["up"] * 3, "up", "up", crypto, bar=crash)
     p = r["positions"][0]
     assert (p["entry"], p["exit"], p["reason"]) == (days[1], days[1], "stop") and abs(p["exit_price"] - 101 * 0.9) < 1e-9 and p["held"] == 1, r
+    # 5b. the hours before the morning's decision belong to the order of the morning before (2026-12-28). Bought at 100
+    # on day 1, first close 120: the card of day 2 says stop 108, and until 09:00 the reader's order stands at 90
+    class Nights:
+        """Flat with a span before the decision: {day: (price, (high, low) before, (high, low) after, close)}."""
+        def __init__(self, table):
+            self.table = table
+
+        exec_price, before, after, close = (lambda self, day, at=at: self.table[day][at] if day in self.table else None for at in range(4))
+
+    def nights(second, side="up", rules=rules_for("crypto", persist=1), more=()):
+        first = (100.0, None, (121.0, 99.0), 120.0) if side == "up" else (100.0, None, (101.0, 79.0), 80.0)
+        table = dict(zip(days, (first, second) + tuple(more)))
+        return trade(sorted(table), lambda d: (side,) * 3, Nights(table), rules)
+
+    r = nights((118.0, (121.0, 105.0), (121.0, 116.0), 120.0))
+    assert r["positions"] == [] and r["open"]["held"] == 2, ("an overnight low of 105 is under the stop the card is about to say, over the one that stands", r)
+    r = nights((93.0, (121.0, 89.0), (121.0, 88.0), 100.0))
+    assert [(p["exit"], p["reason"], p["exit_price"]) for p in r["positions"]] == [(days[1], "stop", 90.0)] and r["open"] is None, ("the order that stands fires at its own level", r)
+    # at 09:00 the price is already under the new stop of 108: the order fires as it is placed, at the 09:00 price
+    r = nights((105.0, (121.0, 104.0), (121.0, 103.0), 119.0))
+    assert [(p["exit"], p["reason"], p["exit_price"], p["held"]) for p in r["positions"]] == [(days[1], "stop", 105.0, 1)] and r["open"] is None, r
+    # after 09:00 it stands at 108 and fires there; a short is the mirror
+    r = nights((118.0, (121.0, 105.0), (121.0, 107.0), 119.0))
+    assert [(p["reason"], round(p["exit_price"], 9)) for p in r["positions"]] == [("stop", 108.0)], r
+    assert nights((86.0, (95.0, 80.0), (87.0, 79.0), 80.0), "down")["positions"] == []
+    assert [(p["reason"], p["exit_price"]) for p in nights((92.0, (95.0, 80.0), (93.0, 79.0), 80.0), "down")["positions"]] == [("stop", 92.0)]
+    # the second night is read against the second morning's order; the shares' stop is read on the close as before
+    r = nights((118.0, (121.0, 105.0), (121.0, 116.0), 130.0), more=((125.0, (131.0, 107.5), (131.0, 124.0), 130.0),))
+    assert [(p["exit"], p["reason"], round(p["exit_price"], 9)) for p in r["positions"]] == [(days[2], "stop", 108.0)], r
+    assert nights((105.0, (121.0, 104.0), (121.0, 103.0), 119.0), rules=rules_for("shares", persist=1))["positions"] == []
     # 6. crypto shorts: all three down -> short; held while only the day or only the week call turns; covered when
     # the week and month calls are both up - and bought the same morning when the day call has been up two days
     r = run(["down", "down", "down", "up", "up", "up"], ["down"] * 4 + ["up"] * 2, ["down"] * 4 + ["up"] * 2, crypto)

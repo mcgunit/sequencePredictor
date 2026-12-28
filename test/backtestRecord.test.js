@@ -50,6 +50,11 @@ try {
   const b = g.row('B Model');
   ok(b.months === 2 && b.inProfit === 1 && b.to === '2026-09' && b.random === 0.5, `a month without a played draw is not counted: ${JSON.stringify(b)}`);
   ok(b.text === 'profit in 1 of 2 backtested months; random tickets: 0.5 on average', b.text);
+  // a boosting row's fits are shared by several draws in the record (28 Dec 2026): its tooltip says so, a combination's too
+  const blocks = JSON.parse(JSON.stringify(record));
+  blocks.rows['A Model'].refitEvery = 7;
+  ok(/the row is fitted once for every 7 draws; as served it is fitted again for every draw/.test(bt.rowOf(blocks, 'A Model', null).detail) && !/fitted once/.test(a.detail + bt.rowOf(blocks, 'B Model', null).detail)
+    && /a boosting row is fitted once for every 7 draws/.test(bt.combinationOf(blocks, ['A Model', 'B Model'], null).detail) && bt.rowOf(blocks, 'A Model', null).refitEvery === undefined, bt.rowOf(blocks, 'A Model', null).detail);
   const gaps = JSON.parse(JSON.stringify(record));
   gaps.rows['A Model'].months['2026-09'].unscored = 2;
   ok(/2 draws in those months could not be played/.test(bt.rowOf(gaps, 'A Model', null).detail) && !/could not be played/.test(a.detail), 'draws that could not be played are said');

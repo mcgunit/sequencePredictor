@@ -68,7 +68,29 @@ const UNREAD = {
   num_lstm_layers: 'not read: the LSTM network is fixed at one layer',
   num_bidirectional_layers: 'not read: the LSTM network is fixed at one bidirectional layer',
   useFinalLSTMLayer: 'not read: the LSTM network has no final LSTM layer to switch',
+  // 2026-12-28 (audit finding stats-5): settings of the statistical rows that move no ticket and no score on any game.
+  // src/ParamOverrides.py NOT_READ holds the same keys.
+  markovSubsetSelectionMode: 'not read since 7 Oct 2026: the keno sub-selections are the row\'s top-scored numbers',
+  markovMcPairDecayFactor: 'not read: MarkovMonteCarlo\'s chain scores no number pairs',
+  poissonMonteCarloNumberOfSimulations: 'not read: PoissonMonteCarlo calculates its chances exactly',
+  poissonMarkovNumberOfSimulations: 'not read: PoissonMarkov calculates its chances exactly',
+  markovBayesianDecayRate: 'not read anywhere (left from an older MarkovBayesian)',
+  markovBayesianLambdaDecay: 'not read anywhere (left from an older MarkovBayesian)',
+  markovBayesianNgramOrder: 'not read anywhere (left from an older MarkovBayesian)',
+  // the boosting rows' TopK refilled a ticket whose slots picked the same number; the ticket is the numbers with the
+  // highest summed probability since that day (src/BoostingBase.unread_suffixes)
+  ...Object.fromEntries(['xgBoost', 'lightGbm', 'catBoost', 'xgBoostMl', 'lightGbmMl', 'catBoostMl']
+    .map((prefix) => [`${prefix}TopK`, 'not read: a boosting ticket is the row\'s most probable numbers'])),
 };
+// Read on the positional games only (Pick3, Joker+, the markets); src/ParamOverrides.py NOT_READ_ON_SETS holds the same.
+const UNREAD_ON_SETS = {
+  markovSoftMaxTemperature: 'not read on this game: a set game\'s Markov ticket is its top-scored numbers, nothing is sampled',
+  markovPairDecayFactor: 'not read on this game: Markov scores number pairs on the games with drawn-order digits only',
+  markovPairScoringWeight: 'not read on this game: Markov scores number pairs on the games with drawn-order digits only',
+  poissonMonteCarloWeightFactor: 'not read on this game: the scores are each number\'s share of the last draws',
+};
+// Why no row of this game reads the setting, or null when one does.
+const unreadOn = (game, key) => UNREAD[key] || (SAMPLED_GAMES.includes(game) && UNREAD_ON_SETS[key]) || null;
 
 // One family per card. prefixes claim every key that starts with them (the longest matching prefix wins, so
 // "markovMc" goes to MarkovMonteCarlo, not Markov); keys claims exact names; switch is the use-flag that turns the row
@@ -251,6 +273,29 @@ const SHARED_TARGETS = {
   memoriseWindowDraws: { type: 'int', min: 2, max: 10000, rows: () => [] },
   useMemoriseRows: { type: 'bool', rows: () => [] },
 };
+// The kind of a stored value: what the tuners' search spaces say of the key (hyperoptSpaces.json, any tuner and any game),
+// then what the file holds. Until 2026-12-28 it was the stored value alone, and JSON has one kind of number: a setting
+// stored as 1.0 (most of them since the reset of 23 Dec 2026) read as a whole number and refused 0.85.
+const SPACES_FILE = path.join(__dirname, 'hyperoptSpaces.json');
+let kindsCache = null;
+function kinds() {
+  let mtime = 0;
+  try { mtime = fs.statSync(SPACES_FILE).mtimeMs; } catch (e) { return {}; }
+  if (!kindsCache || kindsCache.mtime !== mtime) {
+    const found = {};
+    try {
+      const text = fs.readFileSync(SPACES_FILE, 'utf-8');
+      Object.values(JSON.parse(text)).forEach((rows) => Object.values(rows).forEach((games) => Object.values(games).forEach((knobs) => knobs.forEach((k) => {
+        if (k.kind === 'float' || (k.kind === 'int' && !found[k.key])) found[k.key] = k.kind;
+      }))));
+      // a list held to one fraction, 0.0, is a fraction only in the text (the file is written by Python)
+      for (const m of text.matchAll(/"choices": \[([^\]]*)\], "key": "(\w+)"/g)) if (/^[\d., -]*\d\.\d/.test(m[1])) found[m[2]] = 'float';
+    } catch (e) { /* a file that does not read says nothing: the stored value decides */ }
+    kindsCache = { mtime, found };
+  }
+  return kindsCache.found;
+}
+const kindOf = (key, v) => { const stored = typeOf(v); return stored === 'int' || stored === 'float' ? kinds()[key] || stored : stored; };
 const typeOf = (v) => (typeof v === 'boolean' ? 'bool' : typeof v === 'number' ? (Number.isInteger(v) ? 'int' : 'float') : typeof v === 'string' ? 'string' : null);
 
 // What overriding `key` in this game means: { rows, type, tuned, dl (rows that retrain from new weights) } or
@@ -271,7 +316,8 @@ function targetOf(game, params, key) {
     const rows = t.rows(p);
     return { rows, type: t.type, min: t.min, max: t.max, tuned: has(p, key) ? p[key] : null, dl: key === 'yearsOfHistory' ? rows : [] };
   }
-  if (RECORDS.includes(key) || UNREAD[key] || SHARED.some((x) => x.key === key)) return { error: `${key} cannot be overridden here` };
+  if (RECORDS.includes(key) || SHARED.some((x) => x.key === key)) return { error: `${key} cannot be overridden here` };
+  if (unreadOn(game, key)) return { error: `${key} cannot be overridden here: it is stored but ${unreadOn(game, key)}` };
   const f = familyOf(key);
   if (!f || !appliesTo(f, game)) return { error: `${key} is not a setting of a model ${game} runs` };
   const isSwitch = (f.switches || []).includes(key);
@@ -280,7 +326,7 @@ function targetOf(game, params, key) {
     return { rows: f.rows, type: 'float', min: 0, max: VALIDATION_MAX, tuned: has(p, key) ? p[key] : null, dl: f.rows.filter((r) => DL_ROWS.includes(r)) };
   }
   if (!isSwitch && !has(p, key)) return { error: `${key} is not in bestParams_${game}.json` };
-  const type = isSwitch ? 'bool' : typeOf(p[key]);
+  const type = isSwitch ? 'bool' : kindOf(key, p[key]);
   if (!type) return { error: `${key} holds a list or an object, which cannot be edited here` };
   const rows = key === 'labelSmoothing' ? ['LSTM Smoothed Model'] : f.rows;
   return { rows, type, min: type === 'int' || type === 'float' ? 0 : undefined, tuned: has(p, key) ? p[key] : null, dl: rows.filter((r) => DL_ROWS.includes(r)) };
@@ -307,6 +353,21 @@ const retrainText = (game, rows) => (rows.length
   : '');
 const shown = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
 
+// Asks for a training from new weights: each row's request in the game's entry (in place)
+function askFresh(entry, rows, at) {
+  if (!rows.length) return;
+  entry.fresh = entry.fresh || {};
+  rows.forEach((row) => { entry.fresh[row] = at; });
+}
+// The same request on its own (28 Dec 2026): Apply on Hyperopts writes a row's settings into the tuners' file, not as an override
+function requestFresh(root, game, rows, now = new Date()) {
+  if (!rows.length) return;
+  const data = readOverrides(root);
+  askFresh(data.games[game] || (data.games[game] = {}), rows, now.toISOString());
+  data.version = 1;
+  writeOverrides(root, data);
+}
+
 // Sets one override; { ok, message, detail } or { ok: false, status, message }.
 function setOverride(root, game, key, value, note, user, now = new Date()) {
   if (!GAMES.includes(game)) return { ok: false, status: 404, message: 'unknown game' };
@@ -321,10 +382,7 @@ function setOverride(root, game, key, value, note, user, now = new Date()) {
   const entry = data.games[game] || (data.games[game] = {});
   entry.overrides = entry.overrides || {};
   entry.overrides[key] = { value: v.value, rows: t.rows, tuned: t.tuned, by: String(user || 'admin').slice(0, 64), at, ...(note && note.trim() ? { note: note.trim().slice(0, NOTE_MAX) } : {}) };
-  if (t.dl.length) {
-    entry.fresh = entry.fresh || {};
-    t.dl.forEach((row) => { entry.fresh[row] = at; });
-  }
+  askFresh(entry, t.dl, at);
   data.version = 1;
   writeOverrides(root, data);
   return { ok: true, detail: `${game} ${key} = ${shown(v.value)}`,
@@ -343,15 +401,13 @@ function releaseOverride(root, game, key, user, now = new Date()) {
   const { params } = readParams(root, game);
   const t = targetOf(game, params, key);
   // a key the rows never read (UNREAD): its manual value changed nothing, so its removal retrains nothing (2026-12-23)
-  const dl = UNREAD[key] ? [] : t.error ? (rec.rows || []).filter((r) => DL_ROWS.includes(r)) : t.dl;
-  if (dl.length) {
-    entry.fresh = entry.fresh || {};
-    dl.forEach((row) => { entry.fresh[row] = now.toISOString(); });
-  }
+  const unread = unreadOn(game, key);
+  const dl = unread ? [] : t.error ? (rec.rows || []).filter((r) => DL_ROWS.includes(r)) : t.dl;
+  askFresh(entry, dl, now.toISOString());
   writeOverrides(root, data);
-  if (UNREAD[key]) {
+  if (unread) {
     return { ok: true, detail: `${game} ${key} released by ${String(user || 'admin').slice(0, 64)}`,
-      message: `The manual value of ${key} is removed for ${game}. The setting is stored but ${UNREAD[key]}, so the manual value had no effect and nothing retrains.` };
+      message: `The manual value of ${key} is removed for ${game}. The setting is stored but ${unread}, so the manual value had no effect and nothing retrains.` };
   }
   return { ok: true, detail: `${game} ${key} released by ${String(user || 'admin').slice(0, 64)}`,
     message: `The manual value of ${key} is removed for ${game}: the tuned value${t.tuned === null || t.tuned === undefined ? ' (or the code default)' : ` ${shown(t.tuned)}`} is used again from ${nextRun(game)}.${retrainText(game, dl)}` };
@@ -377,7 +433,7 @@ function parametersView(game, params, stat = null, now = new Date(), manual = {}
   const unread = [];
   Object.keys(p).forEach((key) => {
     if (RECORDS.includes(key) || SHARED.some((s) => s.key === key)) return;
-    if (UNREAD[key]) { unread.push({ key, value: p[key], note: UNREAD[key] }); return; }
+    if (unreadOn(game, key)) { unread.push({ key, value: p[key], note: unreadOn(game, key) }); return; }
     const f = familyOf(key);
     if (f && byFamily.has(f)) byFamily.get(f).push(key);
     else unassigned.push({ key, value: p[key], note: f ? `belongs to ${f.rows[0]}, which this game does not run` : null });
@@ -387,7 +443,7 @@ function parametersView(game, params, stat = null, now = new Date(), manual = {}
     const keys = byFamily.get(f);
     const switches = (f.switches || []).map((key) => ({ key, value: has(p, key) ? p[key] : null, set: has(p, key), override: ov(key), editable: editable(key) }));
     const switchKeys = new Set(switches.map((s) => s.key));
-    const list = keys.filter((k) => !switchKeys.has(k)).map((key) => ({ key, value: p[key], read: true, note: noteOf(f, key), override: ov(key), editable: editable(key), type: typeOf(p[key]) }));
+    const list = keys.filter((k) => !switchKeys.has(k)).map((key) => ({ key, value: p[key], read: true, note: noteOf(f, key), override: ov(key), editable: editable(key), type: kindOf(key, p[key]) }));
     // the settings the code has a default for and the file does not hold: shown as not set, and settable
     (params && typeof params === 'object' ? f.defaulted || [] : []).filter((key) => !has(p, key)).forEach((key) => list.push({ key, value: VALIDATION_DEFAULT, unset: true, read: true, note: noteOf(f, key), override: ov(key), editable: true, type: 'float' }));
     const storedCount = list.filter((l) => !l.unset).length;
@@ -425,8 +481,8 @@ function parametersView(game, params, stat = null, now = new Date(), manual = {}
     const t = targetOf(game, p, key);
     // unread (2026-12-23): the override is on a key its rows store without reading - it has no effect, and removing it retrains nothing
     return { key, ...ov(key), tuned: t.error ? (overrides[key].tuned ?? null) : t.tuned, rows: overrides[key].rows || [], orphan: !!t.error,
-      unread: UNREAD[key] || null,
-      retrains: UNREAD[key] ? [] : t.error ? (overrides[key].rows || []).filter((r) => DL_ROWS.includes(r)) : t.dl };
+      unread: unreadOn(game, key),
+      retrains: unreadOn(game, key) ? [] : t.error ? (overrides[key].rows || []).filter((r) => DL_ROWS.includes(r)) : t.dl };
   });
   return {
     game, group: isMarket(game) ? 'Markets' : 'Lottery', builtAt: now.toISOString(),
@@ -464,5 +520,5 @@ function install(app, { root, answer }) {
   }));
 }
 
-module.exports = { GAMES, FAMILIES, SHARED, UNREAD, RECORDS, OVERRIDES_FILE, familyOf, parametersView, readParams, readOverrides, gameOverrides,
-  served, targetOf, checkValue, setOverride, releaseOverride, gameView, install };
+module.exports = { GAMES, FAMILIES, SHARED, UNREAD, UNREAD_ON_SETS, unreadOn, RECORDS, OVERRIDES_FILE, familyOf, parametersView, readParams, readOverrides, gameOverrides,
+  served, targetOf, checkValue, setOverride, releaseOverride, requestFresh, retrainText, gameView, install };

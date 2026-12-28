@@ -299,7 +299,7 @@ class TCNModel:
     # Run Training + Prediction
     # ---------------------------
     @weightsStamp.stamped_run
-    def run(self, name="pick3", skipLastColumns=0, maxRows=0, skipRows=0, years_back=None, strict_val=True, specialColumnCount=0):
+    def run(self, name="pick3", skipLastColumns=0, maxRows=0, skipRows=0, years_back=None, strict_val=False, specialColumnCount=0):
         train_data, val_data, max_value, train_labels, val_labels, numbers, num_classes, unique_labels = helpers.load_data(
             self.dataPath, skipLastColumns, maxRows=maxRows, skipRows=skipRows, years_back=years_back
         )
@@ -578,7 +578,7 @@ def _demo():
     tcn_model.setNumHeads(4)
     tcn_model.setKeyDim(32)
 
-    latest_raw_predictions, unique_labels = tcn_model.run(name, years_back=20, strict_val=True)
+    latest_raw_predictions, unique_labels = tcn_model.run(name, years_back=20)
     num_classes = len(unique_labels)
 
     latest_raw_predictions = latest_raw_predictions.tolist()

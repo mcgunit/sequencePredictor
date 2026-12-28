@@ -19,11 +19,20 @@ from 0 to 0.5, 0.2 when not set:
         This is asked for knowingly (flexibility over the overfitting risk). A backtest still measures such a row
         honestly: it predicts draws that came after everything it trained on.
 
-A share too small to give one validation window counts as 0 (split_index): the draws after the split would
-otherwise be neither trained on nor validated.
+One rule for every row, served, tuned and backtested alike (2026-12-28): the validation windows are the ones whose
+TARGET is a held-back draw, one per held draw, with an input that reaches back into the training draws (strict_val
+False). No target is ever trained on, and the inputs are draws the row would have at that moment anyway. Until then the
+six rows but the LSTM were served on strict windows (inputs after the split as well) while the tuner, its gate and the
+backtest read these: the same training draws, but other windows for early stopping, the best epoch, the warm-start guard
+and the learning check (Vikinglotto's Transformer: 34 served, 64 in the tuner), so their numbers did not compare. The
+strict windows can still be asked for (strict_val=True); nothing does.
 
-Strict validation windows (inputs and targets both after the split, every row but the LSTM) under MIN_WINDOWS
-(21 Dec 2026): when the LSTM's windows - inputs reaching back into the training draws, targets at or after the split,
+When the split gives fewer than MIN_WINDOWS such windows (cryptomonth's ~57 draws: 12), or no training window before it,
+nothing is held back (2026-12-28, split_index): the check reads nothing on so few, early stopping would follow noise, and
+the newest draws would be missing from the training. The row then trains on every draw, as with a share of 0. The six
+rows were already served that way on cryptomonth; the LSTM rows, the tuner and the backtest held the 12 back until then.
+
+Strict validation windows under MIN_WINDOWS (21 Dec 2026), for a caller that asks for them: when the LSTM's windows - inputs reaching back into the training draws, targets at or after the split,
 one per held draw - give MIN_WINDOWS or more, the row falls back to those (strict_windows; split_sequences logs it),
 e.g. sharesmonth's 2 strict windows at window 20 become about 23. Early stopping, the best epoch and the warm-start
 guard were read on 1-2 windows before, and the learning check stamped such a row counts-only and input-blind on them.
@@ -87,8 +96,9 @@ def strict_windows(n, index, window_size, strict_val):
 def split_index(n, share=DEFAULT_SHARE, window_size=0, strict_val=False):
     """
     The index of the first validation draw among n draws in time order; n when no draw is held back.
-    One draw after the split gives a window. strict_val (validation windows built from validation draws only) needs
-    more than window_size held draws, unless it falls back to the windows reaching back into the training draws
+    Draws are held back only when they give MIN_WINDOWS validation windows or more and leave a training window before
+    them (2026-12-28); else every draw is trained on. strict_val (validation windows built from validation draws only)
+    needs more than window_size held draws, unless it falls back to the windows reaching back into the training draws
     (strict_windows, 21 Dec 2026: only when those give MIN_WINDOWS or more); without either every draw is trained on.
     """
     share = clamp_share(share)
@@ -98,6 +108,8 @@ def split_index(n, share=DEFAULT_SHARE, window_size=0, strict_val=False):
     index = int(n * 0.8) if share == DEFAULT_SHARE else int(n * (1.0 - share))
     held = n - index
     if held < 1:
+        return n
+    if not strict_val and (_reaching_count(n, index, window_size) < MIN_WINDOWS or index <= window_size):
         return n
     if strict_val and strict_windows(n, index, window_size, strict_val) and _strict_count(n, index, window_size) < 1:
         return n
@@ -205,10 +217,35 @@ if __name__ == "__main__":
     X, y, X_val, y_val = split_sequences(sequences, np.arange(348).reshape(116, 3), split_index(116, 0.5, 60, True), 60, True)
     assert len(y) == 56 and len(y_val) == 0
     assert not strict_windows(116, 61, 60, True) and split_index(116, 0.474, 60, True) == 61, "one training window: falls back"
+    # one rule for served, tuned and backtested rows (2026-12-28): every row class reads the windows reaching back unless
+    # asked otherwise, and the tuner asks for nothing of its own
+    import os
+    import re
+    here = os.path.dirname(os.path.abspath(__file__))
+    for row in ("LSTM", "TCN", "TransformerModel", "GNN", "UnifiedLstmTcn", "UnifiedLstmGruTcn", "AutoencoderAnomaly"):
+        with open(os.path.join(here, f"{row}.py")) as handle:
+            asked = re.findall(r"def run\(self, .*strict_val=(\w+)", handle.read())
+        assert asked == ["False"], (row, asked, "a row served on other validation windows than the tuner's")
+    with open(os.path.join(os.path.dirname(here), "HyperoptDeepLearning.py")) as handle:
+        assert "strict_val=" not in handle.read(), "the tuner and the backtest train a row on its own windows"
+    # ... no leakage: no validation target is a training target, every input ends right before its target
+    X, y, X_val, y_val = split_sequences(sequences, long_numbers, 240, window, False)
+    targets = {int(t[0]) // 3 for t in y}
+    assert not targets & {int(t[0]) // 3 for t in y_val} and len(y_val) == 60 and max(targets) == 239
+    assert all(int(x[-1][0]) // 3 == int(t[0]) // 3 - 1 and len(x) == window for x, t in zip(X_val, y_val))
+    # ... and the training windows are the strict split's, so only what is read after an epoch moved
+    strict = split_sequences(sequences, long_numbers, 240, window, True)
+    assert np.array_equal(strict[0], X) and np.array_equal(strict[1], y)
+    # fewer than MIN_WINDOWS held draws: nothing is held back (19 held: every draw; 20 held: 20 windows), nor when no
+    # training window would be left
+    assert split_index(200, 0.095, window) == 200 and split_index(200, 0.1, window) == 180
+    assert split_index(116, 0.5, 60) == 116 and split_index(116, 0.47, 60) == 61
+
     # cryptomonth's size (21 Dec 2026): ~57 draws at 0.2 and window 20 hold 12 back - no strict window, and 12 reaching
     # back are under MIN_WINDOWS, so the row trains on every draw as before (round 1 of 21 Dec held 12 back);
     # sharesmonth's ~116 hold 24 back: 4 strict windows, 24 reaching back
-    assert split_index(57, 0.2, 20, True) == 57 and split_index(57, 0.2, 20, False) == 45
+    # - since 2026-12-28 whichever windows are asked for: the LSTM rows, the tuner and the backtest as the served rows
+    assert split_index(57, 0.2, 20, True) == split_index(57, 0.2, 20, False) == split_index(57, 0.2, 4) == 57
     assert split_index(116, 0.2, 20, True) == 92 and not strict_windows(116, 92, 20, True)
     assert len(split_sequences(sequences, np.arange(348).reshape(116, 3), 92, 20, True)[3]) == 24
     # 100 draws at 0.2 and window 10: 10 strict windows - the same 20 windows as the LSTM's
@@ -216,17 +253,19 @@ if __name__ == "__main__":
     assert len(y_val) == 20 and int(y_val[0][0]) // 3 == 80 and int(X_val[0][0][0]) // 3 == 70, y_val.shape
 
     # 0: every draw is trained on, the validation arrays are empty and shaped like the training ones
-    assert split_index(100, 0) == 100 and split_index(100, 0.0, window, True) == 100
+    assert split_index(100, 0) == split_index(100, 0.0, window) == split_index(100, 0.0, window, True) == 100
+    assert split_index(3000, 0, window) == 3000
     X, y, X_val, y_val = split_sequences(sequences, numbers, 100, window, True)
     assert X.shape == (90, window, 3) and y[-1][0] == 297 and X_val.shape == (0, window, 3) and y_val.shape == (0, 3)
     assert not has_validation(X_val) and monitor(X_val) == "loss" and validation_pair(X_val, y_val) is None
     assert has_validation(X) and monitor(X) == "val_loss" and validation_pair(X, y)[0] is X and monitor(None) == "loss"
 
     # other shares; one too small for a window counts as none rather than dropping draws
-    assert split_index(100, 0.5) == 50 and split_index(100, 0.1) == 90 and split_index(100, 0.05) == 95
+    assert split_index(100, 0.5) == 50 and split_index(1000, 0.1) == 900 and split_index(1000, 0.05) == 950
+    assert split_index(100, 0.1) == 100 and split_index(1000, 0.015) == 1000, "10 and 15 held draws: too few to read"
     # 10 held draws give no strict window of 10, and 10 reaching back are under MIN_WINDOWS: every draw is trained on
     assert split_index(100, 0.1, window, True) == 100
-    assert split_index(100, 0.11, window, True) == 89 and split_index(100, 0.001) == 99 and split_index(0, 0.2) == 0
+    assert split_index(100, 0.11, window, True) == 89 and split_index(100, 0.001) == 100 and split_index(0, 0.2) == 0
     X, y, X_val, y_val = split_sequences(sequences, numbers, 95, window, False)
     assert len(y) == 85 and len(y_val) == 5 and int(y_val[0][0]) // 3 == 95
 
@@ -235,7 +274,8 @@ if __name__ == "__main__":
     assert clamp_share(None) == DEFAULT_SHARE and clamp_share("0") == DEFAULT_SHARE and clamp_share(True) == DEFAULT_SHARE
     assert clamp_share(float("nan")) == DEFAULT_SHARE and split_index(100, "x") == 80
 
-    print("ValidationSplit self-check OK: 0.2 splits as before in both styles; strict windows under MIN_WINDOWS "
+    print("ValidationSplit self-check OK: one rule for served, tuned and backtested rows (windows reaching back, one per "
+          "held draw; under MIN_WINDOWS nothing is held back); strict windows, when asked for, under MIN_WINDOWS "
           "reach back into the training draws only when that gives MIN_WINDOWS (19 strict/29 held, 10/20 and 11/21 "
           "fall back; 20 and 21 strict stay; 2/12 and 9/19 stay strict; none and too few: every draw trained on, "
           "cryptomonth's size included); 0 trains on every draw with empty "

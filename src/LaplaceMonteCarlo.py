@@ -65,13 +65,13 @@ def discretised_pmf(loc, scale, digits, low, high):
             scores[low] = 1.0
         return scores
     inside = _inside_mass(loc, scale, low, high)
-    for digit in digits:
-        if digit < low or digit > high:
-            continue
-        if inside > _MIN_INSIDE_MASS:
-            mass = (laplace.cdf(digit + 0.5, loc=loc, scale=scale) - laplace.cdf(digit - 0.5, loc=loc, scale=scale)) / inside
-        else:
-            mass = 1.0 if digit == (low if loc < low else high) else 0.0
+    inner = [digit for digit in digits if low <= digit <= high]
+    if inside > _MIN_INSIDE_MASS:
+        at = np.asarray(inner, dtype=float)      # one call for all digits: score_numbers asks for every number of a game
+        masses = (laplace.cdf(at + 0.5, loc=loc, scale=scale) - laplace.cdf(at - 0.5, loc=loc, scale=scale)) / inside
+    else:
+        masses = [1.0 if digit == (low if loc < low else high) else 0.0 for digit in inner]
+    for digit, mass in zip(inner, masses):
         # Floating-point cdf differences can dip a hair below zero.
         scores[digit] = float(max(0.0, mass))
     return scores
@@ -84,11 +84,11 @@ class LaplaceMonteCarlo():
         self.recent_draws = 100  # Look-back window
         self.position_stats = defaultdict(lambda: [])
         self.sorted_prediction = True  # Set False for positional games like Pick3
-        self._last_number_scores = defaultdict(int)   # simulated counts per number, summed over the positions of the last run()
+        self._last_number_scores = defaultdict(float)   # {number: expected simulated count, summed over the positions} of the last run()
 
     def clear(self):
         self.position_stats = defaultdict(lambda: [])
-        self._last_number_scores = defaultdict(int)
+        self._last_number_scores = defaultdict(float)
 
     def setDataPath(self, dataPath):
         self.dataPath = dataPath
@@ -108,10 +108,11 @@ class LaplaceMonteCarlo():
 
     def generate_best_subset(self, predicted_numbers, nSubset):
         """
-        The keno subset: the ticket's numbers ranked by the simulation's own
-        counts for them (summed over the positions), the top nSubset. Until
-        7 Oct 2026 the weights were a linspace over set(ticket) - numeric
-        order, no model information.
+        The keno subset: the ticket's numbers ranked by the row's own scores
+        for them (expected_counts, what score_numbers returns), the top
+        nSubset. Until 2026-12-28 the rank was the simulated counts, another
+        order on every run; until 7 Oct 2026 the weights were a linspace over
+        set(ticket) - numeric order, no model information.
         """
         unique_numbers = list(dict.fromkeys(map(int, predicted_numbers)))
         if len(unique_numbers) <= nSubset:
@@ -149,6 +150,26 @@ class LaplaceMonteCarlo():
         for pos, nums in self.position_stats.items():
             self.laplace_params[pos] = fit_laplace(nums)
     
+    def expected_counts(self):
+        """
+        {number: how often num_simulations samples per position show it},
+        expected exactly: the discretised pmf of every fitted position
+        (discretised_pmf, the distribution _sample_values draws from) summed
+        and multiplied by num_simulations, over the whole range
+        (2026-12-28). Until then the counts themselves were the score, so the
+        meta-learners' column, the keno subsets and the Hybrid row's
+        tie-break changed with the random state: two runs of the same day
+        correlated at 0.76-0.83. The factor keeps the scale of those counts,
+        which the trained meta-learners read.
+        """
+        low, high = int(self.min_number), int(self.max_number)
+        numbers = list(range(low, high + 1))
+        expected = defaultdict(float)
+        for loc, scale in self.laplace_params.values():
+            for num, mass in discretised_pmf(loc, scale, numbers, low, high).items():
+                expected[num] += mass * float(self.num_simulations)
+        return expected
+
     def _sample_values(self, loc, scale):
         """
         num_simulations Laplace samples for one position, rounded to the
@@ -177,7 +198,8 @@ class LaplaceMonteCarlo():
     def monte_carlo_simulation(self, n_predictions=20):
         """Runs Monte Carlo simulations using Laplace distribution for each position."""
         predicted_numbers = []
-        
+        self._last_number_scores = self.expected_counts()
+
         for pos in range(n_predictions):
             simulated_counts = defaultdict(int)
             
@@ -186,8 +208,6 @@ class LaplaceMonteCarlo():
                 for sampled_value in self._sample_values(loc, scale):
                     simulated_counts[int(sampled_value)] += 1
             
-            for num, count in simulated_counts.items():
-                self._last_number_scores[int(num)] += count
             # Normalize and apply softmax filtering
             if simulated_counts:
                 raw_values = np.array([simulated_counts[num] for num in simulated_counts])
@@ -225,11 +245,11 @@ class LaplaceMonteCarlo():
 
     def score_numbers(self, skipRows=0, skipLastColumns=0, specialColumnCount=0):
         """
-        Per-number score for stacking (Phase 1): same Laplace Monte Carlo
-        simulation build_laplace_model/monte_carlo_simulation already run,
-        but merging the simulated counts across every position into one
-        {number: score} dict instead of picking the top-3-per-position winner
-        and discarding the rest.
+        Per-number score for stacking (Phase 1): the expected counts of the
+        simulation run() draws its ticket from, summed over the positions, for
+        every number of the range (expected_counts). Exact since 2026-12-28:
+        the same history gives the same scores. The row's own ticket is still
+        drawn at random from each position's top three.
         """
         self.clear()
 
@@ -242,12 +262,7 @@ class LaplaceMonteCarlo():
         self.setRecentDraws(min(self.recent_draws, len(numbers)))
         self.build_laplace_model(numbers)
 
-        merged_counts = defaultdict(int)
-        for pos, (loc, scale) in self.laplace_params.items():
-            for sampled_value in self._sample_values(loc, scale):
-                merged_counts[int(sampled_value)] += 1
-
-        return dict(merged_counts)
+        return dict(self.expected_counts())
 
     def score_positions(self, skipRows=0, skipLastColumns=0, specialColumnCount=0):
         """
@@ -341,12 +356,42 @@ def _self_check():
     symmetric.num_simulations = 40_000
     symmetric.setSortedPrediction(False)
     np.random.seed(11)
-    symmetric.monte_carlo_simulation(n_predictions=1)
-    counts = symmetric._last_number_scores
-    assert all(abs(counts.get(d, 0) / 40_000 - pmf[d]) < 0.01 for d in range(10)), (dict(counts), pmf)
+    counts = np.bincount(symmetric._sample_values(*symmetric.laplace_params[0]), minlength=10)
+    assert all(abs(counts[d] / 40_000 - pmf[d]) < 0.01 for d in range(10)), (counts, pmf)
     assert abs(counts[4] - counts[5]) / 40_000 < 0.01, (counts[4], counts[5])
+
+    # score_numbers is the exact expectation of the simulated counts, on their scale (2026-12-28): the same whatever the
+    # random state, the scores the keno subset ranks by, and the counts scatter around it. Before, two seeds gave two
+    # columns (correlation about 0.8 on the set games).
+    g = np.random.default_rng(12)
+    lotto = [sorted(int(v) for v in g.choice(np.arange(1, 46), size=6, replace=False)) for _ in range(300)]
+    global helpers
+    saved = helpers
+    class Stub:
+        @staticmethod
+        def load_data(dataPath, skipRows=0, **kwargs):
+            return None, None, None, None, None, lotto[:len(lotto) - skipRows], None, None
+    helpers = Stub()
+    try:
+        columns = []
+        for seed in range(3):
+            np.random.seed(seed)
+            row = LaplaceMonteCarlo(); row.setNumOfSimulations(900)
+            columns.append(row.score_numbers())
+        assert columns[0] == columns[1] == columns[2], "the column does not depend on the random state"
+        assert set(columns[0]) == set(range(1, 46)) and abs(sum(columns[0].values()) - 6 * 900) < 1e-6, sum(columns[0].values())
+        row.run()
+        assert dict(row._last_number_scores) == columns[0], "run() ranks its subsets by the same scores"
+        sampled = np.zeros(46)
+        for _ in range(50):
+            for loc_, scale_ in row.laplace_params.values():
+                sampled += np.bincount(row._sample_values(loc_, scale_), minlength=46)
+        assert all(abs(sampled[v] / 50 - columns[0][v]) < 5 * np.sqrt(max(columns[0][v], 1.0) / 50) for v in columns[0]), "the mean of the counts"
+    finally:
+        helpers = saved
     print(f"LaplaceMonteCarlo self-check OK: Laplace(5, 3) fitted as ({loc:.2f}, {scale:.2f}), symmetric history -> "
-          f"symmetric pmf (p(4) = p(5) = {pmf[4]:.3f}, p(0) = p(9) = {pmf[0]:.3f}), Monte Carlo counts match the pmf")
+          f"symmetric pmf (p(4) = p(5) = {pmf[4]:.3f}, p(0) = p(9) = {pmf[0]:.3f}), Monte Carlo counts match the pmf; "
+          f"score_numbers is the exact expectation of the counts, the same on every seed")
 
 
 if __name__ == "__main__":

@@ -17,6 +17,8 @@
 //   a combination    every member played on every draw: the members' months added up. One member without a record
 //                    and the combination is not tested yet; one member of a type the record does not cover, and it
 //                    never will be (`uncovered`).
+//   the refit block  a boosting row is fitted once for every N draws in the record and for every draw when it is served
+//                    (`refitEvery`, BacktestRecord.REFIT_EVERY; 28 Dec 2026): the tooltip says so.
 //   random tickets   the average number of months in profit over the file's random players; for a combination the
 //                    sums of as many players as it has members (the same offsets as BacktestMonths.random_count).
 const fs = require('fs');
@@ -126,6 +128,7 @@ function detailOf(b, what) {
   if (b.state !== 'tested') return `${what} has no backtest record yet. The record covers the rows a backtest can replay: the statistical and the boosting rows.`;
   return [
     b.months ? `Backtest over ${b.months} calendar ${monthWord(b.months)} between ${b.from} and ${b.to}: ${what} played on every draw, each draw's ticket made from the history before it.` : null,
+    b.months && b.refitEvery ? `Here ${what.startsWith('every member') ? 'a boosting row' : 'the row'} is fitted once for every ${b.refitEvery} draws; as served it is fitted again for every draw, so its tickets can differ.` : null,
     b.months ? `Staked ${b.stake.toFixed(2)} EUR, result ${b.profit.toFixed(2)} EUR.` : null,
     b.unscored ? `${b.unscored} ${b.unscored === 1 ? 'draw' : 'draws'} in those months could not be played (no prize table for the draw, or no playable ticket).` : null,
     b.months && b.random !== null ? `Random tickets played the same way end ${b.random.toFixed(1)} of those ${monthWord(b.months)} in profit on average.` : null,
@@ -137,7 +140,7 @@ function detailOf(b, what) {
 }
 // brief: the few words beside a ticket on Home ("backtest 3 of 10"); text: the line; detail: the tooltip
 const briefOf = (b) => (b.state !== 'tested' ? (b.uncovered ? b.why : NOT_TESTED) : b.months ? `backtest ${b.inProfit} of ${b.months}` : 'no clean backtest month yet');
-const finish = (b, what) => { const { whyLeftOut, keptOn, others, ...kept } = b; return { ...kept, brief: briefOf(b), text: textOf(b), detail: detailOf(b, what) }; };
+const finish = (b, what) => { const { whyLeftOut, keptOn, others, refitEvery, ...kept } = b; return { ...kept, brief: briefOf(b), text: textOf(b), detail: detailOf(b, what) }; };
 const none = (why, what) => finish({ state: 'none', why }, what);
 
 // The count of `entries` played together (one entry: a row): the clean months of `played`, and what is left out
@@ -158,6 +161,7 @@ function tested(record, entries, played, served, what, testedAt) {
     strip: stripOf(played, (m) => total(m, 'profit'), mark),
     whyLeftOut: marked.length ? (entries.length > 1 ? `the settings of ${marked.length} of the ${entries.length} members were or may have been chosen on their draws` : (marksOf(marked[0]) ? marked[0].tunedOn.why || 'the settings were or may have been chosen on their draws' : MARKS_MISSING)) : null,
     keptOn: entries.some((e) => e.tunedOn && e.tunedOn.through && months.some((m) => m > String(e.tunedOn.through).slice(0, 7))),
+    refitEvery: Math.max(0, ...entries.map((e) => Number(e.refitEvery) || 0)) || null,
     changed: entries.some((e) => !servedNow(e, served)), testedAt,
   }, what);
 }

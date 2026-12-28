@@ -33,8 +33,41 @@ from LearningCheck import learning_check
 from SpecialEraTargets import special_loss, special_head_labels, special_head_targets, special_learning_check
 import ValidationSplit as validationSplit
 import WeightsStamp as weightsStamp
+from DrawEmbedding import DrawEmbedding, check_reader, value_tables, values_per_table
 
 helpers = Helpers()
+
+# The method the row's trainingRecord names (28 Dec 2026): a learned vector per drawn value, the state of the newest
+# draw instead of the average, the numbers scored on the set games - what the Transformer and TCN rows read a draw with
+# since 25 and 26 Dec. src/RowChance.METHOD_CHANGES tells a ticket of this code from an older one by it, and so does the
+# weights' fingerprint; a later change of method moves the date there, here and in src/PlantedControl.ROW_CODE (with
+# hyperopts.js PLANTED_CODE).
+READER_METHOD = "2026-12-28"
+
+
+class LearningRateWarmUp(tf.keras.callbacks.Callback):
+    """
+    Raises the learning rate from near nothing to the row's own over the first epochs (28 Dec 2026, both unified rows).
+    Started at full rate, the wide fused states can fall into one output for every window and stay there: Keno's
+    UnifiedLstmGruTcn Memorise (rate 0.001) gave back 10% of its training draws' values, what the most frequent numbers
+    give, and all of them with this. ReduceLROnPlateau's own steps come after it.
+
+    Only a fresh start rises: a run that continues from stored weights has that start behind it. Where the budget gives
+    8 epochs a day, five slow ones every day held the row back (Pick3's 28% rule, UnifiedLstmTcn, four days in a row).
+    The fresh challenger (Helpers.challenge_with_fresh_weights) trains such a model from its first weights and rises too.
+    """
+    def __init__(self, rate, epochs=5):
+        super().__init__()
+        self.rate, self.epochs, self.done, self.rises = float(rate), int(epochs), 0, True
+
+    def on_train_begin(self, logs=None):
+        self.rises = not getattr(self.model, "_loaded_weights_from", None) or bool(getattr(self.model, "_challenge", None))
+
+    def on_train_batch_begin(self, batch, logs=None):
+        steps = self.epochs * (self.params.get("steps") or 1)
+        if self.rises and self.done < steps:
+            self.done += 1
+            self.model.optimizer.learning_rate.assign(self.rate * self.done / steps)
 
 
 # ---------------------------
@@ -152,12 +185,11 @@ class UnifiedLstmTcnModel:
     # Model creation
     # ---------------------------
     def create_model(self, max_value, num_classes=50, model_path="", digitsPerDraw=3, specialColumnCount=0, specialNumClasses=0,
-                     embeddingInputDim=None):
-        embedding_dim = 8
-        # Rows of the shared input embedding table: num_classes unless the
-        # special column's codes exceed the main range (Joker+ zodiac 0..11
-        # vs digits 0..9) - see run(), which computes the value covering both.
-        embedding_input_dim = int(embeddingInputDim) if embeddingInputDim else int(num_classes)
+                     embeddingInputDim=None, positional=False):
+        # How many values one table of the draw embedding holds: num_classes
+        # unless the special column's codes exceed the main range (Joker+
+        # zodiac 0..11 vs digits 0..9) - see run().
+        embedding_input_dim = int(embeddingInputDim or max(num_classes, specialNumClasses))
 
         # Trailing specialColumnCount positions (stars/dream number/viking
         # number) have their own, smaller number range than the main
@@ -166,12 +198,14 @@ class UnifiedLstmTcnModel:
 
         input_layer = layers.Input(shape=(self.window_size, digitsPerDraw))
 
-        # Shared embedding: keeps window_size as the time dimension (unlike
-        # LSTM.py, which flattens to window_size*digitsPerDraw) so the LSTM
-        # and TCN branches below produce sequences of the same length and can
-        # be concatenated along the feature axis.
-        embedded = layers.Embedding(input_dim=embedding_input_dim, output_dim=embedding_dim)(input_layer)
-        embedded = layers.Reshape((self.window_size, digitsPerDraw * embedding_dim))(embedded)
+        # A learned vector per drawn value, summed over the draw (28 Dec 2026,
+        # src/DrawEmbedding.py), as wide as the BiLSTM branch's output. One
+        # state per draw, so the branches below produce sequences of the same
+        # length and can be concatenated along the feature axis. Until then a
+        # vector of 8 per value stood in its sorted slot, and on a set game
+        # the same number in another slot was another input.
+        tables = value_tables(digitsPerDraw, specialColumnCount, positional)
+        embedded = DrawEmbedding(embedding_input_dim, 2 * self.lstm_units, tables, name="draw_embedding")(input_layer)
 
         lstm_branch = layers.Bidirectional(
             layers.LSTM(self.lstm_units, return_sequences=True,
@@ -194,7 +228,11 @@ class UnifiedLstmTcnModel:
         x = SelfAttentionBlock(num_heads=self.num_heads, key_dim=self.key_dim, dropout=self.dropout)(fused)
         x = SelfAttentionBlock(num_heads=self.num_heads, key_dim=self.key_dim, dropout=self.dropout)(x)
 
-        x = layers.GlobalAveragePooling1D()(x)
+        # Readout: the state of the newest draw (28 Dec 2026). Every branch has
+        # read the window up to it and the attention looks at all of it. Until
+        # this day the average over the window's states was read, which thinned
+        # the newest draw out (docs/changelog.md).
+        x = x[:, -1, :]
 
         # Output head(s). Softmax was previously applied inside the Dense
         # layer before Reshape, which normalizes over the whole flattened
@@ -204,6 +242,14 @@ class UnifiedLstmTcnModel:
         main_logits = layers.Dense(mainDigits * num_classes,
                                     kernel_regularizer=regularizers.l2(self.l2Regularization))(x)
         main_logits = layers.Reshape((mainDigits, num_classes))(main_logits)
+        if not positional:
+            # On a set game a number may land in any of the sorted places, so
+            # besides a score per place each number gets one score for the
+            # whole ticket, added in every place (as in TCN.py and
+            # TransformerModel.py): what is learned about a number is learned once.
+            number_scores = layers.Dense(num_classes, kernel_regularizer=regularizers.l2(self.l2Regularization),
+                                         name="number_scores")(x)
+            main_logits = layers.Add()([main_logits, layers.Reshape((1, num_classes))(number_scores)])
         main_output = layers.Softmax(axis=-1, name="main_output")(main_logits)
 
         if specialColumnCount > 0:
@@ -259,17 +305,15 @@ class UnifiedLstmTcnModel:
             "digitsPerDraw": int(digitsPerDraw),
             "specialColumnCount": int(specialColumnCount),
             "specialNumClasses": int(specialNumClasses),
-            # Only recorded when it differs from num_classes (Joker+): the
-            # embedding table's row count is a weight shape, but adding the
-            # key unconditionally would invalidate every other game's saved
-            # weights for no change in their architecture.
-            **({"embedding_input_dim": int(embedding_input_dim)} if embedding_input_dim != num_classes else {}),
             "lstm_units": int(self.lstm_units),
             "tcn_units": int(self.tcn_units),
             "num_tcn_layers": int(self.num_tcn_layers),
             "window_size": int(self.window_size),
             "num_heads": int(self.num_heads),
             "key_dim": int(self.key_dim),
+            "embedding_input_dim": embedding_input_dim,
+            "positional": bool(positional),
+            "reader_method": READER_METHOD,
         }
 
         if self.loadModelWeights:
@@ -292,14 +336,14 @@ class UnifiedLstmTcnModel:
                             epochs=self.epochs,
                             batch_size=self.batchSize,
                             verbose=False,
-                            callbacks=[*helpers.val_loss_callbacks(self, early_stopping, reduce_lr), checkpoint, TerminateOnNaN(), *self._timeBudgetCallbacks(model_name), SelectiveProgbarLogger(verbose=1, epoch_interval=50)])
+                            callbacks=[LearningRateWarmUp(self.learning_rate), *helpers.val_loss_callbacks(self, early_stopping, reduce_lr), checkpoint, TerminateOnNaN(), *self._timeBudgetCallbacks(model_name), SelectiveProgbarLogger(verbose=1, epoch_interval=50)])
         return history
 
     # ---------------------------
     # Run Training + Prediction
     # ---------------------------
     @weightsStamp.stamped_run
-    def run(self, name="pick3", skipLastColumns=0, maxRows=0, skipRows=0, years_back=None, strict_val=True, specialColumnCount=0):
+    def run(self, name="pick3", skipLastColumns=0, maxRows=0, skipRows=0, years_back=None, strict_val=False, specialColumnCount=0):
         train_data, val_data, max_value, train_labels, val_labels, numbers, num_classes, unique_labels = helpers.load_data(
             self.dataPath, skipLastColumns, maxRows=maxRows, skipRows=skipRows, years_back=years_back
         )
@@ -321,18 +365,7 @@ class UnifiedLstmTcnModel:
             special_unique_labels = special_head_labels(helpers, self.dataPath)
             special_num_classes = len(special_unique_labels)
 
-        # Width of the shared input Embedding table. The window feeds main
-        # AND special values through one table, indexed by the value minus
-        # the main range's minimum (the normalization below), so it must
-        # cover the special codes too. For Euromillions/EuroDreams/
-        # VikingLotto the specials sit inside the main range and num_classes
-        # is already enough; Joker+'s zodiac codes run 0..11 against 10
-        # digit classes, so without this every window holding code 10 or 11
-        # raised an out-of-range embedding lookup.
-        embedding_input_dim = num_classes
-        if specialColumnCount > 0:
-            embedding_input_dim = max(
-                num_classes, int(np.max(special_unique_labels)) - int(np.min(unique_labels)) + 1)
+        embedding_input_dim = values_per_table(num_classes, unique_labels, special_unique_labels)
 
         # Normalize labels to 0-based (Embedding requires indices in
         # [0, num_classes) - matches LSTM.py's normalization, needed here
@@ -375,7 +408,7 @@ class UnifiedLstmTcnModel:
 
         model = self.create_model(max_value, num_classes=num_classes, model_path=model_path, digitsPerDraw=X.shape[2],
                                    specialColumnCount=specialColumnCount, specialNumClasses=special_num_classes,
-                                   embeddingInputDim=embedding_input_dim)
+                                   embeddingInputDim=embedding_input_dim, positional=helpers.is_positional_game(name))
         # Warm-start guard (25 Oct 2026, Helpers.fit_with_warm_start_guard):
         # loaded weights that no epoch beats on val_loss are put back.
         # last_val_loss is the val_loss of the weights the model now holds -
@@ -445,6 +478,8 @@ class UnifiedLstmTcnModel:
             # with the stamp: the newest draw fitted on, the epochs since the last fresh start (2026-12-22)
             helpers.save_weights_with_fingerprint(
                 model, model_path, getattr(self, "_weights_fingerprint", None), row=self, history=history)
+            if isinstance(getattr(self, "last_training_record", None), dict):
+                self.last_training_record["method"] = READER_METHOD   # src/RowChance.py reads it in the day file
             model.save(model_path)
         if os.path.exists(checkpoint_path):
             os.remove(checkpoint_path)
@@ -467,9 +502,49 @@ class UnifiedLstmTcnModel:
 
 
 # ---------------------------
-# Main
+# Self-check: what the reader can tell apart (28 Dec 2026); no training
 # ---------------------------
-if __name__ == "__main__":
+def _self_check():
+    from types import SimpleNamespace
+
+    def sizes(row):
+        row.setLstmUnits(8), row.setTcnUnits(16), row.setNumTcnLayers(2), row.setNumHeads(2), row.setKeyDim(8)
+    seen = check_reader(UnifiedLstmTcnModel, READER_METHOD, sizes)
+    # the output is made from the state of the newest draw, not from the average or another draw's
+    attention = [layer for layer in seen.model.layers if isinstance(layer, SelfAttentionBlock)][-1]
+    state = np.asarray(models.Model(seen.model.input, attention.output)(seen.x))
+    head = next(layer for layer in seen.model.layers if isinstance(layer, layers.Dense))
+    read = lambda vector: np.asarray(tf.nn.softmax(tf.reshape(head(vector), (4, 3, 10)), axis=-1))
+    assert np.allclose(seen.base, read(state[:, -1]), atol=1e-6), "the newest draw's state is read"
+    assert not np.allclose(seen.base, read(state.mean(axis=1)), atol=1e-4) and not np.allclose(seen.base, read(state[:, 0]), atol=1e-4)
+    # the training starts slowly: a rising rate over five epochs, the row's own after it, and then nobody touches it
+    given = {}
+    row = UnifiedLstmTcnModel()
+    row.setLearningRate(0.01)
+    row.train_model(SimpleNamespace(fit=lambda *_, **named: given.update(named)), [0], [0], [0], [0], "x")
+    warm = given["callbacks"][0]
+    assert isinstance(warm, LearningRateWarmUp)
+    rate = tf.Variable(0.01)
+    warm.set_model(SimpleNamespace(optimizer=SimpleNamespace(learning_rate=rate))), warm.set_params({"steps": 4})
+    seen_rates = []
+    for batch in range(20):
+        warm.on_train_batch_begin(batch % 4)
+        seen_rates.append(float(rate))
+    assert np.allclose(seen_rates, 0.01 * np.arange(1, 21) / 20), seen_rates
+    rate.assign(0.005)
+    warm.on_train_batch_begin(0)
+    assert abs(float(rate) - 0.005) < 1e-9, "a later reduction stays"
+    # and only a fresh start does: stored weights go on at the row's rate, the fresh challenger of such a model rises again
+    for started, first in (({}, 0.01 / 20), ({"_loaded_weights_from": "x"}, 0.01), ({"_loaded_weights_from": "x", "_challenge": {"kept": "stored"}}, 0.01 / 20)):
+        rate = tf.Variable(0.01)
+        warm = LearningRateWarmUp(0.01)
+        warm.set_model(SimpleNamespace(optimizer=SimpleNamespace(learning_rate=rate), **started)), warm.set_params({"steps": 4})
+        warm.on_train_begin(), warm.on_train_batch_begin(0)
+        assert abs(float(rate) - first) < 1e-8, (started, float(rate))
+    print("UnifiedLstmTcn self-check passed")
+
+
+def _demo():
     model = UnifiedLstmTcnModel()
 
     name = "pick3"
@@ -503,10 +578,17 @@ if __name__ == "__main__":
     model.setTcnUnits(32)
     model.setNumTcnLayers(2)
 
-    latest_raw_predictions, unique_labels = model.run(name, years_back=20, strict_val=True)
+    latest_raw_predictions, unique_labels = model.run(name, years_back=20)
 
     latest_raw_predictions = latest_raw_predictions.tolist()
     predicted_digits = np.argmax(latest_raw_predictions, axis=-1)
 
     print("Prediction: ", predicted_digits.tolist())
     print("Real result: ", sequenceToPredict["realResult"])
+
+
+# ---------------------------
+# Main
+# ---------------------------
+if __name__ == "__main__":
+    _demo() if "--demo" in sys.argv[1:] else _self_check()

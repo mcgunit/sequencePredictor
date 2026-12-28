@@ -2745,9 +2745,23 @@ class Helpers():
                       f"architecture parameters (or predate fingerprinting) - training fresh")
             return False
 
+        # a row that has stood above the frequencies for a week tries a fresh start this run (2026-12-28,
+        # challenge_with_fresh_weights): the initialisation the loaded weights replace is that start
+        fresh_weights = None
+        try:
+            try:
+                import WeightsStamp as weightsStamp
+            except ImportError:  # imported as src.Helpers from the repository root
+                from src import WeightsStamp as weightsStamp
+            if weightsStamp.challenge_due(weightsStamp.read(model_path)):
+                fresh_weights = model.get_weights()
+        except Exception as e:
+            print(f"Could not read the weights stamp of {model_path}: {e}")
+
         try:
             model.load_weights(weights_path)
             print(f"Loading weights from {weights_path}")
+            model._fresh_weights = fresh_weights
             # read by fit_with_warm_start_guard: only loaded weights are a
             # state worth keeping, a fresh initialisation is not
             model._loaded_weights_from = weights_path
@@ -2818,6 +2832,11 @@ class Helpers():
         Only loaded weights are guarded (the loader marks the model): a fresh
         initialisation is no state worth keeping. One log line says which way
         it went.
+
+        What this never asks is how good the kept weights are. Weights that
+        have stood above the plain frequencies for a week meet one fresh start
+        on the same budget after the day's training (2026-12-28, the loader
+        gives the model its _fresh_weights then): challenge_with_fresh_weights.
         """
         # No validation draws (the row's validation share is 0, src/ValidationSplit.py, 15 Dec 2026): there is
         # nothing to score the loaded weights on, and the training loss would always prefer the newer weights - so
@@ -2835,6 +2854,17 @@ class Helpers():
             except Exception as e:
                 print(f"Warm-start guard ({label}): could not score the loaded weights, training unguarded: {e}")
 
+        fresh_weights = getattr(model, "_fresh_weights", None)
+        started = self._starting_rate(model) if fresh_weights is not None else None
+        history, val_loss = self._guarded_fit(model, fit, loaded_loss, loaded_weights, label)
+        if fresh_weights is None:
+            return history, val_loss
+        return self.challenge_with_fresh_weights(model, fit, fresh_weights, started, val_data, val_labels, batch_size,
+                                                 label, history, val_loss)
+
+    @staticmethod
+    def _guarded_fit(model, fit, loaded_loss, loaded_weights, label):
+        """fit() and the guard's decision (fit_with_warm_start_guard): (history, the val_loss of the weights kept)."""
         history = fit()
         # a NaN epoch is never the best one (TerminateOnNaN can end a run on it)
         finite = [float(v) for v in history.history.get("val_loss", []) if np.isfinite(v)]
@@ -2853,6 +2883,74 @@ class Helpers():
         print(f"Warm-start guard ({label}): no epoch beat the loaded weights (best val_loss {best:.4f}, "
               f"loaded {loaded_loss:.4f}) - restored the loaded weights")
         return history, loaded_loss
+
+    @staticmethod
+    def _starting_rate(model):
+        """The learning rate compile set, read before training steps it down."""
+        return float(np.asarray(model.optimizer.learning_rate))
+
+    @staticmethod
+    def _plain_loss(model, val_data, val_labels, batch_size=None):
+        """(the validation loss, the same without the regularisation terms) of the weights the model holds."""
+        total = float(model.evaluate(val_data, val_labels, batch_size=batch_size, verbose=0, return_dict=True)["loss"])
+        return total, total - sum(float(np.asarray(v)) for v in (model.losses or []))
+
+    @staticmethod
+    def _mark_fresh_try(weights_path):
+        """The try is in the stored weights' stamp before it is trained: a run killed in the middle of it saves nothing, and
+        would try again every day (2026-12-28, src/WeightsStamp.mark_tried)."""
+        if not weights_path:
+            return
+        try:
+            import WeightsStamp as weightsStamp
+        except ImportError:  # imported as src.Helpers from the repository root
+            from src import WeightsStamp as weightsStamp
+        weightsStamp.mark_tried(str(weights_path)[:-len(weightsStamp.WEIGHTS_SUFFIX)])
+
+    def challenge_with_fresh_weights(self, model, fit, fresh_weights, learning_rate, val_data, val_labels, batch_size,
+                                     label, history, val_loss):
+        """
+        One fresh start for a row that has stood above the frequencies (2026-12-28; when: src/WeightsStamp.challenge_due,
+        seven runs in a row, at most once in 30 days). The weights the day's guarded run kept are set aside, the network
+        trains once from the initialisation the loaded weights had replaced, with a new optimizer state and the full
+        budget (fit() again), and the weights with the lower validation cross-entropy without the L2 term stay. Without
+        it, because the L2 term says how large the weights are, not how well they predict: weights that were trained for
+        weeks and fresh ones differ in it. Not a restart whenever a row stands high: some settings land as high from
+        fresh weights, and such a row would start over every day.
+
+        Returns (history, val_loss) of the weights kept; the outcome is on the model as _challenge, for the stamp. A try
+        that cannot be made or measured leaves the kept weights in place.
+        """
+        kept = model.get_weights()
+        said = {"kept": "stored", "stored": None, "fresh": None}
+        # the day counts as tried whatever comes of it: a try that fails would fail again tomorrow (set again below: Keras
+        # keeps its own copy of a dict given to a model)
+        model._challenge = said
+        try:
+            _, stored_loss = self._plain_loss(model, val_data, val_labels, batch_size)
+            self._mark_fresh_try(getattr(model, "_loaded_weights_from", None))
+            model.set_weights(fresh_weights)
+            # a new optimizer: every slot zero, as Adam starts, and the learning rate compile set
+            for variable in model.optimizer.variables:
+                variable.assign(np.zeros(variable.shape, dtype=np.asarray(variable).dtype))
+            model.optimizer.learning_rate = learning_rate
+            fresh_history = fit()
+            fresh_total, fresh_loss = self._plain_loss(model, val_data, val_labels, batch_size)
+        except Exception as e:
+            model.set_weights(kept)
+            print(f"Fresh challenger ({label}): could not be made, the stored weights stay: {e}")
+            return history, val_loss
+        said["stored"] = round(stored_loss, 4) if np.isfinite(stored_loss) else None
+        said["fresh"] = round(fresh_loss, 4) if np.isfinite(fresh_loss) else None
+        better = np.isfinite(fresh_loss) and self.model_weights_are_finite(model) and not fresh_loss >= stored_loss
+        print(f"Fresh challenger ({label}): validation cross-entropy without the L2 term {stored_loss:.4f} for the stored "
+              f"weights, {fresh_loss:.4f} for a fresh start - keeping the {'fresh' if better else 'stored'} ones")
+        said["kept"] = "fresh" if better else "stored"
+        model._challenge = said
+        if better:
+            return fresh_history, fresh_total
+        model.set_weights(kept)
+        return history, val_loss
 
     def getLatestPrediction(self, csvPath, dateRange=None):
         """
@@ -4789,6 +4887,96 @@ def _combination_control_check(helpers=None):
           " every scorer reproduces the real draws; a market keeps its shuffled control")
 
 
+def _fresh_challenger_check():
+    """The fresh challenger of the deep-learning rows (2026-12-28, challenge_with_fresh_weights), on a one-layer network
+    whose own rule is learnable: stored weights that stand above the frequencies meet a fresh start once it is due."""
+    import tempfile
+    from contextlib import redirect_stdout
+    from io import StringIO
+    import keras
+    try:
+        import WeightsStamp as weightsStamp
+    except ImportError:
+        from src import WeightsStamp as weightsStamp
+    helpers = Helpers()
+    rng = np.random.default_rng(5)
+    x = np.eye(4)[rng.integers(0, 4, 600)].astype("float32")
+    y = np.eye(4, dtype="float32")[(x.argmax(axis=1) + 1) % 4]
+
+    def network():
+        keras.utils.set_random_seed(2)
+        net = keras.Sequential([keras.layers.Input((4,)),
+                                keras.layers.Dense(4, activation="softmax", kernel_regularizer=keras.regularizers.L2(0.01))])
+        net.compile(loss="categorical_crossentropy", optimizer=keras.optimizers.Adam(0.1, clipnorm=1.0))
+        return net
+
+    with tempfile.TemporaryDirectory() as root:
+        path = os.path.join(root, "model_lotto.keras")
+        # weights that say the opposite of the rule, sure of it: far above the frequencies' ln 4
+        poor = [np.roll(np.eye(4), -1, axis=1).astype("float32") * 4.0, np.zeros(4, dtype="float32")]
+        first = network()
+        first.set_weights(poor)
+        helpers.save_weights_with_fingerprint(first, path, {"units": 4})
+
+        def day(above, epochs=6, frozen=0, spoil=None):
+            """One warm-started run whose first fits cannot move the weights (frozen of them): (model, val_loss, fits, log)."""
+            with open(weightsStamp.stamp_path(path), "w") as handle:
+                json.dump({"fittedThrough": "2026-12-20", "aboveCounts": above}, handle)
+            net, fits, said = network(), [], StringIO()
+
+            def fit():
+                net.optimizer.learning_rate = 0.0 if len(fits) < frozen else net.optimizer.learning_rate
+                if spoil and len(fits) == 1:
+                    spoil(net)
+                fits.append((float(np.asarray(net.optimizer.learning_rate)), int(np.asarray(net.optimizer.iterations))))
+                return net.fit(x[:500], y[:500], validation_data=(x[500:], y[500:]), epochs=epochs, verbose=0)
+            with redirect_stdout(said):
+                assert helpers.load_weights_if_fingerprint_matches(net, path, {"units": 4})
+                _, loss = helpers.fit_with_warm_start_guard(net, fit, x[500:], y[500:], label="self-check")
+            return net, loss, fits, said.getvalue()
+
+        # not due: the guard alone, one fit, and the poor weights stay when training does not move them
+        net, loss, fits, log = day(6, frozen=1)
+        assert len(fits) == 1 and not hasattr(net, "_challenge") and np.allclose(net.get_weights()[0], poor[0]) and loss > 3, (loss, fits)
+        # due: a second fit from the initialisation the loaded weights replaced, a new optimizer at its own rate; it wins
+        net, loss, fits, log = day(7, frozen=1)
+        assert len(fits) == 2 and abs(fits[1][0] - 0.1) < 1e-6 and fits[1][1] == 0, fits
+        assert net._challenge["kept"] == "fresh" and net._challenge["fresh"] < net._challenge["stored"] and "keeping the fresh" in log, log
+        assert abs(loss - net.evaluate(x[500:], y[500:], verbose=0)) < 1e-5 and loss < 2.0, "the val_loss is the kept weights'"
+        # the comparison leaves the L2 term out: the stored figure is the plain cross-entropy of the stored weights
+        probs = np.exp(x[500:] @ poor[0]) / np.exp(x[500:] @ poor[0]).sum(axis=1, keepdims=True)
+        plain = float(-np.log((probs * y[500:]).sum(axis=1)).mean())
+        assert abs(net._challenge["stored"] - plain) < 2e-3, (net._challenge, plain)
+        # a fresh start that lands higher, or ends on NaN, changes nothing: the guard's own result stays
+        good = network()
+        good.set_weights([np.roll(np.eye(4), 1, axis=1).astype("float32") * 3.0, np.zeros(4, dtype="float32")])
+        helpers.save_weights_with_fingerprint(good, path, {"units": 4})
+        for spoil in (None, lambda net: net.set_weights([w * np.nan for w in net.get_weights()])):
+            net, loss, fits, log = day(7, epochs=1, frozen=1, spoil=spoil)
+            assert len(fits) == 2 and net._challenge["kept"] == "stored" and np.allclose(net.get_weights()[0], good.get_weights()[0]), (fits, log)
+            assert abs(loss - net.evaluate(x[500:], y[500:], verbose=0)) < 1e-5 and net._warm_start_restored is True
+        # a process killed during the second training: the stored weights are untouched and the next run does not try again
+        class Killed(BaseException):
+            pass
+
+        def die(net):
+            raise Killed()
+        with open(path + ".weights.h5", "rb") as handle:
+            stored = handle.read()
+        try:
+            day(7, epochs=1, frozen=1, spoil=die)
+            assert False, "the second training was not reached"
+        except Killed:
+            pass
+        with open(path + ".weights.h5", "rb") as handle:
+            assert handle.read() == stored
+        left = weightsStamp.read(path)
+        assert left["aboveCounts"] == 7 and left["challenged"] == "2026-12-20" and not weightsStamp.challenge_due(left), left
+    print("Helpers fresh challenger passed: due after seven runs above the frequencies, judged without the L2 term, "
+          "a fresh start that is no better leaves the stored weights")
+
+
 if __name__ == "__main__":
     _self_check()
     _combination_control_check()
+    _fresh_challenger_check()

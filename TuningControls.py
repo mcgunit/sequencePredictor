@@ -137,7 +137,7 @@ def tune_on_control(game, name, control_dir, cfg, days, trials, seed, served):
         return None
     best = max(done, key=lambda t: t.value)
 
-    default_params = reference_params(list(best.params), {}, make_defaults(HS.SERVED_DEFAULTS, served))
+    default_params = reference_params(list(best.params), {}, make_defaults(HS.served_defaults(game), served))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")   # a default outside the search range is still the default
         try:

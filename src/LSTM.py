@@ -465,7 +465,7 @@ class LSTMModel:
         split_idx = validationSplit.split_index(n, getattr(self, "validationShare", validationSplit.DEFAULT_SHARE),
                                                self.window_size, strict_val)
 
-        # Strict validation (no training history inside val windows)
+        # one rule for every row (2026-12-28, src/ValidationSplit.py): validation windows reaching back into the training draws
         # training windows before the split, validation windows after it - none when the row's validation share
         # is 0 (src/ValidationSplit.py, 15 Dec 2026)
         X, y, X_val, y_val = validationSplit.split_sequences(helpers.create_sequences, numbers, split_idx, self.window_size, strict_val)
@@ -700,7 +700,7 @@ if __name__ == "__main__":
     lstm_model.setNumHeads(2)
     lstm_model.setKeyDim(64)
 
-    latest_raw_predictions, unique_labels = lstm_model.run(name, years_back=10, strict_val=False)
+    latest_raw_predictions, unique_labels = lstm_model.run(name, years_back=10)
     num_classes = len(unique_labels)
 
     #print("Labels: ", unique_labels)

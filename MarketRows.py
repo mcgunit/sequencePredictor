@@ -16,12 +16,12 @@ that then happened - higher is better, log(1/K) = -2.303 is the uniform
 forecast, and a row below it is worse than saying nothing.
 
 Every difference to the GARCH reference (and to uniform) comes with a 95%
-paired bootstrap interval over days, so "adds information beyond GARCH" is
-a claim about the interval's lower bound, not about a point estimate. The
-days are resampled in blocks of consecutive days sized by the game's
-cadence (2026-12-21, block_length: the daily score differences are
-serially dependent, and resampling days singly made the intervals too
-narrow), and the record states, per interval column, how many rows were
+paired interval over days, so "adds information beyond GARCH" is a claim
+about the interval's lower bound, not about a point estimate. The interval
+is Student's t on the means of blocks of consecutive days sized by the
+game's cadence (block_length: the daily score differences are serially
+dependent, and days taken singly made the intervals too narrow; until
+2026-12-28 the blocks were resampled, block_interval), and the record states, per interval column, how many rows were
 held against it next to the "better" readings chance alone gives. Hit
 rates (exact, adjacent, direction), the reliability of each row's
 probabilities bin by bin, and the P&L of the fixed rule with the real
@@ -63,8 +63,7 @@ probability_forecast false, its log-score and the three log-score
 intervals are left out (the mean the floor gives is kept as
 log_score_at_floor, with the count of zero bins), and it is judged
 on what it does give, a ticket: vs_frequency_exact is the paired
-block-bootstrap interval, over the days both have a ticket, of its daily
-exact hit rate minus the column_frequency ticket's. A report from before
+interval, over the days both have a ticket, of its daily exact hit rate minus the column_frequency ticket's. A report from before
 has no mark: its rows read as they were written.
 
     python3 -c "import MarketRows; MarketRows._self_check()"   # the scoring on synthetic days, no backtest
@@ -94,6 +93,7 @@ import time
 from datetime import datetime, timezone
 
 import numpy as np
+from scipy.stats import t as student_t
 
 from src.Backtester import Backtester
 from src.DataLoader import DataLoader
@@ -109,8 +109,7 @@ from HyperoptStatistics import GAME_CONFIG, is_running, create_lock, remove_lock
 helpers = Helpers()
 
 DEFAULT_DAYS = 250
-BOOTSTRAP = 2000
-# The bootstrap blocks by game cadence (2026-12-21, block_length): about two
+# The interval's blocks by game cadence (2026-12-21, block_length): about two
 # trading weeks for a daily game, a month for a week game, two months for a
 # month game.
 BLOCK_DAILY = 10
@@ -176,15 +175,14 @@ def baseline_position_scores(draws_before, positions, k=K_BINS, smoothing=FREQUE
 
 def block_length(dates, n=None):
     """
-    The bootstrap block for a game's scored days (2026-12-21): daily
+    The interval's block for a game's scored days (2026-12-21): daily
     log-score differences on market data are serially dependent (volatility
-    clustering), so days are resampled in blocks of consecutive days, sized
-    by the game's cadence - the median calendar gap between consecutive
+    clustering), so days are taken in blocks of consecutive days, sized by the game's cadence - the median calendar gap between consecutive
     scored dates: up to 4 days (a daily game, weekends included) gives
     BLOCK_DAILY, up to 10 days (a week game) BLOCK_WEEKLY, longer (a month
-    game) BLOCK_MONTHLY. The block never exceeds sqrt(n) of the n days
-    resampled, so a short series keeps enough blocks to vary. Fewer than
-    two dates, or dates that do not parse, give 1 (days resampled singly).
+    game) BLOCK_MONTHLY. The block never exceeds sqrt(n) of the n days, so
+    a short series keeps enough blocks to vary. Fewer than two dates, or
+    dates that do not parse, give 1 (days taken singly).
     """
     keys = sorted({str(d)[:10] for d in dates})
     n = len(keys) if n is None else int(n)
@@ -199,38 +197,37 @@ def block_length(dates, n=None):
     return max(1, min(block, int(math.isqrt(n))))
 
 
-def bootstrap_interval(values, rng, resamples=BOOTSTRAP, block=1):
+def block_interval(values, block=1):
     """
-    (mean, 2.5%, 97.5%) of the mean over days, by resampling days. `values`
-    are in day order. With block > 1 it is a circular moving-block bootstrap
-    (2026-12-21): each resample strings together ceil(n/block) runs of
-    `block` consecutive days, each starting at a uniformly drawn day and
-    wrapping round the end, cut to n days - so the serial dependence within
-    a block stays in the resampled mean and the interval is not too narrow.
-    block = 1 draws exactly what the iid bootstrap drew before (same seed,
-    same interval).
+    The mean over days with its 95% interval: {mean, lo, hi, days}. `values`
+    are in day order. The days are cut into n // block runs of consecutive
+    days (as equal as they go, none dropped) and the interval is Student's t
+    on the runs' means (2026-12-28): mean +/- t(runs - 1) x sd of the runs'
+    means / sqrt(runs). Serial dependence inside a run stays inside it, and
+    the t pays for the few runs there are. Until then it was a percentile
+    block bootstrap, which is too narrow at these lengths: a worthless row
+    read "better" in 3.0 to 4.6% of reports where the report counts on 2.5%
+    (SIDE_ALPHA). block = 1 is the plain paired t on days. Fewer than 3 days
+    or 2 runs: the mean alone, no interval to read a verdict from.
     """
     values = np.asarray(values, dtype=float)
-    if len(values) == 0:
-        return None
-    if len(values) < 3:
-        m = float(values.mean())
-        return {"mean": m, "lo": m, "hi": m, "days": int(len(values))}
     n = len(values)
-    block = max(1, min(int(block or 1), n))
-    if block == 1:
-        idx = rng.integers(0, n, size=(resamples, n))
-    else:
-        blocks = -(-n // block)
-        starts = rng.integers(0, n, size=(resamples, blocks))
-        idx = ((starts[:, :, None] + np.arange(block)[None, None, :]) % n).reshape(resamples, blocks * block)[:, :n]
-    means = values[idx].mean(axis=1)
-    return {"mean": float(values.mean()), "lo": float(np.percentile(means, 2.5)), "hi": float(np.percentile(means, 97.5)), "days": int(n)}
+    if n == 0:
+        return None
+    mean = float(values.mean())
+    runs = n // max(1, min(int(block or 1), n))
+    if n < 3 or runs < 2:
+        return {"mean": mean, "lo": None, "hi": None, "days": n}
+    means = np.array([part.mean() for part in np.array_split(values, runs)])
+    half = float(student_t.ppf(1 - SIDE_ALPHA, runs - 1) * means.std(ddof=1) / math.sqrt(runs))
+    return {"mean": mean, "lo": mean - half, "hi": mean + half, "days": n}
 
 
 def verdict(interval):
     if interval is None:
         return "no days"
+    if interval["lo"] is None:
+        return "no difference"      # too few days for an interval (block_interval)
     if interval["lo"] > 0:
         return "better"
     if interval["hi"] < 0:
@@ -367,7 +364,7 @@ def score_rows(results, dates, history, day_index, model_names, k=K_BINS, fee=FE
     return per_row
 
 
-def summarise(per_row, reference, rng, k=K_BINS, frequency=FREQUENCY_REFERENCE, block=None):
+def summarise(per_row, reference, k=K_BINS, frequency=FREQUENCY_REFERENCE, block=None):
     """
     One record per row: the mean log-score and three paired intervals over
     days - vs_uniform (log 1/K), vs_reference (GARCH) and vs_frequency (the
@@ -375,11 +372,9 @@ def summarise(per_row, reference, rng, k=K_BINS, frequency=FREQUENCY_REFERENCE, 
     the period's bins, beating this is more than that) - and vs_baselines,
     the one verdict a row is credited on (baselines_verdict: better than
     uniform and the frequencies both, 2026-12-21). A difference is taken
-    only over the days both rows scored. vs_frequency resamples from its own
-    generator, spawned from `rng` without drawing from it, so the other two
-    intervals of a model row stay what the same seed gave before. `block`:
-    the bootstrap block in days (bootstrap_interval); None derives it from
-    the scored dates' cadence (block_length, 2026-12-21).
+    only over the days both rows scored. `block`: the interval's block in
+    days (block_interval); None derives it from the scored dates' cadence
+    (block_length, 2026-12-21).
 
     A row that put zero on any bin of a scored slot (score_rows' zero_bins)
     is no probability forecast (2026-12-22, module docstring): its record
@@ -387,10 +382,7 @@ def summarise(per_row, reference, rng, k=K_BINS, frequency=FREQUENCY_REFERENCE, 
     intervals stay None (so no reader lists a verdict for it), the mean its
     floored logs give is kept as log_score_at_floor, and vs_frequency_exact
     judges it - the paired interval of its daily exact hit rate minus the
-    frequency row's ticket's, over the days both have a ticket, from a
-    third generator spawned like the frequency one. Its log-score intervals
-    are still drawn and dropped, so every other row keeps the intervals the
-    same seed gave before the mark. A marked row is no reference either: if
+    frequency row's ticket's, over the days both have a ticket. A marked row is no reference either: if
     the reference itself is marked, no row gets vs_reference.
     """
     uniform = math.log(1.0 / k)
@@ -398,8 +390,6 @@ def summarise(per_row, reference, rng, k=K_BINS, frequency=FREQUENCY_REFERENCE, 
     reference_log = {} if reference in marked else per_row.get(reference, {}).get("log", {})
     frequency_log = {} if frequency in marked else per_row.get(frequency, {}).get("log", {})
     frequency_exact = per_row.get(frequency, {}).get("exact_days", {})
-    frequency_rng = rng.spawn(1)[0]
-    exact_rng = rng.spawn(1)[0]
     if block is None:
         scored = {d for entry in per_row.values() for d in entry.get("log", {})}
         block = block_length(scored)
@@ -432,13 +422,13 @@ def summarise(per_row, reference, rng, k=K_BINS, frequency=FREQUENCY_REFERENCE, 
             "log_score_at_floor": None, "vs_frequency_exact": None,
         }
         if days:
-            record["vs_uniform"] = bootstrap_interval([logs[d] - uniform for d in days], rng, block=block)
+            record["vs_uniform"] = block_interval([logs[d] - uniform for d in days], block)
             record["vs_uniform"]["verdict"] = verdict(record["vs_uniform"])
         if common and name != reference:
-            record["vs_reference"] = bootstrap_interval([logs[d] - reference_log[d] for d in common], rng, block=block)
+            record["vs_reference"] = block_interval([logs[d] - reference_log[d] for d in common], block)
             record["vs_reference"]["verdict"] = verdict(record["vs_reference"])
         if common_frequency and name != frequency:
-            record["vs_frequency"] = bootstrap_interval([logs[d] - frequency_log[d] for d in common_frequency], frequency_rng, block=block)
+            record["vs_frequency"] = block_interval([logs[d] - frequency_log[d] for d in common_frequency], block)
             record["vs_frequency"]["verdict"] = verdict(record["vs_frequency"])
         record["vs_baselines"] = baselines_verdict(record["vs_uniform"], record["vs_frequency"])
         if name in marked:
@@ -449,7 +439,7 @@ def summarise(per_row, reference, rng, k=K_BINS, frequency=FREQUENCY_REFERENCE, 
             own = entry.get("exact_days", {})
             paired = [d for d in sorted(own) if d in frequency_exact]
             if paired and name != frequency:
-                record["vs_frequency_exact"] = bootstrap_interval([own[d] - frequency_exact[d] for d in paired], exact_rng, block=block)
+                record["vs_frequency_exact"] = block_interval([own[d] - frequency_exact[d] for d in paired], block)
                 record["vs_frequency_exact"]["verdict"] = verdict(record["vs_frequency_exact"])
         n = entry["scored_positions"]
         if n:
@@ -461,7 +451,7 @@ def summarise(per_row, reference, rng, k=K_BINS, frequency=FREQUENCY_REFERENCE, 
 
 
 # --- one market -----------------------------------------------------------------
-def run_market(market, cfg, root, days, market_only, lockbox, seed):
+def run_market(market, cfg, root, days, market_only, lockbox):
     dataPath = os.path.join(root, "data", "trainingData", market)
     bestParams = {}
     bestParamsPath = os.path.join(root, f"bestParams_{market}.json")
@@ -532,13 +522,12 @@ def run_market(market, cfg, root, days, market_only, lockbox, seed):
         print(f"{market}: {name} failed on {count} day(s): "
               f"{next(r[f'{name}_error'] for r in results if f'{name}_error' in r)}")
 
-    rng = np.random.default_rng(seed)
     # `numbers` is the load the Backtester made its own of (same loader, same
     # columns): the baselines' frequencies are counted from it day by day
     per_row = score_rows(results, dates, history, day_index, model_names, game_numbers=numbers)
-    # the bootstrap block from the game's cadence (2026-12-21): the same one summarise would derive, kept for the record
+    # the interval's block from the game's cadence (2026-12-21): the same one summarise would derive, kept for the record
     block = block_length({d for entry in per_row.values() for d in entry["log"]})
-    rows = summarise(per_row, GARCH_NAME, rng, block=block)
+    rows = summarise(per_row, GARCH_NAME, block=block)
     for name in BASELINE_ROWS:
         if per_row[name]["history_mismatch"]:
             errors[name] = per_row[name]["history_mismatch"]
@@ -562,9 +551,10 @@ def run_market(market, cfg, root, days, market_only, lockbox, seed):
         "market": market, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "days_requested": days, "days_scored": len(results), "first_day": scored_dates[0] if scored_dates else None,
         "last_day": scored_dates[-1] if scored_dates else None, "k": K_BINS, "uniform_log_score": math.log(1.0 / K_BINS),
-        "probability_floor": LOG_FLOOR, "reference": GARCH_NAME, "fee": FEE, "bootstrap_resamples": BOOTSTRAP,
-        # the intervals resample blocks of consecutive game days (2026-12-21; days singly before)
-        "bootstrap_method": "circular moving block", "bootstrap_block": block,
+        "probability_floor": LOG_FLOOR, "reference": GARCH_NAME, "fee": FEE,
+        # the intervals: Student's t on the means of blocks of consecutive game days (2026-12-28; before, a percentile
+        # bootstrap of such blocks, and days singly until 2026-12-21). The key keeps its name for the pages
+        "interval_method": "student t on block means", "bootstrap_block": block,
         # the baselines' probabilities (26 Oct 2026): counts over every game day before the scored one, plus this per bin;
         # vs_frequency holds each row against frequency_reference
         "frequency_reference": FREQUENCY_REFERENCE, "frequency_smoothing": FREQUENCY_SMOOTHING,
@@ -587,7 +577,7 @@ def run_market(market, cfg, root, days, market_only, lockbox, seed):
         json.dump(record, handle, indent=1)
 
     print(f"\n{market}: {len(results)} days scored in {elapsed:.0f}s; uniform = {record['uniform_log_score']:.3f}; "
-          f"bootstrap blocks of {block} day(s)")
+          f"intervals over blocks of {block} day(s)")
     if record["frequency_below_uniform"]:
         print(f"{market}: the column frequencies score BELOW uniform - a row above them alone has shown nothing; "
               f"only vs_baselines (above uniform too) credits a row")
@@ -598,7 +588,7 @@ def run_market(market, cfg, root, days, market_only, lockbox, seed):
         print(f"{market}: no probability forecast (zero on a bin; read on the exact hit rate against the {FREQUENCY_REFERENCE} "
               f"ticket, not on the log-score): {', '.join(record['not_probability_forecast'])}")
     print(f"{'row':<30}{'log-score':>10}{'vs GARCH':>42}{'vs column frequency':>42}{'exact':>8}{'adjacent':>10}{'direction':>10}{'trades':>8}{'P&L':>9}")
-    interval_text = lambda x: f"{x['mean']:+.3f} [{x['lo']:+.3f}, {x['hi']:+.3f}] {x['verdict']}" if x else "-"
+    interval_text = lambda x: f"{x['mean']:+.3f} [{x['lo']:+.3f}, {x['hi']:+.3f}] {x['verdict']}" if x and x["lo"] is not None else "-"
     for r in rows:
         ref_text = "reference" if r["name"] == GARCH_NAME else interval_text(r["vs_reference"])
         frequency_text = "reference" if r["name"] == FREQUENCY_REFERENCE else interval_text(r["vs_frequency"])
@@ -620,7 +610,7 @@ def _self_check():
     the baselines' probabilities are counted from the days before each day
     only, with the add-one floor; every row gets vs_frequency against
     column_frequency; and the intervals a model row had before keep their
-    values for the same seed.
+    values whatever other row is scored beside it.
         python3 -c "import MarketRows; MarketRows._self_check()"
     """
     from datetime import timedelta
@@ -669,7 +659,9 @@ def _self_check():
     assert all(close(v, math.log(1.0 / k)) for v in per_row["random"]["log"].values()), "random is uniform every day"
     assert len(per_row["column_frequency"]["log"]) == n - first and per_row["column_frequency"]["history_mismatch"] == 0
 
-    rows = {r["name"]: r for r in summarise(per_row, GARCH_NAME, np.random.default_rng(1))}
+    # ten scored days: taken singly here (block 1), for the scoring is what is under test - in runs of three they give a
+    # t on two degrees of freedom, which credits nothing
+    rows = {r["name"]: r for r in summarise(per_row, GARCH_NAME, block=1)}
     assert all(rows[b]["kind"] == "baseline" and rows[b]["log_score"] is not None for b in BASELINE_ROWS)
     assert rows[FREQUENCY_REFERENCE]["vs_frequency"] is None and rows[GARCH_NAME]["vs_reference"] is None
     assert rows[FREQUENCY_REFERENCE]["vs_uniform"]["verdict"] == "better", "a concentrated game: the frequencies beat uniform"
@@ -678,8 +670,8 @@ def _self_check():
     assert close(rows["Copy Model"]["vs_frequency"]["mean"], 0.0) and rows["Copy Model"]["vs_frequency"]["verdict"] == "no difference"
     assert rows["random"]["vs_frequency"]["verdict"] == "worse" and close(rows["random"]["vs_uniform"]["mean"], 0.0)
 
-    # the model rows' other intervals are the ones the same seed gave before the baselines were scored
-    before = {r["name"]: r for r in summarise(score_rows(results, dates, returns, day_index, names), GARCH_NAME, np.random.default_rng(1))}
+    # the model rows' other intervals do not move with the baselines scored beside them
+    before = {r["name"]: r for r in summarise(score_rows(results, dates, returns, day_index, names), GARCH_NAME, block=1)}
     assert all(before[b]["log_score"] is None for b in BASELINE_ROWS), "without the game history the baselines carry no probability"
     for name in names:
         assert before[name]["vs_uniform"] == rows[name]["vs_uniform"] and before[name]["vs_reference"] == rows[name]["vs_reference"], name
@@ -712,7 +704,7 @@ def _self_check():
                               "Uniform Model_position_scores": [uniform_slot, uniform_slot], "Uniform Model_prediction": [5, 5],
                               **{f"{name}_prediction": [0, 0] for name in BASELINE_ROWS}})
     shifted_rows = summarise(score_rows(shift_results, dates, returns, day_index, [GARCH_NAME, "Uniform Model"], game_numbers=shift),
-                             GARCH_NAME, np.random.default_rng(1))
+                             GARCH_NAME, block=1)
     srows = {r["name"]: r for r in shifted_rows}
     assert srows[FREQUENCY_REFERENCE]["vs_uniform"]["verdict"] == "worse", srows[FREQUENCY_REFERENCE]["vs_uniform"]
     assert frequency_below_uniform(shifted_rows), "a report whose frequencies score below uniform is flagged"
@@ -752,7 +744,7 @@ def _self_check():
                     with open(os.path.join(root, "bestParams_cryptomonth.json"), "w") as handle:
                         json.dump(stored, handle)
                 try:
-                    run_market("cryptomonth", {"min": 0, "max": 9, "draw_size": 5, "skip_last_columns": 0}, root, 250, True, None, 1)
+                    run_market("cryptomonth", {"min": 0, "max": 9, "draw_size": 5, "skip_last_columns": 0}, root, 250, True, None)
                 except Built:
                     pass
     finally:
@@ -795,7 +787,7 @@ def _self_check():
                          "random_prediction": blind, "global_frequency_prediction": frequency_ticket, "column_frequency_prediction": frequency_ticket})
     names8 = [GARCH_NAME, "Truncated Model", "Blind Model", "Sparse Model"]
     per_row8 = score_rows(results8, dates8, returns8, index8, names8, game_numbers=game8)
-    listed8 = summarise(per_row8, GARCH_NAME, np.random.default_rng(1))
+    listed8 = summarise(per_row8, GARCH_NAME)
     rows8 = {r["name"]: r for r in listed8}
     cut = rows8["Truncated Model"]
     assert per_row8["Truncated Model"]["zero_bins"] == 6 * 2 * (n8 - first8) and cut["scored_bins"] == k * 2 * (n8 - first8)
@@ -817,14 +809,14 @@ def _self_check():
     counted8 = comparisons(listed8)
     assert counted8["vs_frequency_exact"] == {"rows": 3, "better": 2, "chance_better": round(3 * SIDE_ALPHA, 2)}, counted8
     assert counted8["vs_uniform"]["rows"] == 1 and counted8["vs_baselines"]["rows"] == 1, "marked rows are held against no log-score column"
-    # the rows that are forecasts keep the intervals the same seed gave them before the mark
-    plain8 = {r["name"]: r for r in summarise({name: {**entry, "zero_bins": 0} for name, entry in per_row8.items()}, GARCH_NAME, np.random.default_rng(1))}
+    # the rows that are forecasts keep their intervals whatever is marked beside them
+    plain8 = {r["name"]: r for r in summarise({name: {**entry, "zero_bins": 0} for name, entry in per_row8.items()}, GARCH_NAME)}
     assert plain8["Truncated Model"]["vs_uniform"]["verdict"] == "worse" and plain8["Truncated Model"]["vs_baselines"] == "worse", "the reading until 2026-12-22"
     assert close(plain8["Truncated Model"]["log_score"], cut["log_score_at_floor"])
     for name in (GARCH_NAME,) + BASELINE_ROWS:
         assert all(plain8[name][key] == rows8[name][key] for key in ("vs_uniform", "vs_reference", "vs_frequency", "vs_baselines")), name
     # a marked reference: nobody is held against it
-    no_reference = {r["name"]: r for r in summarise(per_row8, "Truncated Model", np.random.default_rng(1))}
+    no_reference = {r["name"]: r for r in summarise(per_row8, "Truncated Model")}
     assert all(r["vs_reference"] is None for r in no_reference.values())
     # a row from a report written before the mark (no probability_forecast, no zero_bins) still counts as it did
     stored = [{key: value for key, value in r.items() if key not in ("probability_forecast", "zero_bins", "scored_bins", "floored", "log_score_at_floor", "vs_frequency_exact")}
@@ -833,7 +825,7 @@ def _self_check():
     assert frequency_below_uniform(stored) == frequency_below_uniform(listed8), "the flag reads the frequency row, marked rows or not"
     # per_row tables built before the counters existed summarise as forecasts
     legacy = {name: {key: value for key, value in entry.items() if key not in ("exact_days", "zero_bins", "floored")} for name, entry in per_row8.items()}
-    assert all(r["probability_forecast"] is True for r in summarise(legacy, GARCH_NAME, np.random.default_rng(1)))
+    assert all(r["probability_forecast"] is True for r in summarise(legacy, GARCH_NAME))
 
     monday = datetime(2026, 1, 5)
     day = lambda s: (monday + timedelta(days=s)).strftime("%Y-%m-%d")
@@ -841,37 +833,44 @@ def _self_check():
     assert block_length([day(s) for s in range(250)]) == BLOCK_DAILY and block_length(weekdays) == BLOCK_DAILY, "daily games, weekends or not"
     assert block_length([day(7 * s) for s in range(120)]) == BLOCK_WEEKLY and block_length([day(30 * s) for s in range(60)]) == BLOCK_MONTHLY
     assert block_length([day(s) for s in range(40)]) == 6 and block_length([day(0)]) == 1 and block_length([day(s) for s in range(10)]) == 3, "capped at sqrt(n)"
+    # --- 2026-12-28: the interval is Student's t on the means of the day runs (block_interval). By hand on 12 days in
+    # runs of 4; a remainder goes into the runs, no day is dropped; a constant series stays a point.
     series = np.random.default_rng(5).normal(size=60)
-    old_idx = np.random.default_rng(9).integers(0, 60, size=(BOOTSTRAP, 60))
-    old_means = series[old_idx].mean(axis=1)
-    same = bootstrap_interval(series, np.random.default_rng(9), block=1)
-    assert close(same["lo"], float(np.percentile(old_means, 2.5))) and close(same["hi"], float(np.percentile(old_means, 97.5))), "block 1 = the iid bootstrap"
-    # A circular block bootstrap keeps the resampled mean unbiased: a constant series stays a point.
-    flat = bootstrap_interval(np.full(30, 0.2), np.random.default_rng(3), block=5)
+    runs = series[:12].reshape(3, 4).mean(axis=1)
+    by_hand = 4.302652729749464 * runs.std(ddof=1) / math.sqrt(3)
+    iv = block_interval(series[:12], 4)
+    assert close(iv["mean"], float(series[:12].mean())) and abs(iv["mean"] - iv["lo"] - by_hand) < 1e-8 and abs(iv["hi"] - iv["mean"] - by_hand) < 1e-8, (iv, by_hand)
+    assert close(block_interval(series[:14], 4)["mean"], float(series[:14].mean())), "every day counts in the mean"
+    daily = block_interval(series)
+    assert close(daily["hi"] - daily["mean"], float(student_t.ppf(0.975, 59)) * series.std(ddof=1) / math.sqrt(60)), "block 1 = the paired t on days"
+    flat = block_interval(np.full(30, 0.2), 5)
     assert close(flat["lo"], 0.2) and close(flat["hi"], 0.2)
-
-    # --- 2026-12-21: coverage on serially dependent days. An AR(1) series with
-    # phi = 0.3 and mean 0, 250 days: the true mean 0 must lie inside the 95%
-    # interval about 95% of the time. Resampling days singly ignores the
-    # dependence (the variance of the mean is (1 + phi)/(1 - phi) = 1.86
-    # times what iid days give) and covers about 85%; blocks of 10 days
-    # bring it back near 95%. 300 replications, 400 resamples each (~1 s).
+    assert block_interval([], 5) is None and block_interval([0.4, 0.5], 1)["lo"] is None and verdict(block_interval([0.4, 0.5], 1)) == "no difference"
+    # A worthless row reads "better" as often as SIDE_ALPHA says, and the interval covers on serially dependent days:
+    # an AR(1) series of mean 0 at the report's lengths. Days taken singly ignore the dependence (at phi 0.3 the variance
+    # of the mean is 1.86 times what independent days give) and ring twice as often as stated, and the block bootstrap
+    # until this date rang in 3.0-4.6% a side.
     gen = np.random.default_rng(2026)
-    reps, length, phi = 300, 250, 0.3
-    covered = {1: 0, BLOCK_DAILY: 0}
-    for _ in range(reps):
-        noise = gen.normal(size=length + 50)
-        x = np.empty(length + 50)
-        x[0] = noise[0]
+    reps = 4000
+
+    def worthless(length, phi):
+        noise = gen.normal(size=(reps, length + 50))
+        x = noise.copy()
         for t in range(1, length + 50):
-            x[t] = phi * x[t - 1] + noise[t]
-        x = x[50:]
-        for b in covered:
-            iv = bootstrap_interval(x, gen, resamples=400, block=b)
-            covered[b] += int(iv["lo"] <= 0.0 <= iv["hi"])
-    iid_cover, block_cover = covered[1] / reps, covered[BLOCK_DAILY] / reps
-    assert block_cover >= 0.88, f"block bootstrap covers {block_cover:.3f} on AR(1) days"
-    assert iid_cover <= 0.88 and block_cover - iid_cover >= 0.03, f"iid {iid_cover:.3f} vs block {block_cover:.3f}"
+            x[:, t] = phi * x[:, t - 1] + noise[:, t]
+        return x[:, 50:]
+
+    def side_rate(table, block):
+        ivs = [block_interval(row, block) for row in table]
+        return sum((iv["lo"] > 0) + (iv["hi"] < 0) for iv in ivs) / (2 * len(ivs))
+
+    rates = {}
+    for length, block, phi in ((250, BLOCK_DAILY, 0.0), (250, BLOCK_DAILY, 0.15), (120, BLOCK_WEEKLY, 0.0)):
+        rates[(length, block, phi)] = side_rate(worthless(length, phi), block)
+        # one standard error is 0.17 points on 8,000 sides
+        assert 0.020 <= rates[(length, block, phi)] <= 0.031, rates
+    singly = side_rate(worthless(250, 0.3), 1)
+    assert singly > 0.05, singly
 
     print(f"MarketRows self-check OK: baselines scored from the days before each day (add-one), "
           f"column frequency {rows[FREQUENCY_REFERENCE]['log_score']:+.3f} vs uniform {math.log(1.0 / k):+.3f}, "
@@ -879,7 +878,8 @@ def _self_check():
           f"a row with zero on a bin is no probability forecast (log-score at the floor {cut['log_score_at_floor']:+.2f} left out, "
           f"exact rate {cut['exact_rate']:.0%} vs the frequencies {cut['vs_frequency_exact']['mean']:+.2f} "
           f"[{cut['vs_frequency_exact']['lo']:+.2f}, {cut['vs_frequency_exact']['hi']:+.2f}] {cut['vs_frequency_exact']['verdict']}); "
-          f"AR(1) coverage {block_cover:.1%} in blocks of {BLOCK_DAILY} vs {iid_cover:.1%} day by day")
+          f"a worthless row reads better in {min(rates.values()):.1%} to {max(rates.values()):.1%} of reports (stated {SIDE_ALPHA:.1%}), "
+          f"{singly:.1%} with days taken singly")
 
 
 def main():
@@ -889,7 +889,6 @@ def main():
     parser.add_argument("-d", "--days", type=int, default=DEFAULT_DAYS, help=f"Newest game days to backtest (default {DEFAULT_DAYS})")
     parser.add_argument("--market-only", action="store_true", help="Only the four market rows (fast); default adds the positional base rows")
     parser.add_argument("--root", default=os.getcwd(), help="Checkout whose data/ is read and written (default: the working directory)")
-    parser.add_argument("--seed", type=int, default=1, help="Bootstrap seed")
     args = parser.parse_args()
 
     games = [g.strip() for g in args.games.split(",") if g.strip()]
@@ -916,7 +915,7 @@ def main():
         failures = 0
         for game in games:
             try:
-                if run_market(game, GAME_CONFIG[game], args.root, args.days, args.market_only, lockbox, args.seed) is None:
+                if run_market(game, GAME_CONFIG[game], args.root, args.days, args.market_only, lockbox) is None:
                     failures += 1
             except Exception as e:
                 failures += 1

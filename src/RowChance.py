@@ -108,7 +108,8 @@ SERIES BREAKS, named here so that no record mixes two things:
                                  it was made (madeAt), or by the mark the new code leaves in the day file (the vote
                                  rows' "methods" stamp, src/VoteRows.py, or a deep-learning row's "trainingRecord",
                                  src/WeightsStamp.py - Joker+ has no vote rows; or the "method" one row's
-                                 trainingRecord names, for a change to that row alone). The break is the day after the first
+                                 trainingRecord names, for a change to that row alone; or either of the two, for a build
+                                 of many rows). The break is the day after the first
                                  day file that carries such a ticket and carried it before its draw closed (a rebuilt
                                  day says nothing: its live ticket is the old one). Found once by note_breaks, kept in
                                  the entry's "methods" {change: date} and never looked for again.
@@ -202,7 +203,8 @@ SERIES_BREAKS = {"eurodreams": {"QuantumMetaLearner Model": "2026-12-25"}}
 # file's ticket is known to come from the changed code - "from", the instant the code went live on production, held
 # against madeAt; or "stamp", the methods date the new code writes on the vote rows, with a deep-learning row's
 # trainingRecord (written since the same build) for the game without vote rows; or "mark", (row, method): the row's
-# trainingRecord names that method or a later one - and the rows, by the kind of game:
+# trainingRecord names that method or a later one; a line with both a stamp and a mark is met by either - and the rows,
+# by the kind of game:
 # "set", "pick3", "joker", "market", or a game's own name. A later change: a line here with the new
 # VoteRows.METHODS_SINCE; the old lines stay (a game that has not drawn since still needs them).
 _DEEP = ("LSTM Base Model", "LSTM Smoothed Model", "TCN Base Model", "UnifiedLstmTcn Model", "UnifiedLstmGruTcn Model",
@@ -213,6 +215,12 @@ _VOTES = ("WeightedEnsemble Model", "SubsetEnsemble Model")
 _KERNEL = ("QuantumMetaLearner Model", "ClassicalSVM Model")
 _READERS = ("MetaLearner Model", "MetaLearnerV2 Model", "QuantumVQC Model", "RL Ticket Model", "RL Position Model")
 _UNTUNED_DEEP = ("TCN Base Model", "UnifiedLstmTcn Model", "UnifiedLstmGruTcn Model", "GNN Model", "Autoencoder Model")
+# the build of 28 Dec 2026: the networks with a new reader, those with other validation windows, the rows with a set width,
+# and what reads Markov's pair term on a market
+_READ_ANEW = ("UnifiedLstmTcn Model", "UnifiedLstmGruTcn Model", "Autoencoder Model")
+_WINDOWS = ("TCN Base Model", "Transformer Model", "GNN Model")
+_WIDTH = _KERNEL + ("QuantumVQC Model",)
+_PAIRED = ("Markov Model", "WeightedEnsemble Model", "RL Position Model", "MetaLearner Model", "MetaLearnerV2 Model")
 METHOD_CHANGES = (
     # The changes of 21 and 22 Dec 2026 (production pulled b0a2d771 on 22 Dec, 11:00:03 in Brussels): the Markov family
     # and Laplace, Hybrid, the kernel rows' ranking, the deep-learning decode of the set games; the graph row's slots
@@ -272,6 +280,30 @@ METHOD_CHANGES = (
         "pick3": ("TCN Base Model", "SubsetEnsemble Model", "RL Ticket Model"),
         "joker": ("TCN Base Model", "SubsetEnsemble Model"),
         "market": ("TCN Base Model", "SubsetEnsemble Model")}},
+    # The build of 28 Dec 2026 (the third audit's fixes), told by the vote rows' new date (VoteRows.METHODS_SINCE) or by the
+    # mark of the UnifiedLstmTcn row, whichever a day file holds: Joker+ has no vote rows, the month games no such network.
+    #   every game  the two unified rows and the Autoencoder read a draw in the new way; TCN, Transformer and GNN choose their
+    #               epoch on validation windows that reach back into the training draws. The tuned vote takes them in
+    #   set         the ticket of the three per-position boosting rows (the summed inclusion probability), Hybrid (its ties
+    #               read Laplace's exact scores), the RL ticket (trained from zeros), both votes; the trained rows, whose
+    #               Laplace column is exact now. Not the MultiLabel rows, nor Laplace's own 20 or 6 numbers, nor the
+    #               Markov family (no pair term there)
+    #   pick3       the RL ticket; the kernel, circuit and SVM rows (their width). Not Markov (pair weight 0), so neither the
+    #               plain vote nor the two meta-learners
+    #   joker       Markov (order 1, the ordered pairs) and every trained row (that column)
+    #   market      the kernel, circuit and SVM rows (their width); where Markov is served with a pair weight - crypto and
+    #               cryptoweek - Markov, and what reads it: the plain vote, the position row (its ticket is that vote) and
+    #               the two meta-learners. The position row's new sizes on the other markets are no hits: no break there
+    #   cryptomonth the two LSTM rows train on every draw (under 20 held-back draws nothing is held back)
+    # The widths come with the retrain, not with the code: run it before the first run on the new code, or that game's kernel
+    # rows break later than this line says (set_series_break).
+    {"id": "build of 28 Dec 2026", "stamp": "2026-12-28", "mark": ("UnifiedLstmTcn Model", "2026-12-28"), "rows": {
+        "set": _READ_ANEW + _WINDOWS + _WIDTH + _VOTES + ("XGBoost Model", "LightGBM Model", "CatBoost Model", "HybridStatisticalModel",
+                                                         "MetaLearner Model", "MetaLearnerV2 Model", "RL Ticket Model"),
+        "pick3": _READ_ANEW + _WINDOWS + _WIDTH + ("SubsetEnsemble Model", "RL Ticket Model"),
+        "joker": _READ_ANEW + _WINDOWS + _WIDTH + ("SubsetEnsemble Model", "Markov Model", "MetaLearner Model", "MetaLearnerV2 Model"),
+        "market": _READ_ANEW + _WINDOWS + _WIDTH + ("SubsetEnsemble Model",),
+        "crypto": _PAIRED, "cryptoweek": _PAIRED, "cryptomonth": ("LSTM Base Model", "LSTM Smoothed Model")}},
 )
 # The boosting rows change only with their served parameters (served_digests): {row: its key prefix in
 # bestParams_<game>.json}, and what production served on 23 Dec 2026 - the first report compares with these, so a reset
@@ -1071,6 +1103,12 @@ def _made_by(change):
     if change.get("from"):
         start = datetime.fromisoformat(change["from"])
         return lambda content, made: made >= start
+    if change.get("mark") and change.get("stamp"):
+        # a build of many rows (28 Dec 2026): the vote rows' date or the row's own mark. Here a trainingRecord alone says
+        # nothing - every deep-learning row has one since the build of 23 Dec
+        by_row = _made_by({"mark": change["mark"]})
+        return lambda content, made: by_row(content, made) or any(
+            isinstance(row, dict) and str(row.get("methods") or "") >= change["stamp"] for row in content.get("newPrediction") or [])
     if change.get("mark"):
         name, method = change["mark"]
 
@@ -1853,6 +1891,38 @@ def _self_check():
                   ("euromillions", {"TCN Base Model", "WeightedEnsemble Model", "SubsetEnsemble Model", "RL Ticket Model"})))
               and tcn_change["rows"] == {kind: tuple("TCN Base Model" if row == "Transformer Model" else row for row in rows) for kind, rows in reader_change["rows"].items()},
               f"the TCN row and the rows that read it; no other: {all_three}")
+        # the build of 28 Dec 2026 goes live on 12 Jan: found by the vote rows' new date where the network did not run
+        # (crypto), by the network's mark where there are no vote rows (Joker+), by neither the older date nor a mere
+        # training record; the rows of the game's kind and those under the game's own name break, no other
+        build = next(c for c in METHOD_CHANGES if c["id"] == "build of 28 Dec 2026")
+        def unified(game, day, made, methods=None, mark=None):
+            path = os.path.join(base, game, f"{day.year}-{day.month}-{day.day}.json")
+            with open(path, "w") as handle:
+                json.dump({"realResult": [1, 2, 3], "madeAt": made, "currentPrediction": [], "newPrediction":
+                           ([{"name": "WeightedEnsemble Model", "predictions": [[1, 2, 3]], "methods": methods}] if methods else [])
+                           + [{"name": "UnifiedLstmTcn Model", "predictions": [[1, 2, 3]], "trainingRecord": {"runs": 1, **({"method": mark} if mark else {})}}]}, handle)
+        for day in (9, 10):
+            unified("crypto", date(2027, 1, day), f"2027-01-{day + 1:02d}T00:20:00+00:00", methods="2026-12-22")
+            unified("jokerplus", date(2027, 1, day), f"2027-01-{day + 1:02d}T06:20:00+00:00")
+        early = noted({"version": VERSION, "games": {g: _new_entry(None) for g in ("crypto", "jokerplus")}})
+        check(all(build["id"] not in early[g].get("methods", {}) for g in early), f"neither the older date nor a training record is the build of 28 Dec: {early}")
+        unified("crypto", date(2027, 1, 11), "2027-01-12T00:20:00+00:00", methods=build["stamp"])
+        unified("jokerplus", date(2027, 1, 11), "2027-01-12T06:20:00+00:00", mark=build["mark"][1])
+        built = noted({"version": VERSION, "games": copy.deepcopy(early)})
+        twelfth = "2027-01-12"
+        check(all(built[g]["methods"][build["id"]] == twelfth for g in built), f"the vote rows' date or the network's mark: {built}")
+        broke = lambda g, entry: {row for row in _DEEP + _MARKOV + _CHAIN + _VOTES + _READERS + _KERNEL + tuple(SERVED_ROWS) + ("LaplaceMonteCarlo Model", "GARCH Model")
+                                  if series_break(g, row, entry) == date(2027, 1, 12)}
+        only = {"methods": {build["id"]: twelfth}}
+        networks = {"UnifiedLstmTcn Model", "UnifiedLstmGruTcn Model", "Autoencoder Model", "TCN Base Model", "Transformer Model", "GNN Model"}
+        width, metas = {"QuantumMetaLearner Model", "QuantumVQC Model", "ClassicalSVM Model"}, {"MetaLearner Model", "MetaLearnerV2 Model"}
+        check(broke("crypto", built["crypto"]) == broke("cryptoweek", only) == networks | width | metas | {"SubsetEnsemble Model", "Markov Model", "WeightedEnsemble Model", "RL Position Model"}
+              and broke("shares", only) == broke("sharesweek", only) == networks | width | {"SubsetEnsemble Model"}
+              and broke("cryptomonth", only) == networks | width | {"SubsetEnsemble Model", "LSTM Base Model", "LSTM Smoothed Model"}
+              and broke("jokerplus", built["jokerplus"]) == networks | width | metas | {"SubsetEnsemble Model", "Markov Model"}
+              and broke("pick3", only) == networks | width | {"SubsetEnsemble Model", "RL Ticket Model"}
+              and broke("keno", only) == broke("lotto", only) == networks | width | metas | set(_VOTES) | {"RL Ticket Model", "HybridStatisticalModel", "XGBoost Model", "LightGBM Model", "CatBoost Model"},
+              f"the build's rows on each kind of game: {built}")
         # a ticket rewritten after its draw closed is no live ticket, also on the newest day
         day_file("vikinglotto", date(2026, 12, 23), "2026-12-30T21:00:00+00:00", "vote")
         check("methods" not in noted({"version": VERSION, "games": {"vikinglotto": _new_entry(None)}})["vikinglotto"],
@@ -1896,11 +1966,14 @@ def _self_check():
                  for t in node.targets if getattr(t, "id", None) in ("METHODS_KEY", "METHODS_SINCE")}
     check(marks == {"METHODS_KEY": "methods", "METHODS_SINCE": [c["stamp"] for c in METHOD_CHANGES if c.get("stamp")][-1]},
           f"the newest METHOD_CHANGES line with a stamp reads the one the vote rows carry (a new METHODS_SINCE needs a line): {marks}")
-    for row, module, constant in (("GNN Model", "GNN.py", "GRAPH_METHOD"), ("Transformer Model", "TransformerModel.py", "READER_METHOD"), ("TCN Base Model", "TCN.py", "READER_METHOD")):
+    for row, module, constant in (("GNN Model", "GNN.py", "GRAPH_METHOD"), ("Transformer Model", "TransformerModel.py", "READER_METHOD"), ("TCN Base Model", "TCN.py", "READER_METHOD"),
+                                  ("UnifiedLstmTcn Model", "UnifiedLstmTcn.py", "READER_METHOD"),
+                                  ("UnifiedLstmTcn Model", "UnifiedLstmGruTcn.py", "READER_METHOD"),    # one line, one date for the three
+                                  ("UnifiedLstmTcn Model", "AutoencoderAnomaly.py", "READER_METHOD")):
         with open(os.path.join(root, "src", module)) as handle:
             method = [node.value.value for node in ast.parse(handle.read()).body if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == constant]
         check(method == [[c["mark"][1] for c in METHOD_CHANGES if c.get("mark", ("",))[0] == row][-1]],
-              f"the newest line of the {row} reads the method its code writes (a new {constant} needs a line): {method}")
+              f"the newest line of the {row} reads the method src/{module} writes (a new {constant} needs a line): {method}")
     check(set(SERVED_AT_START) == {g for g in GAMES if kind_of(g) != "market"} and all(set(v) <= set(SERVED_ROWS) for v in SERVED_AT_START.values())
           and len({c["id"] for c in METHOD_CHANGES}) == len(METHOD_CHANGES) and all(set(c["rows"]) <= {"set", "pick3", "joker", "market"} | set(GAMES) for c in METHOD_CHANGES),
           "the change and parameter tables name known games and rows")

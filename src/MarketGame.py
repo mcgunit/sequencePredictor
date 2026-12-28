@@ -50,9 +50,9 @@ import numpy as np
 from datetime import date, datetime, timedelta, timezone
 
 try:
-    from src.MarketData import aligned_returns, closes, instruments, base_market, is_week_game, is_month_game, is_period_game, WEEK_MARKETS
+    from src.MarketData import aligned_returns, closes, instruments, missing_sessions, base_market, is_week_game, is_month_game, is_period_game, WEEK_MARKETS
 except ImportError:  # imported from within src/
-    from MarketData import aligned_returns, closes, instruments, base_market, is_week_game, is_month_game, is_period_game, WEEK_MARKETS
+    from MarketData import aligned_returns, closes, instruments, missing_sessions, base_market, is_week_game, is_month_game, is_period_game, WEEK_MARKETS
 
 K_BINS = 10          # digits 0..9, like pick3
 MIN_HISTORY = 250    # returns an instrument needs before its first day can be binned (about a trading year)
@@ -564,6 +564,13 @@ def refresh(conn, market, folder, k=K_BINS, min_history=None, log=print, now=Non
     if not game_days:
         log(f"{market}: not enough aligned history to cut a game (need more than {min_history} common {period_word(market)})")
         return [], []
+    if market == base_market(market):
+        # said once, for the day game: its week and month games are cut from the same days (2026-12-28)
+        missing = missing_sessions(conn, market, EURONEXT_CLOSED)
+        if missing:
+            newest = ", ".join(f"{day} ({', '.join(lacking)})" for day, lacking in sorted(missing.items())[-5:])
+            log(f"{market}: WARNING {len(missing)} session(s) not every instrument has a bar for - left out for all of them, and "
+                f"the day after covers both: {'the newest ' if len(missing) > 5 else ''}{newest}")
     conn.executescript(GAME_SCHEMA)
     previous_first = conn.execute("SELECT MIN(date) FROM game_days WHERE market = ?", (market,)).fetchone()[0]
     if previous_first and previous_first != game_days[0]["date"]:
@@ -743,6 +750,19 @@ def _self_check():
     store_game_days(conn_w, "cryptoweek", week_days, week_symbols)
     assert latest_edges(conn_w, "cryptoweek")["date"] == week_days[-1]["date"] and latest_edges(conn_w, "crypto")["date"] == daily_w[-1]["date"], "the two games keep separate game days"
     assert build_game(conn_w, "cryptoweek", k=10)[0] == [], "with the real history floor 420 days are too few weeks for a week game"
+    # a day one instrument lacks is dropped for all of them, and refresh says so once, with its name (2026-12-28); a week
+    # game cut from the same days does not repeat it, and a whole store says nothing
+    def said_by(market, floor):
+        said = []
+        with tempfile.TemporaryDirectory() as out:
+            days_cut, _ = refresh(conn_w, market, out, min_history=floor, log=said.append)
+        return {d["date"] for d in days_cut}, [line for line in said if "session(s)" in line]
+    assert said_by("crypto", 250)[1] == []
+    conn_w.execute("DELETE FROM bars WHERE date = ? AND instrument_id = (SELECT id FROM instruments WHERE market = 'crypto' AND symbol = 'BNB')", (real_days[400],))
+    cut_days, lines = said_by("crypto", 250)
+    assert real_days[400] not in cut_days and real_days[401] in cut_days and lines == [
+        f"crypto: WARNING 1 session(s) not every instrument has a bar for - left out for all of them, and the day after covers both: {real_days[400]} (BNB)"], lines
+    assert said_by("cryptoweek", 10)[1] == []
     print(f"week game: {len(week_days)} Sunday-dated weeks cut from the same bars, each the sum of its days, stored next to the daily game")
 
     # 4. The yearly CSV files: Predictor's shape, newest first, round trip, stable.

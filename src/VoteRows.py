@@ -67,9 +67,11 @@ VOTE_EXCLUDED_ROWS = frozenset({"OrderStatistics Baseline"})
 # made on those says nothing about the rows as they are now, so HyperoptEnsemble.py never scores such a day and
 # serves the plain vote until the stamped days are METHODS_MIN_COVERAGE of its window - that is, until the day
 # files are rebuilt (Predictor.py -r writes the stamp like a live run) or the window has filled with new days.
-# A later change of method that makes the stored tickets stale again: move the date.
+# A later change of method that makes the stored tickets stale again: move the date. Moved on 2026-12-28 (the third
+# audit's fixes: the boosting ticket, three networks, the trained rows' columns): one to five days a game had the earlier
+# date by then and the plain vote was served everywhere, so the move changed no selection.
 METHODS_KEY = "methods"
-METHODS_SINCE = "2026-12-22"
+METHODS_SINCE = "2026-12-28"
 METHODS_MIN_COVERAGE = 0.8
 
 # The gate record's out-of-sample score of what a row serves (src/TuningGate.py, the selection-aware gate of

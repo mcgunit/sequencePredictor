@@ -386,6 +386,8 @@ function q2Of(record) {
     bandK: r2(d.bandK),
     seeds: d.repetitions, windowsTest: d.windowsTest, fewWindows: d.windowsTest !== null && d.windowsTest < d.fewWindows, minWindows: d.fewWindows,
     window: d.window, drawsCap: d.draws, drawsUsed: q2DrawsUsed(record, d.window), quantum: d.quantum, at: isoUtc(d.generatedAt),
+    // a market's direct test on the size of moves (2026-12-28), only when the record has one
+    ...(d.direct ? { direct: d.direct } : {}),
   };
 }
 
@@ -587,7 +589,8 @@ function controlsOverview(inputs, report, now = new Date()) {
       q2: { metric: 'best 0.5 + |AUC - 0.5| of the classifier suite, mean over seeds (rule 4, from 22 Dec 2026 on; the best AUC before)', axis: [0.5, 1.0], fewWindows: controls.FEW_WINDOWS,
         rule: 'above = the real mean above the null bound (null mean + k sd: the 97.7% bound for one fair run, k from the seed count: 2.19 at 20) '
           + `and above the shuffled control's bound (shuffled mean + k sd, the same way; from 22 Nov 2026 on plus two standard errors of that bound); too few draws under ${controls.FEW_WINDOWS} test windows, `
-          + 'fixed by the history before the run; failed when a comparison scored fewer than 2 seeds' },
+          + 'fixed by the history before the run; cannot be decided when a bound is not under 1, the highest score there is; failed when a comparison scored fewer than 2 seeds. '
+          + 'Rule 5, the markets from 28 Dec 2026 on: the same on the logit scale' },
       fc: { share: "the noise columns' share of training importance", chanceShare: 'noise columns / (base-model columns + noise columns)',
         auc: '[held-out AUC without noise, with noise]', variants: Object.fromEntries(Object.entries(VARIANT_CODE).map(([k, c]) => [c, controls.VARIANT_LABELS[k] || k])) },
       rows: { score: 'mean log-score difference per draw against the reference (GARCH) and uniform, 95% interval', pnl: 'left out: price units' },
@@ -653,7 +656,7 @@ function q2Full(rec) {
       shuffledMean: r4(v.shuffled_max_of_suite_mean), shuffledSd: r4(v.shuffled_max_of_suite_sd), thresholdExact: r4(d.threshold), shuffledK: r2(d.shuffledK),
       seedsScored: scored ? { real: num(scored.real), null: num(scored.null), shuffled: num(scored.shuffled) } : null,
       perSeed: { real: list(v.per_seed_real).map(r4), null: list(v.per_seed_null).map(r4), shuffled: list(v.per_seed_shuffled).map(r4) },
-      aboveBand: Boolean(v.above_null_band), survivesShuffled: Boolean(v.survives_marginals_control),
+      aboveBand: Boolean(v.above_null_band), survivesShuffled: Boolean(v.survives_marginals_control), scale: d.scale,
       // rule 4 (2026-12-23 on the page): the held-out windows that share no draw, and what a "within" rules out - the
       // smallest planted bias of each kind this experiment saw in `share` of the planted histories (null: not measured
       // for this game, or a record from before)
@@ -751,6 +754,8 @@ function learningOf(m) {
 }
 // Two facts beside the verdict (src/LearningCheck.py, 25 Dec 2026), only when the check carries them: spread, how far a
 // probability moves between two validation windows, and bestCase, the smallest pattern a perfect reader could show there.
+// A third on the set games (2026-12-28): inputReading, whether the numbers the row leans towards are the ones drawn - z
+// over `draws` windows, reads (z above 3), and the shares of the drawn numbers in its own and in the most frequent top.
 function movesOf(c) {
   const out = {};
   const pick = (v, keys) => (v && typeof v === 'object' && keys.every((k) => typeof v[k] === 'number' && Number.isFinite(v[k])) ? Object.fromEntries(keys.map((k) => [k, v[k]])) : null);
@@ -758,6 +763,8 @@ function movesOf(c) {
   const bestCase = pick(c.bestCase, ['rho', 'chance', 'fair']);
   if (spread) out.spread = spread;
   if (bestCase) out.bestCase = bestCase;
+  const reading = pick(c.inputReading, ['z', 'rowHit', 'countsHit', 'draws']);
+  if (reading && typeof c.inputReading.reads === 'boolean') out.inputReading = { ...reading, reads: c.inputReading.reads };
   return out;
 }
 // A deep-learning row's newest training record (src/WeightsStamp.py, 2026-12-22), as Helpers.py writes it on the row's
@@ -777,6 +784,8 @@ function trainedOf(m) {
     epochs: count(t.epochs), cumulativeEpochs: count(t.cumulativeEpochs), runs: count(t.runs), freshStart: day(t.freshStart), countedFrom: day(t.countedFrom),
     fittedThrough: day(t.fittedThrough), warmStart: t.warmStart === true, liveWeights: t.liveWeights !== false, restored: t.restored === true,
     validationShare: typeof t.validationShare === 'number' && Number.isFinite(t.validationShare) ? t.validationShare : null, date: day(t.date),
+    // this run also tried a fresh start and kept the better of the two (2026-12-28, src/WeightsStamp.py)
+    ...(t.challenge && (t.challenge.kept === 'fresh' || t.challenge.kept === 'stored') ? { challenge: t.challenge.kept } : {}),
   };
 }
 // The numbers of a check on the training draws (src/LearningCheck.check_training, 20 Dec 2026), passed small: a few
@@ -1156,7 +1165,7 @@ function randomnessOf(game, info, q2Record, full = false) {
     if (tests[key].p < falseAlarm) reasons.push(key);
   });
   if (ae && ae.judged) { canRing.push('ae'); if (ae.alert) reasons.push('ae'); }
-  if (q2 && !['too few draws', 'failed'].includes(q2.status)) { canRing.push('q2'); if (q2.status === 'above') reasons.push('q2'); }
+  if (q2 && !['cannot be decided', 'too few draws', 'failed'].includes(q2.status)) { canRing.push('q2'); if (q2.status === 'above') reasons.push('q2'); }
   return {
     game, group: groupOf(game), unit: UNIT[game], status: reasons.length ? 'watch' : canRing.length ? 'quiet' : 'untested', reasons, canRing,
     window: rw ? num(rw.window) : null, drawsTotal: rw ? num(rw.draws_total) : null,
@@ -1192,7 +1201,7 @@ const RANDOMNESS_META = {
   window: 'the newest scored draws (window); pick3 and Joker+ per digit position, the smallest p corrected for the positions',
   figures: 'entropy and KL are figures without a tripwire (until 22 Dec 2026: entropy under 0.95, KL above 0.1 - out of reach on the set games); KL vs history is against the draws before the window',
   // what the autoencoder's watch ranks, which way is which, and its rate
-  ae: 'the newest draw\'s reconstruction NLL ranked among the scored draws: it rings when it is the lowest (the draw easiest to reconstruct, a predictability spike) or the highest (a draw unlike the others) - 2 chances in the pool on draws without order; a ring belongs to its draw and is counted once, a re-cut history restarts the count; market days hang together, so a market rings more often than stated',
+  ae: 'the newest draw\'s reconstruction NLL ranked among the scored draws: it rings when it is the lowest (the draw easiest to reconstruct, a predictability spike) or the highest (a draw unlike the others) - 2 chances in the pool on draws without order, and on EuroDreams, Vikinglotto and the crypto week game 1.3 to 1.7% of draws, nearly always as the highest, because the newest draw is ranked among draws the network trained on; a ring belongs to its draw and is counted once, a re-cut history restarts the count; market days hang together, so a market rings more often than stated',
   aeOld: `the rule until 22 Dec 2026: the most negative rolling z of its reconstruction NLL over the last ${AE_OLD_WINDOW} draws, alert under ${AE_OLD_Z} - one crossing held for ${AE_OLD_WINDOW} draws, no stated rate; shown as that rule read it and counted as no ring`,
   modelKl: 'KL(predicted || real) over the window; no reference value', q2: 'the weekly controlled test (Controls page)', fewWindows: controls.FEW_WINDOWS };
 const randomnessGames = (report) => GAMES.filter((g) => { const info = gameInfo(report, g); return info && (info.randomnessWatch || info.anomalyWatch); });
@@ -1297,7 +1306,8 @@ function readingOf(game, input, report) {
     // rule: the verdict version the status was read under (2 from the 1 Nov 2026 run on; a reading without it was read
     // under 1) - a run of weeks stops at a change of rule (streakOf); thresholdSe and shuffledThreshold: version 2 only
     return v && { status: v.status, rule: v.rule, real: v.real, shuffled: v.shuffled, shuffledThreshold: v.shuffledThreshold, threshold: v.threshold,
-      thresholdSe: v.thresholdSe, seeds: v.seeds, windowsTest: v.windowsTest, window: v.window, drawsUsed: v.drawsUsed, at: v.at };
+      thresholdSe: v.thresholdSe, seeds: v.seeds, windowsTest: v.windowsTest, window: v.window, drawsUsed: v.drawsUsed, at: v.at,
+      ...(v.direct ? { direct: v.direct } : {}) };
   });
   const fc = guarded(errors, 'fc', () => {
     if (!input.fc) return null;
@@ -1391,7 +1401,8 @@ function stateOf(part, entry) {
     const followed = q0Names(x, ['running', 'stopped']);
     return `confirmed: ${confirmed.join(', ') || 'none'} · followed: ${followed.join(', ') || 'none'}`;
   }
-  if (part === 'q2') return x.status || null;
+  // a stored week whose shuffled bound was out of reach reads as such, whatever it was called then (controls.js, 2026-12-28)
+  if (part === 'q2') return controls.boundOutOfReach(x.status, x.shuffledThreshold) ? 'cannot be decided' : x.status || null;
   if (part === 'fc') return list(x.variants).map((v) => `${v.key} ${VERDICT_SHORT[v.verdict] || v.verdict}`).join(' · ');
   if (part === 'rows') {
     const ref = shortRow(x.reference);

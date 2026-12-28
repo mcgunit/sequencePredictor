@@ -357,12 +357,12 @@ function Q2Section({ d }: { d: ControlsGameView }) {
     <Section
       title="Q2 randomness"
       aside={
-        q.status === 'too few draws' || q.status === 'failed' ? (
+        q.status === 'too few draws' || q.status === 'failed' || q.status === 'cannot be decided' ? (
           <Chip kind={q.status === 'failed' ? 'flat' : 'dim'}>{q.status}</Chip>
         ) : (
           <>
             <Chip kind={q.aboveBand ? 'hi' : 'flat'}>{q.aboveBand ? 'above the band' : 'within the band'}</Chip>
-            <Chip kind={q.survivesShuffled ? 'hi' : 'flat'}>{q.survivesShuffled ? 'beats shuffled' : 'not above shuffled'}</Chip>
+            <Chip kind={q.survivesShuffled ? 'hi' : 'flat'}>{q.survivesShuffled ? 'beats shuffled' : 'not clearly above shuffled'}</Chip>
           </>
         )
       }
@@ -382,6 +382,9 @@ function Q2Section({ d }: { d: ControlsGameView }) {
         {q.rule >= 2
           ? `Shuffled control: bound ${fixed(q.shuffledThreshold)} (shuffled mean + ${q.shuffledK !== null ? fixed(q.shuffledK, 2) : DASH} sd, the same bound from its own seeds${q.rule >= 3 ? ', plus two standard errors of that bound: it moves by about one from run to run' : ''}) - above needs the real mean past it as well as past the threshold.`
           : 'Shuffled control under the old rule: the real mean against the shuffled mean itself.'}
+        {q.scale === 'logit' ? ' The means and bounds are worked out on the logit scale and given back as AUCs, since a score stops at 1.' : ''}
+        {q.status === 'above band, not shuffled' ? ' The real draws differ from fair ones; whether their order adds to it, this test cannot tell.' : ''}
+        {q.status === 'cannot be decided' ? ' A bound is not under 1, the highest score there is, so no draws could have passed it: this record says nothing either way.' : ''}
         {q.status === 'failed'
           ? ` Failed: a comparison scored fewer than 2 seeds${scored ? ` (real ${scored.real ?? DASH}, null ${scored.null ?? DASH}, shuffled ${scored.shuffled ?? DASH} of ${q.seeds ?? DASH})` : ''}, so there is no band - the run's log says why.`
           : ''}
@@ -393,6 +396,13 @@ function Q2Section({ d }: { d: ControlsGameView }) {
         </p>
       ) : q.rule >= 4 && q.status === 'within' ? (
         <p className="line">What &ldquo;within&rdquo; rules out was not measured for this game.</p>
+      ) : null}
+      {q.direct ? (
+        <p className="line">
+          Size of moves, a direct test beside Q2: from one {perUnit(d.unit)} to the next it {q.direct.clusters ? <b>clusters</b> : 'shows no clustering'}, correlation{' '}
+          {fixed(q.direct.size)} (p {pText(q.direct.p)}; seen from {fixed(q.direct.sees)} on; {count(q.direct.draws, d.unit)}, shuffled inside stretches of{' '}
+          {q.direct.block ?? DASH} so that a slow drift is not counted). It says nothing about up or down.
+        </p>
       ) : null}
       <div className="lanes">
         <div className="lane axrow">
@@ -610,7 +620,7 @@ function RowsSection({ d }: { d: ControlsGameView }) {
               {r.frequency ? ` · frequencies: ${r.frequency.replace(/_/g, ' ')}` : ''}
               {r.hmmFeatures ? ` · HMM features ${r.hmmFeatures}` : ''}
               {/* the bootstrap's block in game days (21 Dec 2026; a report from before resampled them singly and has none) */}
-              {r.bootstrapBlock !== null ? ` · bootstrap blocks of ${r.bootstrapBlock} ${r.bootstrapBlock === 1 ? perUnit(d.unit) : units(d.unit)}` : ''} · {stamp(r.at)}
+              {r.bootstrapBlock !== null ? ` · intervals over blocks of ${r.bootstrapBlock} ${r.bootstrapBlock === 1 ? perUnit(d.unit) : units(d.unit)}` : ''} · {stamp(r.at)}
             </p>
             <Scroll>
               <table className="tbl">
@@ -723,8 +733,8 @@ function RowsSection({ d }: { d: ControlsGameView }) {
               <summary>How to read this table</summary>
               <p>
               Mean log-score difference per {perUnit(d.unit)} against {reference}, against uniform and against the frequencies, with a 95% interval: a row
-              beats {reference} only when the whole interval is above zero. In reports from 21 Dec 2026 on, the interval resamples runs of consecutive{' '}
-              {units(d.unit)} rather than single ones, since a good or bad stretch carries over from one {perUnit(d.unit)} to the next. Each column holds
+              beats {reference} only when the whole interval is above zero. The interval is read on runs of consecutive{' '}
+              {units(d.unit)} rather than single ones (since 21 Dec 2026; a Student&apos;s t on the runs&apos; means since 28 Dec), since a good or bad stretch carries over from one {perUnit(d.unit)} to the next. Each column holds
               many rows at once: about one in forty reads better by chance alone.{r.floor !== null ? ` A probability under ${r.floor} is scored as ${r.floor}.` : ''} Hit
               rates over the same {units(d.unit)}: the exact bin, the bin or a neighbour, and the direction. Profit and loss is left out (price units). Market
               rows are the market models, lottery rows the lottery models run on this market, baselines the random and frequency picks. A row that gives some

@@ -1,6 +1,6 @@
 import { Fragment, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { getAdminControls, getAdminSignals, type ControlsView, type GameControls, type PartHistory } from '../../api';
+import { getAdminControls, getAdminSignals, type ControlsView, type GameControls, type PartHistory, type SizeCluster } from '../../api';
 import { DASH, count, dayYear, fixed, perUnit, range, short, signedFixed, span, stamp, weekday } from '../../format';
 import { useLoad } from '../../hooks/useLoad';
 import { useDrawerParam } from '../../hooks/useUrlState';
@@ -80,6 +80,7 @@ function Tiles({ d }: { d: ControlsView }) {
   const t = d.tiles;
   const games = d.groups.flatMap((g) => g.games);
   const q2Above = (group: string) => d.groups.find((g) => g.name === group)?.games.filter((g) => g.q2?.status === 'above').length ?? 0;
+  const undecided = games.filter((g) => g.q2?.status === 'cannot be decided').map((g) => g.game);
   const rowsGames = games.filter((g) => g.rows);
   const scored = rowsGames.reduce((s, g) => s + (g.rows?.rowsScored ?? 0), 0);
   const reference = short(rowsGames[0]?.rows?.reference ?? 'GARCH Model');
@@ -103,6 +104,7 @@ function Tiles({ d }: { d: ControlsView }) {
           joinParts([`lottery ${q2Above('Lottery')}`, seedsText(t.q2.seeds.Lottery), `markets ${q2Above('Markets')}`, seedsText(t.q2.seeds.Markets)]),
           absent(t.q2.missing, t.q2.unreadable, 'record'),
           t.q2.tooFewGames.length ? `${t.q2.tooFewGames.length} too few draws, under ${d.meta.q2.fewWindows ?? DASH} test windows (${t.q2.tooFewGames.join(', ')})` : '',
+          undecided.length ? `${undecided.length} cannot be decided: the bound is out of reach (${undecided.join(', ')})` : '',
           t.q2.failedGames.length ? `${t.q2.failedGames.length} failed: a comparison scored under 2 seeds (${t.q2.failedGames.join(', ')})` : '',
           span(t.q2.from, t.q2.at),
         ]}
@@ -305,9 +307,15 @@ function Q0Group({ name, games, rankingAt, onOpen }: { name: string; games: Game
 }
 
 // --- Q2 -------------------------------------------------------------------------------
-const Q2_CHIP: Record<string, 'hi' | 'dim' | 'flat'> = { above: 'hi', 'too few draws': 'dim', within: 'flat', 'above band, not shuffled': 'flat', failed: 'flat' };
+const Q2_CHIP: Record<string, 'hi' | 'dim' | 'flat'> = { above: 'hi', 'too few draws': 'dim', within: 'flat', 'above band, not shuffled': 'flat', 'cannot be decided': 'dim', failed: 'flat' };
 // "± 0.019" after a threshold read under rule 2 (27 Oct 2026); nothing after an older one, which has no error
 const pmText = (x: number | null) => (x === null ? '' : ` ± ${fixed(x)}`);
+
+// a market's direct test on the size of moves, in one line (2026-12-28): a known fact beside Q2, no signal
+const clusterText = (c: SizeCluster) =>
+  c.clusters
+    ? `size of moves clusters: ${fixed(c.size, 2)} (p ${pText(c.p)}) · says nothing about up or down`
+    : `size of moves: no clustering shown (p ${pText(c.p)}${c.sees !== null ? `, seen from ${fixed(c.sees, 2)} on` : ''})`;
 
 function Q2Card({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void }) {
   const [lo, hi] = d.meta.q2.axis;
@@ -328,9 +336,12 @@ function Q2Card({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void })
           planted bias the test sees. Tick: the threshold, the highest
           AUC one more run of fair draws against fair draws should reach - the null mean + k sd, the 97.7% bound for one run, with k from the seed count (2.19
           at 20 seeds, wider on fewer); the short line through it is its own uncertainty (± its standard error), the shaded part the null band. Hollow dot: the
-          real draws reordered, which keeps every frequency and destroys time order (for a market the returns are reordered and the bins re-cut from them, so
-          its bin frequencies move a little); the faint tick is its bound, worked out the same way. A game is above when its dot is right of both ticks. Too few
-          draws: under {d.meta.q2.fewWindows ?? DASH} test windows, fixed by the history&apos;s length before the run - the band there is too wide to show
+          real draws reordered, which keeps every frequency and destroys time order (for a market the returns are reordered, inside the part trained on and
+          inside the part held out, and the bins re-cut from them); the faint tick is its bound, worked out the same way. A game is above when its dot is right
+          of both ticks. Right of the first only: the real draws differ from fair ones, but whether their order adds to it Q2 cannot tell. Cannot be decided: a
+          bound is out of reach, since no score is higher than 1. For the markets the means and bounds are worked out on the logit scale from the first run
+          after 28 Dec 2026 on, so those records are not compared with older ones. Size of moves (markets): a direct test beside Q2 of whether large moves
+          follow large ones - known volatility clustering, which says nothing about up or down. Too few draws: under {d.meta.q2.fewWindows ?? DASH} test windows, fixed by the history&apos;s length before the run - the band there is too wide to show
           anything. Failed: a comparison scored fewer than 2 seeds, so there is no band. A record from before 1 Nov 2026 was read under the old rule (null mean
           + 2 sd of 3 seeds, 5 for the markets) and has no ± and no shuffled bound. {seedsText(d.tiles.q2.seeds.Lottery)} for lottery games,{' '}
           {seedsText(d.tiles.q2.seeds.Markets)} for markets. The suite: logistic regression, an RBF SVM, a random forest, gradient boosting and a small network,
@@ -390,7 +401,9 @@ function Q2Card({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void })
                   ? `too few draws · ${q.windowsTest ?? DASH} test windows (under ${q.minWindows ?? DASH})`
                   : q.status === 'failed'
                     ? 'failed: a comparison scored under 2 seeds'
-                    : '';
+                    : q.status === 'cannot be decided'
+                      ? 'no score could have passed the bound'
+                      : '';
               return (
                 <div key={g.game} className={few ? 'q2r dim' : 'q2r'}>
                   <span className="g">
@@ -422,6 +435,7 @@ function Q2Card({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void })
                       {q.shuffledThreshold !== null ? `, bound ${fixed(q.shuffledThreshold)}` : ''} · {q.seeds ?? DASH} seeds
                       {q.status === 'too few draws' ? '' : ` · ${q.windowsTest ?? DASH} test windows`}
                     </small>
+                    {q.direct ? <small>{clusterText(q.direct)}</small> : null}
                   </span>
                 </div>
               );

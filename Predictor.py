@@ -620,6 +620,13 @@ def memoriseDlModels():
 # layers, at most 64 units), with no dropout, no L2 and no label smoothing.
 MEMORISE_UNITS = 64
 MEMORISE_LAYERS = 1
+# ... and how it is trained (2026-12-28). Until then a memorise row kept its row's learning rate and batch, tuned for a
+# row that must not fit its draws: at 0.00001 (Keno's UnifiedLstmTcn) or a batch of 4 (the LSTM: 8 epochs in the budget)
+# it ended on the frequencies, and played them under the name Memorise. 0.001 with 64 gave every training draw back in
+# 100 epochs or fewer on Lotto's and Keno's UnifiedLstmTcn and Pick3's and Keno's UnifiedLstmGruTcn; 0.002 and 0.003
+# left Lotto's UnifiedLstmTcn on one ticket. Not on Keno's LSTM: 14% after 100 epochs, and its row says that it did not memorise.
+MEMORISE_LEARNING_RATE = 0.001
+MEMORISE_BATCH = 64
 
 
 def applyMemorise(model, repoPath, folder, kind):
@@ -631,6 +638,8 @@ def applyMemorise(model, repoPath, folder, kind):
     model.setLoadModelWeights(False)
     model.setDropout(0.0)
     model.setL2Regularization(0.0)
+    model.setLearningRate(MEMORISE_LEARNING_RATE)
+    model.setBatchSize(MEMORISE_BATCH)
     if kind == "lstm":
         model.setApplyLabelSmoothing(False)
         model.setNumberOfLSTMLayers(MEMORISE_LAYERS)
@@ -670,6 +679,23 @@ def enabledMemoriseDlCount(bestParams_json_object, fullAi, name=None):
     return count
 
 
+def watchMemorise(model):
+    """
+    Keeps what a memorise row's training was given, for its "memorised" share (2026-12-28): returns a function that reads
+    the trained network on its own training windows after run() (src/LearningCheck.memorised_share), or None. Through
+    train_model, which every row class has, so no network file knows of it.
+    """
+    from src.LearningCheck import memorised_share
+    seen, train = {}, model.train_model
+
+    def watched(net, windows, targets, *args, **kwargs):
+        history = train(net, windows, targets, *args, **kwargs)
+        seen.update(net=net, windows=windows, targets=targets, epochs=len(history.history.get("loss", [])))
+        return history
+    model.train_model = watched
+    return lambda: memorised_share(seen["net"], seen["windows"], seen["targets"], seen["epochs"]) if seen else None
+
+
 def runMemoriseDeepLearningRows(dlRows, repoPath, name, dataPath, skipLastColumns, bestParams_json_object,
                                 skipRows=0, years_back=None, specialColumnCount=0, fullAi=True, onModelDone=None):
     """
@@ -677,6 +703,7 @@ def runMemoriseDeepLearningRows(dlRows, repoPath, name, dataPath, skipLastColumn
     and window, on a FRESH instance (the shared instances keep their settle configuration), made shallow and
     unregularised by applyMemorise and trained from new weights until DL_MEMORISE_SECONDS run out. Runs after
     every settle row, so a deadline kill costs a memorise row first. Each row in its own try/except.
+    The row says whether it did memorise: "memorised", as the boosting twins' (2026-12-28, watchMemorise).
     """
     if not memoriseRowsEnabled(bestParams_json_object, name):
         return dlRows
@@ -697,6 +724,7 @@ def runMemoriseDeepLearningRows(dlRows, repoPath, name, dataPath, skipLastColumn
             else:
                 configureUnifiedModel(model, key, defaults, bestParams_json_object, None)
             applyMemorise(model, repoPath, folder, kind)
+            memorised = watchMemorise(model)
             latest_raw_predictions, rowLabels = model.run(
                 name, skipLastColumns, skipRows=skipRows,
                 years_back=rowYearsOfHistory(bestParams_json_object, None if kind == "lstm" else key, years_back),
@@ -707,8 +735,19 @@ def runMemoriseDeepLearningRows(dlRows, repoPath, name, dataPath, skipLastColumn
                 kenoSubsetSizes=getKenoSubsetSizes(name, bestParams_json_object),
                 learningCheck=getattr(model, "last_learning_check", None),
                 trainingRecord=getattr(model, "last_training_record", None))
+            check = None
+            try:
+                check = memorised()
+            except Exception as e:
+                print(f"No training check for {rowName}: {e}")
+            if check:
+                print(f"{rowName}: {'memorised' if check['ok'] else 'DID NOT MEMORISE'} - gives back {check['accuracy']:.0%} of "
+                      f"its training draws' values (worst position {check['lowest']:.0%}, the most frequent values "
+                      f"{check['counts']:.0%}) after {check['epochs']} epochs")
             for row in dlRows[before:]:
                 row["variant"], row["parent"] = rowVariants.MEMORISE, displayName
+                if check:
+                    row["memorised"] = check
             print(f"{rowName}: {time.time() - started:.0f}s")
         except Exception as e:
             print(f"Failed to perform {rowName} prediction: ", e)
@@ -841,7 +880,21 @@ def enabledDlModelCount(bestParams_json_object, fullAi):
     return count
 
 
-def dlChildDeadline(bestParams_json_object, fullAi, name=None):
+def dueFreshChallengers(repoPath, modelPath, bestParams_json_object, fullAi, name):
+    """
+    How many of the game's deep-learning rows try a fresh start in this run (2026-12-28, src/WeightsStamp.py): each
+    trains twice, so the child gets one more training budget for it.
+    """
+    from src import WeightsStamp as weightsStamp
+    folders = [os.path.join(repoPath, "data", "models", folder) if folder else modelPath
+               for _, useKey, _, folder, _ in LSTM_ROWS if fullAi and bestParams_json_object.get(useKey, True)]
+    folders += [os.path.join(repoPath, "data", "models", folder) for _, prefix, _, folder, defaults in UNIFIED_DL_MODELS
+                if (fullAi or not defaults.get("requiresFullAi", True))
+                and bestParams_json_object.get("use" + prefix[0].upper() + prefix[1:], True)]
+    return sum(1 for folder in folders if folder and weightsStamp.challenge_due(weightsStamp.read(weightsStamp.model_file(folder, name))))
+
+
+def dlChildDeadline(bestParams_json_object, fullAi, name=None, challengers=0):
     """
     Seconds the parent waits for the per-day DL child: --dl-timeout when
     given, else auto = enabled models x (--dl-model-seconds +
@@ -849,13 +902,14 @@ def dlChildDeadline(bestParams_json_object, fullAi, name=None):
     compilation, prediction and saving) + DL_CHILD_STARTUP_SECONDS for the
     TF import, CUDA init and the anomaly scores. None = no deadline: both
     budgets off (--dl-model-seconds 0 without --dl-timeout), the
-    pre-2026-09 behaviour.
+    pre-2026-09 behaviour. challengers: the rows that train a second time
+    from fresh weights in this run (dueFreshChallengers), a budget each.
     """
     if DL_TIMEOUT_SECONDS and DL_TIMEOUT_SECONDS > 0:
         return float(DL_TIMEOUT_SECONDS)
     if not DL_MODEL_SECONDS or DL_MODEL_SECONDS <= 0:
         return None
-    count = enabledDlModelCount(bestParams_json_object, fullAi)
+    count = enabledDlModelCount(bestParams_json_object, fullAi) + int(challengers)
     memorise = enabledMemoriseDlCount(bestParams_json_object, fullAi, name)
     return (count * (float(DL_MODEL_SECONDS) + DL_PER_MODEL_OVERHEAD_SECONDS)
             + memorise * (float(DL_MEMORISE_SECONDS or 0) + DL_PER_MODEL_OVERHEAD_SECONDS) + DL_CHILD_STARTUP_SECONDS)
@@ -933,7 +987,12 @@ def runDeepLearningStepInChild(name, dataPath, modelPath, skipLastColumns, bestP
     except Exception as e:
         print("Could not sweep the temporary weights folders: ", e)
     partialPath = os.path.join(cacheDir, f"dl_partial_{name}_{os.getpid()}_{time.time_ns()}.json")
-    deadline = dlChildDeadline(bestParams_json_object, fullAi, name)
+    try:
+        challengers = dueFreshChallengers(repoPath, modelPath, bestParams_json_object, fullAi, name)
+    except Exception as e:
+        print("Could not read which rows try a fresh start: ", e)
+        challengers = 0
+    deadline = dlChildDeadline(bestParams_json_object, fullAi, name, challengers)
     trainSeconds = float(DL_MODEL_SECONDS) if DL_MODEL_SECONDS and DL_MODEL_SECONDS > 0 else None
     print(f"Deep learning step for {name}: {enabledDlModelCount(bestParams_json_object, fullAi)} model(s), "
           f"{'no training budget' if trainSeconds is None else f'{trainSeconds:.0f}s training budget per model'}, "
@@ -1549,7 +1608,7 @@ def addRLTicketPrediction(listOfDecodedPredictions, dataPath, path, name,
     keno/pick3 payouts as reward, hit count elsewhere). Called last, after
     the ensemble row, so today's full vote is part of its features - and
     deliberately after numberFrequency so its own row doesn't feed back into
-    the votes it consumes. Pure numpy, ~1-2s, wall-clock capped, and its
+    the votes it consumes. Pure numpy, about 1-5 s, wall-clock capped, and its
     run() never raises (it degrades to vote-share ranking) - the try/except
     is for the surrounding plumbing. Shared by both places a day's rows are
     finalized (fresh daily prediction and history rebuild's second step).
@@ -2117,6 +2176,59 @@ def _self_check_deep_learning_rows():
     finally:
         UNIFIED_DL_MODELS, LSTM_ROWS, freshRetrainAsked, freshRetrainDone = real
 
+    # the memorise rows (2026-12-28): their own learning rate and batch whatever the row is served with, and the share of
+    # the training draws they give back on the row
+    class MemoriseStub(Stub):
+        def __init__(self, live=True):
+            super().__init__(live)
+            self.set = {}
+
+        def __getattr__(self, name):
+            if name.startswith("set") and name != "set":
+                return lambda *args: self.set.__setitem__(name, args[0] if args else None)
+            raise AttributeError(name)
+
+        def predict(self, windows, verbose=0):
+            return np.eye(10)[np.asarray(windows)[:, 0]] if self.set["setLearningRate"] == 0.001 else np.full((len(windows), 3, 10), 0.1)
+
+        def train_model(self, net, windows, targets, *args, **kwargs):
+            import types
+            return types.SimpleNamespace(history={"loss": [1.0] * 5})
+
+        def run(self, *args, **kwargs):
+            made.append(self)
+            windows = np.tile(np.arange(10), 30)[:, None, None] * np.ones((1, 1, 3), dtype=int)
+            self.train_model(self, windows, np.eye(10)[windows[:, 0]])
+            return super().run()
+    made = []
+    real = UNIFIED_DL_MODELS, LSTM_ROWS
+    realLstm = lstm
+    try:
+        UNIFIED_DL_MODELS = [(MemoriseStub(), "tcn", "TCN Base Model", "tcn_model", {})]
+        globals()["lstm"] = MemoriseStub()
+        slow = {"tcn_learningRate": 0.00001, "tcn_batchSize": 16, "learningRate": 0.005, "batchSize": 4, "num_lstm_layers": 1}
+        rows = runMemoriseDeepLearningRows([], "repo", "pick3", "data", 0, slow)
+        assert [r["name"] for r in rows] == ["LSTM Base Model · Memorise", "TCN Base Model · Memorise"], rows
+        assert all(m.set["setLearningRate"] == 0.001 and m.set["setBatchSize"] == 64 for m in made), [m.set for m in made]
+        assert all(r["memorised"] == {"accuracy": 1.0, "lowest": 1.0, "counts": 0.102, "epochs": 5, "ok": True} for r in rows), rows
+        # a row that tries a fresh start gets a second training budget before the child is killed
+        import tempfile
+        from src import WeightsStamp as weightsStamp
+        with tempfile.TemporaryDirectory() as root:
+            folder = os.path.join(root, "data", "models", "tcn_model")
+            os.makedirs(folder)
+            LSTM_ROWS = []
+            due = lambda: dueFreshChallengers(root, None, {}, True, "pick3")
+            assert due() == 0
+            for above, expected in ((6, 0), (7, 1)):
+                with open(weightsStamp.stamp_path(weightsStamp.model_file(folder, "pick3")), "w") as handle:
+                    json.dump({"fittedThrough": "2026-12-27", "aboveCounts": above}, handle)
+                assert due() == expected, (above, due())
+            assert dlChildDeadline({}, True, "crypto", 1) - dlChildDeadline({}, True, "crypto") == DL_MODEL_SECONDS + DL_PER_MODEL_OVERHEAD_SECONDS
+    finally:
+        UNIFIED_DL_MODELS, LSTM_ROWS = real
+        globals()["lstm"] = realLstm
+
     # the step that runs the child sweeps the temporary folders a killed child left behind (2026-12-23), before it
     # starts the next one
     import inspect
@@ -2381,7 +2493,9 @@ def marketRowsFor(name, dataPath, path, bestParams_json_object):
 # The statistical memorise rows (8 Nov 2026; src/RowVariants.py): the row's own configured model on the last
 # MEMORISE_WINDOW_DRAWS draws only, with nothing that pulls it back to the long-run counts - alpha 1 (the transitions
 # alone, no blend with the frequencies), every transition kept (min occurrences 1), no smoothing. It chases the
-# latest draws, the statistical counterpart of a network fitting its training draws.
+# latest draws, the statistical counterpart of a network fitting its training draws. PoissonMarkov is half of one
+# (2026-12-28): its Markov part gets these settings, its Poisson part - poissonMarkovWeight of the blend, 0.48 in the
+# code - has none of them and stays the plain count of those draws.
 MEMORISE_WINDOW_DRAWS = 30
 
 
@@ -2411,7 +2525,10 @@ def runStatisticalMemoriseRows(rows, name, skipRows, skipLastColumns, specialCol
         variantName = rowVariants.variant_name(rowName, rowVariants.MEMORISE)
         try:
             model = copy.deepcopy(instance)
+            # the chain sits inside two of the rows; PoissonMarkov's was left out until 2026-12-28, and on 30 draws its
+            # minimum of 5 dropped nearly every context: the part was a second count of the draws, not a chain
             targets = [model] + ([model.model] if isinstance(model, MarkovMonteCarlo) else [])
+            targets += [model.markov_model] if isinstance(model, PoissonMarkov) else []
             for target in targets:
                 if hasattr(target, "clear"):
                     target.clear()
@@ -2509,7 +2626,34 @@ def _self_check_served_defaults():
     finally:
         helpers.run_model_with_special_column = keptRunner
         module["marketRowsFor"] = keptMarket
+    _self_check_memorise_settings()
     print("Predictor served-defaults self-check OK")
+
+
+def _self_check_memorise_settings():
+    """
+    Every chain of the statistical memorise rows runs with alpha 1, a minimum of 1 and no smoothing (2026-12-28:
+    PoissonMarkov's Markov part kept 0.7 / 5 / 0.01), and the rows' own instances keep the settings they are served with.
+    """
+    keptRunner = helpers.run_model_with_special_column
+    ran = []
+    served = [(chain.alpha, chain.min_occurrences, chain.smoothing_factor) for chain in (markov, markovMcBase, poissonMarkov.markov_model)]
+    rows = [{"name": rowName} for rowName, _ in statisticalMemoriseModels()]
+    try:
+        helpers.run_model_with_special_column = lambda model, **kwargs: (ran.append(model), ([1, 2, 3], {}))[1]
+        runStatisticalMemoriseRows(rows, "pick3", 0, 0, 0, [], {"useMemoriseRows": True}, {})
+    finally:
+        helpers.run_model_with_special_column = keptRunner
+    assert len(ran) == len(statisticalMemoriseModels()) and len(rows) == 2 * len(ran), [row["name"] for row in rows]
+    chains = []
+    for model in ran:
+        chains += [model.model] if isinstance(model, MarkovMonteCarlo) else [model.markov_model] if isinstance(model, PoissonMarkov) else \
+            [model] if hasattr(model, "setAlpha") else []
+    assert len(chains) == 5, [type(chain).__name__ for chain in chains]
+    for chain in chains:
+        assert (chain.alpha, chain.min_occurrences) == (1.0, 1), (type(chain).__name__, chain.alpha, chain.min_occurrences)
+        assert getattr(chain, "smoothing_factor", 0.0) == 0.0, (type(chain).__name__, chain.smoothing_factor)
+    assert served == [(chain.alpha, chain.min_occurrences, chain.smoothing_factor) for chain in (markov, markovMcBase, poissonMarkov.markov_model)]
 
 
 def statisticalMethod(listOfDecodedPredictions, dataPath, path, name, skipRows=0, skipLastColumns=0, liveDay=True):
@@ -3477,9 +3621,12 @@ def boostingMethod(listOfDecodedPredictions, dataPath, path, name, skipRows=0, s
             model.setDataPath(dataPath)
             model.setModelPath(os.path.join(path, "data", "models", f"{prefix.lower()}_{name}_models"))
             # Positional games (Pick3, Joker+) - digits stay in drawn order,
-            # duplicates included. Every other game gets a sorted ticket of
-            # distinct numbers. Set explicitly each run: these are
-            # module-level singletons reused across games/history days.
+            # duplicates included. Every other game gets a ticket of distinct
+            # numbers: the most probable ones, since 2026-12-28 on the
+            # per-position rows too (src/BoostingBase.py _build_ticket: most
+            # probable first, the stars and the other specials from their own
+            # range). Set explicitly each run: these are module-level
+            # singletons reused across games/history days.
             model.setSortedPrediction(not isPositional)
             # This step runs single-process, but giving the library the
             # machine's cores was measured to be actively harmful on this

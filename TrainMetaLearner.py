@@ -16,7 +16,7 @@ from src.Backtester import Backtester
 from src.DataLoader import DataLoader
 from src.Helpers import Helpers
 from src.ModelFactory import BASE_MODEL_NAMES, build_models, expected_model_names, prepare_foundation_scores
-from src.QuantumModels import fit_quantum_kernel, fit_quantum_vqc, fit_classical_svm
+from src.QuantumModels import fit_quantum_kernel, fit_quantum_vqc, fit_classical_svm, ENCODING_SCALE_DEFAULT, SVM_GAMMA_DEFAULT
 from src.Calibration import calibration_report, describe as describe_calibration
 from src import ParamOverrides as paramOverrides
 from src.Lockbox import load as load_lockbox, split_rows as lockbox_split, describe as describe_lockbox, as_json as lockbox_json
@@ -155,8 +155,8 @@ def build_positional_training_table(rows, model_names, positions=PICK3_POSITIONS
     for row in rows:
         actual = [int(digit) for digit in (row.get("actual_ordered") or [])]
         # Normalized per slot (see Helpers.normalize_position_scores): keeps
-        # the learned weights independent of MarkovMonteCarlo's raw vote-count
-        # scale, which changes whenever markovMcNumSimulations is retuned.
+        # the learned weights independent of the raw scale of a slot's scores
+        # (MarkovMonteCarlo's score_positions are votes out of markovMcNumSimulations).
         position_scores = {name: helpers.normalize_position_scores(row.get(f"{name}_position_scores") or [])
                            for name in model_names}
         for pos in range(positions):
@@ -447,7 +447,12 @@ BASE_PARAM_PREFIXES = ("markov", "poisson", "laplace", "xgBoost", "foundation", 
 # file does not hold falls back to (src/ModelFactory.STATISTICAL_DEFAULTS). Production's code was at format 3 and its
 # tables at 2 on 23 Dec, but format 4 is in a commit of 22 Dec from before these changes: a checkout that ran it has
 # format-4 tables with the old columns.
-META_TABLE_FORMAT = 5
+# 6 (28 Dec 2026): columns changed under format 5 without a parameter changing - LaplaceMonteCarlo's score_numbers (the
+# exact expectation in place of one simulation), Markov's score_positions (the pair term over ordered pairs: the games
+# served with a pair weight) and MarkovMonteCarlo's (votes per 1,000 tickets whatever the number simulated). An artifact
+# of before keeps serving until its game is trained again: every column kept its unit (Laplace still sums to 900 a
+# position, the votes to 1,000 a ticket place, a slot's scores are normalised), so nothing is read on another scale.
+META_TABLE_FORMAT = 6
 
 # The label ranges a table's columns were collected under (2026-12-22). The base models take the game's label range
 # from Helpers - get_unique_labels for the main numbers (the support of the Bayesian rows' Dirichlet prior, the keys
@@ -727,7 +732,7 @@ def meta_learner_variants(dataset_name, bestParams):
         quantum_kernel_params = {
             "quantumKernel_nQubits": bestParams.get("quantumKernel_nQubits", 4),
             "quantumKernel_encodingLayers": bestParams.get("quantumKernel_encodingLayers", 2),
-            "quantumKernel_encodingScale": bestParams.get("quantumKernel_encodingScale", 1.0),
+            "quantumKernel_encodingScale": bestParams.get("quantumKernel_encodingScale", ENCODING_SCALE_DEFAULT),
             "quantumKernel_C": bestParams.get("quantumKernel_C", 1.0),
             "quantumKernel_maxTrainSamples": bestParams.get("quantumKernel_maxTrainSamples", 2000),
         }
@@ -741,7 +746,7 @@ def meta_learner_variants(dataset_name, bestParams):
         quantum_vqc_params = {
             "quantumVqc_nQubits": bestParams.get("quantumVqc_nQubits", 4),
             "quantumVqc_numLayers": bestParams.get("quantumVqc_numLayers", 2),
-            "quantumVqc_encodingScale": bestParams.get("quantumVqc_encodingScale", 1.0),
+            "quantumVqc_encodingScale": bestParams.get("quantumVqc_encodingScale", ENCODING_SCALE_DEFAULT),
             "quantumVqc_learningRate": bestParams.get("quantumVqc_learningRate", 0.05),
             "quantumVqc_epochs": bestParams.get("quantumVqc_epochs", 80),
             "quantumVqc_batchSize": bestParams.get("quantumVqc_batchSize", 128),
@@ -761,7 +766,7 @@ def meta_learner_variants(dataset_name, bestParams):
     if bestParams.get("useClassicalSvmMetaLearner", True):
         classical_svm_params = {
             "classicalSvm_nFeatures": bestParams.get("classicalSvm_nFeatures", 4),
-            "classicalSvm_gamma": bestParams.get("classicalSvm_gamma", "scale"),
+            "classicalSvm_gamma": bestParams.get("classicalSvm_gamma", SVM_GAMMA_DEFAULT),
             "classicalSvm_C": bestParams.get("classicalSvm_C", 1.0),
             "classicalSvm_maxTrainSamples": bestParams.get("classicalSvm_maxTrainSamples", 2000),
         }

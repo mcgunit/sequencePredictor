@@ -579,6 +579,15 @@ ok(JSON.stringify(lr('A Model')) === JSON.stringify({ verdict: 'counts-only', va
   const spread = { max: 0.0123, mean: 0.0011 }, bestCase = { rho: 0.04, chance: 0.136, fair: 0.1 };
   ok(JSON.stringify(one({ spread, bestCase }).spread) === JSON.stringify(spread) && JSON.stringify(one({ spread, bestCase }).bestCase) === JSON.stringify(bestCase), 'spread and bestCase reach the drawer');
   ok(!('spread' in one({})) && !('bestCase' in one({ bestCase: null, spread: { max: null, mean: 0 } })), 'a check without them, or with half of one, has neither');
+  // the second reading of a set game (2026-12-28): whole or not at all; null on a positional game
+  const inputReading = { z: 11.2, reads: true, rowHit: 0.3003, countsHit: 0.2888, draws: 716 };
+  ok(JSON.stringify(Object.entries(one({ inputReading }).inputReading).sort()) === JSON.stringify(Object.entries(inputReading).sort()) && one({ inputReading }).verdict === 'counts-only',
+    'the second reading reaches the drawer beside a counts-only verdict');
+  ok(!('inputReading' in one({ inputReading: null })) && !('inputReading' in one({ inputReading: { ...inputReading, z: null } })) && !('inputReading' in one({ inputReading: { ...inputReading, reads: 'yes' } })), 'half a reading is none');
+  // a run that also tried a fresh start says whose weights it kept; a record without one is as it was
+  const record = { epochs: 30, cumulativeEpochs: 30, runs: 1 };
+  ok(admin.modelsGame(((c) => { c.games.lotto.models.find((x) => x.name === 'A Model').training_record = { ...record, challenge: { kept: 'fresh', stored: 2.32, fresh: 2.305 } }; return c; })(JSON.parse(JSON.stringify(report))), 'lotto')
+    .rows.find((r) => r.row === 'A Model').trained.challenge === 'fresh', 'the training record says that a fresh start was kept');
 }
 ok(lr('Young Model').verdict === 'counts-only' && lr('Young Model').inputBlind === false && lr('Young Model').valLoss > lr('Young Model').baselineLoss && lr('Young Model').date === '2026-10-24'
   && lr('C Model').verdict === 'learns', 'the drawer: a memorising row reads counts-only without being input-blind; a row that learns says so');

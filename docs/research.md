@@ -86,7 +86,20 @@ RY angle encoding, scaled by encodingScale, with a CZ entangling ring,
 re-uploaded encodingLayers times (QuantumFeatureMap)
 ```
 
-`encodingScale` acts as the kernel bandwidth and rotation wrap-around control and is the one setting the tuner searches for the two quantum rows: four fixed values, 0.5 to 2.0 on the five set games and 0.1 to 2.0 on Pick3, Joker+ and the market games. The width is four qubits.
+The encoding uses four qubits. `encodingScale` is the bandwidth of the kernel: at a high value two training rows hardly overlap, every row is only like itself, and nothing learned carries over to a new day. It is the one setting the tuner searches for the two quantum rows, at 0.1, 0.2, 0.4 and 0.75 on every game.
+
+**The width is a decided value: 0.2 on every game, and a gamma of 0.05 for the classical control** (28 December 2026). Draws without a signal cannot tell one width from another, so no tuning on real draws can find it. It was measured with a planted signal: the score tables of all eleven games as they are, with the winning numbers redrawn from known scores. The share of the signal's AUC above 0.5 that each row recovers:
+
+| Row | At the decided width | At an earlier one |
+|---|---|---|
+| Quantum kernel | 0.82 at 0.2 | 0.41 at 1.0 |
+| VQC | 0.79 at 0.2 | 0.39 at 1.0 |
+| Classical SVM | 0.82 at gamma 0.05 | 0.79 at `scale`, 0.55 at 1.54 |
+
+- The two quantum rows were served at 0.25 to 2.0 until that date, mostly at 1.0 or more. At those widths they lose more than half of a signal. **Their results from before the retrain that follows this change are no evidence that a game or a market is random**, and neither is a comparison in which they did no better than their classical control. Pick3 is the exception in part: its rows ran at 0.45 and 0.25.
+- On tables without a plant all three rows read 0.50 on average.
+- The strength planted was high (0.8). What the rows see of a weaker signal was not measured.
+- The reduction to four components still costs something: a signal carried by one of some columns is recovered at about 0.7 instead of 0.9.
 
 ### The three classifiers
 
@@ -103,7 +116,7 @@ The rows rank, tune and gate on `rank_scores`: the SVM decision function for the
 - Artifacts trained before 21 December 2026 apply their stored libsvm sigmoid to the decision values in the same way, without libsvm's pairwise coupling, floored where it is inverted.
 - The VQC's probability is its own trained readout sigmoid, so its order equals its logit's.
 
-`python3 -m src.QuantumModels` (part of `npm test`) checks the parameter-shift gradient of every RZ and RY angle and both readout parameters against central finite differences of the training loss, and asserts that every angle has a live gradient.
+`python3 -m src.QuantumModels` (part of `npm test`) checks the parameter-shift gradient of every RZ and RY angle and both readout parameters against central finite differences of the training loss, and asserts that every angle has a live gradient. It also plants a signal in one column of a table shaped as Lotto's: at its default width each of the three rows has to recover at least 0.70 of it, at the old widths less than 0.60, and on fair outcomes it has to read 0.5 within 0.04.
 
 ### Parameters and artifacts
 
@@ -111,9 +124,9 @@ Hyperparameters are read from `bestParams_<game>.json`, with the module's defaul
 
 | Row | Keys (default) |
 |---|---|
-| Quantum kernel | `quantumKernel_nQubits` (4), `quantumKernel_encodingLayers` (2), `quantumKernel_encodingScale` (1.0), `quantumKernel_C` (1.0), `quantumKernel_maxTrainSamples` (2000) |
-| VQC | `quantumVqc_nQubits` (4), `quantumVqc_numLayers` (2), `quantumVqc_encodingScale` (1.0), `quantumVqc_learningRate` (0.05), `quantumVqc_epochs` (80), `quantumVqc_batchSize` (128) |
-| Classical SVM | `classicalSvm_nFeatures` (4), `classicalSvm_gamma` (`scale`), `classicalSvm_C` (1.0), `classicalSvm_maxTrainSamples` (2000) |
+| Quantum kernel | `quantumKernel_nQubits` (4), `quantumKernel_encodingLayers` (2), `quantumKernel_encodingScale` (0.2), `quantumKernel_C` (1.0), `quantumKernel_maxTrainSamples` (2000) |
+| VQC | `quantumVqc_nQubits` (4), `quantumVqc_numLayers` (2), `quantumVqc_encodingScale` (0.2), `quantumVqc_learningRate` (0.05), `quantumVqc_epochs` (80), `quantumVqc_batchSize` (128) |
+| Classical SVM | `classicalSvm_nFeatures` (4), `classicalSvm_gamma` (0.05), `classicalSvm_C` (1.0), `classicalSvm_maxTrainSamples` (2000) |
 
 A manual override set on the Parameters page replaces a tuned value; the artifact and the metrics file then record it under `manualOverrides` (see [tuning](tuning.md)).
 
@@ -140,10 +153,11 @@ python3 RandomnessDiscrimination.py -g lotto,pick3,euromillions -w 10 -n 20 --dr
 
 - Windows of `-w` draws (default 10), one starting at every draw, become per-number relative counts; for pick3 and Joker+ the counts are kept per slot, so digit order survives.
 - A window also carries its repeats from the draw one, two and three back, which the counts cannot see: on the set games the share of a draw's numbers that were in that earlier draw, on the positional and market games per slot the share of draws with the same value.
-- The suite: logistic regression, RBF support-vector machine, random forest, gradient boosting, a small neural network, the quantum-kernel classifier and the variational quantum classifier. The quantum variants run on their defaults; `--skip-quantum` leaves them out.
+- The suite: logistic regression, RBF support-vector machine, random forest, gradient boosting, a small neural network, the quantum-kernel classifier and the variational quantum classifier. The quantum variants run on their defaults, except the encoding scale, which the pipeline fixes so that a change of the served default cannot move the experiment: 1.0 on the lottery games, 0.2 on the markets. `--skip-quantum` leaves them out.
 - The RBF support-vector machine is scored on its decision function (AUC) and on its own predictions at decision > 0 (balanced accuracy), not on libsvm's probability, whose internal cross-validated fit can flatten or invert the ranking. The others are scored on `predict_proba` with a 0.5 threshold.
 - The split is chronological: the newest 25% of the windows are the test set, for both classes. The newest `window - 1` training windows of each class are left out of the fit, so no fitted window shares a draw with a scored one.
 - `--draws` (default 1000) keeps only the most recent draws, where the rules have not changed. The window is cut before a history is shuffled, so the shuffled control keeps exactly the marginals of the draws it is compared on.
+- On the market games the returns are reordered in two parts, before and after the first held-out draw, never across it. A market's mix of bins drifts; that drift between the two parts then counts as a frequency, not as order. One shuffle over the whole window took it out of the control only and set a bar that a planted order could not pass.
 
 ### Three comparisons
 
@@ -159,25 +173,36 @@ The number compared is, per repetition, the suite's best 0.5 + |AUC - 0.5|: a cl
 
 ### The verdict
 
-`compute_verdict` (verdict version 4, on pipeline 2) gives one of five statuses:
+`compute_verdict` gives one of six statuses. The lottery games are on verdict version 4 and pipeline 2, the market games on version 5 and pipeline 3:
 
 | Status | Meaning |
 |---|---|
 | `too few draws` | fewer held-out test windows (both classes together) than `q2.few_windows` |
 | `failed` | a comparison scored fewer than two seeds; no number is shown |
 | `above` | the real mean clears the null bound and the shuffled control's bound |
-| `above band, not shuffled` | the real mean clears the null bound but not the shuffled control's |
+| `above band, not shuffled` | the real mean clears the null bound but not the shuffled control's. The real draws differ from fair ones; whether their order adds to it, Q2 cannot tell |
 | `within` | the real mean is inside the null band |
+| `cannot be decided` | a bound the real mean is held against is not under the highest score there is, so no data could have passed it |
 
 The shuffled control's bound carries a margin: the bound from its seeds plus two of that bound's standard errors (`SHUFFLED_MARGIN_SE`). The bound moves by about one standard error from one block of seeds to the next, so without the margin a real mean that sits on it changes label from week to week. The record keeps both figures (`shuffled_threshold`, what the real mean is held against, and `shuffled_threshold_plain`).
 
 - **The power rule**: 250 held-out windows, both classes together. Neighbouring windows share all but one draw, so at window 10 these are 25 windows that share no draw, about 12 per class (`independent_windows_test`, `few_independent_windows`). The rule lives in `controlRules.json` at the repository root (`{"q2": {"few_windows": 250}}`), read by both `RandomnessDiscrimination.py` and `controls.js`. It is a property of the history's length, `--draws` and `--window`, fixed before any classifier runs. Games under the line keep running, so their numbers stay on the admin pages. Every record stores the `few_windows` it was judged by; a version 1 record, which stores none, is read by the current value.
 - **The bounds come from the seed count.** *Above* needs the real mean (the suite's best per seed, mean over seeds) to clear the null mean + k sd, the one-sided 97.725% prediction bound for one more fair run, with k = t(n-1) x sqrt(1 + 1/n): 5.23 at 3 seeds, 2.43 at 10, 2.19 at 20. The shuffled control's bound is worked out the same way from its own seeds. The real mean is held against a single-run bound because averaging seeds removes only the synthetic side's noise, not the history's own.
+- **The markets' scale** (version 5). A score stops at 1, so a mean plus standard deviations can end above it: on crypto the shuffled bound stood at 1.009. For the market games means and bounds are worked out on the logit of the scores, clipped at 0.999, and given back as AUCs.
 - **Repetitions.** `-n` defaults to 20 (allowed 2 to 999); `--market-repetitions` overrides it for the market games when set.
 
-The record stores `version`, `pipeline`, `status`, `few_windows`, `windows_test`, `independent_windows_test`, `smallest_detected`, `seeds_inverted` (the seeds whose best AUC was under 0.5), `band_coverage`, `band_k`, `shuffled_k`, `null_threshold`, `null_threshold_se`, `shuffled_threshold`, `seeds_scored`, the per-seed values, `rule` and `power_rule`, and never a NaN. `--reanalyze` recomputes the verdicts of saved records under the current rule without rerunning anything; such a record keeps its own pipeline number. Self-check: `RandomnessDiscrimination._self_check()` (in `npm test`).
+The record stores `version`, `pipeline`, `scale`, `status`, `undecidable`, `few_windows`, `windows_test`, `independent_windows_test`, `smallest_detected`, `seeds_inverted` (the seeds whose best AUC was under 0.5), `band_coverage`, `band_k`, `shuffled_k`, `null_threshold`, `null_threshold_se`, `shuffled_threshold`, `seeds_scored`, the per-seed values, `rule` and `power_rule`, and never a NaN. `--reanalyze` recomputes the verdicts of saved records under the current rule without rerunning anything; such a record keeps its own pipeline number and is read by the version that belongs to it. Self-check: `RandomnessDiscrimination._self_check()` (in `npm test`).
 
-**Series break.** Verdict version 4 and pipeline 2 (built 22 December 2026) apply from the first Sunday run on that code, for all eleven games. No mean, bound or threshold of a version 4 record is comparable with an earlier one, and a run of weeks in the readings starts again.
+**Series break.** Verdict version 4 and pipeline 2 (built 22 December 2026) apply from the first Sunday run on that code, for all eleven games. No mean, bound or threshold of a version 4 record is comparable with an earlier one, and a run of weeks in the readings starts again. The market games break once more at version 5 and pipeline 3 (built 28 December 2026); the lottery series goes on. A stored record or reading of an earlier week that read *above band, not shuffled* against a shuffled bound of 1 or more is shown as *cannot be decided*.
+
+### The direct test on the size of moves (markets)
+
+Beside Q2 a market record holds one direct test (`direct_tests`, `size_cluster_test`): do large moves follow large ones from one day or week to the next?
+
+- The size of a move is its bin's distance from the middle. The statistic is the correlation of that size with the size a step earlier. The null reorders whole days inside blocks of 50, 4,000 times, so what the instruments do together on a day and a slow drift over the months do not count.
+- It rings at 1%. On made-up histories without clustering it rang in 0.7% to 1.3%, and in 2.3% in the worst case, 400 days with a strong drift.
+- On 28 December 2026: crypto clusters (0.09, p 0.0003). On shares, the crypto week game and the shares week game no clustering is shown (p 0.07, 0.07 and 0.33). At 1,000 days the test finds a size of 0.04 to 0.10 in 80% of histories, so a weaker clustering can pass unseen.
+- This is known volatility clustering, which the GARCH row models. It says nothing about up or down, is no signal and raises no notification.
 
 ### What *within* rules out
 
@@ -196,10 +221,10 @@ The smallest planted bias found in 80% of the planted histories, with the full s
 - A weaker bias reads *within* too. *Within* is therefore no proof of randomness.
 - Each strength was tried on ten planted histories, so a figure is one step of the ladder wide.
 - Keno's serial figure is large partly because of its unit: keeping 2 of 20 numbers moves the expected repeats only from 5.7 to 6.8.
-- EuroDreams, Vikinglotto and the market games are not measured, and neither is any other window or number of draws; their records say so.
+- EuroDreams, Vikinglotto and the market games are not measured in this way, and neither is any other window or number of draws; their records say so. On the markets a smaller trial planted an order (one slot repeated on 40% of the days): shares read `above` in 4 of 4 histories, crypto in 1 of 4. Q2's silence about the order of crypto's days is therefore no evidence.
 - The figures hold for this pipeline only. A change to the features, the split, the suite or the verdict needs a new measurement.
 
-Q2 is a broad check with little power. Exact tests on the same draws see far smaller effects: one draw in ten that keeps two numbers of the draw before reads *within* here, while counting those repeats gives z = 6.5. They are the next research build ([roadmap](roadmap.md#next-research-build-exact-randomness-tests-and-a-forward-ledger)); the record holds an empty place for them (`direct_tests`).
+Q2 is a broad check with little power. Exact tests on the same draws see far smaller effects: one draw in ten that keeps two numbers of the draw before reads *within* here, while counting those repeats gives z = 6.5. They are the next research build ([roadmap](roadmap.md#next-research-build-exact-randomness-tests-and-a-forward-ledger)); a lottery record holds an empty place for them (`direct_tests`).
 
 ### What a Q2 result may be read as
 
@@ -247,7 +272,7 @@ How to read it:
 - A silent test excludes only biases above its `sees` figure, and that at even odds. It says nothing about pairs, gaps or the order of the draws.
 - Consecutive windows share 59 of 60 draws, so a ring by chance stays for days. The rate is not corrected for the seven games and three tests: a chance ring somewhere on the page is ordinary.
 - Entropy and the KL divergences are figures without a threshold. The KL against the history is measured against the draws before the window, never against a base that contains it.
-- The autoencoder's watch ranks the newest draw's reconstruction error among the scored draws (usually 200) and rings when it is the lowest or the highest: 2 chances in the number of draws, 1% on 200. Under 100 scored draws nothing is judged. A ring belongs to its draw, and the report counts the rings next to the number expected by chance. See [models](models.md).
+- The autoencoder's watch ranks the newest draw's reconstruction error among the scored draws (usually 200) and rings when it is the lowest or the highest: 2 chances in the number of draws, 1% on 200. On EuroDreams, Vikinglotto and the crypto week game it is 1.3 to 1.7%, nearly all of it as the highest. Under 100 scored draws nothing is judged. A ring belongs to its draw, and the report counts the rings next to the number expected by chance. See [models](models.md).
 - Market days hang together, so on the market games the autoencoder rings more often than stated: 11 rings where 4.3 were expected in a replay of stored values.
 
 Self-check: `python3 -m src.WatchNulls` (in `npm test`).
@@ -258,7 +283,7 @@ Self-check: `python3 -m src.WatchNulls` (in `npm test`).
 
 - **Synthetic**: draws generated uniformly at random under the game's own rules. The main range and draw size come from `HyperoptStatistics.GAME_CONFIG`. The special columns use today's range (`Helpers.special_rule_labels`: stars 1-12, dream number 1-5, viking 1-5, zodiac sign 0-11); Lotto's bonus takes the range the history shows (`ControlHistories.trailing_ranges`). No structure of any kind exists to be found.
 - **Shuffled**: the real draws reordered as whole rows. Where a game's special column changed its rule (EuroMillions stars, the VikingLotto viking), the rows are reordered inside each rule period and never across the date, so the special numbers keep their frequencies too. Every marginal survives (number frequencies, co-occurrence) and only time order dies. If performance stays similar after shuffling, a model is using marginal frequencies, range characteristics or sorted-position distributions, not next-draw dependence.
-- **Market games**: there is no drawing rule to simulate, so the fair history is a geometric random walk with each instrument's real mean and volatility, cut into bins by the game's own causal rule. The shuffled history reorders the real game days' returns and re-cuts the bins by the same rule, so the returns' marginal survives and the bin frequencies move a little. Details are on [markets](markets.md).
+- **Market games**: there is no drawing rule to simulate, so the fair history is a geometric random walk with each instrument's real mean and volatility, cut into bins by the game's own causal rule. The shuffled history reorders the real game days' returns and re-cuts the bins by the same rule, so the returns' marginal survives and the bin frequencies move a little. Q2 reorders them in two parts (above); the other controls in one. Details are on [markets](markets.md).
 
 Draws of an earlier version of a game are dropped from every control history (`current_era`): a draw dated before the game's era start (`Helpers.GAME_ERA_START`: keno 9 March 2008, lotto 1 October 2011) or with main numbers outside the configured range. The same table limits what the models load.
 
@@ -333,8 +358,8 @@ A verdict taken on fewer than 30 draws is no verdict: the row runs again from th
 
 **Method breaks.** A follow-up never runs across a change of the row's method. It starts again on the draws from the break; the flag stays, and the draws in between are counted as set aside.
 
-- A code change is a line in `RowChance.METHOD_CHANGES` with the rows it changed. Its date is read from the day files: the day after the first file whose ticket the new code made before the draw closed, recognised by the time it was made or by the marks the new code leaves. A rebuilt day says nothing.
-- A boosting row breaks when the parameters it is served change. The other rows' parameter changes are not detected; `RowChance.set_series_break` sets a break by hand.
+- A code change is a line in `RowChance.METHOD_CHANGES` with the rows it changed. Its date is read from the day files: the day after the first file whose ticket the new code made before the draw closed, recognised by the time it was made or by the marks the new code leaves. The line of a build that changes many rows is met by either of two marks, the date on the vote rows or the method of one network, because Joker+ has no vote rows and the month games lack that network. A rebuilt day says nothing.
+- A boosting row breaks when the parameters it is served change. The other rows' parameter changes are not detected; `RowChance.set_series_break` sets a break by hand. A change that reaches a row only with the meta-learner retrain, such as the width of the quantum, VQC and SVM rows, has the right date only when the retrain is done before the first run on the new code.
 - The latest date counts, and a break never moves back. The p over the row's whole live record still reads every live draw and names the break.
 - The total of 0.0175 holds for a row whose method stands. In a simulated worst case, values replaced after every month under the fair level for three years, the first attempt confirms 1.8% of worthless Keno rows instead of 1.0%.
 
@@ -372,7 +397,7 @@ python3 IrrelevantFeatureControl.py -g lotto,pick3 -r 3 -k 3
 - `-r` repeats (default 3) with fresh noise, on the trainer's own chronological 80/20 day split.
 - Importance is **permutation importance** on both sides of the split: the ranking power lost when one column is scrambled, measured as the drop in |AUC - 0.5|. The unsigned form is used because a model fitted on noise can rank the wrong way round, where a signed drop would read a column the model leans on as ignored.
 - The table is never recollected. A cache up to `--tolerate-rows` draws (default 7) behind the data file is accepted and the shortfall recorded; a game without a cached table is skipped and says so.
-- A table stores the date of every draw of the history it was collected on. Its rows are placed in the data file by date before the lockbox days leave, so a draw inserted in the middle of the history does not move the lockbox. Inserted draws count in the tolerance like appended ones, and the log line gives both counts and the inserted dates. A table whose history holds a date the file no longer has (a removed or re-dated draw) is refused. A table without dates (collected before 20 December 2026) is dated by position, and the run says so. A table of another format (`META_TABLE_FORMAT`, 5) is refused: the game is skipped until the next Saturday retrain has written a new one. So is a table collected under other label ranges than the game has now (`label_ranges`, see [tuning](tuning.md)): a EuroDreams table from before 22 December 2026, collected under main labels 1-50, is refused with one line that says so.
+- A table stores the date of every draw of the history it was collected on. Its rows are placed in the data file by date before the lockbox days leave, so a draw inserted in the middle of the history does not move the lockbox. Inserted draws count in the tolerance like appended ones, and the log line gives both counts and the inserted dates. A table whose history holds a date the file no longer has (a removed or re-dated draw) is refused. A table without dates (collected before 20 December 2026) is dated by position, and the run says so. A table of another format (`META_TABLE_FORMAT`, 6) is refused: the game is skipped until the next Saturday retrain has written a new one. So is a table collected under other label ranges than the game has now (`label_ranges`, see [tuning](tuning.md)): a EuroDreams table from before 22 December 2026, collected under main labels 1-50, is refused with one line that says so.
 - The record's table carries `behind_file_by` (what the pages print as *N draws behind the data file*: the draws in the file after the table's newest row left outside the lockbox, plus, for a table placed by date, the draws inserted before that row since it was collected), `inserted_before` (that last count; null for a table dated by position) and `rows_dated_by` (`date` or `position`).
 
 ### Verdicts
@@ -423,7 +448,7 @@ The daily predictor is never subject to it. Who honours it, and how:
 
 In the four row tuners the lockbox days are withheld from everything that decides what is served: the trials, the gate's re-scores of the served parameters and the defaults, the standard error behind any margin, `modelScores`, the Keno subset day table and the boosting pruner's steps.
 
-Fitting on a history that contains the days stays allowed, as in the daily predictor. The statistical and boosting tuners still backtest those days and leave them out of the score. The RL studies walk and warm-start through them without scoring them. The ensemble tuner, which fits nothing, drops their day files on loading.
+Fitting on a history that contains the days stays allowed, as in the daily predictor. The statistical and boosting tuners still backtest those days and leave them out of the score. The RL studies train on them as history and make no ticket or size for them. The ensemble tuner, which fits nothing, drops their day files on loading.
 
 The window is not lengthened to make up for withheld days, so while the window overlaps the lockbox fewer days are scored and the standard error is wider.
 
@@ -489,6 +514,7 @@ The *Signals* card on Admin > Controls says per game whether a check found somet
 |---|---|---|
 | Confirmed | Q0's follow-up | a row's hits above chance held on new live draws, and its method has not changed since |
 | To be confirmed | learning check | a deep-learning row's loss on draws it was not trained on is below that of the plain frequencies by more than an output that ignores its input can reach |
+| To be confirmed | learning check | on a set game, a deep-learning row's numbers follow the last draws (its second reading, z above 3) although its loss does not show it |
 | To be confirmed | Q0 | a row stays under 5% after the correction for the rows compared, or was confirmed before its method changed |
 | To be confirmed | Randomness watch | a fair-count test rings |
 | To be confirmed | Q2 | the verdict is `above` |
@@ -497,10 +523,12 @@ The *Signals* card on Admin > Controls says per game whether a check found somet
 - Only *confirmed* counts as found. With this many rows, tests and games, chance gives a possible signal now and then.
 - All seven lottery games are in it, also those that rank on profit, which the Q0 tile leaves out of its count.
 - On a market a signal can come from calm and wild stretches; it says no direction.
-- Not signals, because chance alone fills them every week: rows under 5% before the correction, followed rows, and market rows against GARCH. They stay on their own cards. The month games are not on the card.
+- A second reading never becomes *confirmed* by repeating: two days in a row share nearly all their draws. New draws confirm a row, through Q0. The memorise rows are read too, about 75 readings over the five set games, so a false one now and then is expected.
+- Not signals, because chance alone fills them every week: rows under 5% before the correction, followed rows, and market rows against GARCH. They stay on their own cards. Each market game names its market rows under *Not checked*, with the card to look at. The month games are not on the card.
 - A row whose hits did not hold on new draws is no signal, whatever its whole record reads: that record is the one that failed.
 - A learning check more than 14 days behind the game's newest draw belongs to a row that no longer runs and is left out. A check on training draws never counts.
-- When Q2 tells the real draws from fair ones, but not clearly more than the same draws in another order, the card says so in a line. That points to how often values come, not to their order.
+- When Q2 tells the real draws from fair ones, but not clearly more than the same draws in another order, the card says so in a line. Whether their order adds to it, Q2 cannot tell. The same line says it when Q2 could not be decided.
+- On a market whose moves cluster in size, the card says so as a note: known volatility clustering, which says nothing about up or down.
 
 *Nothing found* covers only what the checks can see, so each game also shows what was checked and what could not be, the weakest made-up pattern a row was shown to see at its served settings ([planted control](models.md#planted-control-srcplantedcontrolpy)), and how much likelier than the others one number has to be picked before the count test over all draws notices in half of its looks. A game on which nothing could be checked reads *not checked yet*.
 

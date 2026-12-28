@@ -84,7 +84,7 @@ The open work, in short. Each item is described in [docs/roadmap.md](docs/roadma
 - [ ] Q2 extensions, Q3 and Q4 of the quantum track.
 - [ ] Wire or remove the six LSTM settings that are not read and the unused `SelfAttentionBlock` in `src/LSTM.py`.
 - [ ] The deep-learning tuner's score on validation windows outside the lockbox.
-- [ ] A planted control the deep-learning rows can pass on the set games.
+- [ ] What the planted controls do not cover yet: the special numbers, the LSTM rows on the set games and the market games; and a recorded control for every served row (docs/roadmap.md).
 - [ ] Follow the control readings the scheduler writes after every Sunday's controls.
 
 **Platform**

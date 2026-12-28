@@ -22,8 +22,8 @@ export default function SignalsCard({ load, onOpen }: { load: Load<SignalsView> 
             <b>Confirmed</b>: a row hit above chance, and it held on new draws it had not been picked on. Only this counts as found.
           </p>
           <p>
-            <b>To be confirmed</b>: a deep-learning row beats the plain frequencies on draws it was not trained on; a row&apos;s hits stay under 5% after the
-            correction for the rows compared; the drawn numbers are uneven; Q2 tells the real draws from fair ones by their order; or the newest draw stands
+            <b>To be confirmed</b>: a deep-learning row beats the plain frequencies on draws it was not trained on, or its numbers follow the last draws there
+            (z above 3, set games); a row&apos;s hits stay under 5% after the correction for the rows compared; the drawn numbers are uneven; Q2 tells the real draws from fair ones by their order; or the newest draw stands
             out for the autoencoder. With this many rows and games, chance gives one now and then.
           </p>
           <p>
@@ -34,6 +34,10 @@ export default function SignalsCard({ load, onOpen }: { load: Load<SignalsView> 
           <p>
             Rows under 5% before the correction, followed rows and market rows against GARCH are on the cards below: chance alone fills those every week. A new
             signal raises a notification when a prediction run or Q2 ends, except the autoencoder&apos;s.
+          </p>
+          <p>
+            On a market, large and small moves come in clusters. That is known volatility clustering: it says nothing about up or down and is no signal, so
+            it stands as a note. The market-rows report is not read here: which rows beat uniform and the frequencies is on the Market rows card.
           </p>
         </>
       }

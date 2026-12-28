@@ -26,16 +26,15 @@ from LearningCheck import learning_check
 from SpecialEraTargets import special_loss, special_head_labels, special_head_targets, special_learning_check
 import ValidationSplit as validationSplit
 import WeightsStamp as weightsStamp
+from DrawEmbedding import DrawEmbedding, check_reader, value_tables, values_per_table
 
 helpers = Helpers()
 
-# Width of the learned per-number embedding that replaces one-hot encoding of
-# the input window. Kept as a module constant rather than a setter/fingerprint
-# entry: the fingerprint deliberately tracks only tunable architecture
-# parameters, and if this constant is ever edited in code the saved weights
-# simply fail to load on shape mismatch and trigger one fresh retrain (see
-# helpers.load_weights_if_fingerprint_matches' exception path).
-EMBED_DIM = 8
+# The method the row's trainingRecord names (28 Dec 2026): a learned vector per drawn value, the window handed to the
+# bottleneck draw by draw instead of averaged, the numbers scored on the set games. src/RowChance.METHOD_CHANGES tells a
+# ticket of this code from an older one by it, and so does the weights' fingerprint; a later change of method moves the
+# date there, here and in src/PlantedControl.ROW_CODE (with hyperopts.js PLANTED_CODE).
+READER_METHOD = "2026-12-28"
 
 
 # ---------------------------
@@ -147,34 +146,43 @@ class AutoencoderAnomaly:
     # Model Creation
     # ---------------------------
     def create_model(self, max_value, num_classes=50, model_path="", digitsPerDraw=3, specialColumnCount=0, specialNumClasses=0,
-                     embeddingInputDim=None):
+                     embeddingInputDim=None, positional=False):
         # Trailing specialColumnCount positions (stars/dream number/viking
         # number) have their own, smaller number range than the main
         # positions - see the second output head below, same dual-head
         # pattern as TCN.py/LSTM.py.
         mainDigits = digitsPerDraw - specialColumnCount
-        # Rows of the input embedding table: num_classes unless the special
-        # column's codes exceed the main range (Joker+ zodiac 0..11 vs digits
-        # 0..9) - see run(), which computes the value that covers both.
-        embedding_input_dim = int(embeddingInputDim) if embeddingInputDim else int(num_classes)
+        # How many values one table of the draw embedding holds: num_classes
+        # unless the special column's codes exceed the main range (Joker+
+        # zodiac 0..11 vs digits 0..9) - see run().
+        embedding_input_dim = int(embeddingInputDim or max(num_classes, specialNumClasses))
 
         input_layer = layers.Input(shape=(self.window_size, digitsPerDraw))
 
         # --- Encoder ---
         # The window arrives as raw 0-based integers (helpers.predict_numbers
         # feeds them straight to model.predict), so the categorical encoding
-        # has to live inside the model. A learned embedding plays the "one-
-        # hot" role compactly; one shared table sized to cover both the main
-        # range and the special column's codes serves all positions.
-        x = layers.Embedding(input_dim=embedding_input_dim, output_dim=EMBED_DIM)(input_layer)
-        x = layers.Reshape((self.window_size, digitsPerDraw * EMBED_DIM))(x)
+        # has to live inside the model: a learned vector per drawn value,
+        # summed over the draw (28 Dec 2026, src/DrawEmbedding.py). Until then
+        # a vector of 8 per value stood in its sorted slot, and on a set game
+        # the same number in another slot was another input.
+        tables = value_tables(digitsPerDraw, specialColumnCount, positional)
+        x = DrawEmbedding(embedding_input_dim, self.encoder_units, tables, name="draw_embedding")(input_layer)
 
         for _ in range(self.num_encoder_layers):
             x = layers.Conv1D(self.encoder_units, kernel_size=3, padding="same", activation="relu",
                               kernel_regularizer=regularizers.l2(self.l2Regularization))(x)
             x = layers.Dropout(self.dropout)(x)
 
-        x = layers.GlobalAveragePooling1D()(x)
+        # Readout (28 Dec 2026): the newest draw's state whole, and every draw
+        # of the window in its own place, squeezed to latent_dim values. Until
+        # this day the average over the window was read, which thinned every
+        # draw out. Unlike the TCN row's attention, these convolutions reach
+        # only a draw or two back, so the newest state alone would be deaf to
+        # the rest of the window; every draw's whole state side by side
+        # learned less on the short histories. Each form on planted histories: docs/changelog.md.
+        draw_codes = layers.Dense(self.latent_dim, name="draw_codes")(x)
+        x = layers.Concatenate()([x[:, -1, :], layers.Flatten()(draw_codes)])
 
         # The bottleneck: deliberately narrow (default 16) and linear. Its
         # narrowness is the whole point - the decoder can only reconstruct
@@ -197,6 +205,14 @@ class AutoencoderAnomaly:
         main_logits = layers.Dense(mainDigits * num_classes,
                                    kernel_regularizer=regularizers.l2(self.l2Regularization))(d)
         main_logits = layers.Reshape((mainDigits, num_classes))(main_logits)
+        if not positional:
+            # On a set game a number may land in any of the sorted places, so
+            # besides a score per place each number gets one score for the
+            # whole ticket, added in every place (as in TCN.py and
+            # TransformerModel.py): what is learned about a number is learned once.
+            number_scores = layers.Dense(num_classes, kernel_regularizer=regularizers.l2(self.l2Regularization),
+                                         name="number_scores")(d)
+            main_logits = layers.Add()([main_logits, layers.Reshape((1, num_classes))(number_scores)])
         main_output = layers.Softmax(axis=-1, name="main_output")(main_logits)
 
         if specialColumnCount > 0:
@@ -249,15 +265,13 @@ class AutoencoderAnomaly:
             "digitsPerDraw": int(digitsPerDraw),
             "specialColumnCount": int(specialColumnCount),
             "specialNumClasses": int(specialNumClasses),
-            # Only recorded when it differs from num_classes (Joker+): the
-            # embedding table's row count is a weight shape, but adding the
-            # key unconditionally would invalidate every other game's saved
-            # weights for no change in their architecture.
-            **({"embedding_input_dim": int(embedding_input_dim)} if embedding_input_dim != num_classes else {}),
             "latent_dim": int(self.latent_dim),
             "encoder_units": int(self.encoder_units),
             "num_encoder_layers": int(self.num_encoder_layers),
             "window_size": int(self.window_size),
+            "embedding_input_dim": embedding_input_dim,
+            "positional": bool(positional),
+            "reader_method": READER_METHOD,
         }
 
         if self.loadModelWeights:
@@ -287,7 +301,7 @@ class AutoencoderAnomaly:
     # Run Training + Prediction
     # ---------------------------
     @weightsStamp.stamped_run
-    def run(self, name="pick3", skipLastColumns=0, maxRows=0, skipRows=0, years_back=None, strict_val=True, specialColumnCount=0):
+    def run(self, name="pick3", skipLastColumns=0, maxRows=0, skipRows=0, years_back=None, strict_val=False, specialColumnCount=0):
         train_data, val_data, max_value, train_labels, val_labels, numbers, num_classes, unique_labels = helpers.load_data(
             self.dataPath, skipLastColumns, maxRows=maxRows, skipRows=skipRows, years_back=years_back
         )
@@ -309,18 +323,7 @@ class AutoencoderAnomaly:
             special_unique_labels = special_head_labels(helpers, self.dataPath)
             special_num_classes = len(special_unique_labels)
 
-        # Width of the shared input Embedding table. The window feeds main
-        # AND special values through one table, indexed by the value minus
-        # the main range's minimum (the normalization below), so it must
-        # cover the special codes too. For Euromillions/EuroDreams/
-        # VikingLotto the specials sit inside the main range and num_classes
-        # is already enough; Joker+'s zodiac codes run 0..11 against 10
-        # digit classes, so without this every window holding code 10 or 11
-        # raised an out-of-range embedding lookup.
-        embedding_input_dim = num_classes
-        if specialColumnCount > 0:
-            embedding_input_dim = max(
-                num_classes, int(np.max(special_unique_labels)) - int(np.min(unique_labels)) + 1)
+        embedding_input_dim = values_per_table(num_classes, unique_labels, special_unique_labels)
 
         # Normalize labels to 0-based - without this, a raw value equal to
         # num_classes (e.g. Euromillions' 50 against a 50-class one-hot,
@@ -367,7 +370,7 @@ class AutoencoderAnomaly:
 
         model = self.create_model(max_value, num_classes=num_classes, model_path=model_path, digitsPerDraw=X.shape[2],
                                   specialColumnCount=specialColumnCount, specialNumClasses=special_num_classes,
-                                  embeddingInputDim=embedding_input_dim)
+                                  embeddingInputDim=embedding_input_dim, positional=helpers.is_positional_game(name))
         # Warm-start guard (25 Oct 2026, Helpers.fit_with_warm_start_guard):
         # loaded weights that no epoch beats on val_loss are put back.
         # last_val_loss is the val_loss of the weights the model now holds -
@@ -440,6 +443,8 @@ class AutoencoderAnomaly:
             # with the stamp: the newest draw fitted on, the epochs since the last fresh start (2026-12-22)
             helpers.save_weights_with_fingerprint(
                 model, model_path, getattr(self, "_weights_fingerprint", None), row=self, history=history)
+            if isinstance(getattr(self, "last_training_record", None), dict):
+                self.last_training_record["method"] = READER_METHOD   # src/RowChance.py reads it in the day file
             model.save(model_path)
         if os.path.exists(checkpoint_path):
             os.remove(checkpoint_path)
@@ -544,9 +549,27 @@ class AutoencoderAnomaly:
 
 
 # ---------------------------
-# Main
+# Self-check: what the reader can tell apart (28 Dec 2026); no training
 # ---------------------------
-if __name__ == "__main__":
+def _self_check():
+    def sizes(row):
+        row.setLatentDim(6), row.setEncoderUnits(16), row.setNumEncoderLayers(2)
+    seen = check_reader(AutoencoderAnomaly, READER_METHOD, sizes)
+    # the bottleneck takes the newest draw's state whole and a code of latent_dim values per draw of the window
+    assert seen.model.get_layer("draw_codes").units == 6 and seen.model.get_layer("latent_bottleneck").units == 6
+    assert seen.model.get_layer("latent_bottleneck").kernel.shape == (16 + 18 * 6, 6)
+    # the anomaly scores read the same network: the likelihood it gives each scored draw
+    row = seen.row
+    numbers = np.random.default_rng(2).integers(0, 10, size=(60, 3))
+    row._anomaly_cache = {"model": seen.model, "numbers": numbers, "mainDigits": 3, "specialColumnCount": 0, "args": ("pick3", 0, 0, None, 0)}
+    scores = row.computeAnomalyScores("pick3")
+    given = np.asarray(seen.model(numbers[None, 60 - 18 - 1:59]))[0]
+    assert len(scores) == 42 and scores[-1]["index"] == 0 and scores[9]["z"] is None and scores[-1]["z"] is not None
+    assert abs(scores[-1]["nll"] + np.log(given[np.arange(3), numbers[-1]]).sum()) < 1e-4
+    print("AutoencoderAnomaly self-check passed")
+
+
+def _demo():
     autoencoder_model = AutoencoderAnomaly()
 
     name = "pick3"
@@ -572,7 +595,7 @@ if __name__ == "__main__":
     autoencoder_model.setEncoderUnits(64)
     autoencoder_model.setNumEncoderLayers(2)
 
-    latest_raw_predictions, unique_labels = autoencoder_model.run(name, years_back=20, strict_val=True)
+    latest_raw_predictions, unique_labels = autoencoder_model.run(name, years_back=20)
 
     predicted_indices = np.argmax(latest_raw_predictions, axis=-1)
     predicted_digits = [int(unique_labels[i]) for i in predicted_indices]
@@ -583,3 +606,10 @@ if __name__ == "__main__":
     print(f"Scored {len(anomaly_scores)} draws, predictability spikes (z < -3): {len(alerts)}")
     for s in anomaly_scores[-5:]:
         print(s)
+
+
+# ---------------------------
+# Main
+# ---------------------------
+if __name__ == "__main__":
+    _demo() if "--demo" in sys.argv[1:] else _self_check()

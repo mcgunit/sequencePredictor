@@ -223,6 +223,12 @@ fs.rmSync(root, { recursive: true, force: true });
   const gv = (gate) => bt.withGateAim(troot, { game: 'pick3', row: 'LSTM Base Model', result: { gate } }).result.gate;
   ok(gv({ date: 'd1', incumbent: 0.7 }).aim === 'variety' && gv({ date: 'd0', incumbent: 0.7 }).aim === null && gv({ date: 'd1', aim: 'skill' }).aim === 'skill'
     && bt.withGateAim(troot, { game: 'pick3', row: 'x', result: {} }).result.gate === undefined, 'the gate record\'s aim, when it is the same gate record');
+  // a boosting gate beside a backtest (28 Dec 2026): only with as many draws to a fit and the same ticket; a record from
+  // before then fitted every 7 draws over any window, the gate every 18 of its 90
+  const fit = (result, row = 'LightGBM Model') => bt.withGateAim(troot, { game: 'lotto', row, result: { ...result, gate: { date: 'd1', windowDays: 90, incumbent: 1, aim: null, ...result.gate } } }).result.gate.sameFit;
+  ok(fit({ refitEvery: 18, ticket: 'inclusion', gate: { refitEvery: 18, ticket: 'inclusion' } }) === true && fit({ gate: {} }) === false
+    && fit({ refitEvery: 18, ticket: 'inclusion', gate: {} }) === false && fit({ refitEvery: 18, ticket: null, gate: {} }) === true
+    && fit({ refitEvery: 7, gate: { refitEvery: 18 } }) === false && fit({ gate: {} }, 'Markov Model') === true, 'the gate beside a boosting backtest is of the same fits and ticket');
   ok(bt.readRecord(troot, t1.id).servedBy === 'erin' && bt.readRecord(troot, t1.id).servedAt === at.toISOString(), 'the record says who served it and when');
   if (py) {
     const out = JSON.parse(execFileSync('python3', ['-c', 'import json, RunBacktest as r; print(json.dumps([r.with_tried({"a": 1, "b": 2}, {"b": 3, "c": 4}), r.with_tried({"a": 1}, None)]))'],

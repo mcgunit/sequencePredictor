@@ -557,6 +557,13 @@ def suggest_held(trial, name, choices, kept):
 # that on keno, Joker+, crypto and shares, order 3 on pick3 only (91%); on Lotto order 2 has 29%, on the week games
 # 8% and 39%. A game the table does not name searches order 1. Not read in a set game's within-draw mode.
 MARKOV_MAX_ORDER = {"keno": 2, "jokerplus": 2, "crypto": 2, "shares": 2, "pick3": 3}
+# The tickets MarkovMonteCarlo simulates and votes over (2026-12-28): 1,000, and 64,000 on EuroMillions. The vote is
+# drawn at random, so two runs of one day give two columns to the trained rows; on EuroMillions' served temperature the
+# chain's scores are nearly flat and 1,000 tickets leave two runs correlated at 0.72 (0.99 at 64,000), elsewhere at
+# 0.91 or more. 64,000 cost about 0.15 s a day more. The column's scale does not follow the number
+# (MarkovMonteCarlo.VOTE_SCALE). A positional game samples its tickets one by one: 64,000 would cost minutes there.
+MARKOV_MC_SIMULATIONS = {"euromillions": 64000}
+MARKOV_MC_DEFAULT_SIMULATIONS = 1000
 # markovAlpha in the within-draw mode, which does not read it (nor the blend mode): one value, so the setting is on
 # every trial - the gate builds its references from the best trial's settings - and nothing is searched there.
 MARKOV_WITHIN_ALPHA = 0.5
@@ -567,6 +574,11 @@ BLEND_MODES = ["linear", "harmonic", "log"]
 def markov_order_range(dataset_name):
     """(1, the highest chain order searched on this game)."""
     return 1, MARKOV_MAX_ORDER.get(dataset_name, 1)
+
+
+def markov_mc_simulations(dataset_name):
+    """How many tickets MarkovMonteCarlo simulates on this game (MARKOV_MC_SIMULATIONS)."""
+    return MARKOV_MC_SIMULATIONS.get(dataset_name, MARKOV_MC_DEFAULT_SIMULATIONS)
 
 
 def markov_mc_chain_ranges(dataset_name):
@@ -631,8 +643,8 @@ def objective_markov_mc(trial, dataset_name, dataPath, game_cfg, days_to_rebuild
     # weight 1.0, the order per game. The week games' own boxes of 25 Oct 2026 (order 1, a minimum up to 3 and 5) were
     # derived from the per-cell pruning that ended on 21 Dec 2026 and are gone: order 1, minimum 1, like every game
     # MARKOV_MAX_ORDER does not name. The temperature stays on every game: this row votes over tickets sampled with
-    # it, set games included. markovMcNumSimulations is fixed at 1,000 (rank correlation with the score -0.01 over
-    # 2,220 trials; it sets the vote's noise and its cost). markovMcPairDecayFactor is no longer asked for: nothing
+    # it, set games included. markovMcNumSimulations is fixed per game (markov_mc_simulations; rank correlation with the
+    # score -0.01 over 2,220 trials; it sets the vote's noise and its cost). markovMcPairDecayFactor is no longer asked for: nothing
     # reads it here (the base chain never scores pairs), on any game.
     is_positional = helpers.is_positional_game(dataset_name)
     chain = markov_mc_chain_ranges(dataset_name)
@@ -650,7 +662,8 @@ def objective_markov_mc(trial, dataset_name, dataPath, game_cfg, days_to_rebuild
     base.setSortedPrediction(not is_positional)
 
     model = MarkovMonteCarlo(base)
-    model.setNumOfSimulations(trial.suggest_int('markovMcNumSimulations', 1000, 1000))
+    simulations = markov_mc_simulations(dataset_name)
+    model.setNumOfSimulations(trial.suggest_int('markovMcNumSimulations', simulations, simulations))
 
     subsets = []
     if "keno" in dataset_name:
@@ -1307,7 +1320,7 @@ FIXED_PARAMS = {
     "markovOrder": {game: 1 for game in _ORDER_ONE_GAMES},
     "markovMcMinOccurences": 1,
     "markovMcRecencyWeight": 1.0,
-    "markovMcNumSimulations": 1000,
+    "markovMcNumSimulations": {game: markov_mc_simulations(game) for game in ALL_GAME_CONFIG},
     "markovMcOrder": {game: 1 for game in _ORDER_ONE_GAMES},
     "markovBayesianMinOccurences": {game: 0 for game in _SET_GAMES},
     "markovBayesianEnhancedMinOccurences": {game: 0 for game in _SET_GAMES},
@@ -1331,6 +1344,13 @@ FIXED_PARAMS = {
 }
 
 
+# The highest value of a setting that may stay served, per game (2026-12-28; src/ResetServedParams.py lowers a served
+# value above it): a chain order the game's history cannot carry, chosen before MARKOV_MAX_ORDER existed, stayed served
+# where the order is still searched - Joker+ ran at order 3, whose 1,000 contexts a digit read a planted repeat of the
+# previous draw at half of what order 1 reads.
+SERVED_MAXIMA = {key: {game: markov_order_range(game)[1] for game in ALL_GAME_CONFIG} for key in ("markovOrder", "markovMcOrder")}
+
+
 def fixed_value(name, dataset_name):
     """(True, value) when the default search fixes `name` on this game, else (False, None)."""
     if name not in FIXED_PARAMS:
@@ -1349,6 +1369,13 @@ for _name, _value in FIXED_PARAMS.items():
             SERVED_DEFAULTS[_name] = _values[0]
     else:
         SERVED_DEFAULTS[_name] = _value
+
+
+def served_defaults(dataset_name):
+    """SERVED_DEFAULTS with this game's own fixed values (2026-12-28): what the gate serves back on this game."""
+    own = {name: fixed_value(name, dataset_name) for name in FIXED_PARAMS}
+    return {**SERVED_DEFAULTS, **{name: value for name, (is_fixed, value) in own.items() if is_fixed}}
+
 
 # "model_score": False keeps a strategy's served score out of modelScores:
 # the market rows are scored by a log-score (about -2.3 at ten bins), the
@@ -1769,12 +1796,19 @@ def _self_check_defaults():
                 assert is_fixed == (key in fixed), (name, game, key, is_fixed, fixed.get(key))
                 if is_fixed:
                     assert value == fixed[key] and type(value) is type(fixed[key]), (name, game, key, value, fixed[key])
-                    assert SERVED_DEFAULTS[key] == value, (key, SERVED_DEFAULTS[key], value)     # a revert serves it
+                    assert served_defaults(game)[key] == value, (key, served_defaults(game)[key], value)     # a revert serves it
                     seen.add(key)
                 assert key in SERVED_DEFAULTS, f"the gate has no default for {key}"
     assert seen == set(FIXED_PARAMS), (seen ^ set(FIXED_PARAMS))
     assert fixed_value("markovOrder", "lotto") == (True, 1) and fixed_value("markovOrder", "pick3") == (False, None) \
         and fixed_value("garchDist", "lotto") == (False, None) and fixed_value("markovAlpha", "lotto") == (False, None)
+
+    # the vote's simulations per game (2026-12-28), and the highest order that may stay served (ResetServedParams)
+    assert fixed_value("markovMcNumSimulations", "euromillions") == (True, 64000) and fixed_value("markovMcNumSimulations", "lotto") == (True, 1000)
+    assert served_defaults("euromillions")["markovMcNumSimulations"] == 64000 and SERVED_DEFAULTS["markovMcNumSimulations"] == 1000
+    assert all(markov_mc_simulations(game) == 1000 for game in ALL_GAME_CONFIG if helpers.is_positional_game(game)), "sampled one by one there"
+    assert SERVED_MAXIMA["markovOrder"]["jokerplus"] == SERVED_MAXIMA["markovMcOrder"]["jokerplus"] == 2 and SERVED_MAXIMA["markovOrder"]["pick3"] == 3 \
+        and SERVED_MAXIMA["markovOrder"]["lotto"] == 1
 
     # 5. the gate's references: what production serves today outside the new ranges and lists is scored as it is
     module = globals()
@@ -2797,7 +2831,7 @@ if __name__ == "__main__":
                         tres.safe_write_result(RESULT_FILE, studyName, status="gate" if GATE_ENABLED else "writing",
                                                current=None)
                         outcome = challenge(
-                            study, known_trials, objective, existingData, make_defaults(SERVED_DEFAULTS, existingData),
+                            study, known_trials, objective, existingData, make_defaults(served_defaults(dataset_name), existingData),
                             timeout_seconds=TRIAL_TIMEOUT_SECONDS + 120, label=studyName,
                             margin=GATE_MARGIN, enabled=GATE_ENABLED, window_days=daysToRebuild,
                             lockbox_withheld=lockboxWithheld, se_margin=GATE_SE_MARGIN, revert_margin=GATE_REVERT_MARGIN,

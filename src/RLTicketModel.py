@@ -36,15 +36,18 @@ def _day_key(value):
     return str(value)[:10] if value is not None else None
 
 
-def policy_trained_before(stamp, cutoffDate):
-    """
-    True when a stored policy whose newest training day is `stamp` saw nothing on or after cutoffDate
-    (21 Dec 2026): a history rebuild or a tuner walk (cutoffDate set) may only warm-start from, and write over,
-    such a policy. A policy without the stamp (saved before 21 Dec 2026) is never taken as earlier.
-    """
-    if cutoffDate is None:
-        return True
-    return bool(stamp) and _day_key(stamp) < _day_key(cutoffDate)
+# The training rule (2026-12-28), stored with the policy's record. Until then a day trained on from the stored policy
+# of the day before, which never forgot: Pick3's voteShare weights had grown to +20 / -29 / -63, every sampled ticket
+# was the same one, so the advantage and the gradient were 0 - with a signal planted in the other rows' tickets the
+# served policy hit 0.175 of its slots after 40 daily retrains where a blank one hit 0.54. Now every run trains from
+# zeros on its own window: POLICIES policies side by side from one fixed seed, and the ticket is their mean's. From
+# zeros a single policy is largely its seed; the mean far less, and the fixed seed gives the same ticket for the same
+# data. DECAY is a small pull to zero in every step (theta x (1 - learning rate x DECAY)): it keeps the sampling alive
+# inside a run too. No run reads a stored policy: the file is the record of the newest daily run.
+TRAINING_RULE = "zeros-mean"
+POLICIES = 5
+SEED = 42
+DECAY = 0.05
 
 
 def voted_specials(rows, mainCount, specialCount):
@@ -91,7 +94,8 @@ class RLTicketModel():
     tickets sampled WITHOUT replacement via Plackett-Luce (iterative softmax
     over the remaining candidates). Trained with plain REINFORCE and a
     mean-reward baseline over the day JSONs the pipeline has already produced
-    (each stores the model rows AND the real draw). Kept pure numpy on purpose:
+    (each stores the model rows AND the real draw), from zeros on every run,
+    as the mean of POLICIES policies on a fixed seed (TRAINING_RULE). Kept pure numpy on purpose:
     it must be cheap enough to (re)train per day on CPU next to the heavy DL
     models, and a 5-dimensional linear policy simply doesn't need TF/torch.
 
@@ -111,7 +115,9 @@ class RLTicketModel():
         self.samplesPerDay = 32
         self.trainDays = 120
         self._mainCount = None
-        self.seed = None
+        self.seed = SEED
+        self.policies = POLICIES
+        self.decay = DECAY
         # Hard wall-clock cap: this runs inside the per-day pipeline where a
         # runaway training loop would stall every other model, so we check the
         # clock between epochs and simply keep whatever theta we have.
@@ -328,7 +334,7 @@ class RLTicketModel():
         appends the bias column. Per-day normalization is deliberate: vote
         shares shrink as more models join the pipeline and drawsSinceSeen
         grows with history length, so a single global normalization would
-        silently drift out from under a warm-started theta. Columns with ~zero
+        mean something else on each training day. Columns with ~zero
         variance are zeroed (they carry no signal that day, and dividing by
         their std would blow up) - the bias term is appended AFTER z-scoring
         precisely so it can't be destroyed by that same rule.
@@ -407,41 +413,38 @@ class RLTicketModel():
     # REINFORCE training                                                  #
     # ------------------------------------------------------------------ #
 
-    def _rewardFunction(self, isPick3, isKeno):
-        """
-        Keno and Pick3 have real payout tables, so the reward IS the euro
-        profit - that's the whole point of this model. Games without a payout
-        table in Helpers fall back to main-ticket hit count, which at least
-        points the policy at the drawn numbers.
-        """
-        if isPick3:
-            def reward(ticket, realResult):
-                profit = helpers.pick3_ticket_profit(list(ticket), realResult)
-                return float(profit) if profit is not None else 0.0
-            return reward
-        if isKeno:
-            def reward(ticket, realResult):
-                profit = helpers.keno_ticket_profit(list(ticket), realResult)
-                return float(profit) if profit is not None else 0.0
-            return reward
+    def _pick3Rewards(self, realResult, positions, classes):
+        """The profit of every possible Pick3 ticket against one draw, indexed by the ticket read as a number."""
+        if positions != 3:
+            raise ValueError(f"the Pick3 policy needs 3 positions, not {positions}")
+        profits = [helpers.pick3_ticket_profit(list(ticket), realResult) for ticket in np.ndindex(classes, classes, classes)]
+        return np.array([0.0 if profit is None else float(profit) for profit in profits])
 
-        def reward(ticket, realResult):
-            realSet = set(int(n) for n in realResult)
-            return float(len(set(int(n) for n in ticket) & realSet))
-        return reward
-
-    def _clipGradient(self, gradient):
-        norm = float(np.linalg.norm(gradient))
-        if norm > self.maxGradNorm and norm > 0:
-            return gradient * (self.maxGradNorm / norm)
-        return gradient
-
-    def _trainSetGame(self, trainingDays, theta, candidates, ticketSize, rewardFunc, startTime, rng):
+    def _matchRewards(self, ticketSize, isKeno):
         """
-        REINFORCE for the set-based games. Ticket sampling uses the Gumbel
-        top-k trick: adding independent Gumbel noise to the scores and taking
+        The reward of a set game's ticket by its number of hits. Keno and Pick3 have real payout tables, so there the
+        reward IS the euro profit - that's the whole point of this model. Games without a payout table in Helpers
+        fall back to the main-ticket hit count, which at least points the policy at the drawn numbers.
+        """
+        if not isKeno:
+            return np.arange(ticketSize + 1, dtype=float)
+        played = list(range(1, ticketSize + 1))
+        profits = [helpers.keno_ticket_profit(played, played[:hits]) for hits in range(ticketSize + 1)]
+        return np.array([0.0 if profit is None else float(profit) for profit in profits])
+
+    def _clipGradients(self, gradients):
+        """Each policy's own gradient (first axis) cut to maxGradNorm."""
+        flat = gradients.reshape(len(gradients), -1)
+        norms = np.sqrt((flat ** 2).sum(axis=1))
+        scale = np.where(norms > self.maxGradNorm, self.maxGradNorm / np.maximum(norms, 1e-300), 1.0)
+        return gradients * scale.reshape((-1,) + (1,) * (gradients.ndim - 1))
+
+    def _trainSetGame(self, trainingDays, thetas, candidates, ticketSize, isKeno, startTime, rng):
+        """
+        REINFORCE for the set-based games, thetas (policies, features) trained side by side, each on its own samples.
+        Ticket sampling uses the Gumbel top-k trick: adding independent Gumbel noise to the scores and taking
         the top-k is EXACTLY Plackett-Luce sampling without replacement, but
-        it vectorizes over all samplesPerDay tickets at once instead of
+        it vectorizes over all tickets at once instead of
         looping softmax-draw-remove per slot in Python. The gradient of the
         log-probability still follows the sequential formulation
         (sum over slots of phi(chosen) - E_softmax[phi | remaining]), which the
@@ -449,60 +452,69 @@ class RLTicketModel():
         """
         epochMeanRewards = []
         candidateArray = np.asarray(candidates)
-        sampleCount = self.samplesPerDay
+        shape = (len(thetas), self.samplesPerDay, len(candidateArray))
+        keep = max(0.0, 1.0 - self.learningRate * self.decay)
+        rewardOf = self._matchRewards(ticketSize, isKeno)
+        drawn = [np.isin(candidateArray, [int(n) for n in day["real"]]) for day in trainingDays]
 
         for epoch in range(self.epochs):
-            # Clock check between epochs: keep whatever theta we already have
+            # Clock check between epochs: keep whatever thetas we already have
             # rather than risk stalling the whole per-day pipeline.
             if time.time() - startTime > self.maxTrainSeconds:
                 break
             epochRewardSum = 0.0
-            for day in trainingDays:
+            for day, isDrawn in zip(trainingDays, drawn):
                 phi = day["phi"]
-                scores = phi @ theta
-                scores = scores - scores.max()  # softmax shift-invariance, avoids exp overflow
+                scores = thetas @ phi.T
+                scores = scores - scores.max(axis=1, keepdims=True)  # softmax shift-invariance, avoids exp overflow
                 weights = np.exp(scores)
 
-                gumbel = rng.gumbel(size=(sampleCount, len(candidateArray)))
-                order = np.argsort(-(scores + gumbel), axis=1)
+                order = np.argsort(-(scores[:, None, :] + rng.gumbel(size=shape)), axis=2)
 
-                orderedWeights = weights[order]
+                orderedWeights = np.take_along_axis(np.broadcast_to(weights[:, None, :], shape), order, axis=2)
                 orderedPhi = phi[order]
                 # Reverse cumulative sums give, for every slot t, the softmax
                 # normalizer and expected feature vector over the numbers
                 # still available at that slot.
-                suffixWeight = np.cumsum(orderedWeights[:, ::-1], axis=1)[:, ::-1]
-                suffixPhi = np.cumsum((orderedWeights[:, :, None] * orderedPhi)[:, ::-1, :],
-                                      axis=1)[:, ::-1, :]
+                suffixWeight = np.cumsum(orderedWeights[:, :, ::-1], axis=2)[:, :, ::-1]
+                suffixPhi = np.cumsum((orderedWeights[..., None] * orderedPhi)[:, :, ::-1, :],
+                                      axis=2)[:, :, ::-1, :]
 
-                expectedPhi = suffixPhi[:, :ticketSize, :] / np.maximum(
-                    suffixWeight[:, :ticketSize, None], 1e-30)
-                gradLogProb = np.sum(orderedPhi[:, :ticketSize, :] - expectedPhi, axis=1)
+                expectedPhi = suffixPhi[:, :, :ticketSize, :] / np.maximum(
+                    suffixWeight[:, :, :ticketSize, None], 1e-30)
+                gradLogProb = np.sum(orderedPhi[:, :, :ticketSize, :] - expectedPhi, axis=2)
 
-                tickets = candidateArray[order[:, :ticketSize]]
-                rewards = np.array([rewardFunc(ticket, day["real"]) for ticket in tickets])
+                rewards = rewardOf[isDrawn[order[:, :, :ticketSize]].sum(axis=2)]
 
-                # Mean-reward baseline per day: with jackpot-style rewards the
+                # Mean-reward baseline per day and policy: with jackpot-style rewards the
                 # variance is brutal, and the baseline is what keeps the
                 # estimator from just pushing theta wherever the last lucky
                 # sample pointed.
-                advantage = rewards - rewards.mean()
-                gradient = (advantage[:, None] * gradLogProb).mean(axis=0)
-                theta = theta + self.learningRate * self._clipGradient(gradient)
-                epochRewardSum += rewards.mean()
+                advantage = rewards - rewards.mean(axis=1, keepdims=True)
+                gradients = np.einsum('sn,snf->sf', advantage, gradLogProb) / self.samplesPerDay
+                thetas = keep * thetas + self.learningRate * self._clipGradients(gradients)
+                epochRewardSum += float(rewards.mean())
 
             epochMeanRewards.append(epochRewardSum / max(1, len(trainingDays)))
 
-        return theta, epochMeanRewards
+        return thetas, epochMeanRewards
 
-    def _trainPick3(self, trainingDays, theta, positions, classes, rewardFunc, startTime, rng):
+    def _trainPick3(self, trainingDays, thetas, positions, classes, startTime, rng):
         """
-        REINFORCE for Pick3: one independent softmax per position (digits may
-        repeat across positions, like the real game), so the log-prob gradient
+        REINFORCE for Pick3, thetas (policies, positions, features) trained side by side: one independent softmax per
+        position (digits may repeat across positions, like the real game), so the log-prob gradient
         is simply summed over the three positional categorical draws.
         """
         epochMeanRewards = []
-        sampleCount = self.samplesPerDay
+        slots = np.arange(positions)[None, None, :]
+        shape = (len(thetas), self.samplesPerDay, positions)
+        keep = max(0.0, 1.0 - self.learningRate * self.decay)
+        tables = {}
+        for day in trainingDays:
+            key = tuple(int(d) for d in day["real"][:positions])
+            if key not in tables:
+                tables[key] = self._pick3Rewards(list(key), positions, classes)
+            day["rewards"] = tables[key]
 
         for epoch in range(self.epochs):
             if time.time() - startTime > self.maxTrainSeconds:
@@ -510,28 +522,27 @@ class RLTicketModel():
             epochRewardSum = 0.0
             for day in trainingDays:
                 phi = day["phi"]  # (positions, classes, features)
-                scores = np.einsum('pcf,pf->pc', phi, theta)
-                scores = scores - scores.max(axis=1, keepdims=True)
+                scores = np.einsum('pcf,spf->spc', phi, thetas)
+                scores = scores - scores.max(axis=2, keepdims=True)
                 probs = np.exp(scores)
-                probs = probs / probs.sum(axis=1, keepdims=True)
+                probs = probs / probs.sum(axis=2, keepdims=True)
 
-                digits = np.stack(
-                    [rng.choice(classes, size=sampleCount, p=probs[p]) for p in range(positions)],
-                    axis=1)  # (samples, positions)
+                # one digit per position by its cumulative probability: (policies, samples, positions)
+                below = rng.random(size=shape)[..., None] > np.cumsum(probs, axis=2)[:, None, :, :]
+                digits = np.minimum(below.sum(axis=3), classes - 1)
 
-                expectedPhi = np.einsum('pc,pcf->pf', probs, phi)
-                chosenPhi = phi[np.arange(positions)[None, :], digits]  # (samples, positions, features)
-                gradLogProb = chosenPhi - expectedPhi[None, :, :]
+                expectedPhi = np.einsum('spc,pcf->spf', probs, phi)
+                chosenPhi = phi[slots, digits]  # (policies, samples, positions, features)
 
-                rewards = np.array([rewardFunc(ticket, day["real"]) for ticket in digits])
-                advantage = rewards - rewards.mean()
-                gradient = (advantage[:, None, None] * gradLogProb).mean(axis=0)
-                theta = theta + self.learningRate * self._clipGradient(gradient)
-                epochRewardSum += rewards.mean()
+                rewards = day["rewards"][(digits[..., 0] * classes + digits[..., 1]) * classes + digits[..., 2]]
+                advantage = rewards - rewards.mean(axis=1, keepdims=True)
+                gradients = np.einsum('sn,snpf->spf', advantage, chosenPhi - expectedPhi[:, None]) / self.samplesPerDay
+                thetas = keep * thetas + self.learningRate * self._clipGradients(gradients)
+                epochRewardSum += float(rewards.mean())
 
             epochMeanRewards.append(epochRewardSum / max(1, len(trainingDays)))
 
-        return theta, epochMeanRewards
+        return thetas, epochMeanRewards
 
     # ------------------------------------------------------------------ #
     # Policy persistence                                                  #
@@ -540,53 +551,23 @@ class RLTicketModel():
     def _policyPath(self, name):
         return os.path.join(self.modelPath, f"{name}_policy.json")
 
-    def _loadPolicy(self, name, expectedShape):
-        """
-        Warm start: yesterday's theta is the best available initialization,
-        since the feature template and per-day normalization keep its scale
-        meaningful across days. A shape mismatch (feature template changed, or
-        a different game variant) silently falls back to zeros - a zero theta
-        is a uniform Plackett-Luce policy, i.e. a safe blank slate.
-        """
-        policyPath = self._policyPath(name)
-        if not os.path.exists(policyPath):
-            return None
-        try:
-            with open(policyPath, "r") as infile:
-                stored = json.load(infile)
-            theta = np.array(stored.get("theta"), dtype=float)
-            if theta.shape != expectedShape or not np.all(np.isfinite(theta)):
-                print(f"RLTicketModel: stored policy for {name} has shape {theta.shape}, "
-                      f"expected {expectedShape} - starting fresh")
-                return None
-            return theta
-        except Exception as e:
-            print(f"RLTicketModel: could not load stored policy for {name}: {e}")
-            return None
-
-    def _policyStamp(self, name):
-        """The stored policy's trainedThrough ('YYYY-MM-DD' of its newest history day), None when it has none."""
-        try:
-            with open(self._policyPath(name), "r") as infile:
-                return json.load(infile).get("trainedThrough")
-        except Exception:
-            return None
-
     def _savePolicy(self, name, isPick3, theta, featureMean, featureStd, report, trainedThrough=None):
+        """The record of the newest daily run: what the served ticket was built with. Nothing reads it back
+        (TRAINING_RULE)."""
         try:
             os.makedirs(self.modelPath, exist_ok=True)
             policy = {
                 "game": name,
                 "isPick3": isPick3,
                 "featureNames": self.featureNames,
-                # the newest history day this policy has seen (21 Dec 2026): a run with a cutoffDate warm-starts
-                # from it, and writes over it, only when it is before the cutoff (policy_trained_before)
+                "rule": TRAINING_RULE, "policies": self.policies, "seed": self.seed, "decay": self.decay,
+                # the newest history day this policy has seen
                 "trainedThrough": trainedThrough,
                 "theta": theta.tolist(),
                 # The z-scoring itself is per-day (see _normalizeFeatures);
                 # these are the most recent day's raw stats, persisted so the
                 # policy file documents the feature scale theta was trained
-                # against and a future run can sanity-check against drift.
+                # against.
                 "featureStats": {"mean": featureMean, "std": featureStd},
                 "report": report,
             }
@@ -659,13 +640,13 @@ class RLTicketModel():
 
     def run(self, name, listOfDecodedPredictions, historyDir, gameConfig):
         """
-        (Re)trains the policy on the game's stored day JSONs (warm-started
-        from the persisted policy; with a cutoffDate only from one trained
-        before it, 21 Dec 2026) and returns this model's row for today:
+        Trains the policy from zeros on the game's stored day JSONs (TRAINING_RULE, 2026-12-28: the same rule on the
+        daily run, a rebuilt day and the tuner's walk) and returns this model's row for today:
 
             {"name": "RL Ticket Model", "predictions": [mainTicket, subsets...]}
 
-        The output is deterministic: sampling only happens during training,
+        The same data give the same ticket: sampling only happens during training,
+        on a fixed seed (the wall clock can cut the epochs short: "timeCapped" in the report);
         the emitted ticket is the top-drawSize numbers by policy score (Pick3:
         argmax per position), stored highest score first. Never raises - any
         failure degrades to the vote-share fallback so one broken day can't
@@ -703,20 +684,8 @@ class RLTicketModel():
             featureCount = len(self.featureNames)
             expectedShape = (positions, featureCount) if isPick3 else (featureCount,)
 
-            theta = self._loadPolicy(name, expectedShape)
-            # A history rebuild or hole fill (cutoffDate set, 21 Dec 2026) neither warm-starts from nor writes
-            # over a stored policy that may have trained on the cutoff day or later (or carries no
-            # trainedThrough stamp): it starts from zeros, and the live policy stays as it is. A stored
-            # policy trained only before the cutoff (the tuner's day-by-day walk, a forward rebuild from a
-            # stamped policy) is still the warm start and is still updated.
-            policyKept = theta is not None and not policy_trained_before(self._policyStamp(name), cutoffDate)
-            if policyKept:
-                print(f"RLTicketModel: the stored policy for {name} is not known to predate the cutoff "
-                      f"{_day_key(cutoffDate)} - starting from zeros and leaving it untouched")
-                theta = None
-            warmStart = theta is not None
-            if theta is None:
-                theta = np.zeros(expectedShape)
+            # from zeros, always: no stored policy is read (TRAINING_RULE)
+            thetas = np.zeros((self.policies,) + expectedShape)
 
             entries = self._loadHistory(historyDir, cutoffDate=cutoffDate, mainCount=drawSize if not isPick3 else None)
             trainingDays, finalStats = self._sweepHistory(
@@ -724,10 +693,9 @@ class RLTicketModel():
 
             epochMeanRewards = []
             if trainingDays:
-                rewardFunc = self._rewardFunction(isPick3, isKeno)
                 if isPick3:
-                    theta, epochMeanRewards = self._trainPick3(
-                        trainingDays, theta, positions, classes, rewardFunc, startTime, rng)
+                    thetas, epochMeanRewards = self._trainPick3(
+                        trainingDays, thetas, positions, classes, startTime, rng)
                 else:
                     if isKeno:
                         # The 20-number Keno main ticket itself has no payout
@@ -741,28 +709,23 @@ class RLTicketModel():
                     else:
                         ticketSize = drawSize
                     ticketSize = min(int(ticketSize), len(candidates))
-                    theta, epochMeanRewards = self._trainSetGame(
-                        trainingDays, theta, candidates, ticketSize, rewardFunc, startTime, rng)
-            else:
-                if not warmStart:
-                    # Nothing to train on AND no previously learned policy: a
-                    # zero theta would rank every number equally and just emit
-                    # the lowest candidates, so the vote-share fallback is the
-                    # more honest answer here.
-                    print(f"RLTicketModel: no trainable history for {name} in {historyDir} "
-                          f"and no stored policy - falling back to vote-share ranking")
-                    return {"name": "RL Ticket Model",
-                            "predictions": self._voteShareFallback(
-                                listOfDecodedPredictions, candidates, drawSize,
-                                isPick3, positions, classes, kenoSubsetSizes)}
-                print(f"RLTicketModel: no trainable history for {name} in {historyDir} - "
-                      f"skipping training, decoding with the stored policy")
+                    thetas, epochMeanRewards = self._trainSetGame(
+                        trainingDays, thetas, candidates, ticketSize, isKeno, startTime, rng)
+            if not epochMeanRewards:
+                # Nothing to train on, or not one epoch inside the time cap: a
+                # zero theta would rank every number equally and just emit
+                # the lowest candidates, so the vote-share fallback is the
+                # more honest answer here.
+                why = "no epoch completed inside the time cap" if trainingDays else f"no trainable history in {historyDir}"
+                print(f"RLTicketModel: {why} for {name} - falling back to vote-share ranking")
+                return {"name": "RL Ticket Model",
+                        "predictions": self._voteShareFallback(
+                            listOfDecodedPredictions, candidates, drawSize,
+                            isPick3, positions, classes, kenoSubsetSizes)}
 
+            theta = thetas.mean(axis=0)
             if not np.all(np.isfinite(theta)):
-                # A diverged policy is worse than no policy: reset instead of
-                # persisting garbage that would poison every future warm start.
-                print(f"RLTicketModel: non-finite theta after training for {name} - resetting")
-                theta = np.zeros(expectedShape)
+                raise ValueError("non-finite theta after training")
 
             # Today's features come from the passed-in rows plus the FULL
             # history statistics the sweep ended on.
@@ -780,35 +743,29 @@ class RLTicketModel():
             elapsed = time.time() - startTime
             report = {
                 "trainedAt": datetime.now().isoformat(timespec="seconds"),
-                "warmStart": warmStart,
+                "rule": TRAINING_RULE, "policies": self.policies, "seed": self.seed, "decay": self.decay,
                 "trainingDays": len(trainingDays),
                 "epochsRun": len(epochMeanRewards),
                 "epochsRequested": self.epochs,
-                "timeCapped": len(epochMeanRewards) < self.epochs and bool(trainingDays),
+                "timeCapped": len(epochMeanRewards) < self.epochs,
                 "elapsedSeconds": round(elapsed, 2),
-                "firstEpochMeanReward": epochMeanRewards[0] if epochMeanRewards else None,
-                "lastEpochMeanReward": epochMeanRewards[-1] if epochMeanRewards else None,
+                "firstEpochMeanReward": epochMeanRewards[0],
+                "lastEpochMeanReward": epochMeanRewards[-1],
                 "epochMeanRewards": epochMeanRewards,
-                "trainedThrough": _day_key(entries[-1][0]) if entries else None,
-                "storedPolicyKept": policyKept,
+                "trainedThrough": _day_key(entries[-1][0]),
             }
             self.lastReport = report
-            if trainingDays and not policyKept:
+            if cutoffDate is None:
+                # the record is the live run's: a rebuilt day and the tuner's walk leave it alone
                 self._savePolicy(name, isPick3, theta, featureMean, featureStd, report,
                                  trainedThrough=report["trainedThrough"])
-                if epochMeanRewards:
-                    rewardSummary = (f"mean reward {report['firstEpochMeanReward']:.4f} -> "
-                                     f"{report['lastEpochMeanReward']:.4f}")
-                else:
-                    # Time cap hit before even one epoch finished - theta is
-                    # just the warm start (or zeros), which is still valid.
-                    rewardSummary = "no epoch completed inside the time cap"
-                print(f"RLTicketModel [{name}]: {len(trainingDays)} days, "
-                      f"{len(epochMeanRewards)} epochs in {elapsed:.1f}s, "
-                      f"{rewardSummary} (warmStart={warmStart})")
+            print(f"RLTicketModel [{name}]: {len(trainingDays)} days, "
+                  f"{len(epochMeanRewards)} epochs x {self.policies} policies in {elapsed:.1f}s, "
+                  f"mean reward {report['firstEpochMeanReward']:.4f} -> {report['lastEpochMeanReward']:.4f}"
+                  + (" (cut short by the time cap)" if report["timeCapped"] else ""))
 
             # Deterministic decode: no sampling at prediction time, so the
-            # emitted row is reproducible from the persisted policy alone.
+            # emitted row follows from the trained policy alone.
             if isPick3:
                 scores = np.einsum('pcf,pf->pc', todayPhi, theta)
                 # Drawn order = positional order; ties resolve to the lowest
@@ -864,7 +821,9 @@ def _self_check():
                            {"predictions": [[1, 2, 3, 4, 5, 6, 1]]}], 6, 1) == [4]
     assert voted_specials(rows, 5, 0) == []
     _check_rl_rows_are_no_features()
-    _check_cutoff_leaves_the_policy_alone()
+    _check_every_run_trains_from_zeros()
+    _check_rewards_are_the_payout_tables()
+    _check_planted_digits_are_learned()
     _check_ticket_most_probable_first()
     print("RLTicketModel self-check OK")
 
@@ -949,87 +908,121 @@ def _check_rl_rows_are_no_features():
             assert np.array_equal(a["phi"], b["phi"]) and a["real"] == b["real"]
 
 
-def _check_cutoff_leaves_the_policy_alone():
+def _saturated_policy(model, name, theta, trainedThrough):
+    """A policy file as the runs before 2026-12-28 left it, written where `model` keeps its own; returns its bytes."""
+    os.makedirs(model.modelPath, exist_ok=True)
+    policy = {"game": name, "featureNames": model.featureNames, "theta": np.asarray(theta, dtype=float).tolist()}
+    if trainedThrough:
+        policy["trainedThrough"] = trainedThrough
+    with open(model._policyPath(name), "w") as handle:
+        json.dump(policy, handle)
+    with open(model._policyPath(name), "rb") as handle:
+        return handle.read()
+
+
+def _check_every_run_trains_from_zeros():
     """
-    21 Dec 2026: a run with a cutoffDate (a history rebuild, a hole fill) does not warm-start from a stored policy
-    that may have trained on the cutoff day or later, nor from one without a trainedThrough stamp, and leaves that
-    file as it is: the row equals a run without any stored policy. A stored policy trained before the cutoff (the
-    tuner's day-by-day walk) is still the warm start and is updated; the daily run (no cutoff) takes any policy.
-    Before the fix the first two runs reported warmStart True and rewrote the file.
+    2026-12-28 (TRAINING_RULE): the daily run, a rebuilt day (cutoffDate) and the tuner's walk train the same way,
+    from zeros on a fixed seed. The same data give the same ticket on a fresh model, on a second run and beside any
+    stored policy - whatever its stamp - and only the daily run writes the policy file, as a record. Until then the
+    daily run warm-started from the stored policy (its planted meanRank weight decided the ticket) and was unseeded.
     """
     import tempfile
-    from datetime import date
     config = {"numberRange": (1, 45), "drawSize": 6, "isPick3": False}
-    # the boundary: a policy trained through the cutoff day itself saw that day's file (in a rebuild the next draw)
-    # and is refused; the day before is taken; a date, a datetime or an ISO string read the same; None takes any
-    assert policy_trained_before("2026-01-20", datetime(2026, 1, 21)) is True
-    assert policy_trained_before("2026-01-21", datetime(2026, 1, 21)) is False
-    assert policy_trained_before("2026-01-21", date(2026, 1, 21)) is False
-    assert policy_trained_before("2026-01-20", "2026-01-21T00:00:00") is True
-    assert policy_trained_before(None, datetime(2026, 1, 21)) is False and policy_trained_before(None, None) is True
 
     def fresh(modelPath):
-        model = RLTicketModel()
+        model = RLTicketModel()   # the default seed: the one production serves
         model.setModelPath(modelPath)
-        model.setSeed(5)
         model.setEpochs(3)
         model.setSamplesPerDay(4)
-        model.setMaxTrainSeconds(60)
         return model
 
     with tempfile.TemporaryDirectory() as root:
         historyDir = os.path.join(root, "database", "lotto")
         dates = _lotto_fixture(historyDir, 40, withRlRow=False)
-        today = [{"name": f"Voter {v}", "predictions": [[v + 1, v + 2, v + 3, v + 4, v + 5, v + 6]]} for v in range(4)]
-        cutoff = dates[20]
-        policyDir = os.path.join(root, "models")
-        reference = fresh(os.path.join(root, "empty")).run("lotto", today, historyDir, {**config, "cutoffDate": cutoff})
-
-        model = fresh(policyDir)
-        # the stored policy, first stamped with a day after the cutoff, then without a stamp: a theta with a strong
-        # meanRank weight that a warm start would carry into the decode
-        planted = np.zeros(len(model.featureNames))
+        today = [{"name": f"Voter {v}", "predictions": [[v + 1, v + 9, v + 17, v + 25, v + 33, v + 40]]} for v in range(4)]
+        planted = np.zeros(len(RLTicketModel().featureNames))
         planted[1] = -50.0
-        for stamp in (_day_key(dates[-1]), None):
-            policy = {"game": "lotto", "isPick3": False, "featureNames": model.featureNames, "theta": planted.tolist()}
-            if stamp:
-                policy["trainedThrough"] = stamp
-            os.makedirs(policyDir, exist_ok=True)
-            with open(model._policyPath("lotto"), "w") as handle:
-                json.dump(policy, handle)
-            with open(model._policyPath("lotto"), "rb") as handle:
-                before = handle.read()
-            row = model.run("lotto", today, historyDir, {**config, "cutoffDate": cutoff})
-            assert model.lastReport["warmStart"] is False and model.lastReport["storedPolicyKept"] is True, (stamp, model.lastReport)
-            assert model.lastReport["trainedThrough"] < _day_key(cutoff), model.lastReport["trainedThrough"]
-            assert row == reference, (stamp, row, reference)
-            with open(model._policyPath("lotto"), "rb") as handle:
-                assert handle.read() == before, f"the stored policy ({stamp}) was rewritten by a cutoff run"
-
-        # a stored policy trained before the cutoff is the warm start and is updated, stamped with the new day
-        with open(model._policyPath("lotto"), "w") as handle:
-            json.dump({"game": "lotto", "isPick3": False, "featureNames": model.featureNames, "theta": planted.tolist(),
-                       "trainedThrough": _day_key(dates[10])}, handle)
-        model.run("lotto", today, historyDir, {**config, "cutoffDate": cutoff})
-        assert model.lastReport["warmStart"] is True and model.lastReport["storedPolicyKept"] is False, model.lastReport
-        with open(model._policyPath("lotto"), "r") as handle:
-            assert json.load(handle)["trainedThrough"] == _day_key(dates[19])
-        # the daily run (no cutoff) warm-starts from any usable policy, an unstamped one included, and stamps it
-        with open(model._policyPath("lotto"), "w") as handle:
-            json.dump({"game": "lotto", "isPick3": False, "featureNames": model.featureNames, "theta": planted.tolist()}, handle)
-        model.run("lotto", today, historyDir, config)
-        assert model.lastReport["warmStart"] is True, model.lastReport
-        with open(model._policyPath("lotto"), "r") as handle:
-            assert json.load(handle)["trainedThrough"] == _day_key(dates[-1])
-
-        # the tuner's walk (HyperoptRLTicket: cutoffDate = each evaluation day, a fresh policy dir per trial) still
-        # chains day over day: the first day starts from zeros, every later day warm-starts from the one before it
+        for cutoff in (None, dates[20]):
+            asked = {**config, "cutoffDate": cutoff}
+            blank = fresh(os.path.join(root, f"blank{cutoff is None}"))
+            reference = blank.run("lotto", today, historyDir, asked)
+            scores = dict(blank.lastScores)
+            assert blank.lastReport["rule"] == TRAINING_RULE and blank.lastReport["policies"] == POLICIES, blank.lastReport
+            assert blank.lastReport["trainedThrough"] == _day_key(dates[-1] if cutoff is None else dates[19])
+            assert blank.run("lotto", today, historyDir, asked) == reference and blank.lastScores == scores, "a second run"
+            assert os.path.exists(blank._policyPath("lotto")) is (cutoff is None), "the daily run's record, no rebuild's"
+            for stamp in (_day_key(dates[-1]), _day_key(dates[10]), None):
+                model = fresh(os.path.join(root, "models"))
+                before = _saturated_policy(model, "lotto", planted, stamp)
+                assert model.run("lotto", today, historyDir, asked) == reference and model.lastScores == scores, (cutoff, stamp)
+                with open(model._policyPath("lotto"), "rb") as handle:
+                    after = handle.read()
+                assert (after == before) is (cutoff is not None), (cutoff, stamp)
+            if cutoff is None:
+                record = json.loads(after)
+                assert record["rule"] == TRAINING_RULE and record["trainedThrough"] == _day_key(dates[-1]) \
+                    and max(abs(v) for v in record["theta"]) < 50, record
+        # the walk of the tuner: a day's ticket does not depend on the days walked before it
         walker = fresh(os.path.join(root, "walk"))
-        for number, day in enumerate(dates[25:29]):
-            walker.run("lotto", today, historyDir, {**config, "cutoffDate": day})
-            assert walker.lastReport["warmStart"] is (number > 0) and walker.lastReport["storedPolicyKept"] is False, \
-                (number, walker.lastReport)
-            assert walker._policyStamp("lotto") == _day_key(dates[24 + number]), walker._policyStamp("lotto")
+        walked = [walker.run("lotto", today, historyDir, {**config, "cutoffDate": day}) for day in dates[25:29]]
+        assert walked[-1] == fresh(os.path.join(root, "one")).run("lotto", today, historyDir, {**config, "cutoffDate": dates[28]})
+        # nothing to train on: the vote-share ranking, no stored policy
+        os.makedirs(os.path.join(root, "none"))
+        model = fresh(os.path.join(root, "models"))
+        _saturated_policy(model, "lotto", planted, None)
+        idle = model.run("lotto", today, os.path.join(root, "none"), config)
+        assert model.lastReport is None and set(idle["predictions"][0]) <= {n for r in today for n in r["predictions"][0]}, idle
+
+
+def _check_rewards_are_the_payout_tables():
+    """The reward tables the training looks its tickets up in are Helpers' own profits (2026-12-28)."""
+    model = RLTicketModel()
+    rng = np.random.default_rng(2)
+    for real in ([1, 2, 3], [4, 4, 7], [5, 5, 5]):
+        table = model._pick3Rewards(real, 3, 10)
+        for ticket in [real, real[::-1], [real[0], real[1], (real[2] + 1) % 10]] + rng.integers(0, 10, size=(40, 3)).tolist():
+            assert table[ticket[0] * 100 + ticket[1] * 10 + ticket[2]] == helpers.pick3_ticket_profit(ticket, real), (ticket, real)
+    drawn = list(range(1, 21))
+    for size in (5, 10):
+        table = model._matchRewards(size, True)
+        for hits in range(size + 1):
+            assert table[hits] == helpers.keno_ticket_profit(drawn[:hits] + list(range(30, 30 + size - hits)), drawn), (size, hits)
+    assert model._matchRewards(6, False).tolist() == [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+
+
+def _check_planted_digits_are_learned():
+    """
+    2026-12-28: Pick3 with a planted link - each of 20 rows names the drawn digit of a slot with probability 0.2 -
+    and the saturated policy production served (voteShare -24 / -63 on slots 2 and 3) on disk. The day's ticket
+    follows the rows' votes: over 6 walked days more than half the slots hit (chance 0.10). The warm start until then
+    played against the votes and stayed at chance.
+    """
+    import tempfile
+    rng = np.random.default_rng(5)
+    days = [datetime.fromordinal(datetime(2026, 1, 1).toordinal() + i) for i in range(106)]
+    with tempfile.TemporaryDirectory() as root:
+        historyDir = os.path.join(root, "database", "pick3")
+        os.makedirs(historyDir)
+        stored = []
+        for day in days:
+            real = [int(d) for d in rng.integers(0, 10, size=3)]
+            rows = [{"name": f"Voter {v}", "predictions": [[d if rng.random() < 0.2 else int(rng.integers(0, 10)) for d in real]]}
+                    for v in range(20)]
+            stored.append((day, rows, real))
+            with open(os.path.join(historyDir, f"{day.year}-{day.month}-{day.day}.json"), "w") as handle:
+                json.dump({"realResult": real, "currentPrediction": rows}, handle)
+        theta = np.zeros((3, 5))
+        theta[:, 0] = (20.0, -24.0, -63.0)
+        hits = []
+        for number, (day, rows, real) in enumerate(stored[-6:]):
+            model = RLTicketModel()
+            model.setModelPath(os.path.join(root, "models"))
+            model.setEpochs(10)
+            _saturated_policy(model, "pick3", theta, _day_key(stored[-7 + number][0]))
+            row = model.run("pick3", rows, historyDir, {"drawSize": 3, "isPick3": True, "perPositionClasses": 10, "cutoffDate": day})
+            hits += [a == b for a, b in zip(row["predictions"][0], real)]
+        assert np.mean(hits) > 0.5, f"the planted digits: {np.mean(hits):.2f} of the slots hit"
 
 
 if __name__ == "__main__":

@@ -94,6 +94,16 @@ ok(lotto.q2.status === 'above' && lotto.q2.real === 0.59 && lotto.q2.shuffled ==
   'Q2: real, shuffled and threshold, the verdict, the seeds and the test windows');
 ok(lotto.q2.rule === 1 && lotto.q2.thresholdSe === null && lotto.q2.shuffledThreshold === null, 'Q2: a version-1 record is read under rule 1, without the version-2 numbers');
 const shares = reading.games.shares.q2;
+// 2026-12-28: a stored week whose shuffled bound was out of reach reads as undecided, so the run of weeks is not cut by the word
+ok(admin.stateOf('q2', { q2: { status: 'above band, not shuffled', shuffledThreshold: 1.009 } }) === 'cannot be decided'
+  && admin.stateOf('q2', { q2: { status: 'above band, not shuffled', shuffledThreshold: 0.968 } }) === 'above band, not shuffled' && admin.stateOf('q2', { q2: { status: 'within', shuffledThreshold: 1.1 } }) === 'within',
+  'Q2: a bound of 1 or more decided nothing, in a stored week too');
+const market5 = (status) => admin.q2Of({ game: 'crypto', window: 10, shape: { windows_train: 1486, windows_test: 496 }, verdict: { version: 5, status, scale: 'logit', real_max_of_suite_mean: 0.92 },
+  direct_tests: { version: 1, tests: [{ name: 'size of moves, one step to the next', size: 0.09, p: 0.0003, clusters: true }] } });
+const ringing = (status) => admin.randomnessSummary({ games: { crypto: { models: [], randomnessWatch: {} } } }, { crypto: { game: 'crypto', window: 10, verdict: { version: 5, status } } }).games[0];
+ok(ringing('cannot be decided').status === 'untested' && ringing('cannot be decided').canRing.length === 0 && ringing('within').status === 'quiet' && ringing('above').status === 'watch',
+  'the Randomness watch: a Q2 record that could not be decided cannot ring, and the game is not called quiet for it');
+ok(market5('within').direct.clusters === true && market5('within').rule === 5 && !('direct' in shares), 'the direct test goes with the market\'s record, and only when it has one');
 ok(shares.status === 'above band, not shuffled' && shares.rule === 2 && shares.threshold === 0.662 && shares.thresholdSe === 0.016 && shares.shuffledThreshold === 0.763 && shares.seeds === 20,
   `Q2: a version-2 record keeps its status, its rule, the threshold's error and the shuffled bound: ${JSON.stringify(shares)}`);
 ok(lotto.fc.variants.length === 2 && lotto.fc.variants[0].key === 'lr' && lotto.fc.variants[0].verdict === 'inconclusive' && lotto.fc.variants[0].ratio === 1.031

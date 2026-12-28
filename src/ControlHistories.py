@@ -59,7 +59,9 @@ their "fair process" is the efficient-market prior - a geometric random walk.
              AND returns together, each day keeping the bins its returns were
              cut with in their original place, which the shuffled past's own
              edges disagreed with on a seventh to over a quarter of the slots
-             (control_market says more).
+             (control_market says more). With `split` (28 Dec 2026, used by
+             RandomnessDiscrimination.py alone) the kept days are reordered
+             on either side of one draw and never across it.
 Both carry their own <market>-returns.tsv next to the bins, so the rows that
 model returns (src/MarketModels.py) run on a control as they run on the real
 history.
@@ -265,7 +267,7 @@ def synthetic_row(rng, cfg, positional, trailing, special_count, skip_last):
     return main + extra
 
 
-def control_market(game, mode, seed, recent=None, source=None):
+def control_market(game, mode, seed, recent=None, source=None, split=None):
     """
     A market game's control history: (dates, draws, returns days, returns
     matrix, symbols). The draws are the kept game days' bins (real, or cut
@@ -274,7 +276,19 @@ def control_market(game, mode, seed, recent=None, source=None):
     matching <market>-returns.tsv content - every aligned day, the warm-up
     before the first game day included, so the market rows can be fitted on
     the control exactly as on the real history.
+
+    split (shuffled only, 2026-12-28): a function of the number of kept game
+    days giving the first index of the second part; the days are then
+    reordered inside each part and never across it. Q2 cuts its training and
+    its held-out windows there: the bin mix of a market drifts, and one
+    permutation over both parts removed that drift from the control only, so
+    the reordered history separated better than the real one (shares, 27 Dec
+    2026: 0.738 against 0.636) and set a bar serial structure could not
+    clear. Without it a seed draws the one permutation it always drew: every
+    other control stays what it was, seed for seed.
     """
+    if split is not None and mode != "shuffled":
+        raise ValueError(f"split is the shuffled control's, not the {mode} one's")
     folder = source or training_path(game)
     _, rows = read_real_rows(game) if source is None else _read_rows_from(folder)
     found = read_returns_file(folder, game)
@@ -300,7 +314,7 @@ def control_market(game, mode, seed, recent=None, source=None):
     if mode == "shuffled":
         # The permutation is still the seed's only draw, so a seed reorders
         # the same days it did before 26 Oct 2026; only the bins changed.
-        order = rng.permutation(len(rows))
+        order = parts_order(len(rows), split, rng)
         shuffled = matrix.copy()
         for target_date, source_i in zip(kept_dates, order):
             source_date = rows[source_i][0]
@@ -328,6 +342,16 @@ def control_market(game, mode, seed, recent=None, source=None):
         return kept_dates, causal_bins(game, days, shuffled, kept_dates), list(days), shuffled, list(symbols)
 
     raise ValueError(f"unknown control mode {mode}")
+
+
+def parts_order(count, split, rng):
+    """The shuffled market control's order over `count` days: one permutation, or with `split` one per part (control_market)."""
+    if split is None:
+        return rng.permutation(count)
+    at = int(split(count))
+    if not 0 < at < count:
+        raise ValueError(f"the split {at} leaves an empty part of {count} days")
+    return np.concatenate([rng.permutation(at), at + rng.permutation(count - at)])
 
 
 def causal_bins(game, days, matrix, kept_dates):
@@ -398,7 +422,7 @@ def shuffled_order(game, dates, rng):
     return order
 
 
-def control_draws(game, mode, seed, recent=None):
+def control_draws(game, mode, seed, recent=None, split=None):
     """
     (dates, draws) for one control history, in memory: every column, ints,
     oldest first, the real calendar. `mode` is "real", "synthetic" or
@@ -416,10 +440,15 @@ def control_draws(game, mode, seed, recent=None):
     22 Dec 2026); a market's
     shuffled control reorders the window's returns and re-cuts their bins
     (control_market, 26 Oct 2026), so its bin frequencies move a little.
+
+    `split`: a market's shuffled control reordered in two parts
+    (control_market, 2026-12-28); a lottery game takes none.
     """
     if helpers.is_market_game(game):
-        dates, draws, _, _, _ = control_market(game, mode, seed, recent=recent)
+        dates, draws, _, _, _ = control_market(game, mode, seed, recent=recent, split=split)
         return dates, draws
+    if split is not None:
+        raise ValueError(f"{game}: only a market's shuffled control is reordered in parts")
     cfg = GAME_CONFIG[game]
     _, rows = read_real_rows(game)
     if recent:
@@ -536,6 +565,24 @@ if __name__ == "__main__":
         carried = [real_draws[-200:][i] for i in order]
         assert np.mean(np.array(carried) == np.array(h_draws)) < 0.97, np.mean(np.array(carried) == np.array(h_draws))
         assert h_draws != real_draws[-200:] and control_market("shares", "shuffled", 3, source=source, recent=200)[1] == h_draws
+        # in two parts (2026-12-28, Q2's own): each part keeps its own days, the bins are still the causal re-cut, and
+        # without a split a seed gives what it always gave (above)
+        p_dates, p_draws, p_days, p_matrix, _ = control_market("shares", "shuffled", 3, source=source, recent=200, split=lambda count: count - 50)
+        cut_at = first + 150
+        assert p_dates == h_dates and np.allclose(p_matrix[:first], matrix[:first])
+        for a, b in ((first, cut_at), (cut_at, len(days))):
+            assert np.allclose(np.sort(p_matrix[a:b, 0]), np.sort(matrix[a:b, 0])) and not np.allclose(p_matrix[a:b], matrix[a:b]), (a, b)
+        assert not np.allclose(np.sort(h_matrix[cut_at:, 0]), np.sort(matrix[cut_at:, 0])), "one permutation carries days across"
+        recut = {d["date"]: d["bins"] for d in cut_game(p_days, p_matrix, k=K_BINS, min_history=MIN_HISTORY)}
+        assert p_draws == [recut[d] for d in p_dates] and p_draws != h_draws
+        for bad in (lambda: control_market("shares", "real", 0, source=source, split=lambda count: 10),
+                    lambda: control_market("shares", "shuffled", 0, source=source, split=lambda count: count),
+                    lambda: control_draws("lotto", "shuffled", 0, split=lambda count: 10)):
+            try:
+                bad()
+            except ValueError:
+                continue
+            raise AssertionError("a split where none belongs must be refused")
         # the whole history shuffled: every game day re-cut against its shuffled past, the warm-up untouched
         a_dates, a_draws, a_days, a_matrix, _ = control_market("shares", "shuffled", 4, source=source)
         recut = {d["date"]: d["bins"] for d in cut_game(a_days, a_matrix, k=K_BINS, min_history=MIN_HISTORY)}
@@ -662,7 +709,8 @@ if __name__ == "__main__":
         viking_order = shuffled_order("vikinglotto", viking_dates, np.random.default_rng(seed))
         assert sorted(viking_order[:3]) == [0, 1, 2] and sorted(viking_order[3:]) == [3, 4, 5, 6], viking_order
     print("ControlHistories self-check OK: a market's synthetic control is a matched random walk with equiprobable bins and no "
-          "volatility clustering, its shuffled control reorders whole days of returns and its bins are their causal re-cut, "
+          "volatility clustering, its shuffled control reorders whole days of returns and its bins are their causal re-cut "
+          "(for Q2 inside two parts of the window, never across), "
           "both carry their returns file; "
           "lotto's controls start at the 6-of-45 game; synthetic specials follow today's rules (vikings 1-5); a shuffled "
           "lottery control reorders whole rows inside each special-rule era (Euromillions stars, VikingLotto viking)")

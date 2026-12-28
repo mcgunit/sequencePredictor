@@ -492,7 +492,7 @@ class GNNModel:
     # Run Training + Prediction
     # ---------------------------
     @weightsStamp.stamped_run
-    def run(self, name="pick3", skipLastColumns=0, maxRows=0, skipRows=0, years_back=None, strict_val=True, specialColumnCount=0):
+    def run(self, name="pick3", skipLastColumns=0, maxRows=0, skipRows=0, years_back=None, strict_val=False, specialColumnCount=0):
         # Like TransformerModel/AutoencoderAnomaly: the weights folder (e.g.
         # data/models/gnn_model) doesn't exist on a fresh checkout, and the
         # ModelCheckpoint/savefig calls below would fail without it.
@@ -534,8 +534,8 @@ class GNNModel:
         split_idx = validationSplit.split_index(n, getattr(self, "validationShare", validationSplit.DEFAULT_SHARE),
                                                self.window_size, strict_val)
 
-        # Graph built from the training portion only (both strict_val
-        # branches train on numbers[:split_idx]) so validation draws never
+        # Graph built from the training portion only (every kind of split
+        # trains on numbers[:split_idx]) so validation draws never
         # leak into the adjacency the model conditions on.
         graph = self.build_graph_inputs(numbers[:split_idx, :mainDigits], num_classes)
 
@@ -846,7 +846,7 @@ if __name__ == "__main__":
     gnn_model.setEmbeddingDim(16)
     gnn_model.setDecay(0.999)
 
-    latest_raw_predictions, unique_labels = gnn_model.run(name, years_back=20, strict_val=True)
+    latest_raw_predictions, unique_labels = gnn_model.run(name, years_back=20)
     num_classes = len(unique_labels)
 
     latest_raw_predictions = latest_raw_predictions.tolist()

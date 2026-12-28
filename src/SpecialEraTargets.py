@@ -263,7 +263,7 @@ def _self_check():
 
     with tempfile.TemporaryDirectory() as root:
         folder = os.path.join(root, "vikinglotto")
-        rows = _write_vikinglotto(folder)
+        rows = _write_vikinglotto(folder, draws=120)   # 24 held back: under 20 nothing is (2026-12-28, src/ValidationSplit.py)
         # 2. the head's classes: today's 1-5 (SPECIAL_UNIQUE_LABELS keeps the 1-8 a whole-history load can hold)
         labels = special_head_labels(helpers, folder)
         assert list(labels) == [1, 2, 3, 4, 5], labels
@@ -272,7 +272,7 @@ def _self_check():
         # 3. the targets: the windows whose target draw predates 9 Jun 2021 are all-zero, the rest one-hot of 5
         numbers = helpers.load_data(folder)[5]
         dates = list(helpers.last_loaded_dates)
-        assert numbers.shape == (70, 7) and int(numbers[:, -1].max()) == 8
+        assert numbers.shape == (120, 7) and int(numbers[:, -1].max()) == 8
         numbers = numbers - 1
         window = 5
         split = validationSplit.split_index(len(numbers), 0.2, window, False)

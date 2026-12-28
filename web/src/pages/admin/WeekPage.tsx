@@ -125,6 +125,7 @@ function Tiles({ d }: { d: WeekView }) {
   const predictorRuns = d.runs.filter((r) => r.key === 'predictor').length;
   const unitOf = (game: string) => games.find((g) => g.game === game)?.unit ?? 'draws';
   const q2Above = (group: string) => games.filter((g) => g.group === group && g.q2?.status === 'above').length;
+  const q2Undecided = games.filter((g) => g.q2?.status === 'cannot be decided').map((g) => g.game);
   const rowsGames = games.filter((g) => g.rows);
   const scored = rowsGames.reduce((s, g) => s + (g.rows?.scored ?? 0), 0);
   const reference = short(rowsGames[0]?.rows?.reference ?? 'GARCH Model');
@@ -210,6 +211,7 @@ function Tiles({ d }: { d: WeekView }) {
         foot={[
           joinParts([`lottery ${q2Above('Lottery')}`, seedsText(t.q2.seeds.Lottery), `markets ${q2Above('Markets')}`, seedsText(t.q2.seeds.Markets)]),
           t.q2.tooFewGames.length ? `${t.q2.tooFewGames.length} too few draws, under ${d.matrix.fewWindows ?? DASH} test windows (${t.q2.tooFewGames.join(', ')})` : '',
+          q2Undecided.length ? `${q2Undecided.length} cannot be decided: the bound is out of reach (${q2Undecided.join(', ')})` : '',
           t.q2.failedGames.length ? `${t.q2.failedGames.length} failed: a comparison scored under 2 seeds (${t.q2.failedGames.join(', ')})` : '',
           joinParts([t.q2.missing.length ? `no record: ${t.q2.missing.join(', ')}` : '', t.q2.unreadable.length ? `unreadable: ${t.q2.unreadable.join(', ')}` : '']),
           span(t.q2.from, t.q2.at),
@@ -622,6 +624,8 @@ function q2Cell(g: MatrixGame): Cell | null {
   if (q.status === 'too few draws') {
     return withHistory('dim', `too few draws · ${q.windowsTest ?? DASH} test windows (under ${q.minWindows ?? DASH}) · ${seeds}`, q.history, q.status, notes);
   }
+  // 2026-12-28: right of the threshold and still no result, so the cell says why
+  if (q.status === 'cannot be decided') return withHistory('dim', `cannot be decided: the bound is out of reach · ${seeds}`, q.history, q.status, notes);
   if (q.status === 'failed') return withHistory('flat', `failed: a comparison scored under 2 seeds · ${seeds}`, q.history, q.status, notes);
   return withHistory(q.status === 'above' ? 'hi' : 'flat', `${q.status} · AUC ${fixed(q.real)} vs threshold ${fixed(q.threshold)} · ${seeds}`, q.history, q.status, notes);
 }

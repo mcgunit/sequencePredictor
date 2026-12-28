@@ -35,10 +35,20 @@ hold another kind (mode full also plants cross and lag5, each reported on its ow
 pass at rho 0.1 (0.037 nats per position on ten classes) is still far above anything a
 lottery draw could hold.
 
+On the set games (2026-12-28) the learning check's loss does not show what a row reads: rows trained on made-up Keno and
+Lotto draws with a strong rule all read 'counts-only'. A seed there sees the plant when the check reads 'learns' OR its
+second reading passes (src/LearningCheck.py inputReading: the numbers the row leans towards are the ones drawn, z above
+3), and `learns` in a cell counts those seeds; `byReading` says how many of them only the second reading saw. A row whose
+network on the set games is another one than on the positional ones is checked there on the game's own shape - its own
+number of balls and draws - and no longer left out. Which rows those are is read from their code: a module that carries
+a reader mark (READER_METHOD, or the GNN's GRAPH_METHOD) reads a set game's draw as a set of numbers. The LSTM rows carry none:
+one network on every game, checked on the Pick3 shape as before.
+
 The reader's words (25 Dec 2026). Beside rho every record says what the row was shown to see as a share of the draws:
 the planted value comes with chance rho + (1 - rho) / K, against 1 / K without a plant - 'sees a digit that follows the
 previous one 28% of the time instead of 10%, not 19%'. The first number is the weakest strength that passed, the last
-the strongest that failed. 'follows' is one kind of pattern; the words say nothing about another kind.
+the strongest that failed. 'follows' is one kind of pattern; the words say nothing about another kind. On a set shape: how
+often a number comes that is one higher than one of the draw before (follow_share).
 
 The schedule, and what stands in for the 240 s budget. Production trains every row for 240 s on its GPU, which is a
 median 51 epochs on pick3 and 67 on Joker+ (the predictor logs, 22 Dec 2026). The control runs on the CPU here, where
@@ -53,6 +63,8 @@ The validation share. The control always holds back 20% of the planted draws: th
     python3 -m src.PlantedControl                 self-check (no TensorFlow, in npm test)
     python3 -m src.PlantedControl --train-check   trains two small rows on a planted and a fair history (CPU, ~2 min)
     python3 -m src.PlantedControl --game pick3 --model unified_lstm_tcn_model [--set windowSize=10 ...]
+                                                  (or --row "UnifiedLstmTcn Model", the row's name on the pages; a
+                                                  boosting row's name runs its own control, src/BoostingBase.py)
                                                   the control on the served settings of a row (bestParams with the
                                                   manual overrides in place), printed; --out writes the record to a file;
                                                   --record keeps the verdict for the pages (config/plantedControls.json)
@@ -99,7 +111,8 @@ OWN_PLANTS = ("cross", "lag5")
 # version it ran at among its settings (served_keys, key CODE_KEY) and one with another version, or without the one
 # named here, is not current. A row that is not listed has not changed since; a change to a row's network, loss or
 # training that can move what it sees gets the day's date here and in hyperopts.js PLANTED_CODE.
-ROW_CODE = {"gnn_model": "2026-12-25", "transformer_model": "2026-12-25", "tcn_model": "2026-12-26"}
+# The version is the mark the row's own module carries (module_mark, 2026-12-28): one place to change, not two.
+MARKS = ("READER_METHOD", "GRAPH_METHOD")
 CODE_KEY = "codeVersion"
 
 # The shapes a history is planted in. positional: `positions` columns, each drawn from `classes` values starting at
@@ -109,7 +122,15 @@ SHAPES = {
     "pick3": {"kind": "positional", "positions": 3, "classes": 10, "first": 0, "draws": 3607, "every": 1, "name": "pick3"},
     "joker6": {"kind": "positional", "positions": 6, "classes": 10, "first": 0, "draws": 3607, "every": 1, "name": "pick3"},
     "lotto6": {"kind": "set", "positions": 6, "classes": 45, "first": 1, "draws": 1040, "every": 3.5, "name": "lotto"},
+    # the set games at their own size (2026-12-28): the main numbers, and the draws a row reads at ten years of history -
+    # EuroDreams and Vikinglotto have fewer, and so few validation windows
+    "keno": {"kind": "set", "positions": 20, "classes": 70, "first": 1, "draws": 3600, "every": 1, "name": "keno"},
+    "lotto": {"kind": "set", "positions": 6, "classes": 45, "first": 1, "draws": 1040, "every": 3.5, "name": "lotto"},
+    "euromillions": {"kind": "set", "positions": 5, "classes": 50, "first": 1, "draws": 1040, "every": 3.5, "name": "euromillions"},
+    "eurodreams": {"kind": "set", "positions": 6, "classes": 40, "first": 1, "draws": 328, "every": 3.5, "name": "eurodreams"},
+    "vikinglotto": {"kind": "set", "positions": 6, "classes": 48, "first": 1, "draws": 318, "every": 7, "name": "vikinglotto"},
 }
+SET_GAMES = ("lotto", "euromillions", "eurodreams", "vikinglotto", "keno")
 
 # model type -> (module, class, display name, bestParams prefix or None for the LSTM's bare keys, smoothed twin)
 ROWS = {
@@ -124,17 +145,39 @@ ROWS = {
 }
 DISPLAY = {model_type: row[2] for model_type, row in ROWS.items()}
 
+
+def module_mark(module):
+    """The date of a row module's way of reading a draw (MARKS, a line of its source), or None. Read from the text: the
+    module itself would load TensorFlow."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), f"{module}.py")) as handle:
+        for line in handle:
+            name, _, value = line.partition(" = ")
+            if name in MARKS:
+                return value.strip().strip("\"'")
+    return None
+
+
+ROW_CODE = {model_type: mark for model_type, mark in ((m, module_mark(row[0])) for m, row in ROWS.items()) if mark}
+# Rows whose network on the set games is another one than on the positional shapes: the ones with a mark (2026-12-28). It
+# reads all main numbers through one table and scores the numbers themselves (src/DrawEmbedding.py, src/GNN.py), so a
+# control on Pick3-shaped draws does not speak for it there: it is checked on the game's own shape. hyperopts.js
+# PLANTED_SET_NETWORK says the same to the pages
+SET_NETWORK = tuple(ROW_CODE)
+
 # The shape a game's rows are checked on (shape_for). Only shapes on which row classes were shown to learn the strong
 # plant are listed - a 'blind' on a shape no row can pass would say nothing. pick3: all eight rows pass at some
 # settings. joker6 (2026-12-23): all seven classes pass there at a setting that passes on pick3 (3 of 3 seeds each;
-# the Autoencoder at window 4, it is blind there at window 12). lotto6 is not listed: ten years are 1,040 draws, about
-# 200 validation windows, and the learning check's margin on them (0.09 to 0.16 nats) is wider than what the rows
-# gained on the plant (0.07 at most), so nothing run on it read 'learns'. A game without a shape of its own is checked on the pick3 shape: that
+# the Autoencoder at window 4, it is blind there at window 12). The set games have their own shape for the rows that are
+# another network there (SET_NETWORK, 2026-12-28); until then none was listed, since on a Lotto shape the learning check's
+# margin (0.09 to 0.16 nats) is wider than what the rows gain on the plant (0.07 at most) and nothing read 'learns' -
+# the second reading shows it. Every other row of a game without a shape is checked on the pick3 shape: that
 # still says whether these settings (learning rate, regularisation, window, sizes) can see a positional dependency.
 GAME_SHAPES = {"pick3": "pick3", "jokerplus": "joker6"}
 
 
-def shape_for(game):
+def shape_for(game, model_type=None):
+    if model_type in SET_NETWORK and game in SET_GAMES:
+        return game
     return GAME_SHAPES.get(game, "pick3")
 
 # tuner parameter name (the unprefixed names of HyperoptDeepLearning's suggest_*_params) -> the row classes' setters;
@@ -214,6 +257,17 @@ def planted_history(shape, plant="lag1", rho=0.5, seed=1, draws=None):
 def chance_of(rho, classes):
     """How often the planted value comes at strength rho: rho + (1 - rho) / K; 1 / K without a plant (rho 0)."""
     return float(rho) + (1.0 - float(rho)) / int(classes)
+
+
+def follow_share(shape, rho):
+    """The same in the words of a shape (2026-12-28). On a set: how often a number comes that is one higher than one of
+    the draw before - carried with probability rho, else drawn with the others for the places the carried ones leave."""
+    s = SHAPES[shape] if isinstance(shape, str) else shape
+    if s["kind"] == "positional":
+        return chance_of(rho, s["classes"])
+    k, n, rho = int(s["positions"]), int(s["classes"]), float(rho)
+    others = sum(math.comb(k - 1, c) * rho ** c * (1.0 - rho) ** (k - 1 - c) * (k - c) / (n - c) for c in range(k))
+    return rho + (1.0 - rho) * others
 
 
 def successor(shape, plant, last):
@@ -404,6 +458,7 @@ def _child(spec_path):
                 "verdict": check.get("verdict"), "excessLoss": check.get("excessLoss"), "valLoss": check.get("valLoss"),
                 "baselineLoss": check.get("baselineLoss"), "margin": check.get("margin"),
                 "sameTicket": check.get("sameTicket"), "windows": check.get("windows"), "spread": check.get("spread"),
+                "inputReading": check.get("inputReading"),
                 "epochs": epochs[-1] if len(epochs) > day else None, "seconds": round(time.time() - day_started, 1)})
         target = successor(s, spec["plant"], draws[-FAR] if spec["plant"] == "lag5" else draws[-1])
         if target is not None and raw is not None:
@@ -478,19 +533,21 @@ def _finite(value):
 
 
 def needed(seeds):
-    """How many of `seeds` seeds must read 'learns' for a cell to pass (2 of 3, 4 of 5, 1 of 1)."""
+    """How many of `seeds` seeds must see the plant for a cell to pass (2 of 3, 4 of 5, 1 of 1)."""
     return max(1, int(math.ceil(PASS_SHARE * int(seeds) - 1e-9)))
 
 
 def cell_verdict(plant, rho, runs, classes=None, positional=True):
     """
-    One cell from its runs (one per seed): how many seeds read 'learns' on the last day, whether that passes, and the
-    learning check's numbers. recovered: the share of the plant's achievable gain the row got on its validation
+    One cell from its runs (one per seed): how many seeds saw the plant on the last day - the learning check read 'learns',
+    or on a set shape its second reading passed (2026-12-28) - whether that passes, and the learning check's numbers. recovered: the share of the plant's achievable gain the row got on its validation
     windows (minus the mean excess loss over the achievable nats; positional shapes), None when it cannot be said.
     """
     runs = [r for r in (runs or []) if isinstance(r, dict)]
     last = [(r.get("days") or [{}])[-1] if not r.get("error") and r.get("days") else {} for r in runs]
-    learns = sum(1 for d in last if d.get("verdict") == "learns")
+    reading = [d.get("inputReading") if isinstance(d.get("inputReading"), dict) else {} for d in last]
+    only_read = sum(1 for d, r in zip(last, reading) if r.get("reads") is True and d.get("verdict") != "learns")
+    learns = sum(1 for d in last if d.get("verdict") == "learns") + only_read
     excess = [d.get("excessLoss") for d in last]
     finite = [float(v) for v in excess if _finite(v)]
     gain = achievable_gain(classes, rho) if (classes and positional and plant in ("lag1", "cross", "lag5")) else None
@@ -504,6 +561,9 @@ def cell_verdict(plant, rho, runs, classes=None, positional=True):
         "errors": [r.get("error") for r in runs if r.get("error")],
         "seconds": round(sum(float(r.get("seconds") or 0) for r in runs), 1),
     }
+    if not positional:
+        out["byReading"] = only_read
+        out["readingZ"] = [r.get("z") for r in reading]
     if gain:
         out["achievable"] = round(gain, 4)
         out["chance"] = round(chance_of(rho, classes), 4)
@@ -578,30 +638,30 @@ def _share(value):
 
 def reader_words(record, classes=None):
     """
-    What a control showed in the reader's terms (25 Dec 2026), or None without a verdict or on a set shape: how often
+    What a control showed in the reader's terms (25 Dec 2026), or None without a verdict or a known shape: how often
     the planted value came at the weakest strength that passed, against its share without a plant, and at the strongest
     that failed. classes: the values per position (the record's shape by default). The pages derive the same words from
     a record made before they were kept (hyperopts.js plantedWords).
     """
     if not isinstance(record, dict) or record.get("status") not in ("passed", "blind"):
         return None
-    if classes is None:
-        shape = SHAPES.get(record.get("shape"))
-        if not shape or shape["kind"] != "positional":
-            return None
-        classes = shape["classes"]
-    fair = _share(1.0 / classes)
-    at = lambda rho: _share(chance_of(rho, classes))
+    shape = SHAPES.get(record.get("shape"))
+    if classes is not None:
+        shape = {"kind": "positional", "classes": classes}
+    if not shape:
+        return None
+    fair = _share(follow_share(shape, 0.0))
+    at = lambda rho: _share(follow_share(shape, rho))
+    what = "a digit that follows the previous one" if shape["kind"] == "positional" else "a number that follows one of the previous draw"
     if record["status"] == "blind":
         strongest = record.get("strongest")
-        return (f"does not see a digit that follows the previous one, even {at(strongest)} of the time instead of {fair}"
-                if _finite(strongest) else None)
+        return f"does not see {what}, even {at(strongest)} of the time instead of {fair}" if _finite(strongest) else None
     weakest = record.get("weakest")
     if not _finite(weakest):
         return None
     lag = [c for c in record.get("cells") or [] if c.get("plant") == "lag1"]
     failed = record["failedAt"] if "failedAt" in record else next((c["rho"] for c in lag if not c.get("passed")), None)
-    text = f"sees a digit that follows the previous one {at(weakest)} of the time instead of {fair}"
+    text = f"sees {what} {at(weakest)} of the time instead of {fair}"
     if _finite(failed):
         text += f", not {at(failed)}"
     elif any(not c.get("passed") for c in lag):
@@ -632,9 +692,9 @@ def brief(record):
         return None
     keep = ("version", "at", "model", "row", "shape", "mode", "status", "passed", "blind", "weakest", "failedAt", "strongest", "cross",
             "lag5", "null", "words", "lag5Words", "seedCount", "days", "epochs", "trainSeconds", "device", "seconds", "settingsKey", "settings", "atDefault",
-            "of", "label", "validationShare", "note")
+            "of", "label", "validationShare", "note", "tilt", "testDraws")     # the last two: a boosting row's own (src/BoostingBase.py)
     out = {k: record[k] for k in keep if k in record}
-    out["cells"] = [{k: c.get(k) for k in ("plant", "rho", "learns", "seeds", "passed", "recovered", "achievable", "chance") if k in c}
+    out["cells"] = [{k: c.get(k) for k in ("plant", "rho", "learns", "seeds", "passed", "byReading", "recovered", "achievable", "chance", "edge", "edgeSe", "z") if k in c}
                     for c in record.get("cells") or []]
     return out
 
@@ -677,12 +737,15 @@ def run_control(model_type, params, shape="pick3", mode="ladder", seeds=SEEDS, d
                           "threads": int(threads or 0), "draws": draws, "work": folder,
                           "result": os.path.join(folder, "result.json")})
         verdict = cell_verdict(plant, rho, run(specs), s["classes"], positional)
+        if not positional:
+            verdict["chance"] = round(follow_share(s, rho), 4)
         cells.append(verdict)
         said = "passed" if verdict["passed"] else "failed"
         if plant == "null":
             said = "clean" if verdict["passed"] else "no reading" if verdict["passed"] is None else "FALSE ALARM"
-        log(f"Planted control ({DISPLAY[model_type]}, {plant} rho {rho:g}): 'learns' in {verdict['learns']} of "
+        log(f"Planted control ({DISPLAY[model_type]}, {plant} rho {rho:g}): {'learns' if positional else 'seen'!r} in {verdict['learns']} of "
             f"{verdict['seeds']} seeds - {said}"
+            + (f", z of the second reading {verdict['readingZ']}" if not positional else "")
             + (f", {verdict['recovered']:.0%} of the achievable {verdict['achievable']:.3f} nats" if verdict.get("recovered") is not None else "")
             + (f" [{'; '.join(verdict['errors'][:2])}]" if verdict["errors"] else "")
             + f" ({verdict['seconds']:.0f} s of training)")
@@ -711,7 +774,7 @@ def run_control(model_type, params, shape="pick3", mode="ladder", seeds=SEEDS, d
               "atDefault": sorted(at_default or []), "cells": cells, "seconds": round(time.time() - started, 1)}
     record.update(summary(cells, mode))
     record["label"] = label(record)
-    record["words"] = reader_words(record, s["classes"]) if positional else None
+    record["words"] = reader_words(record, s["classes"] if positional else None)
     record["lag5Words"] = lag5_words(record, s["classes"], (params or {}).get("windowSize")) if positional else None
     return record
 
@@ -805,7 +868,7 @@ def served_settings(root, game):
     return overrides.apply_for_game(root, game, stored)[0]
 
 
-def short_schedule(game, shape, seeds, days, epochs, train_seconds):
+def short_schedule(game, shape, seeds, days, epochs, train_seconds, model_type=None):
     """
     Why a hand run is less than the control the pages' words stand for, or None (2026-12-23). A row trained for a few
     epochs or seconds, or checked on a shape no row passes, reads blind whatever its settings are, and the pages would
@@ -815,8 +878,8 @@ def short_schedule(game, shape, seeds, days, epochs, train_seconds):
         from src import DeepLearningTuning as dlt
     except ImportError:  # run from src/
         import DeepLearningTuning as dlt
-    if shape != shape_for(game):
-        return f"{game} is checked on the {shape_for(game)} shape"
+    if shape != shape_for(game, model_type):
+        return f"{game} is checked on the {shape_for(game, model_type)} shape"
     if len(set(seeds)) < len(SEEDS) or days < DAYS or epochs < EPOCHS:
         return f"at least {len(SEEDS)} seeds, {DAYS} days and {EPOCHS} epochs"
     if train_seconds and train_seconds < dlt.TRAIN_SECONDS:
@@ -859,30 +922,23 @@ def run_order(model_types):
     return [m for m in model_types if m not in RUN_LAST] + [m for m in RUN_LAST if m in model_types]
 
 
-# Rows whose network on the set games is another one than on the positional shapes (25 Dec 2026), so a control on the
-# Pick3 shape does not speak for them there: the GNN reads the draw as a set and scores the numbers themselves
-# (src/GNN.py), the Transformer and, since 26 Dec, the TCN read all main numbers through one table and add a score per
-# number shared by all places (src/TransformerModel.py, src/TCN.py). hyperopts.js PLANTED_SET_NETWORK says the same to
-# the pages.
-SET_NETWORK = ("gnn_model", "transformer_model", "tcn_model")
-SET_GAMES = ("lotto", "euromillions", "eurodreams", "vikinglotto", "keno")
-
-
 def other_network(game, model_type, shape):
-    """Whether the game's row is another network than the one a control on `shape` trains."""
+    """Whether the game's row is another network than the one a control on `shape` trains (SET_NETWORK): only when a
+    positional shape is asked for by hand, since its own is the game's (shape_for)."""
     return model_type in SET_NETWORK and game in SET_GAMES and SHAPES[shape]["kind"] == "positional"
 
 
 def covers(record, mode, shape):
     """Whether a control answers what a run in `mode` on `shape` would: a blind one does (every mode stops there), else
-    it ran the same mode or a longer one; for full it holds the lag5 plant too, which full lacked until 25 Dec 2026."""
+    it ran the same mode or a longer one; for full it holds the lag5 plant too, which full lacked until 25 Dec 2026 (and
+    which a set shape does not have)."""
     if record.get("status") not in ("passed", "blind") or record.get("shape") != shape:
         return False
     if record["status"] == "blind":
         return True
     if record.get("mode") not in MODES or MODES.index(record["mode"]) < MODES.index(mode):
         return False
-    return mode != "full" or any(c.get("plant") == "lag5" for c in record.get("cells") or [])
+    return mode != "full" or SHAPES[shape]["kind"] == "set" or any(c.get("plant") == "lag5" for c in record.get("cells") or [])
 
 
 def current_control(root, game, model_type, served, mode, shape):
@@ -904,12 +960,12 @@ def run_game(root, game, mode="ladder", shape=None, budget=0, record=False, run=
     during the run is checked at the new ones. One row's failure never costs the others. The slow rows come last
     (run_order), so a budget that ends early still leaves the quick rows checked.
     """
-    shape = shape or shape_for(game)
-    started, done = clock(), {}
+    asked, started, done = shape, clock(), {}
     for model_type in run_order(served_rows(served_settings(root, game))):
         with contextlib.redirect_stdout(io.StringIO()):     # its line per manual override was printed once above
             served = served_settings(root, game)
         name = DISPLAY[model_type]
+        shape = asked or shape_for(game, model_type)
         if other_network(game, model_type, shape):
             log(f"{name}: not run, on {game} it is a different network than on {shape}-shaped draws")
             done[model_type] = "network"
@@ -969,6 +1025,13 @@ def _self_check():
     fair_set = planted_history("lotto6", "null", 0, seed=1)
     carried_fair = float(np.mean([len({(v % 45) + 1 for v in fair_set[t - 1]} & set(fair_set[t])) for t in range(1, len(fair_set))])) / 6
     assert carried > 0.5 and carried_fair < 0.2, (carried, carried_fair)
+    # how often a number follows one of the draw before, as counted on the histories (2026-12-28)
+    for game, rho in (("keno", 0.5), ("keno", 0.2), ("lotto", 0.5), ("lotto", 0.0)):
+        h = planted_history(game, "lag1" if rho else "null", rho, seed=1)
+        n = SHAPES[game]["classes"]
+        counted = float(np.mean([len({(v % n) + 1 for v in h[t - 1]} & set(h[t])) for t in range(1, len(h))])) / h.shape[1]
+        assert abs(counted - follow_share(game, rho)) < 0.015, (game, rho, counted, follow_share(game, rho))
+    assert follow_share("pick3", 0.2) == chance_of(0.2, 10) and abs(follow_share("keno", 0) - 20 / 70) < 1e-12
     for plant in OWN_PLANTS:
         try:
             planted_history("lotto6", plant, 0.5)
@@ -1070,7 +1133,8 @@ def _self_check():
         old = {k: v for k, v in brief(seen).items() if k not in ("words", "lag5", "lag5Words", "failedAt")}
         old["cells"] = [{k: v for k, v in c.items() if k != "chance"} for c in old["cells"]]
         assert reader_words(old) == seen["words"] and reader_words({k: v for k, v in brief(blind).items() if k != "failedAt"}) == blind["words"]
-        assert reader_words(dict(old, shape="lotto6")) is None and reader_words(dict(old, status="error")) is None and reader_words(None) is None
+        assert reader_words(dict(old, shape="lotto6")) == "sees a number that follows one of the previous draw 29.1% of the time instead of 13.3%, not 21.1%"
+        assert reader_words(dict(old, shape="custom")) is None and reader_words(dict(old, status="error")) is None and reader_words(None) is None
         assert seen["cells"][0]["recovered"] == round(0.3 * 2 / 3 / achievable_gain(10, 0.5) - 0.002 / 3 / achievable_gain(10, 0.5), 3)
         # strongest only: one cell whatever it says
         run, calls = runner({("lag1", 0.5), ("lag1", 0.2), ("lag1", 0.1)})
@@ -1099,7 +1163,26 @@ def _self_check():
         run, calls = runner({("lag1", 0.5)})
         set_game = run_control("gnn_model", params, shape="lotto6", mode="full", work=work, runner=run, log=quiet)
         assert [c[0] for c in calls] == ["lag1", "lag1", "null"] and set_game["cross"] is None and "achievable" not in set_game["cells"][0]
-        assert set_game["words"] is None and set_game["lag5"] is None and set_game["lag5Words"] is None
+        assert set_game["words"] == "sees a number that follows one of the previous draw 54.1% of the time instead of 13.3%, not 29.1%", set_game["words"]
+        assert set_game["lag5"] is None and set_game["lag5Words"] is None and set_game["cells"][0]["chance"] == round(follow_share("lotto6", 0.5), 4)
+
+        # the second reading (2026-12-28): on a set shape a seed whose loss reads counts-only sees the plant when its
+        # reading passes; the same day on a positional shape does not, and a passed reading on fair draws is a false alarm
+        def read_runner(passing):
+            return lambda specs: [{"plant": s["plant"], "rho": s["rho"], "seed": s["seed"], "seconds": 1.0, "error": None,
+                                   "days": [dict(day("counts-only", 0.02), inputReading={"z": 9.0 if s["rho"] >= passing else 0.4, "reads": s["rho"] >= passing})]}
+                                  for s in specs]
+        by_reading = run_control("gnn_model", params, shape="keno", mode="full", work=work, runner=read_runner(0.2), log=quiet)
+        assert by_reading["passed"] is True and by_reading["weakest"] == 0.2 and by_reading["failedAt"] == 0.1 and by_reading["null"] is True, by_reading
+        assert [(c["learns"], c["byReading"]) for c in by_reading["cells"]] == [(3, 3), (3, 3), (0, 0), (0, 0)] and by_reading["cells"][0]["readingZ"] == [9.0] * 3
+        assert by_reading["words"] == "sees a number that follows one of the previous draw 39.5% of the time instead of 28.6%, not 33.9%", by_reading["words"]
+        fooled = run_control("gnn_model", params, shape="keno", mode="full", work=work, runner=read_runner(0.0), log=quiet)
+        assert fooled["null"] is False and fooled["words"].endswith("so this is no proof")
+        digits = run_control("gnn_model", params, shape="pick3", mode="strongest", work=work, log=quiet,
+                             runner=lambda specs: [dict(r, days=[dict(r["days"][0], inputReading=None)]) for r in read_runner(0.2)(specs)])
+        assert digits["blind"] is True and "byReading" not in digits["cells"][0]
+        assert "readingZ" not in brief(by_reading)["cells"][0] and brief(by_reading)["cells"][0]["byReading"] == 3
+        assert covers(brief(by_reading), "full", "keno") and not covers(brief(by_reading), "full", "lotto")
         # every run of the strongest cell failed to run: no verdict, never 'blind'
         broken = run_control("tcn_model", params, work=work, log=quiet,
                              runner=lambda specs: [{"plant": s["plant"], "rho": s["rho"], "seed": s["seed"], "days": [], "error": "boom"} for s in specs])
@@ -1128,6 +1211,8 @@ def _self_check():
     assert needed(3) == 2 and needed(5) == 4 and needed(1) == 1 and needed(2) == 2
     # the shape a game is checked on: its own where rows were shown to pass on it, else pick3's (2026-12-23)
     assert (shape_for("pick3"), shape_for("jokerplus"), shape_for("lotto"), shape_for(None)) == ("pick3", "joker6", "pick3", "pick3")
+    assert shape_for("keno", "gnn_model") == "keno" and shape_for("keno", "lstm_model") == "pick3" and shape_for("jokerplus", "gnn_model") == "joker6"
+    assert shape_for("crypto", "tcn_model") == "pick3" and all(SHAPES[g]["kind"] == "set" for g in SET_GAMES)
     assert all(shape in SHAPES for shape in GAME_SHAPES.values())
     short = brief(seen)
     assert short["weakest"] == 0.2 and short["cells"][0] == {"plant": "lag1", "rho": 0.5, "learns": 2, "seeds": 3, "passed": True,
@@ -1169,13 +1254,14 @@ def _self_check():
     of_transformer = {"model": "transformer_model", "settings": served_keys("transformer_model", transformer)}
     assert of_transformer["settings"][CODE_KEY] == ROW_CODE["transformer_model"] and is_current(of_transformer, {})
     assert not is_current(dict(of_transformer, settings={k: v for k, v in of_transformer["settings"].items() if k != CODE_KEY}), {})
-    # a version is not older than the method the row's own code writes in its training record
-    for model_type, module, constant in (("gnn_model", "GNN.py", "GRAPH_METHOD"), ("transformer_model", "TransformerModel.py", "READER_METHOD"),
-                                         ("tcn_model", "TCN.py", "READER_METHOD")):
-        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), module)) as handle:
-            method = next(line.split('"')[1] for line in handle if line.startswith(f"{constant} = "))
-        assert ROW_CODE[model_type] >= method, (model_type, method, "a new method of the network needs a new version here")
-    assert CODE_KEY not in keys and not is_current(dict(blind, settings=dict(blind["settings"], codeVersion="2026-12-25")), served)
+    # the versions are the marks in the rows' own modules (2026-12-28): a row without one - the LSTM - has none and is one
+    # network on every game; a row with one is checked on a set game's own shape
+    assert {"gnn_model", "transformer_model", "tcn_model"} <= set(ROW_CODE) and not {"lstm_model", "lstm_smoothed_model"} & set(ROW_CODE)
+    assert all(len(mark) == 10 and mark[4] == mark[7] == "-" for mark in ROW_CODE.values()), ROW_CODE
+    assert SET_NETWORK == tuple(m for m in ROWS if m in ROW_CODE) and module_mark("LSTM") is None
+    # ... and a row without a mark has none: a control that claims one is not of it
+    of_lstm = {"model": "lstm_model", "settings": lstm_keys}
+    assert CODE_KEY not in lstm_keys and is_current(of_lstm, served) and not is_current(dict(of_lstm, settings=dict(lstm_keys, codeVersion="2026-12-25")), served)
     assert set(ROW_CODE) <= set(ROWS) and CODE_KEY not in trained_settings("gnn_model", dict(gnn, codeVersion="x")), "no setting of the network"
     # a control run by hand is kept per game and row, the newest in place of the one before (2026-12-23)
     with tempfile.TemporaryDirectory() as root:
@@ -1199,11 +1285,74 @@ def _self_check():
         assert served_settings(root, "lotto") == {"gnn_windowSize": 6}
     assert short_schedule("lotto", "pick3", list(SEEDS), DAYS, EPOCHS, 0) is None
     assert short_schedule("lotto", "pick3", list(SEEDS), DAYS, EPOCHS, dlt.TRAIN_SECONDS) is None
+    assert short_schedule("lotto", "lotto", list(SEEDS), DAYS, EPOCHS, 0, "gnn_model") is None and short_schedule("lotto", "pick3", list(SEEDS), DAYS, EPOCHS, 0, "gnn_model")
     for case in (("lotto", "lotto6", list(SEEDS), DAYS, EPOCHS, 0), ("pick3", "pick3", [1], DAYS, EPOCHS, 0), ("pick3", "pick3", [1, 1, 1], DAYS, EPOCHS, 0),
                  ("pick3", "pick3", list(SEEDS), 1, EPOCHS, 0), ("pick3", "pick3", list(SEEDS), DAYS, 5, 0), ("pick3", "pick3", list(SEEDS), DAYS, EPOCHS, 10)):
         assert short_schedule(*case), case
     _self_check_game()
+    _self_check_boosting_row()
     print("PlantedControl self-check OK")
+
+
+def _self_check_boosting_row():
+    """--row with a boosting row's name (2026-12-28): its own module's control, loaded only then, kept like the others; a
+    clear message when it is not there. The module is stood in for, so no boosting library is loaded here."""
+    import types
+    source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "BoostingBase.py")
+    with open(source) as handle:
+        assert "def boosting_row_control(game, row, served=None, mode=" in handle.read(), "src/BoostingBase.py: the entry point --row calls"
+    names = [f"{package}BoostingBase" for package in ("src.", "")]
+    held = {name: sys.modules.get(name) for name in names}
+    package = sys.modules.get("src")
+    held_attribute = getattr(package, "BoostingBase", None) if package else None
+    calls = []
+
+    def control(game, row, served=None, mode="full", seeds=SEEDS):
+        if row != "XGBoost Model":
+            raise ValueError(f"{row} is not a boosting row")
+        calls.append((game, row, mode, list(seeds)))
+        return {"model": "xgBoost", "row": row, "shape": game, "status": "blind", "blind": True, "label": BLIND_LABEL, "seconds": 1.0,
+                "words": "does not see it", "tilt": True, "cells": [{"plant": "lag1", "rho": 0.5, "learns": 0, "seeds": 3, "passed": False, "edge": 0.05, "edgeSe": 0.01}]}
+
+    def run(argv, module):
+        for name in names:
+            sys.modules[name] = module
+        if package:
+            package.BoostingBase = module
+        out, err, code = io.StringIO(), io.StringIO(), 0
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = _main(argv)
+            except SystemExit as stop:
+                code = stop.code
+        return code, out.getvalue(), err.getvalue()
+    global save_record
+    real, kept = save_record, []
+    try:
+        save_record = lambda root, game, record: kept.append((game, brief(record))) or "the store"
+        there, absent = types.SimpleNamespace(boosting_row_control=control), types.SimpleNamespace()
+        code, out, _ = run(["--row", "XGBoost Model", "--game", "lotto", "--record"], there)
+        assert code == 0 and calls == [("lotto", "XGBoost Model", "ladder", [1, 2, 3])] and "does not see it" in out and "Recorded" in out, (code, out)
+        assert kept[0][1]["tilt"] is True and kept[0][1]["cells"][0]["edge"] == 0.05 and kept[0][1]["model"] == "xgBoost"
+        for argv, module, said in ((["--row", "XGBoost Model", "--game", "lotto"], absent, "boosting rows' control is not there"),
+                                   (["--row", "Nonsense", "--game", "lotto"], there, "is not a boosting row"),
+                                   (["--row", "XGBoost Model"], there, "needs --game"),
+                                   (["--row", "XGBoost Model", "--game", "lotto", "--set", "x=1"], there, "belong to the deep-learning rows"),
+                                   (["--row", "TCN Base Model", "--model", "tcn_model"], there, "give one")):
+            code, _, err = run(argv, module)
+            assert code == 2 and said in err, (argv, code, err)
+    finally:
+        save_record = real
+        for name in names:
+            if held[name] is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = held[name]
+        if package:
+            if held_attribute is None:
+                del package.BoostingBase
+            else:
+                package.BoostingBase = held_attribute
 
 
 def _self_check_game():
@@ -1252,11 +1401,15 @@ def _self_check_game():
         go()
         assert [a[:2] for a in asked] == [("gnn_model", 8)], asked
         asked.clear()
+        kept = ROW_CODE.get("autoencoder_model")
         ROW_CODE["autoencoder_model"] = "2030-01-01"
         try:
             go()
         finally:
-            del ROW_CODE["autoencoder_model"]
+            if kept is None:
+                del ROW_CODE["autoencoder_model"]
+            else:
+                ROW_CODE["autoencoder_model"] = kept
         assert [a[0] for a in asked] == ["autoencoder_model"], asked
         # a longer mode is another question; a ladder is answered by a full control, and full holds the lag5 plant
         asked.clear()
@@ -1287,16 +1440,21 @@ def _self_check_game():
         asked.clear()
         run_game(root, "pick3", run=run, log=said.append, clock=lambda: now[0])
         assert [a[0] for a in asked] == run_order(ROWS), asked
-        # a set game: the GNN, the Transformer and the TCN there are other networks than on the control's draws, so they are not
-        # run; the others are
+        # a set game: the rows that are another network there are checked on its own shape, the others on Pick3's; a
+        # Pick3 shape asked for by hand does not speak for them
         with open(os.path.join(root, "bestParams_keno.json"), "w") as handle:
             json.dump({}, handle)
         asked.clear()
-        keno = run_game(root, "keno", run=run, log=said.append)
-        assert {m for m, r in keno.items() if r == "network"} == set(SET_NETWORK) == {"gnn_model", "transformer_model", "tcn_model"}, keno
-        assert [a[0] for a in asked] == [m for m in run_order(ROWS) if m not in SET_NETWORK], asked
+        keno = run_game(root, "keno", run=run, log=said.append, record=True)
+        assert [a[0] for a in asked] == run_order(ROWS) and {a[0]: a[2] for a in asked} == {m: "keno" if m in SET_NETWORK else "pick3" for m in ROWS}, asked
+        assert keno["gnn_model"]["words"].startswith("sees a number that follows one of the previous draw")
+        asked.clear()
+        assert set(run_game(root, "keno", run=run, log=said.append, record=True).values()) == {"current"} and not asked
+        by_hand = run_game(root, "keno", shape="pick3", run=run, log=said.append)
+        assert {m for m, r in by_hand.items() if r == "network"} == set(SET_NETWORK), by_hand
     assert other_network("keno", "gnn_model", "pick3") and other_network("lotto", "gnn_model", "pick3")
-    assert not other_network("keno", "autoencoder_model", "pick3") and other_network("keno", "tcn_model", "pick3") and not other_network("pick3", "tcn_model", "pick3") and not other_network("pick3", "gnn_model", "pick3")
+    assert not other_network("keno", "lstm_model", "pick3") and other_network("keno", "tcn_model", "pick3") and not other_network("pick3", "tcn_model", "pick3") and not other_network("pick3", "gnn_model", "pick3")
+    assert not other_network("keno", "gnn_model", "keno")
     assert other_network("euromillions", "transformer_model", "pick3") and not other_network("pick3", "transformer_model", "pick3")
     assert not other_network("jokerplus", "transformer_model", "joker6") and not other_network("shares", "transformer_model", "pick3")
     assert not other_network("cryptoweek", "gnn_model", "pick3") and not other_network("lotto", "gnn_model", "lotto6")
@@ -1326,12 +1484,55 @@ def _train_check():
     print(f"PlantedControl train check OK ({time.time() - started:.0f} s)")
 
 
+def _boosting_row(parser, args):
+    """
+    --row with a boosting row's name (2026-12-28): the control those rows keep in their own module
+    (src/BoostingBase.boosting_row_control), loaded only here, since it brings the boosting libraries. Its record has
+    this module's form; --record keeps it beside the others.
+    """
+    if not args.game:
+        parser.error("--row of a boosting row needs --game: its control has the game's own shape")
+    if args.set or args.shape or args.days != DAYS or args.epochs != EPOCHS or args.train_seconds or args.device != "cpu":
+        parser.error("--set, --shape, --days, --epochs, --train-seconds and --device belong to the deep-learning rows")
+    try:
+        try:
+            from src import BoostingBase as boosting
+        except ImportError:  # run from src/
+            import BoostingBase as boosting
+        control = boosting.boosting_row_control
+    except (ImportError, AttributeError) as error:
+        parser.error(f"{args.row!r} is no deep-learning row, and the boosting rows' control is not there "
+                     f"(src/BoostingBase.boosting_row_control: {error})")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    seeds = [int(s) for s in args.seeds.split(",") if s.strip()]
+    if args.record and len(set(seeds)) < len(SEEDS):
+        parser.error(f"--record keeps a verdict of the full schedule only (at least {len(SEEDS)} seeds)")
+    try:
+        record = control(args.game, args.row, served=served_settings(root, args.game), mode=args.mode, seeds=seeds)
+    except ValueError as error:
+        parser.error(str(error))
+    print(f"Verdict: {record.get('label') or record.get('status')} ({record.get('seconds') or 0:.0f} s)")
+    if record.get("words"):
+        print(f"  {record.get('row') or args.row} {record['words']}")
+    if args.out:
+        with open(args.out, "w") as handle:
+            json.dump(record, handle, indent=1)
+    if args.record:
+        if record.get("status") in ("passed", "blind"):
+            print(f"Recorded as the control of {args.game}'s {record.get('row') or args.row}: {save_record(root, args.game, record)}")
+        else:
+            print(f"Not recorded: the control gave no verdict ({record.get('status')})")
+    return 0
+
+
 def _main(argv=None):
     parser = argparse.ArgumentParser(description="The planted positive control of a deep-learning row")
     parser.add_argument("--child", help=argparse.SUPPRESS)
     parser.add_argument("--train-check", action="store_true", help="train two small rows on a planted and a fair history")
     parser.add_argument("--game", help="read the served settings of this game (bestParams_<game>.json with the manual overrides)")
     parser.add_argument("--model", choices=sorted(ROWS), help="the row (default: every deep-learning row the game serves)")
+    parser.add_argument("--row", help="the row by its name on the pages, e.g. \"TCN Base Model\"; a boosting row's name runs the "
+                                      "boosting rows' own control (src/BoostingBase.py) and needs --game")
     parser.add_argument("--all", action="store_true", help="every deep-learning row the --game serves (the same as leaving --model out)")
     parser.add_argument("--budget", type=float, default=0, help="every row of a game: start no new row after this many seconds (0: none)")
     parser.add_argument("--shape", default=None, choices=sorted(SHAPES), help="the planted shape (default: the game's, shape_for)")
@@ -1354,6 +1555,12 @@ def _main(argv=None):
         return _child(args.child)
     if args.train_check:
         return _train_check()
+    if args.row:
+        if args.model:
+            parser.error("--row and --model name the same thing: give one")
+        args.model = next((m for m, name in DISPLAY.items() if args.row in (name, m)), None)
+        if args.model is None:
+            return _boosting_row(parser, args)
     if args.all and (args.model or not args.game):
         parser.error("--all runs every row of one game: name --game and leave --model out")
     if not args.model and not args.game:
@@ -1363,9 +1570,10 @@ def _main(argv=None):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if args.record and (not args.game or args.set):
         parser.error("--record keeps a control of the SERVED settings: name --game and leave --set out")
-    shape = args.shape or shape_for(args.game)
+    shape = args.shape or (shape_for(args.game, args.model) if args.model else None)
     seeds = [int(s) for s in args.seeds.split(",") if s.strip()]
-    short = short_schedule(args.game, shape, seeds, args.days, args.epochs, args.train_seconds)
+    # every row of a game: each on its own shape (shape_for), so only a shape asked for by hand is one to refuse
+    short = short_schedule(args.game, shape or shape_for(args.game), seeds, args.days, args.epochs, args.train_seconds, args.model)
     if args.record and short:
         parser.error(f"--record keeps a verdict of the full schedule only ({short})")
     if not args.model:

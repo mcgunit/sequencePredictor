@@ -10,7 +10,7 @@ import ScopeSwitch from '../../components/admin/ScopeSwitch';
 import { Failed, Loading } from '../../components/admin/States';
 import { boundWord, chanceLine, freshText, isMarketGame, recordText, sinceValue, topWhose, units, valueCell } from './bits';
 import { MARGIN_MIN, aboveLevel } from '../../margin';
-import { NETWORK_TITLE, SeesLines, UNCHECKED_TITLE, otherNetwork, plantedTitle, usePlanted, useUnchecked } from './planted';
+import { REACTS, SeesLines, UNCHECKED_TITLE, plantedTitle, reacts, reactsTitle, usePlanted, useUnchecked } from './planted';
 import { FieldHelp } from '../../components/Help';
 
 // One game's ranking (GET /api/admin/models/:game?scope=all|top): every row, or its top five, with its
@@ -53,7 +53,8 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
   // a bare 'unchecked' label (no check on either basis) is counted in neither sentence (20 Dec 2026)
   const onValidation = checked.filter((r) => r.learning?.basis !== 'training' && r.learning?.verdict !== 'unchecked');
   const onTraining = checked.filter((r) => r.learning?.basis === 'training');
-  const flagged = onValidation.filter((r) => r.learning?.verdict === 'counts-only').length;
+  const flagged = onValidation.filter((r) => r.learning?.verdict === 'counts-only' && !reacts(r.learning)).length;
+  const reacting = onValidation.filter((r) => reacts(r.learning)).map((r) => short(r.row));
   const learns = onValidation.filter((r) => r.learning?.verdict === 'learns').map((r) => short(r.row));
   const flaggedTraining = onTraining.filter((r) => r.learning?.verdict === 'counts-only').length;
   // too few validation windows to read (21 Dec 2026): named apart, counted in neither sentence above
@@ -122,6 +123,7 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
               Learning check:{' '}
               {[
                 learns.length ? `${learns.join(', ')} ${learns.length === 1 ? 'sees' : 'see'} a pattern, to be confirmed` : '',
+                reacting.length ? `${reacting.join(', ')} ${reacting.length === 1 ? 'reacts' : 'react'} to the last draws, to be confirmed` : '',
                 onValidation.length ? `${flagged} of ${plural(onValidation.length, 'deep-learning row')} no better than the frequencies` : '',
                 onTraining.length ? `${flaggedTraining} of ${onTraining.length} so on ${onTraining.length === 1 ? 'its' : 'their'} training draws` : '',
                 tooFew ? `${tooFew} not checked, too few validation windows` : '',
@@ -140,13 +142,18 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
           <p>
             What the row could have shown stands under its name. It is trained on made-up draws with a known pattern, a digit that follows the previous one:
             one higher than the digit before it in the same position. The line gives how often that has to happen before the row sees it, and how often it
-            still missed it. A weaker pattern, or one of another kind, can pass unseen. The made-up draws have the Pick3 shape (Joker+ has its own), so for
-            another game the line speaks of the row&apos;s settings, not of that game. The GNN, the Transformer and
-            TCN Base are different networks on Lotto, EuroMillions, EuroDreams, Vikinglotto and Keno, so there the line says that it is not known.
+            still missed it. A weaker pattern, or one of another kind, can pass unseen. Rows that read a draw of Lotto, EuroMillions, EuroDreams, Vikinglotto
+            or Keno as a set of numbers are tested on draws of that game&apos;s size, with a number that follows one of the previous draw, and so is every boosting row on
+            its own game. The others are tested on draws of the Pick3 shape (Joker+ has its own), so there the line speaks of the row&apos;s settings, not of the game.
+          </p>
+          <p>
+            &ldquo;Reacts to the last draws, to be confirmed&rdquo;, on those five games: its loss is no better than the frequencies&apos;, but the numbers it leans
+            towards after a draw came more often than by chance. It says that the row reads its input, not that its tickets win; new draws have to confirm it.
           </p>
           <p>
             &ldquo;Not checked yet at the served settings&rdquo;: no test since the row&apos;s settings or code last changed. On the server,{' '}
-            <code>python3 -m src.PlantedControl --game {d.game} --record</code> tests every row that needs it.
+            <code>python3 -m src.PlantedControl --game {d.game} --record</code> tests every row that needs it. A
+            boosting row is tested by its name (<code>--row &quot;XGBoost Model&quot;</code>), and its line stands here once that was done.
           </p>
           <p>
             &ldquo;Its probabilities move with its input&rdquo;: the largest difference of one probability between two validation windows. A row can serve one
@@ -325,11 +332,12 @@ export function trainedTitle(t: TrainingRecord): string {
     t.liveWeights
       ? `The weights behind this row's newest ticket: ${plural(t.cumulativeEpochs, 'epoch')} in ${isNum(t.runs) ? plural(t.runs, 'run') : 'its runs'}${
         t.freshStart ? ` since they were started fresh on the draw of ${day(t.freshStart)}` : t.countedFrom ? `, counted from the draw of ${day(t.countedFrom)}: their fresh start was before the count existed` : ''
-      }; the newest run trained ${isNum(t.epochs) ? plural(t.epochs, 'epoch') : DASH}${t.restored ? ', which the warm-start guard discarded (the loaded weights were better on the validation draws)' : ''}.`
+      }; the newest run trained ${isNum(t.epochs) ? plural(t.epochs, 'epoch') : DASH}${t.restored ? ', which the warm-start guard discarded (the loaded weights were better on the validation draws)' : ''}.${
+          t.challenge ? ` It also tried a fresh start, after seven runs in a row above the frequencies, and kept the ${t.challenge} weights.` : ''}`
       : `This day was made again (a rebuild, or a run repeated on the same draw): the row trained from fresh weights for ${isNum(t.epochs) ? plural(t.epochs, 'epoch') : DASH} in a temporary folder, and its stored weights were left as they are.`,
     t.fittedThrough ? `Fitted through the draw of ${day(t.fittedThrough)}.` : '',
     zero
-      ? 'Validation share 0: the row trains on every draw and each day continues from the day before, so only the time budget ends a day\'s training. A backtest or a tuner trial starts from fresh weights and has had less training than this.'
+      ? 'No draw is held back (validation share 0, or too few draws to check on): the row trains on every draw and each day continues from the day before, so only the time budget ends a day\'s training. A backtest or a tuner trial starts from fresh weights and has had less training than this.'
       : 'Each day continues from the stored weights; a run that does not beat them on the validation draws is discarded and adds no epochs.',
     t.date ? `From the day file of ${day(t.date)}; a record only, the ranking does not read it.` : 'A record only, the ranking does not read it.',
   ]
@@ -365,7 +373,15 @@ function fewWindowsTitle(l: LearningCheck): string {
 export function LearningTag({ l, game, row }: { l: LearningCheck | null | undefined; game?: string; row?: string }) {
   const planted = usePlanted(game, row);
   const unchecked = useUnchecked(game, row);
-  const withPlanted = (title: string) => (planted ? `${title} ${plantedTitle(planted, game)}` : unchecked ? `${title} ${otherNetwork(game, row) ? NETWORK_TITLE : UNCHECKED_TITLE}` : title);
+  const withPlanted = (title: string) => (planted ? `${title} ${plantedTitle(planted, game)}` : unchecked ? `${title} ${UNCHECKED_TITLE}` : title);
+  // 2026-12-28: before the blind tag and the frequencies', since a row that reacts here is neither
+  if (l && reacts(l)) {
+    return (
+      <span className="learns" title={withPlanted(learningTitle(l))}>
+        <Chip kind="hi">{REACTS}</Chip>
+      </span>
+    );
+  }
   if (l && l.verdict === 'counts-only' && planted && planted.current && planted.blind) {
     return (
       <span className="tag" title={withPlanted(l.basis === 'training' && l.training ? trainingTitle(l, game) : learningTitle(l))}>
@@ -384,7 +400,7 @@ export function LearningTag({ l, game, row }: { l: LearningCheck | null | undefi
   // 20 Dec 2026 its title gives what its training draws show
   if (l && l.verdict === 'unchecked') {
     return (
-      <span className="tag" title={withPlanted(l.training ? trainingTitle(l, game) : `This row holds no draw back from training (validation share 0), so there is no validation loss to check it on${l.date ? `. Data up to ${l.date}` : ''}.`)}>
+      <span className="tag" title={withPlanted(l.training ? trainingTitle(l, game) : `This row holds no draw back from training (validation share 0, or too few draws to hold any back), so there is no validation loss to check it on${l.date ? `. Data up to ${l.date}` : ''}.`)}>
         not checked: trains on every draw
       </span>
     );
@@ -424,6 +440,7 @@ function learningTitle(l: LearningCheck): string {
     l.inputBlind ? `Input-blind: ${ticket}.` : `Not input-blind: ${ticket}${worse ? ', so its ticket follows its input but does worse on held-out draws (memorising)' : ''}.`,
     l.spread ? `Between two of those windows a probability differs by at most ${(100 * l.spread.max).toFixed(2)} points, ${(100 * l.spread.mean).toFixed(2)} on average${l.inputBlind && l.spread.max >= 0.0005 ? ': one ticket, but its output does read its input' : ''}.` : '',
     l.bestCase ? `On these windows even a perfect reader would show a pattern only half of the time when at every position a value follows the previous one on ${share(l.bestCase.chance)} of the draws instead of ${share(l.bestCase.fair)}.` : '',
+    reactsTitle(l),
     `Checked on the data up to ${day(l.date)}; a label only, the ranking does not read it.`,
   ]
     .filter(Boolean)
@@ -454,7 +471,7 @@ function trainingTitle(l: LearningCheck, game?: string): string {
       : isNum(t.windows) && t.windows < 20
         ? 'Unchecked: trains on every draw, with too few training windows to read (under 20).'
         : "Unchecked: trains on every draw, and its loss on its training draws is below the frequencies' - by reading its input or by memorising those draws, which they cannot tell apart.",
-    `Read on all ${t.windows ?? DASH} of its training windows (validation share 0): in-sample, so this can never show that the row learns, and a weak signal that a regularised row does not fit can still read counts-only here.`,
+    `Read on all ${t.windows ?? DASH} of its training windows (validation share 0, or too few draws to hold any back): in-sample, so this can never show that the row learns, and a weak signal that a regularised row does not fit can still read counts-only here.`,
     `Loss ${fixed(t.loss, 4)} against ${fixed(t.baselineLoss, 4)} for the training frequencies${isNum(t.margin) && t.margin > 0 ? `; an output that ignores its input gets to ${fixed(bar, 4)}` : ''}.`,
     facts.length ? `Beside the verdict, not deciding it: ${facts.join('; ')}.` : '',
     `Counts ticket ${ticket(t.countsTicket)}, ${served} ${ticket(t.servedTicket)}${same}; gap between the two most frequent values ${per(t.topGap, draws)} of ${t.draws ?? DASH} draws.`,

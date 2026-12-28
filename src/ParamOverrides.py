@@ -36,7 +36,23 @@ SEPARATOR = "/"
 # the run's log and it does not label the rows as running on a manual setting. params.js UNREAD lists the same keys
 # for the page (test/params.test.js holds the two lists together).
 NOT_READ = ("optimizer_type", "l2Regularization", "bidirectional_lstm_units", "num_lstm_layers",
-            "num_bidirectional_layers", "useFinalLSTMLayer")
+            "num_bidirectional_layers", "useFinalLSTMLayer",
+            # 2026-12-28: settings of the statistical rows that no ticket and no score reads on any game - the keno
+            # sub-selection mode (7 Oct 2026), MarkovMonteCarlo's pair decay (its chain never scores pairs), the
+            # simulation counts of two rows that are their closed form, and three leftovers of an old MarkovBayesian
+            "markovSubsetSelectionMode", "markovMcPairDecayFactor", "poissonMonteCarloNumberOfSimulations",
+            "poissonMarkovNumberOfSimulations", "markovBayesianDecayRate", "markovBayesianLambdaDecay", "markovBayesianNgramOrder",
+            # the boosting ticket is the row's own most probable numbers: nothing refills it any more
+            "xgBoostTopK", "lightGbmTopK", "catBoostTopK", "xgBoostMlTopK", "lightGbmMlTopK", "catBoostMlTopK")
+# Read on the positional games only (2026-12-28): a set game's Markov ticket is the top of an untempered score without a
+# pair term, and its PoissonMonteCarlo scores are the window shares themselves. params.js UNREAD_ON_SETS lists the same.
+SET_GAMES = ("lotto", "euromillions", "eurodreams", "vikinglotto", "keno")
+NOT_READ_ON_SETS = ("markovSoftMaxTemperature", "markovPairDecayFactor", "markovPairScoringWeight", "poissonMonteCarloWeightFactor")
+
+
+def not_read(game, key):
+    """Whether no row of this game reads the setting: a manual value on it changes nothing."""
+    return key in NOT_READ or (game in SET_GAMES and key in NOT_READ_ON_SETS)
 
 
 def _read(path):
@@ -88,7 +104,7 @@ def apply_for_game(root, game, params):
     merged, applied = apply(params, entry["overrides"])
     for key, value, tuned in applied:
         print(f"Manual override for {game}: {key} = {value!r} (tuned: {tuned!r})"
-              + (" - stored but not read by any row: no effect" if key in NOT_READ else ""))
+              + (" - stored but not read by any row: no effect" if not_read(game, key) else ""))
     return merged, applied
 
 
@@ -96,7 +112,7 @@ def manual_rows(root, game):
     """{row name: [overridden keys]} - which rows run on a manual setting today (the day file labels them)."""
     rows = {}
     for key, record in game_entry(root, game)["overrides"].items():
-        if key in NOT_READ:
+        if not_read(game, key):
             continue        # no row reads it: the rows do not run on it (2026-12-23)
         if isinstance(record, dict) and "value" in record:
             for row in record.get("rows") or []:
@@ -186,8 +202,22 @@ def _self_check():
         assert any("optimizer_type = 'adam'" in line and line.endswith("not read by any row: no effect") for line in lines), lines
         assert any("lstm_units = 32" in line and "no effect" not in line for line in lines), lines
         assert manual_rows(root, "pick3") == {"LSTM Base Model": ["lstm_units"], "LSTM Smoothed Model": ["lstm_units"]}, manual_rows(root, "pick3")
-        assert set(NOT_READ) == {"optimizer_type", "l2Regularization", "bidirectional_lstm_units", "num_lstm_layers",
-                                 "num_bidirectional_layers", "useFinalLSTMLayer"}
+        # the statistical rows' settings no row reads (2026-12-28): nowhere, or not on a set game
+        with open(os.path.join(root, FILE), "w") as handle:
+            json.dump({"version": 1, "games": {game: {"overrides": {
+                "poissonMonteCarloWeightFactor": {"value": 9, "rows": ["PoissonMonteCarlo Model"]},
+                "markovSoftMaxTemperature": {"value": 0.9, "rows": ["Markov Model"]},
+                "markovPairScoringWeight": {"value": 0.9, "rows": ["Markov Model"]},
+                "markovMcPairDecayFactor": {"value": 0.9, "rows": ["MarkovMonteCarlo Model"]},
+                "markovAlpha": {"value": 0.9, "rows": ["Markov Model"]}}} for game in ("keno", "pick3")}}, handle)
+        assert manual_rows(root, "keno") == {"Markov Model": ["markovAlpha"]}, manual_rows(root, "keno")
+        assert manual_rows(root, "pick3") == {"Markov Model": ["markovAlpha", "markovPairScoringWeight", "markovSoftMaxTemperature"],
+                                              "PoissonMonteCarlo Model": ["poissonMonteCarloWeightFactor"]}, manual_rows(root, "pick3")
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            apply_for_game(root, "keno", {})
+        assert sum("no effect" in line for line in said.getvalue().splitlines()) == 4, said.getvalue()
+        assert len(NOT_READ) == len(set(NOT_READ)) == 19 and not set(NOT_READ) & set(NOT_READ_ON_SETS)
         with open(os.path.join(root, FILE), "w") as handle:
             json.dump({"version": 1, "games": {"lotto": {"overrides": overrides, "fresh": {"LSTM Base Model": "t1"}}}}, handle)
         # a fresh request is honoured once, and again only when asked again

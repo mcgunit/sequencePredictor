@@ -10,6 +10,10 @@ for with the game's served value (the tuned file with the manual overrides, src/
 request says "tuned", the tuned file alone - and the code default where the file has none (the gate's defaults,
 TuningGate.make_defaults). The Backtester walks the newest `days` draws forward, each day fitted on the history
 before it; the lockbox days (lockbox.json) are backtested but never scored and never shown, as in the tuners.
+A boosting row is not refitted for every day there: the draws of the window share as many fits as in the gate's window
+of the same length (HyperoptBoost.refit_block: every 18 draws over 90; 2026-12-28, 7 whatever the window until then,
+which gave another score than the gate at the same settings). The record says how many (result.refitEvery, and
+result.gate.refitEvery for the gate's). The served row is refitted every day.
 
 Progress and the result go to the same record file: status queued -> running (done/total days, every few seconds)
 -> done | failed | out of time | stopped. Holds process.lock while it runs, like every pipeline script.
@@ -192,13 +196,24 @@ def resolve(row, game):
     if row in STATISTICS_ROWS:
         import HyperoptStatistics as tuner
         strategy = tuner.STRATEGIES[STATISTICS_ROWS[row]]
-        return tuner, strategy["objective"], (lambda served: tuner.make_defaults(tuner.SERVED_DEFAULTS, served))
+        return tuner, strategy["objective"], (lambda served: tuner.make_defaults(tuner.served_defaults(game), served))
     import HyperoptBoost as tuner
     from src.BoostingBase import BOOSTING_PARAM_SUFFIXES
     objective = tuner.STRATEGIES[BOOSTING_ROWS[row]]["objective"]
     prefix = objective.prefix
     table = {f"{prefix}{suffix}": default for suffix, _, default in BOOSTING_PARAM_SUFFIXES}
     return tuner, objective, (lambda served: tuner.make_defaults(table, served))
+
+
+def refit_block(tuner, row, days):
+    """
+    The draws that share one fit in a backtest of `days` of a boosting row - the gate's for a window of that length,
+    set on the tuner - or None for a row that is made anew for every draw.
+    """
+    if row not in BOOSTING_ROWS:
+        return None
+    tuner.REFIT_EVERY = tuner.refit_block(days)
+    return tuner.REFIT_EVERY
 
 
 def watch_backtests(tuner, record, captured):
@@ -466,7 +481,9 @@ def gate_of(tuned, row):
     return {"date": gate.get("date"), "windowDays": gate.get("window_days"), "incumbent": gate.get("incumbent"),
             "default": gate.get("default"), "decision": gate.get("decision"),
             # the deep-learning gate's aim (3 Dec 2026): a gate that scored variety is not on a backtest's scale
-            "aim": gate.get("aim")} if gate else None
+            "aim": gate.get("aim"),
+            # the boosting gate's refit block and the ticket its scores are of (2026-12-28; None: a record from before)
+            "refitEvery": gate.get("refit_every"), "ticket": gate.get("ticket")} if gate else None
 
 
 def run(record, budget):
@@ -492,6 +509,7 @@ def run(record, budget):
     tuner.LOCKBOX = load_or_warn(root)
     tuner.SERVED_KENO_SUBSETS = tuner.keno_subsets_served(params) if game == "keno" else None
     tuner.TRIAL_TIMEOUT_SECONDS = max(60, int(budget))
+    refit = refit_block(tuner, row, days)
     cfg = GAME_CONFIG[game]
     data_path = os.path.join(root, "data", "trainingData", game)
 
@@ -524,6 +542,8 @@ def run(record, budget):
             # a tried setting the row never asked for changed nothing
             "triedUnused": sorted(line["key"] for line in tried if line["key"] not in trial.used),
             "gate": gate_of(tuned, row),
+            # one fit for so many draws in this backtest (the served row is fitted every day), and the ticket scored
+            **({"refitEvery": refit, "ticket": trial.user_attrs.get("ticket")} if refit else {}),
         })
     return 0
 
@@ -788,6 +808,65 @@ def _self_check_weights():
     assert "trains on every draw" in notes[0] and "more training than this backtest" in notes[0], notes[0]
     assert "trains on every draw" not in notes[0.2] and "warm-start guard" in notes[0.2], notes[0.2]
     print("RunBacktest weights note OK: a deep-learning backtest's record says it starts from fresh weights")
+
+
+def _self_check_refit():
+    """
+    python3 -c "import RunBacktest; RunBacktest._self_check_refit()" (2026-12-28): a boosting backtest shares its fits as
+    the weekend gate does on a window of the same length - 90 draws: every 18 - and its record says so; a statistical
+    row has no block. A stub Backtester and a made-up game folder: nothing is fitted, the record is a scratch file.
+    """
+    import tempfile
+    import HyperoptBoost as boost
+    import HyperoptStatistics as statistics      # before the scratch folder becomes the working one
+
+    saved = {key: getattr(boost, key) for key in ("Backtester", "DataLoader", "REFIT_EVERY", "LOCKBOX", "SERVED_KENO_SUBSETS", "TRIAL_TIMEOUT_SECONDS")}
+    seen, cwd = {}, os.getcwd()
+
+    class StubLoader:
+        dates = []
+
+        def setDataPath(self, path): pass
+        def setGameRange(self, low, high): pass
+        def setDrawSize(self, size): pass
+        def load_numbers(self, **kwargs):
+            return [[1, 2, 3]] * 400, None, None
+
+    try:
+        with tempfile.TemporaryDirectory() as scratch:
+            os.chdir(scratch)
+            os.makedirs(RECORD_DIR)
+            gate = {"date": "2026-12-26T12:00:00+00:00", "window_days": 90, "incumbent": 0.26, "decision": "kept", "refit_every": 18, "ticket": None}
+            with open("bestParams_pick3.json", "w") as handle:
+                json.dump({"tuningGate": {"LightGBM Model": gate}}, handle)
+            for days, block in ((90, 18), (30, 7), (360, 72)):
+                class StubBacktester:
+                    def __init__(self, loader):
+                        self.data_loader_model, self.models = loader, {}
+                    def add_model(self, name, model):
+                        self.models[name] = model
+                    def backtest(self, start_index=0, end_index=None, chunksize=None, num_workers=None, **kwargs):
+                        model = next(iter(self.models.values()))
+                        seen[days] = (model.refit_every, model.refit_anchored, chunksize, num_workers)
+                        return [{"index": i, "actual": [1, 2, 3], f"{name}_hits": 1, f"{name}_profit": -1.0} for name in self.models for i in range(start_index, end_index)]
+                    def summarize(self, results):
+                        return {"models": {name: {} for name in self.models}}
+                boost.Backtester, boost.DataLoader = StubBacktester, StubLoader
+                boost.REFIT_EVERY = 7      # what the module starts with: the block has to come from the window
+                with open(os.path.join(RECORD_DIR, "x.json"), "w") as handle:
+                    json.dump({"id": "x", "game": "pick3", "row": "LightGBM Model", "days": days, "values": "served"}, handle)
+                record = Record(scratch, "x")
+                with contextlib.redirect_stdout(sys.stderr):
+                    assert run(record, 600) == 0, record.data.get("error")
+                result = record.data["result"]
+                assert seen[days][0] == seen[days][2] == block == result["refitEvery"] == boost.refit_block(days) and seen[days][1] is False, (days, seen, result.get("refitEvery"))
+                assert result["gate"]["refitEvery"] == 18 and result["gate"]["ticket"] is None and result["ticket"] is None, result["gate"]
+            assert refit_block(statistics, "Markov Model", 90) is None and not hasattr(statistics, "REFIT_EVERY")
+    finally:
+        os.chdir(cwd)
+        for key, value in saved.items():
+            setattr(boost, key, value)
+    print("RunBacktest refit block OK: a boosting backtest over 90 draws is fitted every 18, as the weekend gate, and its record says so")
 
 
 def walked_through(result, history):

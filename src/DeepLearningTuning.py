@@ -123,8 +123,11 @@ LOCKBOX_NOTE = ("not withheld: the score is the validation loss on the last 20% 
 #       4 heads, keyDim 32), so they are now its own. Measured on the network until 25 Dec 2026; the one since
 #       (src/TransformerModel.READER_METHOD) passed at them too, 3 of 3 seeds: 87% of the achievable gain against 47%
 #       at rho 0.5, 66% at 0.2, which the old one missed, and no false alarm on fair draws
-# Checked on the pick3 shape and - the strong plant only - on Joker+'s six digits, where all of them pass too. Not shown
-# to pass on a set game: on ten years of a lotto-shaped history no row tried read 'learns' (src/PlantedControl.py).
+# Checked on the pick3 shape and - the strong plant only - on Joker+'s six digits, where all of them pass too. On the
+# set games' own shapes (28 Dec 2026, with the learning check's second reading, one fresh day, 3 seeds): the TCN, the
+# Transformer and the GNN pass at rho 0.5 and 0.3 on the Keno and Lotto shapes, the Transformer at 0.2 on both and at 0.1
+# on Keno's. On the 66 and 64 validation windows of EuroDreams and Vikinglotto the TCN's window of 4 missed rho 0.5
+# (1 of 3 on each); the Transformer (3 of 3) and the GNN (3 and 2 of 3) did not.
 # A row without tuned keys trains from fresh weights once after this change (its window and sizes are in the weights
 # fingerprint).
 _PREFIXED_DEFAULTS = {
@@ -290,24 +293,47 @@ def day_excess(check):
     return float(value) if isinstance(value, (int, float)) and math.isfinite(value) else None
 
 
-def day_windows(check):
+def day_windows(check, share=0):
     """One rebuilt day's validation window count from its learning check (21 Dec 2026), for few_windows_reason: None
-    for no check, a check on the training draws, or one without validation windows (the bare UNCHECKED, 0)."""
-    if not isinstance(check, dict) or check.get("basis") == "training":
+    for no check, a check on the training draws, or one without validation windows (the bare UNCHECKED, 0). share: the
+    validation share the day was asked to hold back. Above 0, a day without validation windows counts 0 of them
+    (2026-12-28): its history was too short to hold any back (src/ValidationSplit.split_index: under MIN_WINDOWS none
+    is), which is the reason it has no score - at a share of 0 nothing was asked for."""
+    if not isinstance(check, dict):
         return None
     windows = check.get("windows")
-    return windows if isinstance(windows, int) and not isinstance(windows, bool) and windows > 0 else None
+    if check.get("basis") != "training" and isinstance(windows, int) and not isinstance(windows, bool) and windows > 0:
+        return windows
+    return 0 if _finite(share) and share > 0 and (check.get("basis") == "training" or windows == 0) else None
+
+
+def day_reading(check):
+    """The z of one rebuilt day's second reading (src/LearningCheck.py inputReading, 2026-12-28; set games only), None
+    without one. On the trial's record only: neither the score nor a trial's pass rule reads it."""
+    reading = check.get("inputReading") if isinstance(check, dict) else None
+    z = reading.get("z") if isinstance(reading, dict) else None
+    return float(z) if _finite(z) else None
+
+
+def with_readings(tuning, readings):
+    """The tuning record with the rebuilt days' second readings beside it: reading_z_mean, and reading_days, the days
+    whose z passed the check's bar (READS_Z, repeated here so this module stays import-free). Left as it is without
+    one (a positional game, a child of before 2026-12-28)."""
+    known = [float(z) for z in (readings or []) if _finite(z)]
+    if known:
+        tuning.update(reading_z_mean=round(statistics.fmean(known), 2), reading_days=sum(1 for z in known if z > READS_Z))
+    return tuning
 
 
 def few_windows_reason(windows):
     """
     Why a trial or a backtest has no scored day, when that is the case (21 Dec 2026): every day's learning check was
     made on fewer than MIN_WINDOWS validation windows (day_windows per day; a day without a count is passed over, and
-    at least one day must have one). None otherwise. On a cryptomonth-sized history (20% of ~57 draws: about 12
-    windows) every DL tuner trial and DL backtest day is refused by day_excess; this says so on the record instead
-    of a bare score of minus infinity.
+    at least one day must have one). None otherwise. On a cryptomonth-sized history (20% of ~57 draws is under
+    MIN_WINDOWS: since 2026-12-28 nothing is held back there, 0 windows) no DL tuner trial and no DL backtest day has a
+    value; this says so on the record instead of a bare score of minus infinity.
     """
-    counts = [w for w in (windows or []) if isinstance(w, int) and not isinstance(w, bool) and w > 0]
+    counts = [w for w in (windows or []) if isinstance(w, int) and not isinstance(w, bool) and w >= 0]
     if not counts or max(counts) >= MIN_WINDOWS:
         return None
     low, high = min(counts), max(counts)
@@ -467,6 +493,8 @@ INPUT_BLIND_SHARE = 0.95
 # the fewest validation windows a day's check is evidence on (21 Dec 2026; src/ValidationSplit.MIN_WINDOWS, repeated
 # for the same reason): under it the learning check reads 'unchecked' and the 95% line cannot be resolved
 MIN_WINDOWS = 20
+# the second reading's bar (2026-12-28; src/LearningCheck.READS_Z, repeated for the same reason)
+READS_Z = 3.0
 # the record's reason when no day could be scored for that (21 Dec 2026, few_windows_reason)
 FEW_WINDOWS_REASON = "too few validation windows on every day"
 
@@ -778,7 +806,21 @@ def _self_check():
         assert "reason" not in day_score([None, None], windows=[12, 25], aim=aim)
     assert day_windows(trained) is None and day_windows(dict(_vs.UNCHECKED)) is None and day_windows(None) is None
     assert day_windows({"windows": True}) is None and day_windows(checks[19]) == 19
-    assert few_windows_reason([]) is None and few_windows_reason([None, 0]) is None
+    assert few_windows_reason([]) is None and few_windows_reason([None]) is None
+    # a history too short to hold anything back (2026-12-28): a day that was asked to hold a share back counts 0 windows
+    # and says why it has no score; at a share of 0 there is nothing to say
+    assert day_windows(trained, 0.2) == day_windows(dict(_vs.UNCHECKED), 0.2) == 0 and day_windows(trained, 0) is None
+    assert day_windows(checks[21], 0.2) == 21 and day_windows(None, 0.2) is None and day_windows({"excessLoss": 0.1}, 0.2) is None
+    unheld = day_score([day_excess(trained)] * 3, windows=[day_windows(trained, 0.2)] * 3)
+    assert unheld["reason"] == f"{FEW_WINDOWS_REASON}: 0 windows, need 20", unheld
+    assert "reason" not in day_score([day_excess(trained)] * 3, windows=[day_windows(trained, 0)] * 3)
+    # the second reading (2026-12-28) is on the record and moves nothing else
+    assert READS_Z == _lc.READS_Z and day_reading({"inputReading": {"z": 4.2, "reads": True}}) == 4.2
+    assert day_reading(checks[21]) is None and day_reading(None) is None and day_reading({"inputReading": {"z": float("nan")}}) is None
+    plain = day_score([0.01, 0.02], same_tickets=[0.4, 0.5], aim="variety")
+    read = with_readings(dict(plain), [4.2, None, 1.0])
+    assert read["reading_z_mean"] == 2.6 and read["reading_days"] == 1 and {k: v for k, v in read.items() if k in plain} == plain
+    assert with_readings(dict(plain), [None, None]) == with_readings(dict(plain), None) == plain
 
     # the study's reason: every completed trial of this run carries it with no finite score
     class _State:

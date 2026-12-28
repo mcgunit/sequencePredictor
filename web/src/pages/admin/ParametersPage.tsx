@@ -150,7 +150,7 @@ export default function ParametersPage() {
           </p>
         ) : null}
         {d.unread.length ? (
-          <Card title="Stored but not read" meta={[`${d.unread.length} keys`]} help="Keys the file still holds that no row reads: left over from an older design of the LSTM rows, or settings of the LSTM rows that the network never used (its optimiser, L2 penalty, layer counts and bidirectional units, moved here on 23 Dec 2026). Changing them changes nothing, so they take no manual value.">
+          <Card title="Stored but not read" meta={[`${d.unread.length} keys`]} help="Keys the file still holds that no row reads: left over from an older design, settings of the LSTM rows that the network never used (its optimiser, L2 penalty, layer counts and bidirectional units), or settings of a statistical row that this game does not use. Changing them changes nothing, so they take no manual value.">
             <ParamTable game={game} lines={d.unread.map((u) => ({ key: u.key, value: u.value, read: false, note: u.note, override: null, editable: false, type: null }))} onAct={start} rows={[]} retrains={[]} />
           </Card>
         ) : null}

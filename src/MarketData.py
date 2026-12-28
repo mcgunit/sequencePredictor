@@ -1289,12 +1289,50 @@ def back_build_history(conn, instrument, history, now=None):
 JUMP_LOG_RETURN = 0.35   # |log return| beyond which a day counts as a jump (a 2:1 split seam is 0.69)
 
 
-def check_bars(conn, instrument, today=None):
+def sessions_between(market, first, last, closed=None):
     """
-    Gaps, bad prices and staleness for one instrument. Crypto trades every
-    day, so any missing calendar day is a gap; shares skip weekends and
-    holidays, so only a hole longer than four calendar days (a long weekend
-    is Friday to Tuesday) is reported.
+    The game days strictly between two dates that should have a bar, oldest
+    first: every calendar day for crypto, for shares every weekday Euronext
+    is open. closed: its closed weekdays as ISO dates; None takes
+    MarketGame.EURONEXT_CLOSED (read here and not at the top of the file,
+    for MarketGame imports this module).
+    """
+    crypto = base_market(market) == "crypto"
+    if closed is None and not crypto:
+        try:
+            from src.MarketGame import EURONEXT_CLOSED as closed
+        except ImportError:
+            from MarketGame import EURONEXT_CLOSED as closed
+    days = (first + timedelta(days=i) for i in range(1, (last - first).days))
+    return [d.isoformat() for d in days if crypto or (d.weekday() < 5 and d.isoformat() not in closed)]
+
+
+def missing_sessions(conn, market, closed=None):
+    """
+    {date: [symbols]}: the sessions some active instrument of the market has
+    no bar for, between the first and the last day all of them have one. The
+    game is cut from the days every instrument has (aligned_returns), so such
+    a day is gone for all of them and the next day's return covers both. A
+    source that is only behind on the newest day is not in it.
+    """
+    bars = {m["symbol"]: set(closes(conn, m["id"])[0]) for m in instruments(conn, market)}
+    common = set.intersection(*bars.values()) if bars else set()
+    if not common:
+        return {}
+    due = sessions_between(market, date.fromisoformat(min(common)), date.fromisoformat(max(common)), closed)
+    lacking = {day: [symbol for symbol, have in bars.items() if day not in have] for day in due}
+    return {day: symbols for day, symbols in lacking.items() if symbols}
+
+
+def check_bars(conn, instrument, today=None, closed=None):
+    """
+    Gaps, bad prices and staleness for one instrument. A gap is a hole with a
+    session in it (sessions_between), `days` the sessions missing: any
+    calendar day for crypto, for shares a weekday Euronext was open. Until
+    2026-12-28 a share's hole counted from five calendar days on, a rule made
+    for the American calendar: it named every Easter and Christmas and never
+    one to three sessions that were really missing. An unannounced closure of
+    the exchange reads as a gap of every share.
     """
     rows = conn.execute("SELECT date, open, high, low, close FROM bars WHERE instrument_id = ? ORDER BY date",
                         (instrument["id"],)).fetchall()
@@ -1303,7 +1341,6 @@ def check_bars(conn, instrument, today=None):
               "gaps": [], "bad_prices": 0, "jumps": 0, "stale_days": None}
     if not rows:
         return report
-    max_gap = 1 if instrument["market"] == "crypto" else 4
     previous = None
     previous_close = None
     for row in rows:
@@ -1311,8 +1348,9 @@ def check_bars(conn, instrument, today=None):
         values = [row["open"], row["high"], row["low"], row["close"]]
         if any(v is None or not math.isfinite(v) or v <= 0 for v in values) or row["high"] < row["low"]:
             report["bad_prices"] += 1
-        if previous is not None and (day - previous).days > max_gap:
-            report["gaps"].append({"from": previous.isoformat(), "to": day.isoformat(), "days": (day - previous).days - 1})
+        missing = len(sessions_between(instrument["market"], previous, day, closed)) if previous is not None else 0
+        if missing:
+            report["gaps"].append({"from": previous.isoformat(), "to": day.isoformat(), "days": missing})
         # a close-to-close move beyond JUMP_LOG_RETURN: for a share almost
         # always a price-scale seam (a split the store did not follow), for
         # crypto a rare real day - counted, so --check shows it either way
@@ -1677,7 +1715,7 @@ def _self_check():
     assert fetch_alphavantage_daily("NVDA", "k", since="2026-09-27", http=lambda url: av)[0]["date"] == "2026-09-29"
     print("alphavantage: parsed oldest-first, rate-limit notes and a missing key are source errors")
 
-    # 6. Integrity: crypto gaps are any missing day; a share's weekend is not a gap, a week is.
+    # 6. Integrity: crypto gaps are any missing day; for a share the sessions Euronext held (2026-12-28).
     sol = crypto[4]
     upsert_bars(conn, sol["id"], [{"date": d, "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1}
                                   for d in ("2026-09-20", "2026-09-21", "2026-09-23", "2026-09-24")], fetched_at="t")
@@ -1687,10 +1725,20 @@ def _self_check():
     upsert_bars(conn, nvda["id"], [{"date": d, "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1}
                                    for d in ("2026-09-18", "2026-09-21", "2026-09-22", "2026-09-29")], fetched_at="t")
     report = check_bars(conn, nvda, today=date(2026, 9, 30))
-    assert len(report["gaps"]) == 1 and report["gaps"][0]["from"] == "2026-09-22" and report["gaps"][0]["days"] == 6, report
+    assert len(report["gaps"]) == 1 and report["gaps"][0]["from"] == "2026-09-22" and report["gaps"][0]["days"] == 4, report
+    # one session missing is a gap, Easter (Thursday to Tuesday) and Christmas are none; a calendar of one's own is used
+    assert sessions_between("shares", date(2026, 4, 2), date(2026, 4, 7)) == [] and sessions_between("shares", date(2026, 12, 24), date(2026, 12, 28)) == []
+    assert sessions_between("sharesweek", date(2026, 12, 15), date(2026, 12, 18)) == ["2026-12-16", "2026-12-17"]
+    assert sessions_between("crypto", date(2026, 4, 2), date(2026, 4, 5)) == ["2026-04-03", "2026-04-04"]
+    ing = instruments(conn, "shares")[1]
+    upsert_bars(conn, ing["id"], [{"date": d, "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1}
+                                  for d in ("2026-04-01", "2026-04-02", "2026-04-07", "2026-04-08", "2026-04-10")], fetched_at="t")
+    assert check_bars(conn, ing, today=date(2026, 4, 11))["gaps"] == [{"from": "2026-04-08", "to": "2026-04-10", "days": 1}]
+    assert check_bars(conn, ing, today=date(2026, 4, 11), closed={"2026-04-03", "2026-04-06", "2026-04-09"})["gaps"] == []
+    conn.execute("DELETE FROM bars WHERE instrument_id = ?", (ing["id"],))
     upsert_bars(conn, nvda["id"], [{"date": "2026-09-30", "open": 1, "high": 0.5, "low": 1, "close": 1, "volume": 1}], fetched_at="t")
     assert check_bars(conn, nvda, today=date(2026, 10, 1))["bad_prices"] == 1
-    print("integrity: crypto misses a day = gap, a share weekend is not, a week is; inverted high/low is a bad price")
+    print("integrity: crypto misses a day = gap, a share misses a session Euronext held = gap, a weekend and Easter are none; inverted high/low is a bad price")
 
     # 7. Aligned returns keep only the days every instrument has.
     eth = crypto[1]
@@ -1701,6 +1749,12 @@ def _self_check():
     assert symbols == ["BTC", "ETH"]
     assert days[-1] == "2026-10-03" and "2026-10-02" not in days, days
     assert abs(matrix[-1][1] - math.log(2.0)) < 1e-12
+    # ... and missing_sessions names the day and who lacks it (2026-12-28); one that is only behind at the end is not in it
+    upsert_bars(conn, btc["id"], [{"date": "2026-10-04", "open": 1, "high": 1, "low": 1, "close": 8, "volume": 1}], fetched_at="t")
+    first_common = [d for d in closes(conn, eth["id"])[0] if d in closes(conn, btc["id"])[0]][0]
+    due = {d: s for d, s in missing_sessions(conn, "crypto").items() if d >= "2026-10-01"}
+    assert due == {"2026-10-02": ["ETH"]} and first_common <= "2026-10-01", (due, first_common)
+    conn.execute("DELETE FROM bars WHERE instrument_id = ? AND date = '2026-10-04'", (btc["id"],))
     d, r = log_returns(["a", "b", "c"], [1.0, 2.0, 1.0])
     assert d == ["b", "c"] and abs(r[0] - math.log(2)) < 1e-12 and abs(r[1] + math.log(2)) < 1e-12
     assert len(status(conn, today=date(2026, 10, 4))) == 10

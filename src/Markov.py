@@ -477,32 +477,46 @@ class Markov():
         for n1, d in self.pair_counts.items():
             for n2, w in d.items():
                 self.normalized_pairs[n1][n2] = w / total_pair_weight
-        # The pair term's smoothing (21 Dec 2026): every unordered pair of the
+        # The pair term's smoothing (21 Dec 2026): every ordered pair of the
         # range (a digit paired with itself included - positional draws repeat
-        # digits) is a cell of the pair table.
+        # digits) is a cell of the pair table (ordered since 2026-12-28, see
+        # pair_probability).
         span = max(1, int(self.max_number) - int(self.min_number) + 1)
         self._pair_total = float(sum(sum(d.values()) for d in self.pair_counts.values()))
-        self._pair_cells = span * (span + 1) // 2
+        self._pair_cells = span * span
 
     def pair_probability(self, n1, n2):
         """
-        The smoothed probability of the digit pair (n1, n2) in the pair table
-        (21 Dec 2026): (w + a) / (W + a * pairs), w the pair's recency-decayed
-        weight, W the table's total, a = smoothing_factor, pairs every
-        unordered pair of the range. Until 21 Dec 2026 the pair term read
+        The smoothed probability of the ORDERED digit pair (n1, n2)
+        (2026-12-28), read from the pair table, which pools (x, y) and (y, x)
+        in one cell: with w the cell's recency-decayed weight, W the table's
+        total, a = smoothing_factor and m the ordered pairs of the cell (1
+        for a digit with itself, 2 otherwise),
+            (w + m * a) / (W + a * span^2) / m,
+        a Dirichlet prior of a per ordered pair. It sums to 1 over the
+        span^2 ordered pairs; with a = 0 it is w / W / m. The ticket the pair
+        term scores is an ordered one, and a digit pair fills its cell from
+        two slot orders where an equal pair has one: until 2026-12-28 the
+        cell itself was read, (w + a) / (W + a * pairs), so on fair draws an
+        equal pair scored half of an unequal one and every pair of equal
+        digits (or market bins) in a ticket was charged pair weight x log 2.
+        Fair week-game histories gave 0.75 equal pairs a ticket for the 1.00
+        of a fair draw, and a shared move came out as fewer equal bins than
+        the history holds.
+        The smoothing itself is of 21 Dec 2026: until then the pair term read
         w / W + 1e-9, so a pair absent from the decayed table (in effect: not
         in the last two or three draws) cost log(1e-9) = -20.7 per pair and
-        pushed the tickets onto the digit pairs of the last few draws. With
-        a = 0 it is w / W, the old value.
+        pushed the tickets onto the digit pairs of the last few draws.
         """
         k1, k2 = sorted((int(n1), int(n2)))
         partners = self.pair_counts.get(k1)
         w = float(partners.get(k2, 0.0)) if partners else 0.0
         a = max(0.0, float(self.smoothing_factor or 0.0))
+        orders = 1 if k1 == k2 else 2
         denominator = self._pair_total + a * self._pair_cells
         if denominator <= 0:
             return 0.0
-        return (w + a) / denominator
+        return (w + orders * a) / denominator / orders
 
     def _transition_row(self, col_idx, context):
         """
@@ -880,10 +894,15 @@ class Markov():
         treated alike, so the tickets have no lean of their own: on flat
         scores each is a uniform random set. Returns sorted tuples.
         """
+        picked = self._sample_set_numbers(scores, n_tickets, size, temperature)
+        return [tuple(row) for row in np.sort(picked, axis=1).tolist()]
+
+    def _sample_set_numbers(self, scores, n_tickets, size, temperature):
+        """The tickets of sample_set_tickets as one array, a row per ticket (2026-12-28: a vote over many tickets counts it as it is)."""
         labels = sorted(set(int(k) for k in scores) | set(range(int(self.min_number), int(self.max_number) + 1)))
         size = max(0, min(int(size), len(labels)))
         if n_tickets <= 0 or size == 0:
-            return [tuple() for _ in range(max(0, int(n_tickets)))]
+            return np.zeros((max(0, int(n_tickets)), 0), dtype=int)
         s = np.array([max(0.0, float(scores.get(v, 0.0))) for v in labels])
         t = max(float(temperature if temperature is not None else 1.0), 1e-3)
         log_w = np.full(len(labels), -1e6)               # a number without mass comes after every number with some
@@ -893,8 +912,7 @@ class Markov():
             log_w[positive] = np.maximum(scaled - scaled.max(), -1e5)
         keys = log_w[None, :] + np.random.gumbel(size=(int(n_tickets), len(labels)))
         picked = np.argpartition(-keys, size - 1, axis=1)[:, :size]
-        label_arr = np.asarray(labels)
-        return [tuple(sorted(int(v) for v in label_arr[row])) for row in picked]
+        return np.asarray(labels, dtype=int)[picked]
 
     def generate_best_subset(self, predicted_numbers, nSubset):
         """
@@ -996,11 +1014,20 @@ class Markov():
 
         votes = defaultdict(float)
 
-        tickets = self.generate_candidate_tickets(
-            history_draws,
-            n_tickets=n_tickets,
-            temperature=temperature
-        )
+        if self._set_game_path() and len(history_draws) > 0:
+            # the tickets generate_candidate_tickets draws, counted as one array (2026-12-28)
+            chain_scores = self.number_scores_from_chain(history_draws[-self.markov_order:], temperature)
+            self._last_chain_scores = chain_scores
+            picked = self._sample_set_numbers(chain_scores, n_tickets, len(history_draws[0]), temperature)
+            for n, held in zip(*np.unique(picked, return_counts=True)):
+                votes[int(n)] = float(held)
+            tickets = []
+        else:
+            tickets = self.generate_candidate_tickets(
+                history_draws,
+                n_tickets=n_tickets,
+                temperature=temperature
+            )
 
         for ticket in tickets:
             unique_ticket = set(ticket)
@@ -1321,17 +1348,47 @@ if __name__ == "__main__":
         row = d._transition_row(col, tuple(draw[col] for draw in digits[-2:]))
         assert set(row) == set(range(10)) and abs(sum(row.values()) - 1.0) < 1e-9, row
 
-    # the pair term: a pair absent from the decayed table costs log(a / (W + a * pairs)), not log(1e-9) = -20.7
+    # the pair term: a pair absent from the decayed table costs log(a / (W + a * pairs)), not log(1e-9) = -20.7; the
+    # pairs are the 100 ordered ones since 2026-12-28 (55 unordered cells before)
     ps = Markov(); ps.setGameRange(0, 9); ps.setRecencyMode("constant"); ps.setMinOccurrences(1); ps.setSmoothingFactor(0.49)
     ps.setUsePairScoring(True); ps.setPairDecayFactor(0.443); ps.build_markov_chain([[0, 1, 2], [0, 1, 2], [3, 4, 5]])
     # pairs of draw 2 (factor 0.443^2) and draw 3 (0.443): W = 3 * 0.443^2 + 3 * 0.443
-    assert abs(ps._pair_total - 3 * (0.443 ** 2 + 0.443)) < 1e-12 and ps._pair_cells == 55, (ps._pair_total, ps._pair_cells)
-    expect_unseen = 0.49 / (ps._pair_total + 0.49 * 55)
+    assert abs(ps._pair_total - 3 * (0.443 ** 2 + 0.443)) < 1e-12 and ps._pair_cells == 100, (ps._pair_total, ps._pair_cells)
+    expect_unseen = 0.49 / (ps._pair_total + 0.49 * 100)
     assert abs(ps.pair_probability(7, 8) - expect_unseen) < 1e-12 and np.log(expect_unseen) > -6, expect_unseen
-    assert abs(ps.pair_probability(4, 3) - (0.443 + 0.49) / (ps._pair_total + 0.49 * 55)) < 1e-12, "pairs are unordered"
+    assert abs(ps.pair_probability(4, 3) - (0.443 + 2 * 0.49) / (ps._pair_total + 0.49 * 100) / 2) < 1e-12, "the table pools both orders"
+    assert ps.pair_probability(3, 4) == ps.pair_probability(4, 3) and abs(ps.pair_probability(7, 7) - expect_unseen) < 1e-12, "no cost for being equal"
     assert ps.pair_probability(3, 4) > ps.pair_probability(0, 1) > ps.pair_probability(7, 8)
-    total_pairs = sum(ps.pair_probability(x, y) for x in range(10) for y in range(x, 10))
-    assert abs(total_pairs - 1.0) < 1e-9, total_pairs
+    total_pairs = sum(ps.pair_probability(x, y) for x in range(10) for y in range(10))
+    assert abs(total_pairs - 1.0) < 1e-9, total_pairs      # over the ordered pairs
+    # every ordered pair equally often: every pair scores alike, equal digits included, whatever the smoothing. Until
+    # 2026-12-28 an equal pair scored half of an unequal one.
+    for smoothing in (0.0, 0.49):
+        even = Markov(); even.setGameRange(0, 9); even.setRecencyMode("constant"); even.setMinOccurrences(1); even.setSmoothingFactor(smoothing)
+        even.setUsePairScoring(True); even.setPairDecayFactor(1.0); even.build_markov_chain([[0, 0]] + [[x, y] for x in range(10) for y in range(10)])
+        assert all(abs(even.pair_probability(x, y) - 0.01) < 1e-12 for x in range(10) for y in range(10)), (smoothing, even.pair_probability(3, 3), even.pair_probability(3, 4))
+
+    def equal_pairs(history, weight):
+        """The equal pairs of a week-game ticket (5 slots, 10 bins), expected exactly from the pair-scored joint."""
+        wk = Markov(); wk.setGameRange(0, 9); wk.setRecencyMode("constant"); wk.setMinOccurrences(1); wk.setSmoothingFactor(0.465); wk.setAlpha(0.5)
+        wk.setUsePairScoring(True); wk.setPairDecayFactor(0.994); wk.setPairScoringWeight(weight); wk.build_markov_chain(history)
+        tickets, chances = wk._pair_scored_joint(history[-1:], 0.5)
+        return sum(float(q) * sum(x == y for x, y in itertools.combinations(t, 2)) for t, q in zip(tickets, chances))
+
+    # fair weeks hold 1.00 equal pairs a draw: the pair term must not push the ticket below the same ticket without it
+    # (the served week-game shape: 232 draws; on these histories 0.77 against 1.01 before). Weeks with a shared bin (each slot copies it
+    # with chance 0.3: 1.81 equal pairs a draw) must come out with more equal bins than fair ones.
+    fair_with, fair_without, moved_with = [], [], []
+    for seed in range(24):
+        g_week = np.random.default_rng(400 + seed)
+        fair_weeks = g_week.integers(0, 10, size=(232, 5))
+        shared = g_week.integers(0, 10, size=(232, 1))
+        moved_weeks = np.where(g_week.random((232, 5)) < 0.3, shared, fair_weeks)
+        fair_with.append(equal_pairs(fair_weeks, 0.847)); fair_without.append(equal_pairs(fair_weeks, 0.0)); moved_with.append(equal_pairs(moved_weeks, 0.847))
+    pair_gap = np.subtract(fair_with, fair_without)
+    pair_gap_se = float(np.std(pair_gap, ddof=1) / np.sqrt(len(pair_gap)))
+    assert np.mean(pair_gap) > -3 * pair_gap_se, (np.mean(fair_with), np.mean(fair_without), pair_gap_se)
+    assert np.mean(moved_with) > np.mean(fair_with) + 0.4, (np.mean(moved_with), np.mean(fair_with))
     combos, combo_probs = d._pair_scored_joint(digits[-2:], 0.5)
     assert len(combos) == 64 and abs(float(np.sum(combo_probs)) - 1.0) < 1e-9
 
@@ -1347,7 +1404,7 @@ if __name__ == "__main__":
         assert ("transition table found" in said.getvalue()) == expect_line, (skip, said.getvalue())
         assert cv.last_context_coverage["states"] == 6, cv.last_context_coverage
 
-    # smoothing off = the old values: pairs read w / W, and the memorise settings (min 1, no smoothing) keep the
+    # smoothing off: pairs read w / W, shared over the pair's two orders (2026-12-28), and the memorise settings (min 1, no smoothing) keep the
     # exact tables of the cell rule
     def old_normalize_table(raw, min_occurrences, smoothing):
         cleaned = {}
@@ -1380,7 +1437,7 @@ if __name__ == "__main__":
     d0.setPairDecayFactor(0.5); d0.build_markov_chain(digits[:50])
     for x in d0.pair_counts:
         for y in d0.pair_counts[x]:
-            assert abs(d0.pair_probability(x, y) - d0.normalized_pairs[x][y]) < 1e-15
+            assert abs(d0.pair_probability(x, y) - d0.normalized_pairs[x][y] / (1 if x == y else 2)) < 1e-15
 
     # --- the set games' ticket has no lean (2026-12-22) ---------------------------------------------------------------
     # Until then: column mode sampled column after column above the previous pick (uniform 6-of-45 histories, 400 of
@@ -1543,6 +1600,12 @@ if __name__ == "__main__":
     flat_se = np.sqrt((6 / 45) * (39 / 45) / 6000)
     assert max(abs(held[v] / 6000 - 6 / 45) for v in range(1, 46)) < 4.5 * flat_se, held
     assert abs(np.mean([np.mean(tk) for tk in flat_tickets]) - 23.0) < 0.25
+    # the vote counts the very tickets generate_candidate_tickets draws (2026-12-28: as one array, for votes over many)
+    vote_hist = uniform_history(9400, 45, 6, 120)
+    vm = set_row(45, 6, "column"); vm.build_markov_chain(vote_hist)
+    np.random.seed(3); listed = Counter(v for tk in vm.generate_candidate_tickets(vote_hist[-1:], 500, 0.5) for v in tk)
+    np.random.seed(3); _, counted = vm.generate_voted_ticket(vote_hist[-1:], 500, 6, 0.5)
+    assert counted == {k: float(v) for k, v in listed.items()} and sum(counted.values()) == 3000.0, (counted, listed)
     three = Markov(); three.setGameRange(1, 3); three.setSortedPrediction(True)
     first_half = Counter(tk[0] for tk in three.sample_set_tickets({1: 2.0, 2: 1.0, 3: 1.0}, 6000, 1, 0.5))[1] / 6000
     first_one = Counter(tk[0] for tk in three.sample_set_tickets({1: 2.0, 2: 1.0, 3: 1.0}, 6000, 1, 1.0))[1] / 6000
@@ -1557,4 +1620,5 @@ if __name__ == "__main__":
           f"positional games keep the column path; contexts kept on their total with Dirichlet "
           f"smoothing toward the column frequency (hand count, 100 of 100 pick3 contexts at min 15, no tilt on sorted "
           f"keno-like columns), coverage line on the served day only, smoothed pair term (unseen pair "
-          f"{np.log(expect_unseen):.1f} nats, was -20.7), memorise settings keep the old tables")
+          f"{np.log(expect_unseen):.1f} nats, was -20.7; equal bins on fair weeks {np.mean(fair_with):.2f} a ticket against "
+          f"{np.mean(fair_without):.2f} without it, {np.mean(moved_with):.2f} with a planted shared bin), memorise settings keep the old tables")

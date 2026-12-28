@@ -1057,9 +1057,11 @@ def entry_instant(market, day, previous_game_day=None):
     The last moment a day's ticket can be up for the plan's book to be
     followable as it is booked, as a UTC datetime (followed_plan's live test).
     Open-to-close markets: the window's first open (ledger.session) - the
-    day's own session for shares; for a share week the first weekday after
-    the previous game day (Monday; a holiday Monday only makes this stricter)
-    - at the Euronext open of that date, 09:00 Brussels time. A crypto week: the end of the week's first UTC day (the
+    day's own session for shares; for a share week the first session after
+    the previous game day (next_session, as followed_plan books it; until
+    2026-12-28 the first weekday, so a ticket made in the weekend after a
+    closed Friday read not live) - at the Euronext open of that date, 09:00
+    Brussels time. A crypto week: the end of the week's first UTC day (the
     Week ahead card still says "a market order now" until then). A crypto
     day: its close (close_instant) - its daily book buys at 00:00 UTC, before
     any ticket can be up, which the page says. Without a game day before it
@@ -1070,10 +1072,7 @@ def entry_instant(market, day, previous_game_day=None):
     if plan_rule(market) == "open":
         first = d
         if is_period_game(market) and prev is not None:
-            first = prev + timedelta(days=1)
-            while first.weekday() >= 5:
-                first += timedelta(days=1)
-            first = min(first, d)
+            first = min(date.fromisoformat(next_session(market, previous_game_day)), d)
         return euronext_open(first.isoformat())
     if is_period_game(market):
         # a month game without a game day before it starts on the 1st of its month, a week game six days before its Sunday
@@ -2283,6 +2282,9 @@ def _self_check():
         # previous Friday), the end of the week's first day for a crypto week, the close for a crypto day
         assert entry_instant("shares", "2026-10-09") == datetime(2026, 10, 9, 7, 0, tzinfo=timezone.utc) and entry_instant("shares", "2026-11-09") == datetime(2026, 11, 9, 8, 0, tzinfo=timezone.utc)
         assert entry_instant("sharesweek", "2026-10-09", "2026-10-02") == datetime(2026, 10, 5, 7, 0, tzinfo=timezone.utc)
+        # the week's first session, not its first weekday (2026-12-28): New Year's Day, Good Friday and Easter Monday are closed
+        assert entry_instant("sharesweek", "2027-01-08", "2026-12-31") == datetime(2027, 1, 4, 8, 0, tzinfo=timezone.utc)
+        assert entry_instant("sharesweek", "2027-04-02", "2027-03-25") == datetime(2027, 3, 30, 7, 0, tzinfo=timezone.utc)
         assert entry_instant("cryptoweek", "2026-10-11", "2026-10-04") == datetime(2026, 10, 6, 0, 0, tzinfo=timezone.utc)
         assert entry_instant("crypto", "2026-10-11") == close_instant("crypto", "2026-10-11")
         # "madeAt" in the file wins over its modification time; a file without it falls back to the time

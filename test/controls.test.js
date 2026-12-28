@@ -226,7 +226,26 @@ ok(controls.describeDiscrimination({ game: 'x', verdict: v2({ status: 'something
 ok(controls.describeDiscrimination({ game: 'x', verdict: v2({ status: 'too few draws', few_windows: 500, too_few_draws: true }) }).fewWindows === 500
   && controls.describeDiscrimination({ game: 'x', verdict: v2({ status: 'too few draws', few_windows: 500 }) }).tooFew,
   'version 2: the windows the record was judged by are its own, not today\'s');
-ok(controls.Q2_STATUSES.every((s) => typeof s === 'string') && controls.Q2_STATUSES.length === 5 && controls.Q2_STATUSES.includes('failed'), 'five statuses, failed among them');
+ok(controls.Q2_STATUSES.every((s) => typeof s === 'string') && controls.Q2_STATUSES.length === 6 && controls.Q2_STATUSES.includes('failed') && controls.Q2_STATUSES.includes('cannot be decided'),
+  'six statuses, failed and cannot be decided among them');
+// 2026-12-28: a score stops at 1, so a shuffled bound of 1 or more decides nothing. Crypto's record of 27 Dec 2026, as stored
+const crypto4 = (over) => controls.describeDiscrimination({ game: 'crypto', window: 10, verdict: v2({ version: 4, status: 'above band, not shuffled', real_max_of_suite_mean: 0.921, null_threshold: 0.6754,
+  shuffled_threshold: 1.0088, above_null_band: true, survives_marginals_control: false, ...over }) });
+ok(crypto4({}).status === 'cannot be decided' && !crypto4({}).evidence && crypto4({}).version === 4 && /no score could have passed/.test(crypto4({}).label), 'a stored record whose bound was out of reach is read as undecided');
+ok(crypto4({ shuffled_threshold: 0.984 }).status === 'above band, not shuffled' && /not clearly above the shuffled/.test(crypto4({ shuffled_threshold: 0.984 }).label)
+  && crypto4({ shuffled_threshold: 1.0088, status: 'within' }).status === 'within' && crypto4({ status: 'too few draws' }).status === 'too few draws', 'only that status, and only a bound out of reach');
+const crypto5 = controls.describeDiscrimination({ game: 'crypto', window: 10, direct_tests: { version: 1, tests: [{ name: 'size of moves, one step to the next', size: 0.0913, p: 0.00025, smallest_detected: 0.0636, alpha: 0.01, clusters: true, draws: 1000, block: 50 }], family: 'holm' },
+  verdict: v2({ version: 5, status: 'cannot be decided', scale: 'logit', shuffled_threshold: 0.999 }) });
+ok(crypto5.status === 'cannot be decided' && crypto5.scale === 'logit' && crypto5.direct.clusters === true && crypto5.direct.size === 0.0913 && crypto5.direct.sees === 0.0636 && crypto5.direct.block === 50,
+  `version 5: its status as written, the logit scale, the direct test beside it: ${JSON.stringify(crypto5.direct)}`);
+ok(crypto4({}).direct === null && crypto4({}).scale === 'auc' && controls.describeDiscrimination({ game: 'lotto', direct_tests: { tests: 'x' }, verdict: v2({}) }).direct === null, 'no direct test on a record without one');
+
+// every page that shows Q2's status says why a record right of its threshold is still no result: beside "0.92 vs 0.68" the
+// bare status read as a contradiction, and the This week tile counted the game under "of 11 above" without naming it
+for (const [page, says] of [['ControlsPage.tsx', /no score could have passed the bound/], ['ControlsDrawer.tsx', /no draws could have passed it/],
+  ['WeekPage.tsx', /q2Undecided\.length \?[^]*cannot be decided: the bound is out of reach/], ['RandomnessPage.tsx', /no score could have passed the bound/]]) {
+  ok(says.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', page), 'utf-8')), `${page}: 'cannot be decided' comes with its reason`);
+}
 
 // --- irrelevant-feature control ---------------------------------------------
 fs.mkdirSync(path.join(dir, 'features'));

@@ -433,8 +433,8 @@ const HELP_BY: Record<string, Record<string, string>> = {
     trialTimeout: 'Wall-clock limit of one fit. A trial is three fits, so it may take three times this before it is recorded as pruned.',
   },
   rlticket: {
-    trials: 'Learning rates tried: 4 for RL Ticket, each the mean of three seeds, 3 for RL Position; the same every run. A higher number adds sampled trials behind them.',
-    days: 'Stored draws walked: 80 on keno and pick3, 40 elsewhere; the lockbox draws among them are not scored. An RL Ticket trial walks them once per seed, so its progress counts them three times.',
+    trials: 'Learning rates tried: 4 for RL Ticket, 3 for RL Position; the same every run. A higher number adds sampled trials behind them.',
+    days: 'Stored draws walked: 80 on keno and pick3, 40 elsewhere; the lockbox draws among them are not scored.',
   },
   // 23 Dec 2026: the fixed design and the days per aim (src/DeepLearningTuning.py)
   deeplearning: {
@@ -1055,9 +1055,9 @@ function StudySection({ h, s, many, onChanged }: { h: Hyperopt; s: HyperoptStudy
 // gate's, or this run's best trial when the gate kept what is served - trained on histories with a known dependency.
 // One line: the verdict and the seeds behind it; what it means is behind the section's "?".
 const PLANTED_TEXT =
-  "the settings this run would write were trained on made-up histories that hold a known dependency (each position's next value follows the previous one with probability rho), three seeds each, a fresh day and a warm-started one. 'Blind at these settings' means the strongest one (rho 0.5) was not learned: a 'counts-only' reading of the row at these settings says nothing about the draws. A pass says only that a dependency of that kind and size would be seen.";
+  "the settings this run would write were trained on made-up histories that hold a known dependency (with probability rho each position's next value is the previous one plus one; on a set game each number comes back one higher), three seeds each, a fresh day and a warm-started one. 'Blind at these settings' means the strongest one (rho 0.5) was not seen: a 'counts-only' reading of the row at these settings says nothing about the draws. A pass says only that a dependency of that kind and size would be seen.";
 export function plantedCells(c: PlantedControl): string {
-  return c.cells.map((x) => `${x.plant === 'null' ? 'fair history' : `${x.plant === 'cross' ? 'cross-position' : 'lag-1'} rho ${x.rho}`}: ${x.learns} of ${x.seeds} seeds learned`).join(' · ');
+  return c.cells.map((x) => `${x.plant === 'null' ? 'fair history' : `${x.plant === 'cross' ? 'cross-position' : 'lag-1'} rho ${x.rho}`}: ${x.learns} of ${x.seeds} seeds saw it`).join(' · ');
 }
 function PlantedLine({ c }: { c: PlantedControl }) {
   if (c.status === 'error' || c.status === 'not run') {

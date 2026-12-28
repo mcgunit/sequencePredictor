@@ -10,15 +10,22 @@
 //               Everything else is 'lead', to be confirmed:
 //   learns      a deep-learning row whose loss on draws it was not trained on is below that of the frequencies by more
 //               than an output that ignores its input can get there (src/LearningCheck.py)
+//   reads       on a set game, a deep-learning row whose numbers follow the last draws though its loss does not show it
+//               (the check's inputReading, 2026-12-28). Never confirmed by reading so again: two days in a row share
+//               nearly all their draws, so tomorrow's reading is today's
 //   holds       a row still under 5% after the correction for the rows compared (Q0, this report); not one whose hits
 //               were put to the test on new draws and did not hold: its record is the one that failed
 //   uneven      a fair-count test of the Randomness watch that rings (src/WatchNulls.py)
 //   discrim     Q2 reads 'above': real draws told from fair ones by their order (RandomnessDiscrimination.py). Told from
-//               them but not clearly more than the same draws reordered is a note on the game, not a signal
+//               them but not clearly more than the same draws reordered is a note on the game, not a signal - and no
+//               finding that the order carries nothing (2026-12-28)
 //   unusual     the autoencoder's watch rings on the newest draw. On the card only: it rings on 1 in 100 draws of a
 //               lottery game by chance (more on a market) and is gone with the next draw, so it raises no notification
 // Not signals, because chance alone fills them every week: rows under 5% before the correction, rows being followed,
-// market rows against GARCH. They stay on their own cards.
+// market rows against GARCH. They stay on their own cards. Nor, since 2026-12-28, what is known of every market: that
+// large and small moves come in clusters (Q2's direct test) is a note without a chip and without a notification. The
+// market-rows report is not read here - its weeks share nearly all their days, so a row that beat uniform and the
+// frequencies would by chance do so for months - and each market says so with where to look.
 //
 // "Nothing found" is worth what the checks can see, so each game says what was checked, what could not be, the weakest
 // made-up pattern its rows were shown to see (src/PlantedControl.py) and the smallest unevenness the count test sees.
@@ -97,6 +104,20 @@ function learnSignals(game, unit, checks, planted, market) {
   });
 }
 
+// A set game's second reading of a deep-learning row (src/LearningCheck.py inputReading). A row whose loss already says
+// 'learns' is named once, by that.
+function readSignals(game, unit, running) {
+  const reading = (x) => x.learning.inputReading;
+  return running.filter((x) => x.learning.basis !== 'training' && x.learning.verdict !== 'learns' && reading(x) && reading(x).reads === true && isNum(reading(x).z))
+    .map((x) => {
+      const r = reading(x);
+      const share = (v) => (isNum(v) ? `${(v * 100).toFixed(1)}%` : '-');
+      return { key: `${game}|reads|${x.row}`, kind: 'reads', state: 'lead', row: x.row,
+        words: `${short(x.row)} reacts to the ${one(unit)}s before (z ${r.z.toFixed(1)})`,
+        why: `On ${many(r.draws, unit)} it was not trained on, its own top numbers held ${share(r.rowHit)} of the drawn ones, the most frequent numbers ${share(r.countsHit)}. Its loss does not show it. The same reading after the next ${one(unit)} is no second proof: it is read on nearly the same ${one(unit)}s.` };
+    });
+}
+
 function drawSignals(game, unit, watch, market) {
   const out = [];
   const reasons = watch ? watch.reasons || [] : [];
@@ -127,17 +148,19 @@ function rowsSee(planted, shapeOwn) {
   if (!seeing.length) return current.some((c) => c.blind) ? { state: 'blind', words: null, rows: current.filter((c) => c.blind).map((c) => c.row) } : { state: 'unknown', words: null, rows: [] };
   const weakest = Math.min(...seeing.map((c) => c.weakest));
   const best = seeing.filter((c) => c.weakest === weakest);
-  return { state: 'seen', words: best[0].words.replace(/^sees /, ''), rows: best.map((c) => c.row), ownShape: best.every((c) => c.shape === shapeOwn) };
+  return { state: 'seen', words: best[0].words.replace(/^sees /, ''), rows: best.map((c) => c.row), ownShape: Boolean(shapeOwn) && best.every((c) => shapeOwn.includes(c.shape)) };
 }
 
-const OWN_SHAPE = { pick3: 'pick3', jokerplus: 'joker6' };
+// the made-up draws of a game's own size, as a control names them: the set games have theirs since 28 Dec 2026, and the
+// boosting rows' control on Joker+ names the game
+const OWN_SHAPE = { pick3: ['pick3'], jokerplus: ['joker6', 'jokerplus'], lotto: ['lotto'], euromillions: ['euromillions'], eurodreams: ['eurodreams'], vikinglotto: ['vikinglotto'], keno: ['keno'] };
 
 // One game. parts: {game, unit, market, q0 (admin.q0Of), learning [{row, learning (admin.learningOf)}], newest (the day
 // of its newest draw), watch (admin.randomnessOf), planted {row: control view}, errors: the parts that could not be read}.
 function gameSignals({ game, unit, market, q0, learning, newest = null, watch, planted, errors = [] }) {
   const running = runningChecks(learning, newest);
   const checks = running.filter(hasVerdict);
-  const signals = [...rowSignals(game, unit, q0, market), ...learnSignals(game, unit, checks, planted, market), ...drawSignals(game, unit, watch, market)]
+  const signals = [...rowSignals(game, unit, q0, market), ...learnSignals(game, unit, checks, planted, market), ...readSignals(game, unit, running), ...drawSignals(game, unit, watch, market)]
     .sort((a, b) => Number(b.state === 'confirmed') - Number(a.state === 'confirmed'));
   const checked = []; const not = [];
   const family = q0 && q0.test ? q0.test.family : 0;
@@ -158,8 +181,23 @@ function gameSignals({ game, unit, market, q0, learning, newest = null, watch, p
   else not.push(`Q2 (${watch && watch.q2 ? watch.q2.status : errors.includes('q2') ? 'could not be read' : 'no record yet'})`);
   if (can.includes('ae')) checked.push('autoencoder');
   else not.push('autoencoder (not judged yet)');
-  const notes = watch && watch.q2 && watch.q2.status === 'above band, not shuffled'
-    ? [`Q2: the real ${one(unit)}s differ from fair ones, but not clearly more than the same ${one(unit)}s in another order. That points to how often values come, not to their order.`] : [];
+  const notes = [];
+  const direct = watch && watch.q2 ? watch.q2.direct : null;
+  if (watch && watch.q2 && watch.q2.status === 'above band, not shuffled') {
+    notes.push(`Q2: the real ${one(unit)}s differ from fair ones, but not clearly more than the same ${one(unit)}s in another order. Whether their order adds to it, Q2 cannot tell.`);
+  }
+  // a bound out of reach: what it did show is said, and that the order was not tested by it (2026-12-28)
+  if (watch && watch.q2 && watch.q2.status === 'cannot be decided') {
+    notes.push(`Q2: ${watch.q2.real > watch.q2.threshold ? `the real ${one(unit)}s differ from fair ones. Whether their order adds to it` : `whether the real ${one(unit)}s differ from fair ones`} could not be decided: no score could have passed its bar.`);
+  }
+  if (market) {
+    if (direct) checked.push('size of moves');
+    else not.push('size of moves (no test yet)');
+    not.push('market rows (see the Market rows card)');
+    if (direct && direct.clusters) {
+      notes.push(`Known volatility clustering: the size of moves clusters from one ${one(unit)} to the next (${fixed(direct.size, 2)}, p ${pText(direct.p)}). It says nothing about up or down.`);
+    }
+  }
   const history = watch && watch.tests ? watch.tests.history : null;
   return {
     game, unit, market: Boolean(market),

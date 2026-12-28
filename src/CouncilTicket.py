@@ -151,9 +151,21 @@ def parse(text):
     return None if line is None else [int(n) for n in _INTEGERS.findall(line)]
 
 
+def _main_numbers(game, part):
+    """
+    The main numbers in the text before the "+". A digit game's ticket may be written as one run ("934", 2026-12-28):
+    read as its digits when that run is all there is and has exactly the digits asked for. "93 4" stays two numbers.
+    """
+    joined = part.strip().strip(".,;:!\"'`*[]()").strip()
+    if not GAMES[game]["distinct"] and re.fullmatch(rf"[0-9]{{{asked(game)}}}", joined):
+        return [int(digit) for digit in joined]
+    return [int(n) for n in _INTEGERS.findall(part)]
+
+
 def read_answer(game, text):
     """
-    (ticket, None) or (None, why not) for one answer. One leniency, for the set games only: an answer that lists more
+    (ticket, None) or (None, why not) for one answer. One leniency on the digit games: their digits written as one
+    run (_main_numbers). One for the set games only: an answer that lists more
     main numbers than asked is cut to the first ones - the question asks for the most likely first, and the small
     models tend to go on listing (17 Nov 2026). The special numbers are never cut, a positional game's digits never
     (more digits there is several tickets, not one), and a number twice among those kept is still no ticket.
@@ -163,7 +175,8 @@ def read_answer(game, text):
         return None, "no TICKET line"
     spec = GAMES[game]
     need = asked(game)
-    parts = [[int(n) for n in _INTEGERS.findall(part)] for part in line.split("+")]
+    written = line.split("+")
+    parts = [_main_numbers(game, written[0])] + [[int(n) for n in _INTEGERS.findall(part)] for part in written[1:]]
     if spec["special"]:
         if len(parts) > 2:
             return None, "more than one ticket"
@@ -361,6 +374,13 @@ def _self_check():
     assert ok("pick3", "TICKET: 5 0 5") == ([5, 0, 5], None)
     assert ok("pick3", "TICKET: 5 0")[1] == "2 numbers where 3 were asked" and ok("pick3", "TICKET: 5 0 12")[1] == "a number outside 0-9"
     assert ok("pick3", "the answer is 5 0 5")[1] == "no TICKET line"
+    # the digits written as one run (2026-12-28; refused before, and the row was absent): digit games only, and only when
+    # that run is the whole ticket with exactly the digits asked for
+    assert ok("pick3", "TICKET: 934") == ([9, 3, 4], None) and ok("pick3", "TICKET: **007**.")[0] == [0, 0, 7]
+    assert ok("jokerplus", "TICKET: 123456 + 7")[0] == [1, 2, 3, 4, 5, 6, 7] and ok("jokerplus", "TICKET: 123456 + 12")[1]
+    assert all(ok("pick3", f"TICKET: {text}")[0] is None for text in ("93 4", "9345", "93", "934 128", "934 or so 1", "9.34"))
+    assert ok("jokerplus", "TICKET: 1234567")[0] is None and ok("jokerplus", "TICKET: 123456")[0] is None
+    assert ok("lotto", "TICKET: 123456789")[0] is None and ok("euromillions", "TICKET: 12345 + 1 2")[0] is None, "a set game never"
     assert ok("euromillions", "TICKET: 1 2 3 4 50 + 1 12")[0] == [1, 2, 3, 4, 50, 1, 12]
     assert ok("euromillions", "TICKET: 1 2 3 4 4 + 1 12")[1] == "a number twice"
     assert ok("euromillions", "TICKET: 1 2 3 4 5 + 3 3")[1] == "the same stars twice"
