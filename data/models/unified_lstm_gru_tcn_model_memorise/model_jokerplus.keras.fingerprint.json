@@ -4,7 +4,6 @@
   "digitsPerDraw": 7,
   "specialColumnCount": 1,
   "specialNumClasses": 12,
-  "embedding_input_dim": 12,
   "lstm_units": 64,
   "gru_units": 64,
   "tcn_units": 64,
@@ -12,5 +11,8 @@
   "window_size": 12,
   "num_heads": 2,
   "key_dim": 16,
+  "embedding_input_dim": 12,
+  "positional": true,
+  "reader_method": "2026-12-28",
   "weightsVersion": 2
 }
