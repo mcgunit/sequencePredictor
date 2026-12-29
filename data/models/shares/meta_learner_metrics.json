@@ -1,6 +1,6 @@
 {
   "game": "shares",
-  "trained_at": "2026-12-26T23:23:03.165243+00:00",
+  "trained_at": "2026-12-29T16:12:56.095572+00:00",
   "days": 300,
   "table_days": 238,
   "lockbox": {
@@ -24,14 +24,14 @@
       "metrics": {
         "per_position_top1": [
           0.0625,
-          0.0625,
+          0.0833,
           0.0625,
           0.1458,
-          0.125
+          0.1458
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.0917,
-        "argmax_profit_per_day": -0.4688,
+        "mean_top1": 0.1,
+        "argmax_profit_per_day": -0.4229,
         "train_days": 190,
         "test_days": 48
       }
@@ -41,15 +41,15 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.125,
-          0.1667,
+          0.1042,
+          0.0833,
           0.0208,
-          0.0417,
-          0.0625
+          0.1042,
+          0.1042
         ],
         "chance_top1": 0.1,
         "mean_top1": 0.0833,
-        "argmax_profit_per_day": -0.3375,
+        "argmax_profit_per_day": -0.3604,
         "train_days": 190,
         "test_days": 48
       }
@@ -59,15 +59,15 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.0625,
-          0.125,
           0.1042,
-          0.125,
-          0.1042
+          0.0625,
+          0.1458,
+          0.1042,
+          0.0833
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1042,
-        "argmax_profit_per_day": -0.2979,
+        "mean_top1": 0.1,
+        "argmax_profit_per_day": -0.2938,
         "train_days": 190,
         "test_days": 48
       },
@@ -76,16 +76,8 @@
           {
             "source": "decision sigmoid",
             "rows": 476,
-            "positives": 47,
-            "fitted_slope": 0.2986053283261258,
-            "inverted": false,
-            "flat": false
-          },
-          {
-            "source": "decision sigmoid",
-            "rows": 476,
-            "positives": 47,
-            "fitted_slope": 0.17370566964831263,
+            "positives": 48,
+            "fitted_slope": 0.07756204180915127,
             "inverted": false,
             "flat": false
           },
@@ -93,15 +85,15 @@
             "source": "decision sigmoid",
             "rows": 476,
             "positives": 48,
-            "fitted_slope": -0.35862141025557465,
-            "inverted": true,
+            "fitted_slope": 0.21336799857593175,
+            "inverted": false,
             "flat": false
           },
           {
             "source": "decision sigmoid",
             "rows": 476,
             "positives": 47,
-            "fitted_slope": 0.21373097904265925,
+            "fitted_slope": 0.0036016641336942853,
             "inverted": false,
             "flat": false
           },
@@ -109,7 +101,15 @@
             "source": "decision sigmoid",
             "rows": 476,
             "positives": 48,
-            "fitted_slope": 0.004561213401891872,
+            "fitted_slope": 0.3327784895133111,
+            "inverted": false,
+            "flat": false
+          },
+          {
+            "source": "decision sigmoid",
+            "rows": 476,
+            "positives": 47,
+            "fitted_slope": 0.12839899639500485,
             "inverted": false,
             "flat": false
           }
@@ -122,14 +122,14 @@
       "metrics": {
         "per_position_top1": [
           0.0833,
-          0.0833,
+          0.1875,
           0.0625,
-          0.125,
-          0.1042
+          0.1458,
+          0.0833
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.0917,
-        "argmax_profit_per_day": -0.3521,
+        "mean_top1": 0.1125,
+        "argmax_profit_per_day": -0.4167,
         "train_days": 190,
         "test_days": 48
       }
@@ -139,15 +139,15 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
+          0.1667,
+          0.1042,
           0.125,
-          0.1458,
-          0.0833,
-          0.125,
-          0.1875
+          0.1667,
+          0.1042
         ],
         "chance_top1": 0.1,
         "mean_top1": 0.1333,
-        "argmax_profit_per_day": 0.0146,
+        "argmax_profit_per_day": -0.1042,
         "train_days": 190,
         "test_days": 48
       },
@@ -156,16 +156,8 @@
           {
             "source": "decision sigmoid",
             "rows": 476,
-            "positives": 47,
-            "fitted_slope": 0.14013266142767303,
-            "inverted": false,
-            "flat": false
-          },
-          {
-            "source": "decision sigmoid",
-            "rows": 476,
-            "positives": 47,
-            "fitted_slope": 0.12151670408880343,
+            "positives": 48,
+            "fitted_slope": 0.06932927463046995,
             "inverted": false,
             "flat": false
           },
@@ -173,15 +165,15 @@
             "source": "decision sigmoid",
             "rows": 476,
             "positives": 48,
-            "fitted_slope": -0.1804330510857874,
-            "inverted": true,
+            "fitted_slope": 0.19073488570533373,
+            "inverted": false,
             "flat": false
           },
           {
             "source": "decision sigmoid",
             "rows": 476,
             "positives": 47,
-            "fitted_slope": 0.11358506519632244,
+            "fitted_slope": 0.08486254924829999,
             "inverted": false,
             "flat": false
           },
@@ -189,7 +181,15 @@
             "source": "decision sigmoid",
             "rows": 476,
             "positives": 48,
-            "fitted_slope": 0.4068823385970458,
+            "fitted_slope": 0.11184245388600585,
+            "inverted": false,
+            "flat": false
+          },
+          {
+            "source": "decision sigmoid",
+            "rows": 476,
+            "positives": 47,
+            "fitted_slope": 0.17509134162927803,
             "inverted": false,
             "flat": false
           }

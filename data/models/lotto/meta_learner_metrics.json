@@ -1,6 +1,6 @@
 {
   "game": "lotto",
-  "trained_at": "2026-12-26T23:13:10.419020+00:00",
+  "trained_at": "2026-12-29T11:21:21.720916+00:00",
   "days": 300,
   "table_days": 274,
   "lockbox": {
@@ -28,40 +28,40 @@
         "brier_base_rate": 0.1156,
         "log_loss": 0.6936,
         "log_loss_base_rate": 0.3927,
-        "auc": 0.4973,
+        "auc": 0.4936,
         "reliability": [
           {
             "lo": 0.4,
             "hi": 0.5,
-            "count": 1381,
-            "mean_predicted": 0.4833,
-            "observed": 0.1318
+            "count": 1349,
+            "mean_predicted": 0.4838,
+            "observed": 0.1334
           },
           {
             "lo": 0.5,
             "hi": 0.6,
-            "count": 1093,
-            "mean_predicted": 0.5195,
-            "observed": 0.1354
+            "count": 1125,
+            "mean_predicted": 0.518,
+            "observed": 0.1333
           },
           {
             "lo": 0.6,
             "hi": 0.7,
             "count": 1,
-            "mean_predicted": 0.6247,
+            "mean_predicted": 0.6143,
             "observed": 0.0
           }
         ],
-        "ece": 0.366,
-        "precision_at_k": 0.1333,
-        "hits_at_k": 0.8,
+        "ece": 0.3661,
+        "precision_at_k": 0.1394,
+        "hits_at_k": 0.8364,
         "chance_precision": 0.1333,
         "chance_hits": 0.8,
         "days": 55,
         "k": 6,
         "train_days": 219,
         "test_days": 55,
-        "accuracy": 0.5442
+        "accuracy": 0.5329
       }
     },
     "lotto (v2)": {
@@ -70,79 +70,79 @@
       "metrics": {
         "rows": 2475,
         "base_rate": 0.1333,
-        "brier": 0.2374,
+        "brier": 0.236,
         "brier_base_rate": 0.1156,
-        "log_loss": 0.6666,
+        "log_loss": 0.6638,
         "log_loss_base_rate": 0.3927,
-        "auc": 0.4842,
+        "auc": 0.4689,
         "reliability": [
           {
             "lo": 0.0,
             "hi": 0.1,
-            "count": 3,
-            "mean_predicted": 0.0741,
-            "observed": 0.0
+            "count": 5,
+            "mean_predicted": 0.0877,
+            "observed": 0.2
           },
           {
             "lo": 0.1,
             "hi": 0.2,
-            "count": 35,
-            "mean_predicted": 0.17,
-            "observed": 0.0857
+            "count": 21,
+            "mean_predicted": 0.1591,
+            "observed": 0.0476
           },
           {
             "lo": 0.2,
             "hi": 0.3,
-            "count": 70,
-            "mean_predicted": 0.2588,
-            "observed": 0.1571
+            "count": 92,
+            "mean_predicted": 0.2567,
+            "observed": 0.1087
           },
           {
             "lo": 0.3,
             "hi": 0.4,
-            "count": 223,
-            "mean_predicted": 0.3562,
-            "observed": 0.139
+            "count": 225,
+            "mean_predicted": 0.3597,
+            "observed": 0.16
           },
           {
             "lo": 0.4,
             "hi": 0.5,
-            "count": 1078,
-            "mean_predicted": 0.4636,
-            "observed": 0.1401
+            "count": 1102,
+            "mean_predicted": 0.4604,
+            "observed": 0.147
           },
           {
             "lo": 0.5,
             "hi": 0.6,
-            "count": 1011,
-            "mean_predicted": 0.5245,
-            "observed": 0.1276
+            "count": 985,
+            "mean_predicted": 0.5263,
+            "observed": 0.1188
           },
           {
             "lo": 0.6,
             "hi": 0.7,
-            "count": 52,
-            "mean_predicted": 0.6398,
-            "observed": 0.0577
+            "count": 43,
+            "mean_predicted": 0.6223,
+            "observed": 0.0698
           },
           {
             "lo": 0.7,
             "hi": 0.8,
-            "count": 3,
-            "mean_predicted": 0.7644,
-            "observed": 0.6667
+            "count": 2,
+            "mean_predicted": 0.7302,
+            "observed": 0.0
           }
         ],
-        "ece": 0.3391,
-        "precision_at_k": 0.1333,
-        "hits_at_k": 0.8,
+        "ece": 0.3368,
+        "precision_at_k": 0.1,
+        "hits_at_k": 0.6,
         "chance_precision": 0.1333,
         "chance_hits": 0.8,
         "days": 55,
         "k": 6,
         "train_days": 219,
         "test_days": 55,
-        "accuracy": 0.5442
+        "accuracy": 0.5475
       }
     },
     "lotto (quantum kernel)": {
@@ -153,35 +153,35 @@
         "base_rate": 0.1333,
         "brier": 0.1156,
         "brier_base_rate": 0.1156,
-        "log_loss": 0.3927,
+        "log_loss": 0.3929,
         "log_loss_base_rate": 0.3927,
-        "auc": 0.4758,
+        "auc": 0.4973,
         "reliability": [
           {
             "lo": 0.1,
             "hi": 0.2,
             "count": 2475,
-            "mean_predicted": 0.1339,
+            "mean_predicted": 0.1365,
             "observed": 0.1333
           }
         ],
-        "ece": 0.0006,
-        "precision_at_k": 0.1121,
-        "hits_at_k": 0.6727,
+        "ece": 0.0032,
+        "precision_at_k": 0.103,
+        "hits_at_k": 0.6182,
         "chance_precision": 0.1333,
         "chance_hits": 0.8,
         "days": 55,
         "k": 6,
         "train_days": 219,
         "test_days": 55,
-        "accuracy": 0.4659
+        "accuracy": 0.4109
       },
       "calibration": {
         "main": {
           "source": "decision sigmoid",
           "rows": 2466,
-          "positives": 330,
-          "fitted_slope": -0.08413496262094884,
+          "positives": 329,
+          "fitted_slope": -0.06618686680072382,
           "inverted": true,
           "flat": false
         }
@@ -193,37 +193,37 @@
       "metrics": {
         "rows": 2475,
         "base_rate": 0.1333,
-        "brier": 0.2433,
+        "brier": 0.2527,
         "brier_base_rate": 0.1156,
-        "log_loss": 0.6798,
+        "log_loss": 0.6986,
         "log_loss_base_rate": 0.3927,
-        "auc": 0.473,
+        "auc": 0.4862,
         "reliability": [
           {
             "lo": 0.4,
             "hi": 0.5,
-            "count": 1672,
-            "mean_predicted": 0.4723,
-            "observed": 0.1394
+            "count": 377,
+            "mean_predicted": 0.4941,
+            "observed": 0.1432
           },
           {
             "lo": 0.5,
             "hi": 0.6,
-            "count": 803,
-            "mean_predicted": 0.5225,
-            "observed": 0.1208
+            "count": 2098,
+            "mean_predicted": 0.5052,
+            "observed": 0.1316
           }
         ],
-        "ece": 0.3552,
-        "precision_at_k": 0.1182,
-        "hits_at_k": 0.7091,
+        "ece": 0.3702,
+        "precision_at_k": 0.1273,
+        "hits_at_k": 0.7636,
         "chance_precision": 0.1333,
         "chance_hits": 0.8,
         "days": 55,
         "k": 6,
         "train_days": 219,
         "test_days": 55,
-        "accuracy": 0.6206
+        "accuracy": 0.242
       }
     },
     "lotto (classical svm)": {
@@ -234,36 +234,36 @@
         "base_rate": 0.1333,
         "brier": 0.1156,
         "brier_base_rate": 0.1156,
-        "log_loss": 0.3927,
+        "log_loss": 0.393,
         "log_loss_base_rate": 0.3927,
-        "auc": 0.4858,
+        "auc": 0.5042,
         "reliability": [
           {
             "lo": 0.1,
             "hi": 0.2,
             "count": 2475,
-            "mean_predicted": 0.1339,
+            "mean_predicted": 0.1326,
             "observed": 0.1333
           }
         ],
-        "ece": 0.0006,
-        "precision_at_k": 0.1242,
-        "hits_at_k": 0.7455,
+        "ece": 0.0007,
+        "precision_at_k": 0.1424,
+        "hits_at_k": 0.8545,
         "chance_precision": 0.1333,
         "chance_hits": 0.8,
         "days": 55,
         "k": 6,
         "train_days": 219,
         "test_days": 55,
-        "accuracy": 0.539
+        "accuracy": 0.5378
       },
       "calibration": {
         "main": {
           "source": "decision sigmoid",
           "rows": 2466,
-          "positives": 330,
-          "fitted_slope": 0.013916137826371647,
-          "inverted": false,
+          "positives": 329,
+          "fitted_slope": -0.06678204384078373,
+          "inverted": true,
           "flat": false
         }
       }
