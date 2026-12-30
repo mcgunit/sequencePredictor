@@ -2,6 +2,45 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 31 December 2026
+
+Not live on this date. No changed page has been seen in a browser.
+
+### Q2: the null bound is a rank
+
+*Pages: [research](research.md#randomness-discrimination-q2), [operations](operations.md), [roadmap](roadmap.md#6-quantum-research-what-phases-q0-to-q4-still-need)*
+
+**Found.** The null bound of 30 December, the mean of the fair histories' means + k sd, lets more fair histories pass than the 2.3% it aims at, because those means are skewed to the right. Measured again on 600 fair histories (120 per game shape, 80 more than the day before): 3.9% pass with a bound from 20 histories, 3.4% to 4.9% by game shape, and 21 of 600 (3.5%) when all the other 119 of a game shape make the bound. The 4.7% of the entry of 30 December came from 200 fair histories and was too high; the excess over 2.3% stands.
+
+**Decided.** The real history is held against the fair histories by its rank. It reads above the null band when its mean over the seeds is above the mean of every one of 39 fair histories, each read over the same seeds; a fair history that reads exactly as high counts against it. If the real history is one more draw of the fair generator, the 40 means can stand in any order with the same chance, so this happens 1 time in 40, whatever their spread or skew. The reorderings' bound, its margin, the seeds (20) and the logit scale of the market games are kept. This is pipeline 5 and verdict version 8, for every game.
+
+**Measured.** 8,000 new comparisons, run on the evening of 30 December with the seven models of the Sunday run (80 more fair histories per game shape against the fair histories of seeds 1 to 20), read together with those of 30 December. The rank's bound, the highest of 39, was drawn 20,000 times from the 120 fair histories of a game shape.
+
+| | Bound of 30 December (20 fair histories) | Rank (39 fair histories) |
+|---|---|---|
+| Fair histories that pass the null bound | 3.9% of 600, aim 2.3% | 1 in 40 by construction |
+| Planted histories found at the 39 strengths around the limits | 71.7% | 69.1% |
+| Detection limits | Lotto 1.5 and 0.2, EuroMillions 1.5 and 0.15, Keno 1.35 and 0.75, Pick3 1.5 and 0.2, Joker+ 1.5 and 0.35 | the same ten figures |
+
+The rank costs power just under the limits, most on Lotto, whose fair means are the most skewed (+1.0): a frequency plant of 1.35 is found in 48% of the cases where the bound of 30 December finds 72%, a serial plant of 0.15 in 58% against 73%, and one draw in ten keeping two numbers in 7% against 24%. Pick3's frequency plant at 1.5 stands on the 80% line itself.
+
+**What the 1 in 40 covers.** It is exact against the generator of the fair histories: the drawing rule for a lottery game, a matched random walk for a market game. It holds per game and per run, so over the eleven games of a Sunday run a fair history passes the first tick about once in four Sundays (11 in 40), before the rule for too few draws. *Above* needs the reorderings' bound as well, so at most 1 fair history in 40 reads *above*; how many pass both is not measured.
+
+**Built.**
+
+- A game is 1,200 comparisons (20 seeds x 39 fair histories, 20 reorderings and the real history) where it was 820. The Sunday run is estimated at about 9 hours on the DL360 and two hours on the main server, by scaling the estimates of 30 December; no run at full size has been made.
+- `--histories` now counts the fair histories only (39 to 999, default 39) and `--reorderings` the reorderings (2 to 999, default 20). From 79 fair histories on, one may read at or above the real one.
+- Both controls are read over the seeds on which the real history scored. A real history that alone lost seeds was otherwise ranked among histories read over other comparisons, and passed more often than 1 in 40: by estimate from the measured fair histories 2.5 to 2.7% with 19 of 20 seeds and 3.1 to 5.7% with 10.
+- The real history's scores are read at four decimals, as the controls are stored, so a fair history in the real one's place has exactly the mean it has among the controls.
+- A run with fewer than 39 fair histories scored reads *failed*. The record keeps the bound of 30 December beside the rank as context (`null_threshold_normal`).
+- The Controls drawer, the Randomness drawer and the weekly reading say how many of the 39 fair histories read at or above the real one. The Controls and This week pages and the signal name the fair histories behind the threshold.
+
+**Reviewed.** Three independent reviews found no defect in the rule. On 40,000 made-up records per case the rank passed 2.53% to 2.57% at 39 histories (2.50% expected, give or take 0.08), never more than 1 in 40 with ties, and exactly 1 in 40 when every history took the real one's place in turn. Verdicts of older records are unchanged: 30,000 made-up records of the older pipelines and the stored ones read the same before and after. The reviews found that a real history which alone lost seeds no longer had the level; that is the repair above. Not seen: a run at full size, a run on the DL360, and any page in a browser.
+
+**Series break.** No bound or label of a version 8 record is comparable with an older one, and the runs of weeks start again for every game. On this date production holds no record under versions 5 to 7.
+
+**Still open.** The classical suite alone, EuroDreams, Vikinglotto and the market games have no detection limit under this rule. The reorderings' bound is still a mean plus standard deviations, and its own false alarms are not measured. Q2 reads the main numbers only.
+
 ## 30 December 2026
 
 Not live on this date. No changed page has been seen in a browser.

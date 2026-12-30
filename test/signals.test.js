@@ -171,6 +171,22 @@ const kinds = (g) => g.signals.map((s) => s.kind).join();
     const f7 = signals.gameSignals(parts({ game: 'lotto', unit: 'draws', watch: watch7(rule7.failed()) }));
     ok(f7.signals.length === 0 && !f7.checked.includes('Q2') && f7.notChecked.includes('Q2 (failed)'), 'rule 7, a failed run: not checked, and said');
     ok(g.signals[1].why === '0.700 against a bar of 0.650, and above the same days in another order.', `an older record's reason is unchanged: ${g.signals[1].why}`);
+    // verdict rule 8 (2026-12-31): the bar is a rank - the highest of the fair histories read the same way, the 2nd
+    // highest when one of them may read above (79 fair histories on); within and failed read as under rule 7
+    const rule8 = rule7.rule8;
+    const m8 = signals.gameSignals(parts({ game: 'crypto', market: true, watch: watch7(rule8.market()) }));
+    ok(kinds(m8) === 'discrim' && m8.state === 'lead' && /^0\.975 against a bar of 0\.839, the highest of 39 fair histories read the same way, and above the same days in another order\./.test(m8.signals[0].why)
+      && /it says no direction/.test(m8.signals[0].why) && !/made from|NaN|undefined|null/.test(m8.signals[0].why), `rule 8, a market above: a lead with its bar and what the bar is: ${m8.signals[0].why}`);
+    const two8 = signals.gameSignals(parts({ game: 'lotto', unit: 'draws', watch: watch7(rule8.lottery({ status: 'above', histories_scored: { null: 79, shuffled: 20 }, real_max_of_suite_mean: 0.6262,
+      null_threshold: 0.6207, rank_allowed: 1, null_histories_above: 1, null_rank_p: 0.025, above_null_band: true, survives_marginals_control: true })) }));
+    ok(two8.signals[0].why === '0.626 against a bar of 0.621, the 2nd highest of 79 fair histories read the same way, and above the same draws in another order.',
+      `rule 8 with one fair history allowed above: ${two8.signals[0].why}`);
+    const l8 = signals.gameSignals(parts({ game: 'lotto', unit: 'draws', watch: watch7(rule8.lottery()) }));
+    ok(l8.state === 'none' && l8.signals.length === 0 && l8.checked.includes('Q2') && l8.notes.length === 0, 'rule 8, a lottery game within (2 fair histories above): checked, nothing found');
+    const f8 = signals.gameSignals(parts({ game: 'lotto', unit: 'draws', watch: watch7(rule8.failed()) }));
+    ok(f8.signals.length === 0 && !f8.checked.includes('Q2') && f8.notChecked.includes('Q2 (failed)'), 'rule 8, a failed run (38 fair histories): not checked, and said');
+    const u8 = signals.gameSignals(parts({ game: 'crypto', market: true, watch: watch7(rule8.market({ status: 'cannot be decided', undecidable: true, shuffled_threshold: 1.004 })) }));
+    ok(u8.signals.length === 0 && u8.notes.some((n) => /^Q2: the real days differ from fair ones\. Whether their order adds to it could not be decided/.test(n)), `rule 8, a bound out of reach: a note, no signal: ${u8.notes.join(' / ')}`);
   }
   // the market caveat: on every kind there, on none of a lottery game
   const all = (market) => signals.gameSignals(parts({ market, q0: q0([line('A Model', 0.001, 0.02), line('B Model', 0.001, 0.02, { fresh: { state: 'confirmed', verdictLength: 60 } })]),

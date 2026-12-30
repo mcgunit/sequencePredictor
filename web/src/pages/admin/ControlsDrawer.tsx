@@ -5,8 +5,9 @@ import Drawer, { Section } from '../../components/admin/Drawer';
 import Chip from '../../components/admin/Chip';
 import { Legend, Scroll } from '../../components/admin/Card';
 import DotStrip, { Axis, niceScale, type Scale } from '../../components/admin/DotStrip';
+import { ordinal } from '../../components/admin/Streak';
 import { Failed, Loading } from '../../components/admin/States';
-import { correctedText, freshText, isMarketGame, liveCount, nullWord, oneControlText, pText, tableNote, units } from './bits';
+import { Q2_RANK_ONE_IN, correctedText, freshText, isMarketGame, liveCount, nullWord, oneControlText, pText, tableNote, units } from './bits';
 import { hmmFeaturesText } from '../../components/draws/text';
 
 // One game's four controls in full (GET /api/admin/controls/:game): Q0's row tests, every tested row with its p and its
@@ -337,6 +338,10 @@ function BandContext({ d }: { d: ControlsGameView }) {
 // Rule 7 (2026-12-30): the real mean is over the seeds; the threshold is made from fair histories and the shuffled bound
 // from reorderings of the real draws, each read over the same seeds. So the null and shuffled dots are history means and
 // their ± is across histories - another kind of spread than the real lane's, which is across seeds: each lane says which.
+// Rule 8 (2026-12-31): the threshold is a rank - the fair history mean the real one must be above (the highest of 39),
+// with no k and no ± of its own - so the line that counts the fair histories at or above the real one is the deciding
+// one. The lanes are as under rule 7; the null lane's mean ± sd is context there. Rule 7's bound over the same means
+// (thresholdNormal) comes with the record and is not shown.
 export function Q2Section({ d }: { d: ControlsGameView }) {
   const q = d.q2;
   if (!q) {
@@ -347,6 +352,7 @@ export function Q2Section({ d }: { d: ControlsGameView }) {
     );
   }
   const grid = q.rule >= 7;
+  const ranked = q.rule >= 8;
   const fair = q.historiesScored?.null ?? q.histories;
   const reordered = q.historiesScored?.shuffled ?? null;
   const realSeeds = q.seedsScored?.real ?? q.seeds;
@@ -378,6 +384,16 @@ export function Q2Section({ d }: { d: ControlsGameView }) {
   const fairText = many(fair, 'fair history', 'fair histories');
   const reorderedText = many(reordered, 'reordering', 'reorderings');
   const threshold = q.thresholdExact ?? q.threshold;
+  // rule 8: what the threshold is. "1 in 40" is exact when the fair histories fill the level (39, 79, ...) and an
+  // upper limit otherwise; a record without a rank (failed, or no fair history scored) says how many it needs
+  const oneIn = q.rankOneIn ?? Q2_RANK_ONE_IN;
+  const byLuck = `${fair !== null && q.rankAllowed !== null && fair + 1 === (q.rankAllowed + 1) * oneIn ? '' : 'at most '}1 fair history in ${oneIn} passes it by luck`;
+  const rankBound =
+    q.rankAllowed === null
+      ? `no rank: ${fairText} scored${fair === null || fair < oneIn - 1 ? `, it needs ${oneIn - 1}` : ''}`
+      : `the ${q.rankAllowed >= 1 ? `${ordinal(q.rankAllowed + 1)} ` : ''}highest of ${fairText}, each read over the same seeds: ${byLuck}`;
+  // the first tick's own verdict, left out where the status is not one of above or within
+  const rankVerdict = q.status === 'too few draws' || q.status === 'cannot be decided' ? '' : q.aboveBand ? ': passes' : ': within';
   const { scale, ticks } = niceScale([...lanes.flatMap((l) => [...l.values, l.mean]), threshold, q.shuffledThreshold]);
   // rule 2 (the records from 1 Nov 2026 on): k from the record's own seed count, the threshold's error, the shuffled
   // control's own bound; rule 1: mean + 2 sd and the bare shuffled mean. A failed rule-2 run has no k: a dash, not "2"
@@ -386,8 +402,14 @@ export function Q2Section({ d }: { d: ControlsGameView }) {
   // 2026-12-30: a history counts when one of its seeds scored, and its mean is over the seeds that did. So when fits
   // failed, "each read over the same seeds" is not so: the fewest seeds scored in one fair history or one reordering
   // (seedsScored.null / .shuffled under rule 7) is then said under the rank
-  const fewer = (n: number | null | undefined) => n !== null && n !== undefined && q.seeds !== null && n > 0 && n < q.seeds;
+  // Rule 8 (2026-12-31): both controls are read over the seeds the real history scored on, so that count is the full
+  // one there - a real history that lost a seed does not make every control history read as one that lost fits
+  const readOn = ranked ? (scored?.real ?? q.seeds) : q.seeds;
+  const fewer = (n: number | null | undefined) => n !== null && n !== undefined && readOn !== null && n > 0 && n < readOn;
   const thin = grid && q.status !== 'failed' && (fewer(scored?.null) || fewer(scored?.shuffled));
+  // Rule 8 (2026-12-31): what a "within" rules out was measured with every seed read. A record whose real history lost
+  // seeds was read over fewer - the controls too - and comes without a figure: the sentence says which design has none
+  const lostSeeds = ranked && scored !== null && scored.real !== null && q.seeds !== null && scored.real < q.seeds ? scored.real : null;
   return (
     <Section
       title="Q2 randomness"
@@ -406,11 +428,13 @@ export function Q2Section({ d }: { d: ControlsGameView }) {
         <b>{fixed(q.real)}</b>
         {grid ? ` (the real mean over ${many(realSeeds, 'seed', 'seeds')})` : ''} vs threshold <b>{fixed(q.threshold)}</b>
         {q.thresholdSe !== null ? ` ± ${fixed(q.thresholdSe)}` : ''}{' '}
-        {grid
-          ? `(the mean of ${fairText}, each read over the same seeds, + ${k} sd across them: the 97.7% bound for one more fair history)`
-          : q.rule >= 2
-            ? `(null mean + ${k} sd: the 97.7% bound for one fair run, from ${scored?.null ?? q.seeds ?? DASH} seeds)`
-            : '(null mean + 2 sd, the rule before 1 Nov 2026)'}{' '}
+        {ranked
+          ? `(${rankBound})`
+          : grid
+            ? `(the mean of ${fairText}, each read over the same seeds, + ${k} sd across them: the 97.7% bound for one more fair history)`
+            : q.rule >= 2
+              ? `(null mean + ${k} sd: the 97.7% bound for one fair run, from ${scored?.null ?? q.seeds ?? DASH} seeds)`
+              : '(null mean + 2 sd, the rule before 1 Nov 2026)'}{' '}
         · windows of {q.window ?? DASH} · the newest {q.drawsUsed !== null ? count(q.drawsUsed, d.unit) : `${count(q.drawsCap, d.unit)} at most`}
         {q.drawsUsed !== null && q.drawsCap !== null && q.drawsUsed < q.drawsCap ? ` (of ${q.drawsCap} asked: the history is shorter)` : ''} ·{' '}
         {q.windowsTrain ?? DASH} train / {q.windowsTest ?? DASH} test windows
@@ -421,27 +445,43 @@ export function Q2Section({ d }: { d: ControlsGameView }) {
       {/* rule 7: the real history's exact rank among the fair ones, and among its own reorderings. 2026-12-30: only when
           the record has one - a game with too few draws whose run scored no fair history keeps that status and has no rank */}
       {grid && above && above.null !== null && q.status !== 'failed' ? (
-        <p className="line">
-          {above.null ?? DASH} of {fairText} read at least as high as the real {units(d.unit)}
-          {above.shuffled !== null ? `; ${above.shuffled} of ${reorderedText} of the real ${units(d.unit)} did` : ''}.
-        </p>
+        ranked ? (
+          <p className="line">
+            <b>
+              {above.null} of {fairText}
+            </b>{' '}
+            at or above the real one{rankVerdict}
+            {q.rankAllowed ? ` (${q.rankAllowed} allowed)` : ''}
+            {above.shuffled !== null ? ` · ${above.shuffled} of ${reorderedText} at or above` : ''}
+          </p>
+        ) : (
+          <p className="line">
+            {above.null ?? DASH} of {fairText} read at least as high as the real {units(d.unit)}
+            {above.shuffled !== null ? `; ${above.shuffled} of ${reorderedText} of the real ${units(d.unit)} did` : ''}.
+          </p>
+        )
       ) : null}
       {thin ? (
         <p className="line">
-          Not every history was read over all {q.seeds} seeds: the fewest that scored in one fair history is {scored?.null ?? DASH}, in one reordering{' '}
+          Not every history was read over all {readOn} seeds: the fewest that scored in one fair history is {scored?.null ?? DASH}, in one reordering{' '}
           {scored?.shuffled ?? DASH}. Such a history&apos;s mean stands on the seeds that scored - the run&apos;s log says which fits failed.
         </p>
       ) : null}
       <p className="line">
-        {grid
-          ? `Shuffled control: bound ${fixed(q.shuffledThreshold)} (the mean of ${reorderedText} of the real ${units(d.unit)}, each read over the same seeds, + ${q.shuffledK !== null ? fixed(q.shuffledK, 2) : DASH} sd across them, plus two standard errors of that bound) - above needs the real mean past it as well as past the threshold.`
-          : q.rule >= 2
-            ? `Shuffled control: bound ${fixed(q.shuffledThreshold)} (shuffled mean + ${q.shuffledK !== null ? fixed(q.shuffledK, 2) : DASH} sd, the same bound from its own seeds${q.rule >= 3 ? ', plus two standard errors of that bound: it moves by about one from run to run' : ''}) - above needs the real mean past it as well as past the threshold.`
-            : 'Shuffled control under the old rule: the real mean against the shuffled mean itself.'}
+        {ranked && q.shuffledThreshold === null
+          ? `Shuffled control: no bound (${reorderedText} of the real ${units(d.unit)} scored).`
+          : grid
+            ? `Shuffled control: bound ${fixed(q.shuffledThreshold)} (the mean of ${reorderedText} of the real ${units(d.unit)}, each read over the same seeds, + ${q.shuffledK !== null ? fixed(q.shuffledK, 2) : DASH} sd across them, plus two standard errors of that bound) - above needs the real mean past it as well as past the threshold.`
+            : q.rule >= 2
+              ? `Shuffled control: bound ${fixed(q.shuffledThreshold)} (shuffled mean + ${q.shuffledK !== null ? fixed(q.shuffledK, 2) : DASH} sd, the same bound from its own seeds${q.rule >= 3 ? ', plus two standard errors of that bound: it moves by about one from run to run' : ''}) - above needs the real mean past it as well as past the threshold.`
+              : 'Shuffled control under the old rule: the real mean against the shuffled mean itself.'}
         {q.scale === 'logit' ? ' The means and bounds are worked out on the logit scale and given back as AUCs, since a score stops at 1.' : ''}
         {q.status === 'above band, not shuffled' ? ' The real draws differ from fair ones; whether their order adds to it, this test cannot tell.' : ''}
         {q.status === 'cannot be decided' ? ' A bound is not under 1, the highest score there is, so no draws could have passed it: this record says nothing either way.' : ''}
-        {q.status === 'failed' && grid
+        {q.status === 'failed' && ranked
+          ? ` Failed: fewer than 2 real seeds, ${oneIn - 1} fair histories or 2 reorderings scored (${scored?.real ?? DASH} of ${q.seeds ?? DASH} real seeds, ${fairText}, ${reorderedText}), so there is no bound - the run's log says why.`
+          : ''}
+        {q.status === 'failed' && grid && !ranked
           ? ` Failed: fewer than 2 real seeds, fair histories or reorderings scored (${scored?.real ?? DASH} of ${q.seeds ?? DASH} real seeds, ${fairText}, ${reorderedText}), so there is no band - the run's log says why.`
           : ''}
         {q.status === 'failed' && !grid
@@ -454,7 +494,9 @@ export function Q2Section({ d }: { d: ControlsGameView }) {
           What &ldquo;within&rdquo; rules out: a bias this test saw in {share(q.sees.share)} of planted histories - {seesText(q.sees)}. A weaker one reads within too.
         </p>
       ) : q.rule >= 4 && q.status === 'within' ? (
-        <p className="line">What &ldquo;within&rdquo; rules out was not measured for this game.</p>
+        <p className="line">
+          What &ldquo;within&rdquo; rules out was not measured for this game{lostSeeds !== null ? ` as this record was read: over ${lostSeeds} of its ${q.seeds} seeds` : ''}.
+        </p>
       ) : null}
       {q.direct ? (
         <p className="line">
@@ -487,7 +529,8 @@ export function Q2Section({ d }: { d: ControlsGameView }) {
               label={`${l.name}${grid ? ` (${l.dots})` : ''}: ${l.values.map((v) => fixed(v)).join(', ')}`}
             />
             <span className="val">
-              {fixed(l.mean)} ± {fixed(l.sd)}
+              {/* rule 8: a lane without a spread (a failed run) shows no ± */}
+              {ranked && (l.mean === null || l.sd === null) ? fixed(l.mean) : <>{fixed(l.mean)} ± {fixed(l.sd)}</>}
               {grid ? <small>{l.over}</small> : null}
             </span>
           </div>

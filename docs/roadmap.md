@@ -167,7 +167,7 @@ This priority overlay **does not renumber, remove or replace any existing roadma
 
 **Built.** What it starts from: the daily fair-count tests, the exact null of the row test, the synthetic and shuffled histories, and a planted control that says what Q2 can see ([research](research.md)). The weekly Q2 record has a place for the results (`RandomnessDiscrimination.direct_tests`), empty for the lottery games; for the market games it holds one direct test, on the clustering of the size of moves.
 
-**Why.** Q2 is a broad check with little power: a Lotto history in which one draw in ten keeps two numbers of the draw before is found in about a quarter of ten planted histories, while counting those repeats gives z = 6.5. Exact tests use every stored draw against a known law, so they give the most evidence a draw can give. The answer wanted is not *random* or *not random*, but **how perfect the draw is: an upper bound on any bias**.
+**Why.** Q2 is a broad check with little power: a Lotto history in which one draw in ten keeps two numbers of the draw before is found in 7% of the cases, while counting those repeats gives z = 6.5. Exact tests use every stored draw against a known law, so they give the most evidence a draw can give. The answer wanted is not *random* or *not random*, but **how perfect the draw is: an upper bound on any bias**.
 
 **Part 1, the battery.** Tests on the draws themselves, with exact or simulated nulls (synthetic histories):
 
@@ -235,8 +235,8 @@ The design of the track, the controls and how to read them are in [research](res
 - The special numbers: the features read the main numbers only, so a rule in the stars, the dream number, the Viking number or the zodiac sign alone cannot show in Q2.
 - Crypto's order: a planted order was found in 1 of 4 histories only.
 - Repeating the experiment across several chronological splits, next to the several synthetic seeds it already uses.
-- The null bound's false alarms: 4.7% of fair histories pass it at 20 seeds (give or take 0.7) where 2.3% is aimed at, because the history means are skewed to the right. A bound from ranks is exact by construction: the real history above every one of 39 fair histories passes in 1 of 40 and finds 68% of the planted histories around the limits at 20 seeds, against 72% for the bound that 4.7% pass. It costs twice the fair histories; at half the seeds instead it finds 66%.
-- The planted control under the rule of 30 December 2026 for the market games and the two short games, and a serial plant weaker than the ladder's last step.
+- The reorderings' bound: its own false alarms are not measured, and it is still a mean plus standard deviations. A rank among 39 reorderings would be exact for the order alone, at 380 more comparisons a game.
+- The planted control under the rule of 31 December 2026 for the market games and the two short games, and a serial plant weaker than the ladder's last step.
 
 **Q3: direct quantum scoring.** The quantum meta-learner rows already emit a per-number probability and reuse ticket construction, special columns, Keno subsets, the Backtester and the pages. Q3 adds:
 

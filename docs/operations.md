@@ -534,7 +534,7 @@ Started when Sunday's lottery predictor finishes, in this order ([research](rese
 | Key | Command | When |
 |---|---|---|
 | `nullControls` | `NullControls.py -g <all games> -m both -n 3 --market-repetitions 5 --seed weekly -d 120` | first Sunday of the month only |
-| `randomnessDiscrimination` | `RandomnessDiscrimination.py -g <all games> -w 10 -n 20 --histories 20 --seed weekly` | every Sunday |
+| `randomnessDiscrimination` | `RandomnessDiscrimination.py -g <all games> -w 10 -n 20 --histories 39 --reorderings 20 --seed weekly` | every Sunday |
 | `featureControl` | `IrrelevantFeatureControl.py -g <all games> -r 3 -k 3 --seed weekly` | every Sunday |
 | `marketRows` | `MarketRows.py -g crypto,shares,cryptoweek,sharesweek -d 250` | every Sunday |
 

@@ -293,7 +293,7 @@ ok(crypto4({}).direct === null && crypto4({}).scale === 'auc' && controls.descri
   ok(/\{grid && above && above\.null !== null && q\.status !== 'failed' \? \(/.test(drawer) && /\{above\.null \?\? DASH\} of \{fairText\} read at least as high/.test(drawer)
     && /\$\{above\.shuffled\} of \$\{reorderedText\} of the real \$\{units\(d\.unit\)\} did/.test(drawer), 'the drawer writes no rank line without a rank, and each rank with its own control');
   ok(/const thin = grid && q\.status !== 'failed' && \(fewer\(scored\?\.null\) \|\| fewer\(scored\?\.shuffled\)\);/.test(drawer) && /\{thin \? \(/.test(drawer)
-    && /Not every history was read over all \{q\.seeds\} seeds/.test(drawer), 'the drawer says so when a history was read on fewer seeds than the run has');
+    && /Not every history was read over all \{readOn\} seeds/.test(drawer) && /const readOn = ranked \? \(scored\?\.real \?\? q\.seeds\) : q\.seeds;/.test(drawer), 'the drawer says so when a history was read on fewer seeds than the run has');
   ok(/const fair = q\.historiesScored\?\.null \?\? q\.histories;/.test(drawer) && /const reordered = q\.historiesScored\?\.shuffled \?\? null;/.test(drawer)
     && /historiesScored: has\(x\.historiesScored\) \? \{ null: opt\(o\(x\.historiesScored\)\.null\), shuffled: opt\(o\(x\.historiesScored\)\.shuffled\) \} : null,/
       .test(fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'api.ts'), 'utf-8')), 'the drawer counts the fair histories and the reorderings each from its own count, and the web reader takes both');
@@ -301,13 +301,96 @@ ok(crypto4({}).direct === null && crypto4({}).scale === 'auc' && controls.descri
   ok(/\{grid \? <small>\{l\.over\}<\/small> : null\}/.test(drawer) && /over \$\{many\(realSeeds, 'seed', 'seeds'\)\}/.test(drawer) && /over \$\{many\(fair, 'history', 'histories'\)\}/.test(drawer),
     'the drawer: each lane says what its spread is across');
   const controlsPage = page('ControlsPage.tsx');
-  ok(/the highest mean one more fair history should reach when it is read over the same seeds/.test(controlsPage)
-    && /this is rule 7, every game from the first run after 30 Dec 2026 on/.test(controlsPage)
+  // 2026-12-31: rule 8 is the current rule in the help; rule 7 stands under "Older records" with what its bound was
+  ok(/Rule 7 \(30 Dec 2026\): bounds from\s+histories, the threshold the mean of the fair histories&apos; means \+ k sd/.test(controlsPage)
     && /a history that is high by luck stays high: a run of weeks is not independent\s+evidence/.test(controlsPage), 'the Controls page: rule 7 and the caveat on runs of weeks, behind the help');
   ok(/historiesText\(q\.rule, q\.histories\)/.test(controlsPage) && /q2FailedText\(q\.rule\)/.test(controlsPage) && /historiesText\(q\.rule, q\.histories\)/.test(page('WeekPage.tsx'))
     && /historiesText\(g\.q2\.rule, g\.q2\.histories\)/.test(page('RandomnessPage.tsx')) && /fair \$\{d\.q2\.histories === 1 \? 'history' : 'histories'\}, each read over the same seeds: mean/.test(page('RandomnessPage.tsx')),
     'the card, the week cell and the Randomness watch name the fair histories beside the seeds');
   ok(!/random(?!ness)/i.test(drawer.slice(drawer.indexOf('export function Q2Section'), drawer.indexOf('const many ='))), 'the drawer\'s Q2 section never calls the draws random');
+}
+
+// verdict version 8 (pipeline 5, 2026-12-31): the null bound is a rank among the fair histories. The threshold is the
+// fair history mean the real one must be above (the highest of 39), with no k and no standard error; the deciding
+// number is how many fair histories read at or above the real mean, against how many may. Hand-made records in the
+// contract's shape (test/q2rule7.js, rule8): 20 seeds, 39 fair histories, 20 reorderings.
+{
+  const rule7 = require('./q2rule7');
+  const rule8 = rule7.rule8;
+  const lotto8 = controls.describeDiscrimination(rule8.lottery());
+  ok(lotto8.status === 'within' && lotto8.version === 8 && lotto8.scale === 'auc' && lotto8.real === 0.6204 && lotto8.threshold === 0.6296 && lotto8.thresholdSe === null && lotto8.bandK === null
+    && lotto8.shuffledThreshold === 0.6242 && lotto8.shuffledK === 2.193 && lotto8.repetitions === 20 && lotto8.label === 'within the null band' && !lotto8.evidence && !lotto8.aboveBand,
+    `version 8, a lottery game within: the rank bound as written, no k and no error of its own: ${JSON.stringify([lotto8.status, lotto8.real, lotto8.threshold, lotto8.thresholdSe, lotto8.bandK])}`);
+  ok(JSON.stringify(lotto8.rank) === '{"oneIn":40,"allowed":0,"p":0.075,"normal":0.6305}' && JSON.stringify(lotto8.grid.histories) === '{"null":39,"shuffled":20}'
+    && JSON.stringify(lotto8.grid.above) === '{"null":2,"shuffled":0}' && lotto8.grid.perHistory.null.length === 39 && lotto8.grid.perHistory.shuffled.length === 20
+    && lotto8.nullMean === 0.5959 && lotto8.nullSd === 0.0165,
+    `version 8: the rank (2 of 39 at or above, none allowed, 3 of 40), the reorderings' own count, rule 7's bound as context: ${JSON.stringify(lotto8.rank)}`);
+  const crypto8 = controls.describeDiscrimination(rule8.market());
+  ok(crypto8.status === 'above' && crypto8.evidence && crypto8.version === 8 && crypto8.scale === 'logit' && crypto8.threshold === 0.8386 && crypto8.shuffledThreshold === 0.9008
+    && crypto8.grid.above.null === 0 && crypto8.rank.allowed === 0 && crypto8.rank.p === 0.025 && crypto8.direct.clusters === true && crypto8.label === 'ABOVE both controls',
+    'version 8, a market above: no fair history reads as high, the logit scale and the direct test as before');
+  // 38 fair histories scored: one too few for a rank at 1 in 40
+  const failed8 = controls.describeDiscrimination(rule8.failed());
+  ok(failed8.status === 'failed' && failed8.failed && failed8.threshold === null && failed8.grid.histories.null === 38 && failed8.grid.histories.shuffled === 20 && failed8.rank.allowed === null
+    && failed8.rank.p === null && failed8.rank.normal === null && failed8.label === 'failed: fewer than 2 real seeds, 39 fair histories or 2 reorderings scored',
+    `version 8: a run fails under 39 fair histories, and says so: ${failed8.label}`);
+  ok(controls.describeDiscrimination(rule7.failed()).label === 'failed: fewer than 2 real seeds, fair histories or reorderings scored', 'a failed rule-7 run keeps its own words');
+  // from 79 fair histories on one of them may read above; the level the record was read at is its own
+  const two = controls.describeDiscrimination(rule8.lottery({ status: 'above', histories_scored: { null: 79, shuffled: 20 }, rank_allowed: 1, null_histories_above: 1, null_rank_p: 0.025, above_null_band: true,
+    survives_marginals_control: true }));
+  ok(two.rank.allowed === 1 && two.grid.above.null === 1 && two.grid.histories.null === 79 && two.status === 'above', `version 8: above all but 1 of 79: ${JSON.stringify(two.rank)}`);
+  const small = controls.describeDiscrimination(rule8.failed({ rank_one_in: 4, histories_scored: { null: 2, shuffled: 20 } }));
+  ok(small.rank.oneIn === 4 && small.label === 'failed: fewer than 2 real seeds, 3 fair histories or 2 reorderings scored'
+    && controls.describeDiscrimination(rule8.failed({ rank_one_in: undefined })).rank.oneIn === 40 && controls.describeDiscrimination(rule8.failed({ rank_one_in: 'x' })).rank.oneIn === 40,
+    `version 8: the level is the record's own, 1 in 40 when it names none: ${small.label}`);
+  // the counts fall back on the means listed, then on what the run asked for - the reorderings on their own number
+  const bare8 = controls.describeDiscrimination(rule8.lottery({ histories_scored: undefined, per_history_null: undefined, per_history_shuffled: 7, null_histories_above: 'x', rank_allowed: 0.5, null_rank_p: null }));
+  ok(bare8.grid.histories.null === rule8.HISTORIES && bare8.grid.histories.shuffled === rule8.REORDERINGS && bare8.grid.above.null === null && bare8.rank.allowed === null && bare8.rank.p === null,
+    `version 8: a record without the counts or the lists still reads, and a rank that is no whole number is none: ${JSON.stringify([bare8.grid.histories, bare8.rank])}`);
+  ok(controls.describeDiscrimination(rule8.lottery({ status: 'cannot be decided', undecidable: true })).status === 'cannot be decided'
+    && controls.describeDiscrimination(rule8.lottery({ status: 'too few draws', too_few_draws: true })).tooFew
+    && controls.describeDiscrimination(rule8.market({ status: 'above band, not shuffled', shuffled_threshold: 1.004 })).status === 'cannot be decided', 'version 8: the other statuses mean what they did');
+  // a record of rule 7 or older has no rank, in the reader's own output too
+  ok(!('rank' in controls.describeDiscrimination(rule7.lottery())) && !('rank' in controls.describeDiscrimination(rule7.failed())) && !('rank' in dv2) && !('rank' in crypto5) && !('rank' in d20),
+    'a record of rule 7 or older has no rank');
+  // the pages: the rank line decides, the threshold has no "mean + k sd" and no ±, and the words are the rule's
+  const page = (name) => fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', name), 'utf-8');
+  const web = (rel) => fs.readFileSync(path.join(__dirname, '..', 'web', 'src', rel), 'utf-8');
+  const drawer = page('ControlsDrawer.tsx');
+  ok(/const ranked = q\.rule >= 8;/.test(drawer) && /\{ranked\s+\? `\(\$\{rankBound\}\)`\s+: grid/.test(drawer)
+    && /highest of \$\{fairText\}, each read over the same seeds: \$\{byLuck\}/.test(drawer) && /1 fair history in \$\{oneIn\} passes it by luck/.test(drawer)
+    && /`no rank: \$\{fairText\} scored\$\{fair === null \|\| fair < oneIn - 1 \? `, it needs \$\{oneIn - 1\}` : ''\}`/.test(drawer),
+    'the drawer: under rule 8 the threshold is said as the highest fair history, with what passes it by luck');
+  ok(/at or above the real one\{rankVerdict\}/.test(drawer) && /q\.aboveBand \? ': passes' : ': within'/.test(drawer) && /\{above\.null\} of \{fairText\}/.test(drawer)
+    && /\$\{above\.shuffled\} of \$\{reorderedText\} at or above/.test(drawer) && /\(\$\{q\.rankAllowed\} allowed\)/.test(drawer),
+    'the drawer: the rank line is the deciding one - how many fair histories at or above the real one, and whether that passes');
+  ok(/Failed: fewer than 2 real seeds, \$\{oneIn - 1\} fair histories or 2 reorderings scored/.test(drawer) && /so there is no bound - the run's log says why/.test(drawer)
+    && /ranked && q\.shuffledThreshold === null\s+\? `Shuffled control: no bound/.test(drawer) && /ranked && \(l\.mean === null \|\| l\.sd === null\) \? fixed\(l\.mean\)/.test(drawer)
+    && !/thresholdNormal/.test(drawer.replace(/\/\/.*$/gm, '')), 'the drawer: a failed rule-8 run in its own words, no ± without a spread, and rule 7\'s bound is not shown');
+  const controlsPage = page('ControlsPage.tsx');
+  ok(/the highest mean among the 39 fair histories read over the same seeds\. The real history must score above every one of them/.test(controlsPage)
+    && /1 fair history in 40 passes the first tick by luck: exact by construction, not an estimate; how many pass\s+both ticks is at most that/.test(controlsPage)
+    && /the faint tick is their bound, the mean of the 20\s+reorderings&apos; means \+ k sd \(2\.19 at 20\) plus two of its standard errors/.test(controlsPage)
+    && /a history that is high by luck stays high: a run of weeks is not independent\s+evidence/.test(controlsPage), 'the Controls help: rule 8 first, its false alarms exact, the reorderings\' bound as it was, the caveat kept');
+  ok(/Failed: fewer than 2 real seeds, 39 fair histories or 2 reorderings scored, so there is no bound\./.test(controlsPage)
+    && /Older records: this is rule 8, every game from the first run after 31 Dec 2026 on\. Rule 7 \(30 Dec 2026\): bounds from/.test(controlsPage)
+    && /Before it the real mean over the seeds was held against\s+the bound for a single run/.test(controlsPage) && !/how many pass both ticks is not measured/.test(controlsPage),
+    'the Controls help: what failed means under rule 8, and the older rules after it');
+  ok(/games\.every\(\(g\) => \(g\.q2\?\.rule \?\? 1\) >= 8\) \? \[\] : \[\{ mark: 'se', label: '± its error' \}\]/.test(controlsPage), 'the Q2 card: no "± its error" in the legend once every record is a rank');
+  const bits = page('bits.tsx');
+  ok(/export const Q2_RANK_ONE_IN = 40;/.test(bits) && /`failed: under 2 real seeds, \$\{Q2_RANK_ONE_IN - 1\} fair histories or 2 reorderings scored`/.test(bits)
+    && /`above all but \$\{allowed\} of the \$\{histories \?\? DASH\} fair histories` : `above every one of the \$\{histories \?\? DASH\} fair histories`/.test(bits),
+    'the shared words: failed under rule 8, and the rule itself (above every one, or all but N)');
+  const randomness = page('RandomnessPage.tsx');
+  ok(/d\.q2\.rule >= 8 \? \(/.test(randomness) && /the real history must score \$\{q2RankRule\(d\.q2\.histories, d\.q2\.rankAllowed\)\} read over the same seeds: \$\{d\.q2\.fairAbove \?\? DASH\} at or above/.test(randomness)
+    && /\(no rank: \$\{d\.q2\.histories \?\? DASH\} fair \$\{d\.q2\.histories === 1 \? 'history' : 'histories'\} scored\)/.test(randomness), 'the Randomness drawer says the rank rule where an older record has its mean + k sd');
+  ok(/rule 8, 31 Dec 2026: under 2\s+real seeds, 39 fair histories or 2 reorderings/.test(page('WeekPage.tsx')), 'This week\'s help names what failed means under rule 8');
+  ok(/8: ' \(rank among fair histories\)'/.test(web('components/admin/Streak.tsx')) && /7: ' \(bounds from histories\)'/.test(web('components/admin/Streak.tsx'))
+    && /\$\{RULE_NAMES\[r\.now\] \?\? ''\}/.test(web('components/admin/Streak.tsx')), 'the rule-change note names rule 8 as rule 7 is named');
+  const api = web('api.ts');
+  ok(/reorderings: opt\(r\.reorderings\),/.test(api) && /fairAbove: opt\(r\.fairAbove\),/.test(api) && /rankAllowed: opt\(r\.rankAllowed\),/.test(api) && /rankOneIn: opt\(r\.rankOneIn\),/.test(api)
+    && /rankP: opt\(x\.rankP\), thresholdNormal: opt\(x\.thresholdNormal\),/.test(api), 'the web reader takes the rule-8 fields');
+  ok(!/random(?!ness)/i.test(drawer.slice(drawer.indexOf('export function Q2Section'), drawer.indexOf('const many ='))), 'the drawer\'s Q2 section still never calls the draws random');
 }
 
 // every page that shows Q2's status says why a record right of its threshold is still no result: beside "0.92 vs 0.68" the

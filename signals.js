@@ -154,6 +154,14 @@ function readSpecialSignals(game, unit, running) {
   });
 }
 
+// What Q2's bar is made from, after its number: '' on a record from before rule 7
+function q2Bar(q) {
+  if (!q.histories) return '';
+  if (q.rankAllowed === undefined) return `, made from ${q.histories} fair histories read the same way`;
+  return `, the ${q.rankAllowed >= 1 ? `${nth(q.rankAllowed + 1)} ` : ''}highest of ${q.histories} fair histories read the same way`;
+}
+// "2nd", "3rd", "4th", "11th", "21st"
+const nth = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'}`;
 function drawSignals(game, unit, watch, market) {
   const out = [];
   const reasons = watch ? watch.reasons || [] : [];
@@ -166,7 +174,8 @@ function drawSignals(game, unit, watch, market) {
     const q = watch.q2;
     out.push({ key: `${game}|discrim|q2`, kind: 'discrim', state: 'lead', row: null, words: `The real ${one(unit)}s can be told from fair ones by their order (Q2)`,
       // rule 7 (2026-12-30): the bar is the bound for one more fair history, made from q.histories of them read as the real one is
-      why: `${fixed(q.real)} against a bar of ${fixed(q.threshold)}${q.histories ? `, made from ${q.histories} fair histories read the same way` : ''}, and above the same ${one(unit)}s in another order.${market ? NO_DIRECTION : ''}` });
+      // rule 8 (2026-12-31): the bar is a rank - the highest of the fair histories, the 2nd highest when one of them may read above
+      why: `${fixed(q.real)} against a bar of ${fixed(q.threshold)}${q2Bar(q)}, and above the same ${one(unit)}s in another order.${market ? NO_DIRECTION : ''}` });
   }
   if (reasons.includes('ae')) {
     const a = watch.ae;

@@ -188,6 +188,10 @@ const Q2_LABELS = {
 };
 // rule 7 (2026-12-30): a run fails on fewer than 2 real seeds, fair histories or reorderings scored
 const Q2_FAILED_7 = 'failed: fewer than 2 real seeds, fair histories or reorderings scored';
+// rule 8 (2026-12-31): the null bound is a rank among the fair histories, which decides nothing under one-in - 1 of
+// them (39 at 1 in 40) - so a run fails there on fewer real seeds than 2, fair histories than that or reorderings than 2
+const Q2_RANK_ONE_IN = 40;
+const q2Failed8 = (oneIn) => `failed: fewer than 2 real seeds, ${oneIn - 1} fair histories or 2 reorderings scored`;
 
 // Evidence needs both: clearing the null band AND beating the shuffled history, otherwise the classifier is reading
 // marginals a fair process reproduces anyway. A record written from 1 Nov 2026 on (verdict version 2) carries its
@@ -205,15 +209,30 @@ const Q2_FAILED_7 = 'failed: fewer than 2 real seeds, fair histories or reorderi
 // spread than realSd, and the pages label them. grid: null on an older record, else the histories counted on each
 // side, how many of them read at least as high as the real mean (an exact rank: the real history is one of M + 1) and
 // the history means themselves, which stand where an older record has its per-seed values.
+// 2026-12-31, verdict version 8 (pipeline 5, every game): the null bound is a rank. The real mean must be above all but
+// `allowed` of the M fair histories' means (allowed 0 at 39 to 78 histories: above every one of them), so one fair
+// history in `oneIn` (40) passes by luck whatever the spread of the means - exact, where rule 7's mean + k sd let 3.9%
+// pass for 2.3% aimed at. threshold is then the fair history mean the real one must be above; it has no k and no
+// standard error (bandK and thresholdSe are null) and nullMean / nullSd are context. rank: absent on an older record,
+// else oneIn, allowed, p (the real history's rank as a share, (1 + above) / (M + 1)) and normal (rule 7's bound over
+// the same means: context, never deciding). The shuffled bound is rule 7's, over R reorderings - their own count.
 const boundOutOfReach = (status, shuffledBound) => status === 'above band, not shuffled' && num(shuffledBound) !== null && num(shuffledBound) >= 1;
 const numbers = (x) => (Array.isArray(x) ? x.map(num).filter((v) => v !== null) : []);
 function gridOf(record, v) {
   const scored = v.histories_scored && typeof v.histories_scored === 'object' ? v.histories_scored : {};
   const perHistory = { null: numbers(v.per_history_null), shuffled: numbers(v.per_history_shuffled) };
-  // the histories counted: the verdict's own count, else the means it lists, else what the run asked for
-  const counted = (side) => num(scored[side]) ?? (perHistory[side].length || num(record.histories));
+  // the histories counted: the verdict's own count, else the means it lists, else what the run asked for (from
+  // pipeline 5 on the reorderings have their own number)
+  const asked = (side) => num(side === 'shuffled' && record.reorderings !== undefined ? record.reorderings : record.histories);
+  const counted = (side) => num(scored[side]) ?? (perHistory[side].length || asked(side));
   return { histories: { null: counted('null'), shuffled: counted('shuffled') },
     above: { null: num(v.null_histories_above), shuffled: num(v.shuffled_histories_above) }, perHistory };
+}
+// a whole number the record gives, never a guess: null when it is none
+const whole = (x) => (Number.isInteger(num(x)) ? num(x) : null);
+function rankOf(v) {
+  const oneIn = whole(v.rank_one_in);
+  return { oneIn: oneIn !== null && oneIn >= 2 ? oneIn : Q2_RANK_ONE_IN, allowed: whole(v.rank_allowed), p: num(v.null_rank_p), normal: num(v.null_threshold_normal) };
 }
 function describeDiscrimination(record) {
   const v = record.verdict;
@@ -224,6 +243,7 @@ function describeDiscrimination(record) {
   const threshold = num(v.null_threshold !== undefined ? v.null_threshold : v.null_threshold_2sd);
   // the windows the record was judged by: its own (version 2), else today's rule
   const fewWindows = num(v.few_windows) ?? FEW_WINDOWS;
+  const rank = version >= 8 ? rankOf(v) : null;
   let status;
   if (version >= 2) {
     // a status this reader does not know is no reading: never a clean "within"
@@ -244,8 +264,10 @@ function describeDiscrimination(record) {
     threshold, thresholdSe: num(v.null_threshold_se), bandK: num(v.band_k), shuffledK: num(v.shuffled_k), shuffledThreshold: num(v.shuffled_threshold),
     window: record.window, repetitions: record.repetitions, draws: record.draws,
     quantum: Boolean(record.quantum), generatedAt: record.generated_at || null,
-    label: status === 'failed' && version >= 7 ? Q2_FAILED_7 : Q2_LABELS[status],
+    label: status === 'failed' && rank ? q2Failed8(rank.oneIn) : status === 'failed' && version >= 7 ? Q2_FAILED_7 : Q2_LABELS[status],
     grid: version >= 7 ? gridOf(record, v) : null,
+    // rule 8 only: a record of an older rule has no such key, and reads as it did
+    ...(rank ? { rank } : {}),
     // the scale the means and bounds were worked out on (version 5: 'logit', given back as AUCs)
     scale: v.scale === 'logit' ? 'logit' : 'auc',
     direct: sizeClusterOf(record),

@@ -335,18 +335,20 @@ export function Q2Card({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => 
         <>
           Dot: how well the classifiers tell the real draws from fair synthetic ones (each seed&apos;s AUC furthest from 0.5, written as 0.5 + the
           distance, mean over seeds). Within is no proof of randomness: a game&apos;s drawer says how large a planted bias the test sees. Tick: the
-          threshold, the highest mean one more fair history should reach when it is read over the same seeds - the mean of the fair histories&apos; means
-          + k sd, the 97.7% bound, with k from the number of histories (2.19 at 20; a game&apos;s drawer says how many). Measured on the five
-          lottery shapes, about 5 fair histories in 100 pass it by luck (3 to 6); how many pass both ticks is not measured. The short line through it is its own uncertainty (± its standard error), the shaded part the null band. Hollow dot: the real
+          threshold, the highest mean among the 39 fair histories read over the same seeds. The real history must score above every one of them (a
+          game&apos;s drawer counts them). 1 fair history in 40 passes the first tick by luck: exact by construction, not an estimate; how many pass
+          both ticks is at most that. The shaded part is the null band. Hollow dot: the real
           draws reordered, which keeps every frequency and destroys time order (for a market the returns are reordered, inside the part trained on and
-          inside the part held out, and the bins re-cut from them), the mean over the reorderings; the faint tick is their bound, worked out the same
-          way plus two of its standard errors. A game is above when its dot is right of both ticks. Right of the first only: the real draws differ from
+          inside the part held out, and the bins re-cut from them), the mean over the reorderings; the faint tick is their bound, the mean of the 20
+          reorderings&apos; means + k sd (2.19 at 20) plus two of its standard errors. A game is above when its dot is right of both ticks. Right of the first only: the real draws differ from
           fair ones, but whether their order adds to it Q2 cannot tell. Cannot be decided: a bound is out of reach, since no score is higher than 1.
           Consecutive weeks read the same history plus a few draws, so a history that is high by luck stays high: a run of weeks is not independent
           evidence. Size of moves (markets): a direct test beside Q2 of whether large moves follow large ones - known volatility clustering, which says
           nothing about up or down. Too few draws: under {d.meta.q2.fewWindows ?? DASH} test windows, fixed by the history&apos;s length before the run - the
-          band there is too wide to show anything. Failed: fewer than 2 real seeds, fair histories or reorderings scored, so there is no band.
-          Older records: this is rule 7, every game from the first run after 30 Dec 2026 on. Before it the real mean over the seeds was held against
+          band there is too wide to show anything. Failed: fewer than 2 real seeds, 39 fair histories or 2 reorderings scored, so there is no bound.
+          Older records: this is rule 8, every game from the first run after 31 Dec 2026 on. Rule 7 (30 Dec 2026): bounds from
+          histories, the threshold the mean of the fair histories&apos; means + k sd with a short line for its ± (its standard error), which about 4
+          fair histories in 100 passed by luck; failed there on fewer than 2 real seeds, fair histories or reorderings. Before it the real mean over the seeds was held against
           the bound for a single run, a bar no fair history passed, and failed meant a comparison that scored fewer than 2 seeds. The markets are on
           the logit scale from the first run after 28 Dec 2026 on; the lottery games&apos; quantum models take the width of the served rows from the first
           run after 29 Dec 2026 on; before 22 Dec 2026 a seed was read on its best AUC; before 1 Nov 2026 the bound was the null mean + 2 sd of 3 seeds
@@ -368,7 +370,8 @@ export function Q2Card({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => 
               { mark: 'dot', label: 'real' },
               { mark: 'hol', label: 'shuffled' },
               { mark: 'tick', label: 'threshold' },
-              { mark: 'se', label: '± its error' },
+              // rule 8 (2026-12-31): a rank has no error of its own - the mark stays while a record of an older rule is shown
+              ...(games.length && games.every((g) => (g.q2?.rule ?? 1) >= 8) ? [] : [{ mark: 'se', label: '± its error' }]),
               { mark: 'tick own', label: 'shuffled bound' },
               { mark: 'zone', label: 'null band' },
             ]}

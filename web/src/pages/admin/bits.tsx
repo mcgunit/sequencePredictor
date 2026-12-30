@@ -50,8 +50,20 @@ export function seedsText(seeds: number[] | undefined): string {
 
 // Q2 from verdict rule 7 on (2026-12-30): both bounds come from histories read as the real one is, so a run fails on
 // too few histories as well as on too few seeds, and the threshold has a count of fair histories behind it.
+// rule 8's level: one fair history in this many passes the threshold by luck (RandomnessDiscrimination.RANK_ONE_IN)
+export const Q2_RANK_ONE_IN = 40;
+// Rule 8 (2026-12-31): the null bound is a rank among the fair histories, which decides nothing under 39 of them (one
+// fewer than the 1 in 40 it is read at), so a run fails on fewer than that.
 export const q2FailedText = (rule: number | null | undefined) =>
-  isNum(rule) && rule >= 7 ? 'failed: under 2 real seeds, fair histories or reorderings scored' : 'failed: a comparison scored under 2 seeds';
+  isNum(rule) && rule >= 8
+    ? `failed: under 2 real seeds, ${Q2_RANK_ONE_IN - 1} fair histories or 2 reorderings scored`
+    : isNum(rule) && rule >= 7
+      ? 'failed: under 2 real seeds, fair histories or reorderings scored'
+      : 'failed: a comparison scored under 2 seeds';
+// rule 8 in plain words: what the real history must do among the fair ones ("above every one of the 39 fair histories",
+// "above all but 1 of the 79 fair histories")
+export const q2RankRule = (histories: number | null | undefined, allowed: number | null | undefined) =>
+  isNum(allowed) && allowed >= 1 ? `above all but ${allowed} of the ${histories ?? DASH} fair histories` : `above every one of the ${histories ?? DASH} fair histories`;
 // " · 20 fair histories" after the seeds, nothing on a record from before rule 7
 export const historiesText = (rule: number | null | undefined, histories: number | null | undefined) =>
   isNum(rule) && rule >= 7 ? ` · ${histories ?? DASH} fair ${histories === 1 ? 'history' : 'histories'}` : '';

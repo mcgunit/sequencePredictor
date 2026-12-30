@@ -64,12 +64,14 @@ export function readingNote(h: PartHistory | null | undefined, rankingAt: string
 // Q2 only (27 Oct 2026): the week before was read under another verdict rule - 3 seeds (5 for the markets) and a 0.8
 // ceiling until 25 Oct 2026, 20 seeds and the windows rule from 1 Nov - so its run of weeks starts again, and a change
 // from that week may be the rule's rather than the draws'. '' when the rule is the same. From rule 7 on (2026-12-30:
-// both bounds from histories read as the real one is) the note names this week's rule as well as the one before.
+// both bounds from histories read as the real one is) the note names this week's rule as well as the one before; rule 8
+// (2026-12-31: the null bound is a rank among the fair histories) is named the same way.
+const RULE_NAMES: Record<number, string> = { 7: ' (bounds from histories)', 8: ' (rank among fair histories)' };
 export function ruleNote(h: PartHistory | null | undefined): string {
   const r = h?.ruleChanged;
   if (!r) return '';
   // 2026-12-30: from rule 7 on this week's rule is named too - there the bounds themselves are of another kind
-  if (r.now !== null) return `verdict rule ${r.now} this week${r.now === 7 ? ' (bounds from histories)' : ''}, rule ${r.rule} the week before`;
+  if (r.now !== null) return `verdict rule ${r.now} this week${RULE_NAMES[r.now] ?? ''}, rule ${r.rule} the week before`;
   // 2026-12-23: from rule 2 on every rule reads 20 seeds, so the seeds no longer tell two rules apart
   if (r.rule >= 2) return `read under verdict rule ${r.rule} the week before`;
   return `read under the ${r.seeds !== null ? `${r.seeds}-seed` : 'old'} rule the week before`;

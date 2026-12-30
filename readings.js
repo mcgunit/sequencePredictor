@@ -2,7 +2,8 @@
 // weekend of the four Sunday controls for every game - Q0's row tests as the report on disk ran them (27 Oct 2026: under
 // 5% against what chance puts there, holds, the rows followed and confirmed on new draws; the band as context), Q2's real,
 // shuffled and threshold AUC with its seeds and test windows (from verdict rule 7 on, 2026-12-30, with the fair histories
-// the threshold was made from); each feature-control variant's verdict, noise ratio
+// the threshold was made from; from rule 8 on, 2026-12-31, with how many of them read at or above the real one, how
+// many may, and the reorderings behind the shuffled bound); each feature-control variant's verdict, noise ratio
 // and held-out AUC; every market row against uniform and against GARCH - each part with its own record's time.
 // data/controls/ is gitignored and overwritten by every control run; a reading is not: it is tracked in git (the daily
 // commit's `git add -A` sweeps it in), so "week after week" becomes something the admin pages can count ("2nd week
@@ -113,7 +114,14 @@ function describeGame(game, g) {
   // (", bound": the real mean is what is held against it, as on the Controls page - not the shuffled mean)
   const shuffledBound = g.q2 && g.q2.shuffledThreshold !== null && g.q2.shuffledThreshold !== undefined ? `, bound ${f3(g.q2.shuffledThreshold)}` : '';
   // rule 7 (2026-12-30): the threshold comes from fair histories read over the same seeds as the real one - named with the seeds
-  const histories = g.q2 && g.q2.histories !== undefined ? `, ${g.q2.histories === null ? '-' : g.q2.histories} fair ${g.q2.histories === 1 ? 'history' : 'histories'}` : '';
+  // rule 8 (2026-12-31): the threshold is a rank among them - the deciding number is how many read at or above the real
+  // one, against how many may; the reorderings behind the shuffled bound have their own count
+  const dash = (x) => (x === null || x === undefined ? '-' : x);
+  const ranked = Boolean(g.q2) && g.q2.rankAllowed !== undefined;
+  const fair = !g.q2 || g.q2.histories === undefined ? '' : `${dash(g.q2.histories)} fair ${g.q2.histories === 1 ? 'history' : 'histories'}`;
+  const histories = !fair ? '' : ranked
+    ? `, ${dash(g.q2.fairAbove)} of ${fair} at or above (${dash(g.q2.rankAllowed)} allowed), ${dash(g.q2.reorderings)} ${g.q2.reorderings === 1 ? 'reordering' : 'reorderings'}`
+    : `, ${fair}`;
   const q2 = !g.q2 ? 'Q2 none' : `Q2 ${g.q2.status} ${f3(g.q2.real)} vs ${f3(g.q2.threshold)}${pm3(g.q2.thresholdSe)} (shuffled ${f3(g.q2.shuffled)}${shuffledBound}, `
     + `${g.q2.seeds} seeds${histories}, ${g.q2.windowsTest} test windows, rule ${g.q2.rule || 1})`;
   const fc = !g.fc ? 'FC none' : `FC ${g.fc.variants.map((v) => `${v.key} ${v.verdict}`).join(', ')}`;

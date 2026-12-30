@@ -53,7 +53,8 @@ draws" under controlRules.json's few_windows held-out windows - decided by the
 history before any classifier runs - and otherwise holds the real comparison
 against a bound from the null's and the shuffled control's own seeds that
 widens by itself when the seeds are few, so give a hand run its 20 seeds too
-(and, since 30 Dec 2026, its 20 histories - the default of --histories):
+(and, since 31 Dec 2026, its 39 fair histories and 20 reorderings - the
+defaults of --histories and --reorderings):
 
   python3 RandomnessDiscrimination.py -g lotto -w 10 -n 20
 
@@ -113,6 +114,22 @@ seed's fair history and read on its mean over those seeds (the block above
 GRID_VERDICT_VERSION). A game is then 2 x histories x seeds + seeds
 comparisons, 820 at 20 x 20, which run side by side in a pool of processes
 (--jobs, Lanes).
+
+THE BAR since 31 Dec 2026 (pipeline 5, verdict version 8, every game). The
+null bound of version 7 was "mean + k sd" of 20 fair-history means, which is
+right for means that spread as a normal curve does. They do not: they are
+skewed to the right, and more fair histories passed the bar than the 2.3% it
+aims at (3.9% of 600, measured 2026-12-31). The real history is now held against the fair histories by its RANK
+among them: with --histories 39 fair histories it reads above the band when
+its mean is above all 39 - "above 39 of 39 fair histories". If the real
+history is one more draw of the fair generator, the 40 means can come in any
+order with the same chance, so that happens 1 time in 40 (RANK_ONE_IN)
+whatever their shape: no curve is assumed. A fair history that ties with the
+real one counts against it. Under 39 fair histories scored the rank cannot
+decide at that level and the record reads "failed". The reorderings' bound
+is version 7's, from --reorderings reorderings (20), a count of its own. A
+game is then seeds x (histories + reorderings + 1) comparisons, 1,200 at
+20 x (39 + 20 + 1) (the block above RANK_VERDICT_VERSION).
 """
 
 import argparse
@@ -160,14 +177,23 @@ FEW_WINDOWS = int(Q2_RULES["few_windows"])
 # 3 = the two quantum models at QUANTUM_SCALE 0.2 (1.0 before); for the market games also the shuffled control reordered
 # on either side of the first held-out draw (ControlHistories.control_market, split). The markets are on it since
 # 2026-12-28, the lottery games since 2026-12-29. A record of pipeline 3 is not compared with an older one.
-# 4 = the two controls as grids (2026-12-30, every game): NULL_HISTORIES fair histories and as many reorderings of the
-# real one, each compared with every seed's fair history, stored compactly (compact_grid). The features, the split and
+# 4 = the two controls as grids (2026-12-30, every game): 20 fair histories and as many reorderings of the
+# real one (one count for both then, --histories), each compared with every seed's fair history, stored compactly (compact_grid). The features, the split and
 # the suite are pipeline 3's; what changed is what the real history is held against (GRID_VERDICT_VERSION). A record of
 # pipeline 4 is not compared with an older one.
-PIPELINE_VERSION = 4
-# M, the histories a bound is made from (--histories): fair ones for the null bound, reorderings of the real history
-# for the shuffled one. 20 as the seeds are 20: k = 2.19, and the bound's own standard error is 0.42 of the histories' sd.
-NULL_HISTORIES = 20
+# 5 = the null bound by rank (2026-12-31, every game): NULL_HISTORIES fair histories and REORDERINGS reorderings, two
+# counts of their own ("histories" and "reorderings" in the record), compared and stored as pipeline 4's grids are.
+# What changed is the null bound alone (RANK_VERDICT_VERSION). A record of pipeline 5 is not compared with an older one.
+PIPELINE_VERSION = 5
+# The false-alarm level of the null leg since pipeline 5, as "1 in": a fair history in the real one's place reads above
+# the band at most 1 time in RANK_ONE_IN. 40 = 2.5%, beside the 2.3% the normal bound of before aimed at (and missed).
+RANK_ONE_IN = 40
+# M, the fair histories the real one is ranked among (--histories): RANK_ONE_IN - 1 = 39, the fewest that can decide at
+# that level - the real history must then be above every one of them. (Pipeline 4: 20, for both controls.)
+NULL_HISTORIES = RANK_ONE_IN - 1
+# R, the reorderings of the real history the shuffled bound is made from (--reorderings), its own count since
+# pipeline 5: 20 as the seeds are 20, k = 2.19, and the bound's own standard error is 0.42 of the reorderings' sd.
+REORDERINGS = 20
 # The quantum models' encoding scale, passed explicitly so that a change of the served default never moves this
 # experiment unseen. 0.2 is the value decided for the served rows on 2026-12-28; every pipeline-2 record ran at 1.0.
 QUANTUM_SCALE = 0.2
@@ -447,7 +473,9 @@ def compare(X, y, order, window, seed, skip_quantum, quantum_scale=QUANTUM_SCALE
 # a pool of processes (--jobs). Measured that day on the main server, one thread a process: a comparison of the seven
 # models on 1000 draws costs 10 s of one core (8 of them the variational classifier; the five classical models 2.4 s),
 # on the short games 2.6 to 4.9 s; a child holds 225 MB at its peak. The Sunday run of eleven games at 20 x 20 is
-# 69,800 core-seconds: about 85 minutes on 14 processes.
+# 69,800 core-seconds: about 85 minutes on 14 processes. Since pipeline 5 (2026-12-31) a game is seeds x (histories +
+# reorderings + 1) comparisons - 1,200 at 20 x (39 + 20 + 1), 1.46 times as many: by the same costs about 102,000
+# core-seconds and two hours on 14 processes (worked out from the figures above, not measured).
 #   spawn      never fork: a parent that ran OpenMP or CUDA work segfaults forked children, and a plain Pool then hangs.
 #              ProcessPoolExecutor raises instead; a broken pool is rebuilt POOL_RESTARTS times for the tasks left.
 #   one thread a child: the random forest asks for every core (n_jobs=-1) and the BLAS does too, so `jobs` children
@@ -656,7 +684,7 @@ def run_legs(legs, fair, seeds, window, skip_quantum, lanes, log=None):
 
 def compact_grid(models, history_seeds, rows):
     """
-    A control's grid as the record keeps it (pipeline 4): {"grid": True, "models": the classifiers, "history_seeds":
+    A control's grid as the record keeps it (pipeline 4 and later): {"grid": True, "models": the classifiers, "history_seeds":
     the M histories' seeds, "auc": M lists (a history) of n lists (a seed, the record's "seeds" order) of one AUC per
     model at 4 decimals - None where that fit failed -, "errors": the fits that failed}. rows: [[results per seed] per
     history], compare()'s results. 13 times the runs of pipeline 3 in about the size of its record; the balanced
@@ -771,6 +799,62 @@ LOTTERY_VERDICT_VERSION = 6
 #                   common to all M + 1 means: the bound takes the control histories as exchangeable with the real
 #                   one given the F_s, which fair histories are and reorderings are when the order carries nothing.
 GRID_VERDICT_VERSION = 7
+# Version 8 (2026-12-31), for every game's pipeline-5 records - a SERIES BREAK for every game: the null bound, the
+# null flag and the label of a version-8 record are not comparable with an older one. Older records are read as they
+# were (pipeline 4 by version 7, number for number).
+#   what was wrong  version 7's null bound is "mean + k sd" of the M = 20 fair-history means: the BAND_COVERAGE bound
+#                   for one further mean IF the means spread as a normal curve does. They are skewed to the right
+#                   (+0.3 to +0.8 on the grid run of 2026-12-30), and 4.7% +/- 0.7 of the fair histories passed a bar
+#                   that aims at 2.3% (10 of 200, the block above SMALLEST_DETECTED_4; on 600 fair histories a day
+#                   later 3.9%, the block above SMALLEST_DETECTED). No k repairs that for every
+#                   game shape: the skew differs from game to game, and 20 means do not measure it (a skewness from
+#                   20 values has a standard error of about 0.5).
+#   the rule        the real history's RANK among the fair ones; no curve is assumed. The null leg is version 7's grid:
+#                   M fair histories (--histories, seeds first + 1000 + m), each compared with every F_s and read on
+#                   its mean over the seeds. With m of them scored and `above` = how many of their means are AT OR
+#                   ABOVE the real mean (rank_bound):
+#                       allowed = (m + 1) // RANK_ONE_IN - 1     0 at 39 to 78 histories, 1 at 79 to 118
+#                       above the band = above <= allowed        (1 + above) / (m + 1) <= 1 / RANK_ONE_IN, in whole numbers
+#                   If the real history is one more draw of the fair generator, the m + 1 means are exchangeable -
+#                   every order of them is as likely as any other - so it passes at most 1 time in RANK_ONE_IN
+#                   whatever their distribution, and exactly 1 time in 40 at 39 histories without ties.
+#     the bound     null_threshold = the fair-history mean the real one must be strictly above: the (allowed + 1)-th
+#                   highest of the m (the highest at 39), given back as an AUC for a market game. A rank has no k and
+#                   no standard error: band_k and null_threshold_se are None. null_threshold_normal keeps version 7's
+#                   bound over the same m means beside it: context, never deciding.
+#     ties          a fair history whose mean equals the real one counts against the real one, so a tie can only make
+#                   the rule stricter. The means are compared unrounded, on the logit scale for a market game.
+#     the real leg  as version 7's, but for one thing: its AUCs are read at the 4 decimals a grid keeps a control's
+#                   at (compact_grid). A fair history in the real one's place then has exactly the mean it has as a
+#                   row of the null grid - the exchangeability the rank rests on, to the last bit. A real mean moves
+#                   by under 0.00005 with it.
+#     shuffled leg  unchanged: mean of the reordering means + band_factor(R) x their sd + SHUFFLED_MARGIN_SE standard
+#                   errors of that bound, from R reorderings (--reorderings, seeds first + m) - a count of its own.
+#     failed        fewer than 2 real seeds scored, or fewer than RANK_ONE_IN - 1 fair histories (the rank has no bound
+#                   at that level: allowed would be -1), or fewer than 2 reorderings. No bound, no rank, both flags
+#                   False. At exactly 39 histories one fair history lost whole is therefore a failed record;
+#                   --histories 40 to 78 keeps a reserve at the same allowed 0, a little stricter than 1 in 40.
+#     the rest      undecidable, the statuses and their order, too few draws: as version 7.
+#     same seeds    exactness needs the real history read over the SAME seeds as the fair ones, so both controls are
+#                   read over the seeds the real history scored on and no other (grid_scores' columns). Sized
+#                   2026-12-31 before that was built, by drawing from the measured rows of the 120 fair histories
+#                   per lottery shape: a fair history in the real one's place that ALONE lost seeds, ranked among
+#                   histories read over all 20, passed 2.5-2.7% at 19 of 20 seeds, 2.7-3.6% at 15, 3.1-5.7% at 10 and
+#                   11-20% at 2 (normal draws on the variance parts of 16 of the histories gave more: 2.6-2.8%,
+#                   3.1-4.2%, 4.4-7.6% and 16-25%). A seed lost by every history alike (its F_s could not be built)
+#                   costs nothing: 2.52% +/- 0.08 with one seed in ten missing. With the controls read over the real
+#                   one's seeds: 1 in 40 within the sampling error at 19, 15 and 10 of 20.
+#   what is left    a fair history that lost seeds the real one scored on is a mean over fewer runs and not quite
+#                   one of the same kind (main_game's WARNING lines say so); it errs to the safe side: one of the 39
+#                   read on 10 of 20 seeds gives 2.4-2.5%, on 2 seeds 2.1-2.3% (drawn from the same rows). The F_s are shared by the
+#                   m + 1 histories, as before: they are exchangeable given the F_s. The rank is exact against the generator of the
+#                   fair histories and nothing else: for a lottery game the drawing rule as synthetic_row draws it, for
+#                   a market game a matched random walk - a real market that differs from that walk in its marginals
+#                   passes the null leg for that reason, which is what the shuffled leg is for. The level is per game
+#                   and run: over eleven games a fair history passes the null leg about once in four Sundays (11 / 40),
+#                   before the shuffled leg and the too-few-draws rule. With 39 histories the smallest p there is, is
+#                   0.025: the rank says "above all 39", never by how much. What the rule sees: SMALLEST_DETECTED.
+RANK_VERDICT_VERSION = 8
 SCORE_TOP = 1 - 1e-3
 # The margin on the shuffled control's bound (version 3, 22 Nov 2026). The bound is worked out from 20 shuffled seeds
 # and moves from run to run by about its own standard error: crypto's real mean stood at 0.951-0.953 for three weeks
@@ -806,7 +890,25 @@ def band_factor(n):
     return float(student_t.ppf(BAND_COVERAGE, n - 1) * math.sqrt(1 + 1 / n))
 
 
-def compute_verdict(record, few_windows=FEW_WINDOWS):
+def rank_bound(means, real_mean, one_in=RANK_ONE_IN):
+    """
+    Version 8's null leg on the fair-history means (the block above RANK_VERDICT_VERSION): (above, allowed, passes,
+    threshold) - how many of the means are at or above real_mean, how many may be, above <= allowed, and the mean the
+    real one must be strictly above (the (allowed + 1)-th highest; passes is real_mean > threshold, said in whole
+    numbers). None when the means are fewer than one_in - 1: the rank cannot decide at 1 in one_in. The values as they
+    are, unrounded, on the scale the caller compares on.
+    """
+    one_in = int(one_in)
+    if one_in < 2:
+        raise ValueError(f"1 in {one_in} is no level: one_in must be 2 or more")
+    allowed = (len(means) + 1) // one_in - 1
+    if allowed < 0:
+        return None
+    above = sum(value >= real_mean for value in means)
+    return int(above), int(allowed), bool(above <= allowed), sorted(means, reverse=True)[allowed]
+
+
+def compute_verdict(record, few_windows=FEW_WINDOWS, one_in=RANK_ONE_IN):
     """
     The verdict has to compare LIKE WITH LIKE, and getting that wrong is the
     error this whole experiment exists to expose.
@@ -827,12 +929,15 @@ def compute_verdict(record, few_windows=FEW_WINDOWS):
     The record keeps the few_windows it was judged by, so a later change of
     controlRules.json never re-labels it silently.
 
-    A record of pipeline 4 (2026-12-30) is read by version 7, compute_grid_verdict:
-    its two controls are grids of histories. Everything below is the rule of
-    the older records and reads them as it always did.
+    A record of pipeline 4 (2026-12-30) is read by version 7 and one of pipeline
+    5 (2026-12-31) by version 8, both in compute_grid_verdict: their two
+    controls are grids of histories. Everything below is the rule of the older
+    records and reads them as it always did. one_in: version 8's level, 1 in
+    RANK_ONE_IN for every record a run makes; another value is for a check on
+    a small design (and --reanalyze passes the one a stored verdict holds).
     """
     if isinstance(record.get("pipeline"), int) and record["pipeline"] >= 4:
-        return compute_grid_verdict(record, few_windows)
+        return compute_grid_verdict(record, few_windows, one_in)
     inverted = {}
 
     def per_seed_max(name):
@@ -977,21 +1082,26 @@ def compute_verdict(record, few_windows=FEW_WINDOWS):
     }
 
 
-def grid_scores(leg, to_scale=float):
+def grid_scores(leg, to_scale=float, columns=None):
     """
     A control's grid (compact_grid) read history by history: (the history means on the scale, the fewest seeds scored
     in one counted history, the runs whose best was an AUC under 0.5). A run is read on its best 0.5 + |AUC - 0.5|
     over the models that gave an AUC; a history counts when at least one of its seeds scored and its mean is over the
     seeds that did. Anything that is not a grid has no history, and a row or a cell that is not a list holds no score
-    (2026-12-30: a number in the place of a row raised and stopped --reanalyze).
+    (2026-12-30: a number in the place of a row raised and stopped --reanalyze). columns: the places of the seeds
+    to read (version 8: those the real history scored on), every seed when None; a history that scored on none of
+    them does not count.
     """
     means, fewest, wrong_way = [], 0, 0
+    columns = None if columns is None else set(columns)
     if not (isinstance(leg, dict) and leg.get("grid")):
         return means, fewest, wrong_way
     listed = lambda value: value if isinstance(value, list) else []
     for row in listed(leg.get("auc")):
         scores = []
-        for cell in listed(row):
+        for place, cell in enumerate(listed(row)):
+            if columns is not None and place not in columns:
+                continue
             aucs = [float(value) for value in listed(cell) if isinstance(value, (int, float)) and math.isfinite(value)]
             if aucs:
                 furthest = max(aucs, key=folded_auc)
@@ -1003,21 +1113,33 @@ def grid_scores(leg, to_scale=float):
     return means, fewest, int(wrong_way)
 
 
-def compute_grid_verdict(record, few_windows=FEW_WINDOWS):
+def compute_grid_verdict(record, few_windows=FEW_WINDOWS, one_in=RANK_ONE_IN):
     """
-    Verdict version 7 (the block above GRID_VERDICT_VERSION), for a record of pipeline 4: the real history's mean over
-    the seeds against bounds from the M fair histories and the M reorderings, each read on its mean over the same
-    seeds. The keys of the older verdicts with these meanings: null_/shuffled_max_of_suite_mean and _sd are the mean
-    and sd of the history means; band_k and shuffled_k come from the histories counted; seeds_scored's null and
-    shuffled are the fewest seeds scored in one counted history. New: histories_scored, per_history_null and
+    Verdict versions 7 and 8, for a record whose two controls are grids of histories: the real history's mean over
+    the seeds against the M fair histories and the R reorderings, each read on its mean over the same seeds.
+
+    Version 7 (the block above GRID_VERDICT_VERSION), a record of pipeline 4: both bounds "mean + k sd" of the
+    history means. The keys of the older verdicts with these meanings: null_/shuffled_max_of_suite_mean and _sd are
+    the mean and sd of the history means; band_k and shuffled_k come from the histories counted; seeds_scored's null
+    and shuffled are the fewest seeds scored in one counted history. New then: histories_scored, per_history_null and
     per_history_shuffled (in the place of per_seed_null and per_seed_shuffled), null_histories_above and
     shuffled_histories_above.
+
+    Version 8 (the block above RANK_VERDICT_VERSION), a record of pipeline 5 or later: the null leg by the real
+    history's rank among the fair ones (rank_bound), the shuffled leg as version 7. Every key of version 7 stays;
+    null_threshold is the rank's bound, null_histories_above the deciding count, band_k and null_threshold_se are
+    None. New: rank_one_in (the level the record was read at, one_in), rank_allowed, null_rank_p and
+    null_threshold_normal (version 7's bound over the same means: context, never deciding).
     """
     pipeline = record["pipeline"]
+    ranked = pipeline >= 5
     on_logit = bool(helpers.is_market_game(record.get("game")))
     to_scale, to_auc = (logit, from_logit) if on_logit else (float, float)
     top = to_scale(SCORE_TOP) if on_logit else 1.0
     runs = record.get("runs") or {}
+    one_in = int(one_in)
+    if ranked and one_in < 2:
+        raise ValueError(f"1 in {one_in} is no level: one_in must be 2 or more")
 
     def number(value, digits=4):
         # None, never NaN: the admin pages' JSON reader rejects NaN and would drop the record
@@ -1025,17 +1147,29 @@ def compute_grid_verdict(record, few_windows=FEW_WINDOWS):
 
     # the real side, seed by seed as before: a seed whose whole suite failed is left out. An AUC counts as it does in
     # a grid - a finite number - so a None or a NaN there is a failed fit and never an exception (2026-12-30)
-    real_values, real_inverted = [], 0
+    real_values, real_inverted, real_places = [], 0, []
     real_runs = runs.get("real_vs_synthetic")
-    for run in real_runs if isinstance(real_runs, list) else []:
+    for place, run in enumerate(real_runs if isinstance(real_runs, list) else []):
         scores = [float(entry["auc"]) for entry in (run.values() if isinstance(run, dict) else [])
                   if isinstance(entry, dict) and isinstance(entry.get("auc"), (int, float)) and math.isfinite(entry["auc"])]
+        if ranked:
+            # version 8: at the 4 decimals a grid keeps a control's AUCs at (compact_grid), so the real history is
+            # read to the last bit as a fair history in its place would be as a row of the null grid (2026-12-31)
+            scores = [round(value, 4) for value in scores]
         if scores:
             furthest = max(scores, key=folded_auc)
             real_values.append(folded_auc(furthest))
             real_inverted += furthest < 0.5
-    null_means, null_fewest, null_inverted = grid_scores(runs.get("synthetic_vs_synthetic"), to_scale)
-    shuffled_means, shuffled_fewest, shuffled_inverted = grid_scores(runs.get("shuffled_vs_synthetic"), to_scale)
+            real_places.append(place)
+    # version 8: a control history is read over the seeds the real history scored on, and no other (2026-12-31). A
+    # real history that alone lost seeds was a mean over fewer and other runs than the fair ones it is ranked among,
+    # and passed more often than 1 in one_in (the block above RANK_VERDICT_VERSION). Every seed scored, as in a
+    # clean run: nothing changes. Version 7 reads every seed of a control, as it did. A real history that scored on
+    # NO seed has no seeds to read the controls over: the record is failed whatever they say, and they are counted as
+    # they scored (2026-12-31, review: such a record read "0 fair histories scored" - the log named the wrong leg).
+    places = real_places if ranked and real_places else None
+    null_means, null_fewest, null_inverted = grid_scores(runs.get("synthetic_vs_synthetic"), to_scale, places)
+    shuffled_means, shuffled_fewest, shuffled_inverted = grid_scores(runs.get("shuffled_vs_synthetic"), to_scale, places)
 
     windows_test = (record.get("shape") or {}).get("windows_test")
     windows_test = int(windows_test) if isinstance(windows_test, int) else None
@@ -1044,45 +1178,59 @@ def compute_grid_verdict(record, few_windows=FEW_WINDOWS):
     window = int(window) if isinstance(window, int) and window > 0 else None
     independent = round(windows_test / window, 1) if windows_test is not None and window else None
     few_independent = round(int(few_windows) / window, 1) if window else None
-    failed = min(len(real_values), len(null_means), len(shuffled_means)) < 2
+    # version 8: under one_in - 1 fair histories the rank has no bound at 1 in one_in (39 at 1 in 40)
+    null_needed = max(1, one_in - 1) if ranked else 2
+    failed = len(real_values) < 2 or len(null_means) < null_needed or len(shuffled_means) < 2
 
     real_mean = real_sd = null_mean = null_sd = shuffled_mean = shuffled_sd = None
     band_k = shuffled_k = threshold = threshold_se = shuffled_threshold = shuffled_plain = shuffled_se = None
-    null_above = shuffled_above = None
+    null_above = shuffled_above = rank_allowed = rank_p = threshold_normal = None
     above_band = survives = undecidable = False
     if not failed:
         real_on_scale = [to_scale(value) for value in real_values]
         real_mean, real_sd = statistics.fmean(real_on_scale), statistics.stdev(real_on_scale)
-        null_mean, null_sd = statistics.fmean(null_means), statistics.stdev(null_means)
-        shuffled_mean, shuffled_sd = statistics.fmean(shuffled_means), statistics.stdev(shuffled_means)
-        # the bound for one further fair history read over the seeds, and its own standard error (mean and sd both
-        # estimated from the M history means: about 0.42 sd at 20)
         m_null = len(null_means)
-        band_k = band_factor(m_null)
-        threshold = null_mean + band_k * null_sd
-        threshold_se = null_sd * math.sqrt(1 / m_null + band_k ** 2 / (2 * (m_null - 1)))
+        # (a level of 1 in 2 decides on one fair history, which has no spread: a check's design, never a run's)
+        null_mean, null_sd = statistics.fmean(null_means), statistics.stdev(null_means) if m_null >= 2 else None
+        shuffled_mean, shuffled_sd = statistics.fmean(shuffled_means), statistics.stdev(shuffled_means)
+        if ranked:
+            # version 8: the real history's place among the m + 1, the bound it must be strictly above, and version
+            # 7's bound over the same means beside it (context: it decides nothing here)
+            null_above, rank_allowed, above_band, threshold = rank_bound(null_means, real_mean, one_in)
+            rank_p = (1 + null_above) / (m_null + 1)
+            threshold_normal = null_mean + band_factor(m_null) * null_sd if m_null >= 2 else None
+        else:
+            # the bound for one further fair history read over the seeds, and its own standard error (mean and sd both
+            # estimated from the M history means: about 0.42 sd at 20)
+            band_k = band_factor(m_null)
+            threshold = null_mean + band_k * null_sd
+            threshold_se = null_sd * math.sqrt(1 / m_null + band_k ** 2 / (2 * (m_null - 1)))
+            above_band = real_mean > threshold
+            # the real history's exact place among the M + 1
+            null_above = sum(value >= real_mean for value in null_means)
         # the reorderings' bound the same way, then the margin: its own standard error SHUFFLED_MARGIN_SE times
         m_shuffled = len(shuffled_means)
         shuffled_k = band_factor(m_shuffled)
         shuffled_plain = shuffled_mean + shuffled_k * shuffled_sd
         shuffled_se = shuffled_sd * math.sqrt(1 / m_shuffled + shuffled_k ** 2 / (2 * (m_shuffled - 1)))
         shuffled_threshold = shuffled_plain + SHUFFLED_MARGIN_SE * shuffled_se
-        above_band = real_mean > threshold
         survives = real_mean > shuffled_threshold
         # no data could have passed the bound that decides (the block above MARKET_VERDICT_VERSION)
         undecidable = threshold >= top or (above_band and shuffled_threshold >= top)
-        # the real history's exact place among the M + 1, per control
-        null_above = sum(value >= real_mean for value in null_means)
+        # the real history's exact place among its own reorderings
         shuffled_above = sum(value >= real_mean for value in shuffled_means)
         if on_logit:
             # back to AUCs for the record, as version 5 does: means and bounds through the scale, the errors as half
             # the distance one standard error covers there; the spreads are those of the values the page draws
             half = lambda at, error: (to_auc(at + error) - to_auc(at - error)) / 2
-            threshold_se, shuffled_se = half(threshold, threshold_se), half(shuffled_plain, shuffled_se)
+            threshold_se = None if threshold_se is None else half(threshold, threshold_se)
+            shuffled_se = half(shuffled_plain, shuffled_se)
             real_mean, null_mean, shuffled_mean, threshold, shuffled_plain, shuffled_threshold = (
                 to_auc(v) for v in (real_mean, null_mean, shuffled_mean, threshold, shuffled_plain, shuffled_threshold))
+            threshold_normal = None if threshold_normal is None else to_auc(threshold_normal)
             real_sd = statistics.stdev(real_values)
-            null_sd, shuffled_sd = (statistics.stdev([to_auc(v) for v in means]) for means in (null_means, shuffled_means))
+            null_sd = statistics.stdev([to_auc(v) for v in null_means]) if len(null_means) >= 2 else None
+            shuffled_sd = statistics.stdev([to_auc(v) for v in shuffled_means])
 
     if too_few:
         status = "too few draws"
@@ -1097,8 +1245,34 @@ def compute_grid_verdict(record, few_windows=FEW_WINDOWS):
     else:
         status = "within"
 
+    scale_words = ", on the logit scale" if on_logit else ""
+    if ranked:
+        rule = (f"a run is read on its best 0.5 + |AUC - 0.5| over the suite{scale_words} and a history on the mean of its runs over the seeds; "
+                f"above = the real history's mean above the fair histories' by its rank among them, read over the same seeds - of m fair histories "
+                f"at most (m + 1) // {one_in} - 1 may be at or above it (none at {one_in - 1} to {2 * one_in - 2} histories; a tie counts against it), which a fair history "
+                f"in its place passes at most 1 time in {one_in} whatever the spread of the means - and above the bound of the real history's own reorderings "
+                f"(mean of their means + k sd, k from their count: 2.19 at 20, plus {SHUFFLED_MARGIN_SE:g} standard errors of that bound); cannot be decided when a bound it is held against is not "
+                f"under the highest score there is; too few draws under {int(few_windows)} held-out windows, fixed by the history before the run; failed when "
+                f"fewer than 2 real seeds, {null_needed} fair {'history' if null_needed == 1 else 'histories'} or 2 reorderings scored")
+    else:
+        rule = (f"a run is read on its best 0.5 + |AUC - 0.5| over the suite{scale_words} and a history on the mean of its runs over the seeds; "
+                f"above = the real history's mean above the {BAND_COVERAGE:.1%} bound for one further fair history read over the same seeds "
+                f"(mean of the fair histories' means + k sd, k from their count: 2.19 at 20) and above the bound of the real history's own reorderings "
+                f"(their means the same way, plus {SHUFFLED_MARGIN_SE:g} standard errors of that bound); cannot be decided when a bound it is held against is not "
+                f"under the highest score there is; too few draws under {int(few_windows)} held-out windows, fixed by the history before the run; failed when "
+                f"fewer than 2 real seeds, 2 fair histories or 2 reorderings scored")
+    # what a "within" of this record rules out: the table's row, only at the seeds and histories it was measured at -
+    # and, for a rank, only at the level the table was measured at. Version 8: the seeds are those the record was READ
+    # over - the real history's scored seeds, which the controls are read over too - so a record whose real history
+    # lost seeds is another design and claims nothing (2026-12-31, review: over 10 of the 20 seeds pick3's frequency
+    # 1.5 is seen in 70% of the planted histories, not 80%). Version 7 keeps the seeds the run asked for, as it did.
+    seeds_read = len(real_values) if ranked else record.get("repetitions")
+    found = None if ranked and one_in != RANK_ONE_IN else smallest_detected(
+        record.get("game"), window, record.get("draws"), pipeline, record.get("quantum"), windows_test,
+        seeds_read, record.get("histories"))
+
     return {
-        "version": GRID_VERDICT_VERSION,
+        "version": RANK_VERDICT_VERSION if ranked else GRID_VERDICT_VERSION,
         "status": status,
         "metric": "best 0.5 + |AUC - 0.5| of the classifier suite, per repetition",
         # the scale the means and the bounds were worked out on (a market game: the logit, given back as AUCs)
@@ -1109,22 +1283,32 @@ def compute_grid_verdict(record, few_windows=FEW_WINDOWS):
         "null_max_of_suite_mean": number(null_mean), "null_max_of_suite_sd": number(null_sd),
         "shuffled_max_of_suite_mean": number(shuffled_mean), "shuffled_max_of_suite_sd": number(shuffled_sd),
         # real: the seeds whose suite scored at all; null and shuffled: the fewest seeds scored in one counted history
+        # (version 8: counted among the seeds the real history scored on, so "real" is their full count there)
         "seeds_scored": {"real": len(real_values), "null": null_fewest, "shuffled": shuffled_fewest},
-        # the histories a bound was made from (one counts when at least one of its seeds scored): under 2 is "failed"
+        # the histories each leg was read from (one counts when at least one of its seeds scored). Version 7: under 2
+        # is "failed"; version 8: under rank_one_in - 1 fair histories or 2 reorderings
         "histories_scored": {"null": len(null_means), "shuffled": len(shuffled_means)},
         # the runs whose best was an AUC under 0.5: of the real seeds, and of all the runs of each grid
         "seeds_inverted": {"real": int(real_inverted), "null": null_inverted, "shuffled": shuffled_inverted},
         "band_coverage": round(BAND_COVERAGE, 5),
+        # version 8: a rank has no k and no standard error (None); null_threshold is the fair-history mean the real
+        # one must be strictly above
         "band_k": number(band_k, 3), "shuffled_k": number(shuffled_k, 3),
         "null_threshold": number(threshold), "null_threshold_se": number(threshold_se),
         # shuffled_threshold: what the real mean is held against (the plain bound plus the margin, version 3)
         "shuffled_threshold": number(shuffled_threshold), "shuffled_threshold_plain": number(shuffled_plain),
         "shuffled_threshold_se": number(shuffled_se), "shuffled_margin_se": SHUFFLED_MARGIN_SE,
+        # version 8 only: the level (1 in rank_one_in), the fair histories that may be at or above the real one, the
+        # real history's p among the m + 1 - (1 + null_histories_above) / (m + 1) -, and version 7's bound over the
+        # same means (context, never deciding)
+        **({"rank_one_in": one_in, "rank_allowed": rank_allowed, "null_rank_p": number(rank_p),
+            "null_threshold_normal": number(threshold_normal)} if ranked else {}),
         "per_seed_real": [round(v, 4) for v in real_values],
         # a history's mean over its seeds, as an AUC: what each bound is made from
         "per_history_null": [round(to_auc(v), 4) for v in null_means],
         "per_history_shuffled": [round(to_auc(v), 4) for v in shuffled_means],
-        # the control histories whose mean is at or above the real one: the real history is one of M + 1
+        # the control histories whose mean is at or above the real one: the real history is one of M + 1 (version 8:
+        # the null count is the deciding number)
         "null_histories_above": None if null_above is None else int(null_above),
         "shuffled_histories_above": None if shuffled_above is None else int(shuffled_above),
         # a bound no score can pass decided nothing: the status is then "cannot be decided"
@@ -1135,16 +1319,8 @@ def compute_grid_verdict(record, few_windows=FEW_WINDOWS):
         "few_windows": int(few_windows),
         "windows_test": windows_test,
         "independent_windows_test": independent, "few_independent_windows": few_independent,
-        # what a "within" of this record rules out: the table's row, only at the seeds and histories it was measured at
-        "smallest_detected": smallest_detected(record.get("game"), window, record.get("draws"), pipeline,
-                                               record.get("quantum"), windows_test, record.get("repetitions"),
-                                               record.get("histories")),
-        "rule": (f"a run is read on its best 0.5 + |AUC - 0.5| over the suite{', on the logit scale' if on_logit else ''} and a history on the mean of its runs over the seeds; "
-                 f"above = the real history's mean above the {BAND_COVERAGE:.1%} bound for one further fair history read over the same seeds "
-                 f"(mean of the fair histories' means + k sd, k from their count: 2.19 at 20) and above the bound of the real history's own reorderings "
-                 f"(their means the same way, plus {SHUFFLED_MARGIN_SE:g} standard errors of that bound); cannot be decided when a bound it is held against is not "
-                 f"under the highest score there is; too few draws under {int(few_windows)} held-out windows, fixed by the history before the run; failed when "
-                 f"fewer than 2 real seeds, 2 fair histories or 2 reorderings scored"),
+        "smallest_detected": found,
+        "rule": rule,
         "power_rule": (f"too few draws under {int(few_windows)} held-out windows at stride 1, both classes together"
                        + (f" - {few_independent:g} windows that share no draw" if few_independent is not None else "")
                        + ": set by the history's length, --draws and --window before any classifier runs, never by an "
@@ -1160,6 +1336,27 @@ def verdict_line(record):
     """One line per record: its status and the numbers it was read from (the log, --reanalyze)."""
     v = record["verdict"]
     n = v.get("seeds_scored") or {}
+    if v.get("histories_scored") and v.get("rank_one_in"):
+        # version 8: the real history's rank among the fair histories, the reorderings' bound as version 7
+        m, tests = v["histories_scored"], v["windows_test"] if v["windows_test"] is not None else "?"
+        place = lambda count: "-" if count is None else count
+        fair, above = m.get("null") or 0, v.get("null_histories_above")
+        if above is None and fair < v["rank_one_in"] - 1:
+            rank = f"no rank: {fair} fair histories scored, 1 in {v['rank_one_in']} needs {v['rank_one_in'] - 1}"
+        elif above is None:
+            # enough fair histories, so it is the real side or the reorderings that failed
+            rank = (f"no rank: {fair} fair histories scored, but {n.get('real', '-')} real seeds and {m.get('shuffled', '-')} "
+                    f"reorderings (2 of each are needed)")
+        else:
+            rank = (f"above {fair - above} of {fair} fair histories, {above} at or above the real one where "
+                    f"{place(v.get('rank_allowed'))} may be for 1 in {v['rank_one_in']} (p {_f3(v.get('null_rank_p'))}); to pass: above "
+                    f"{_f3(v['null_threshold'])} - the bound of before, mean + k sd: {_f3(v.get('null_threshold_normal'))}")
+        return (f"{record['game']:<14} {v['status']:<25} real {_f3(v['real_max_of_suite_mean'])} +/- "
+                f"{_f3(v['real_max_of_suite_sd'])} over {n.get('real', '-')} seeds | fair histories "
+                f"{_f3(v['null_max_of_suite_mean'])} +/- {_f3(v['null_max_of_suite_sd'])} -> {rank} | reordered "
+                f"{_f3(v['shuffled_max_of_suite_mean'])} +/- {_f3(v['shuffled_max_of_suite_sd'])} "
+                f"-> {_f3(v['shuffled_threshold'])} ({m.get('shuffled', '-')} reorderings, {place(v.get('shuffled_histories_above'))} at or "
+                f"above) | {tests} test windows")
     if v.get("histories_scored"):
         # version 7: the controls are histories read over the seeds
         m, tests = v["histories_scored"], v["windows_test"] if v["windows_test"] is not None else "?"
@@ -1206,7 +1403,11 @@ def reanalyze(folder=None):
     for path in sorted(glob.glob(os.path.join(folder or RESULT_DIR, "*.json"))):
         with open(path) as handle:
             record = json.load(handle)
-        record["verdict"] = compute_verdict(record)
+        # a record of pipeline 5 keeps the level its verdict was read at (rank_one_in; RANK_ONE_IN for every record a
+        # run made): another rule of the day never turns a check's small design into a failed record, nor the reverse
+        level = (record.get("verdict") or {}).get("rank_one_in") if isinstance(record.get("verdict"), dict) else None
+        level = level if isinstance(level, int) and not isinstance(level, bool) and level >= 2 else RANK_ONE_IN
+        record["verdict"] = compute_verdict(record, one_in=level)
         write_record(path, record)
         print(verdict_line(record))
     return 0
@@ -1288,29 +1489,32 @@ def _best_folded(results):
 
 
 def planted_record(game, kind, strength, seeds, history_seed=1, draws=1000, window=10, skip_quantum=True, null_runs=None,
-                   null_histories=NULL_HISTORIES, lanes=None):
+                   null_histories=NULL_HISTORIES, lanes=None, reorderings=REORDERINGS, one_in=RANK_ONE_IN):
     """
-    Q2 on a planted history, as run_game runs it on the real one (pipeline 4): the planted history against the fair
-    history of every seed; `null_histories` fair histories, each against every one of those (the null grid); as many
-    reorderings of the planted history the same way (the marginals control) - the same run_legs, compact_grid and
-    compute_verdict. kind "fair" plants nothing: the negative control, the fair history of seed 2000 + history_seed -
-    with seeds starting at 1 (the default use) no history of the run; seeds from 1001 or 2001 on would make it one of
-    the run's own. The fair histories are planted_draws' (seed s for a seed, seeds[0] + 1000 + m for the m-th null
-    history, as run_game numbers them). null_runs: a dict the null
-    grid is kept in per (game, window, draws, seeds, null_histories, suite), so several plants on one game shape pay
-    for the bound once. lanes: the processes to run on (Lanes), this process alone by default. Writes nothing.
+    Q2 on a planted history, as run_game runs it on the real one (pipeline 5): the planted history against the fair
+    history of every seed; `null_histories` fair histories, each against every one of those (the null grid);
+    `reorderings` reorderings of the planted history the same way (the marginals control) - the same run_legs,
+    compact_grid and compute_verdict. one_in: the level of the rank (compute_verdict); another than RANK_ONE_IN is for
+    a small design, which needs one_in - 1 fair histories where a run needs 39. kind "fair" plants nothing: the
+    negative control, the fair history of seed 2000 + history_seed - with seeds starting at 1 (the default use) no
+    history of the run; seeds from 1001 or 2001 on would make it one of the run's own. The fair histories are
+    planted_draws' (seed s for a seed, seeds[0] + 1000 + m for the m-th null history, as run_game numbers them).
+    null_runs: a dict the null grid is kept in per (game, window, draws, seeds, null_histories, suite), so several
+    plants on one game shape pay for the fair histories once. lanes: the processes to run on (Lanes), this process
+    alone by default. Writes nothing.
     """
     seeds = [int(seed) for seed in seeds]
     first = seeds[0]
     # a fair "planted" history takes a seed no fair negative of the run has (first + 1000 + m are the null histories)
     planted = planted_draws(game, kind, strength, 2000 + history_seed if kind == "fair" else history_seed, draws)
     record = {"game": game, "window": window, "draws": draws, "repetitions": len(seeds), "seeds": seeds,
-              "histories": int(null_histories), "quantum": not skip_quantum, "pipeline": PIPELINE_VERSION,
+              "histories": int(null_histories), "reorderings": int(reorderings), "quantum": not skip_quantum,
+              "pipeline": PIPELINE_VERSION,
               "planted": {"kind": kind, "strength": strength, "history_seed": history_seed}, "runs": {}}
     table = lambda history: ("ok", window_features(game, history, window))
     fair = [table(planted_draws(game, "fair", 0, seed, draws)) for seed in seeds]
     null_seeds = [first + 1000 + m for m in range(int(null_histories))]
-    shuffled_seeds = [first + m for m in range(int(null_histories))]
+    shuffled_seeds = [first + m for m in range(int(reorderings))]
     legs = {"real_vs_synthetic": [table(planted)]}
     null_runs = {} if null_runs is None else null_runs
     key = (game, window, draws, tuple(seeds), int(null_histories), bool(skip_quantum))
@@ -1330,34 +1534,37 @@ def planted_record(game, kind, strength, seeds, history_seed=1, draws=1000, wind
     shape = next((shape for _, shape in out["real_vs_synthetic"][0] if shape), None)
     if shape:
         record["shape"] = shape
-    record["verdict"] = compute_verdict(record)
+    record["verdict"] = compute_verdict(record, one_in=one_in)
     return record
 
 
 def power_table(games=("lotto", "euromillions", "keno", "pick3", "jokerplus"), window=10, draws=1000,
-                null_histories=NULL_HISTORIES, histories=10, seeds=20, ladders=None, skip_quantum=True, log=print, jobs=None):
+                null_histories=NULL_HISTORIES, histories=10, seeds=20, ladders=None, skip_quantum=True, log=print, jobs=None,
+                one_in=RANK_ONE_IN):
     """
-    The smallest planted bias Q2 sees, per game shape, by the rule of pipeline 4: for each plant, the weakest strength
-    of its ladder at which the null bound is cleared in at least DETECT_SHARE of `histories` planted histories -
-    every stronger one too. "Cleared" is the verdict's own first leg, like with like: a planted history's mean of the
-    best 0.5 + |AUC - 0.5| over the fair histories of seeds 1 .. `seeds`, above the bound from `null_histories` fair
-    histories read over the SAME seeds - run_legs, compact_grid and compute_verdict's above_null_band itself, so
-    there is one line that works out the bound. The shuffled leg is not part of "seen": a frequency plant clears the
-    band and reads "above band, not shuffled", as it should. The classical suite by default; skip_quantum=False
-    measures the Sunday run's seven. Writes nothing and returns {game: {bound, null_mean, null_sd, frequency:
-    {smallest, shares}, serial: {...}}}; a plant never seen at its strongest reads smallest None.
+    The smallest planted bias Q2 sees, per game shape, by the rule of pipeline 5: for each plant, the weakest strength
+    of its ladder at which the null leg is passed in at least DETECT_SHARE of `histories` planted histories - every
+    stronger one too. "Passed" is the verdict's own first leg, like with like: a planted history's mean of the best
+    0.5 + |AUC - 0.5| over the fair histories of seeds 1 .. `seeds`, ranked among `null_histories` fair histories
+    read over the SAME seeds - above all of them at the default 39, version 8's rule - through run_legs, compact_grid
+    and compute_verdict's above_null_band itself, so there is one line that works out the rank. The shuffled leg is
+    not part of "seen": a frequency plant passes the null leg and reads "above band, not shuffled", as it should. The
+    classical suite by default; skip_quantum=False measures the Sunday run's seven. one_in: the level of the rank
+    (compute_verdict); another than RANK_ONE_IN is for a small design and is no figure for SMALLEST_DETECTED. Writes
+    nothing and returns {game: {bound, null_mean, null_sd, one_in, frequency: {smallest, shares}, serial: {...}}};
+    bound is the fair-history mean a planted one must be above (the highest of the 39); a plant never seen at its
+    strongest reads smallest None.
 
-    By hand (the weekly run does not call it). A game shape is null_histories x seeds comparisons for the bound and
-    histories x seeds for every strength tried, both plants: 400 + 200 a step at the defaults, 2,000 to 3,600 a game
+    By hand (the weekly run does not call it). A game shape is null_histories x seeds comparisons for the rank and
+    histories x seeds for every strength tried, both plants: 780 + 200 a step at the defaults, 2,400 to 4,000 a game
     shape as the ladders stop after four to eight steps. On `jobs` processes (default_jobs() when None: 14 of the
     main server's 16 cores), one thread each, a comparison of the classical suite costs 2.4 s of one core and one
-    of the seven 10 s (measured 2026-12-30 on the main server): 6 to 10 minutes a game shape for the classical
-    suite and 25 to 45 minutes for the seven, the five game shapes one after the other - half an hour to 50 minutes
-    for the classical table, two to four hours for the seven.
+    of the seven 10 s (measured 2026-12-30 on the main server). Worked out from those costs, not timed: 7 to 11
+    minutes a game shape for the classical suite and 28 to 47 minutes for the seven, the five game shapes one after
+    the other - 35 minutes to an hour for the classical table, two and a half to four hours for the seven.
       python3 -c 'import RandomnessDiscrimination as R; R.power_table()'
-    SMALLEST_DETECTED holds the last measurement per suite (pipeline 4's full suite from the grid run of 2026-12-30,
-    which read the same comparisons by the same rule against 40 fair histories, 20 at a time); a change to
-    window_features, the split, the suite, the seeds, the histories or the verdict is a reason to measure again.
+    SMALLEST_DETECTED holds the last measurement per suite; a change to window_features, the split, the suite, the
+    seeds, the histories or the verdict is a reason to measure again.
     """
     seed_list = list(range(1, int(seeds) + 1))
     models = list(classifiers(skip_quantum))
@@ -1376,24 +1583,28 @@ def power_table(games=("lotto", "euromillions", "keno", "pick3", "jokerplus"), w
                 # out here in a line of its own, which no check held to the verdict's). The null grid stands in the
                 # reorderings' place: only the first leg, above_null_band, is read.
                 return compute_verdict({"game": game, "window": window, "draws": draws, "pipeline": PIPELINE_VERSION,
-                                        "repetitions": len(seed_list), "histories": len(null_seeds), "quantum": not skip_quantum,
+                                        "repetitions": len(seed_list), "histories": len(null_seeds),
+                                        "reorderings": len(null_seeds), "quantum": not skip_quantum,
                                         "runs": {"real_vs_synthetic": runs, "synthetic_vs_synthetic": null_grid,
-                                                 "shuffled_vs_synthetic": null_grid}})
+                                                 "shuffled_vs_synthetic": null_grid}}, one_in=one_in)
 
             # the bound itself, read with a fair history in the real one's place: the first that scored on 2 seeds or
             # more, for a verdict without a real side has no bound (2026-12-30: the first fair history stood there
-            # whatever it had scored, and one that scored on a single seed raised a TypeError at the line below)
+            # whatever it had scored, and one that scored on a single seed raised a TypeError at the line below).
+            # Version 8: the bound is the fair-history mean a planted one must be above, whatever stands in that place
             fair_runs = [[results for results, _ in history] for history in out["synthetic_vs_synthetic"]]
             null = read(next((runs for runs in fair_runs if sum(_best_folded(results) is not None for results in runs) >= 2),
                              fair_runs[0]))
             if null["null_threshold"] is None:
-                log(f"{game}: fewer than 2 fair histories scored, or none of them on 2 seeds: no bound")
+                log(f"{game}: fewer than {max(1, int(one_in) - 1)} fair histories scored (1 in {one_in} needs that many), "
+                    f"or none of them on 2 seeds: no bound")
                 continue
             row = {"window": window, "draws": draws, "null_histories": null["histories_scored"]["null"], "histories": histories,
                    "seeds": len(seed_list), "null_mean": null["null_max_of_suite_mean"], "null_sd": null["null_max_of_suite_sd"],
-                   "bound": null["null_threshold"]}
-            log(f"{game}: fair histories {row['null_mean']:.3f} +/- {row['null_sd']:.3f} over {row['null_histories']} histories x "
-                f"{len(seed_list)} seeds -> bound {row['bound']:.3f}")
+                   "bound": null["null_threshold"], "one_in": null["rank_one_in"]}
+            log(f"{game}: fair histories {row['null_mean']:.3f} +/- {_f3(row['null_sd'])} over {row['null_histories']} histories x "
+                f"{len(seed_list)} seeds -> to be seen, a planted history's mean must be above {row['bound']:.3f} "
+                f"(all but {null['rank_allowed']} of them: 1 in {row['one_in']})")
             for kind in PLANT_KINDS:
                 smallest, shares = None, {}
                 for strength in (ladders or PLANT_LADDERS)[kind]:
@@ -1427,7 +1638,8 @@ def power_lines(table):
             smallest = found.get("smallest")
             parts.append(f"{kind}: {'not seen at any strength tried' if smallest is None else f'{smallest:g}'} "
                          f"({found.get('unit')})")
-        lines.append(f"{game:<13} bound {row['bound']:.3f} | " + " | ".join(parts))
+        lines.append(f"{game:<13} bound {row['bound']:.3f}" + (f" (rank, 1 in {row['one_in']})" if row.get("one_in") else "")
+                     + " | " + " | ".join(parts))
     return "\n".join(lines)
 
 
@@ -1446,6 +1658,45 @@ def suite_of(quantum):
 # Keno's serial figure is that large because of the plant's unit, not only of Q2: keeping 2 of 20 numbers moves the
 # expected repeats from the draw before from 5.7 to 6.8 of 20 even when every draw does it.
 #
+# Pipeline 5 (2026-12-31): the rule of verdict version 8 - a planted history read over "seeds" fair histories and
+# ranked among "null_histories" fair histories read over the same seeds: seen when it is above all 39. A record made
+# with other seeds or other histories than these gets no figure (smallest_detected), and neither does a verdict read
+# at another level than RANK_ONE_IN. No figure of pipeline 4's table below is carried over: the bar is another one,
+# and the rows were measured anew. Measured 2026-12-30/31 with the seven models of the Sunday run on the grid run's
+# raw comparisons: the 10 planted histories per strength of pipeline 4's table and 120 fair histories per game shape
+# (80 more than that table had), every one against the fair histories of seeds 1-20; the rank's bound - the highest
+# of 39 - drawn 20,000 times from the 120, the share seen averaged over them. The classical suite was not measured
+# by this rule: None, and a "within" of such a record claims nothing.
+#   against pipeline 4   the same ten figures. Over the 39 cells at the ladders' edge the rank sees 69.1% of the
+#                        planted histories where pipeline 4's bound sees 71.7% (72.2% made from 39 histories)
+#   false alarms         1 in 40 by construction; drawn from the 120 as a check of the reading: 2.49%. Pipeline 4's
+#                        bound on the same 600 fair histories: 3.9% from 20 histories (3.4% to 4.9% by game shape),
+#                        3.9% from 39, and 21 of 600 = 3.5% with all the other 119 of a game shape as the null - less
+#                        than the 4.7% read from 200 on 2026-12-30, and still above the 2.3% it aims at
+#   the bound            the highest of 39 fair means moves more from one draw of the 39 to the next than mean + k sd
+#                        does where the means are most skewed: lotto 0.655 +/- 0.010 against 0.643 +/- 0.008 (skew
+#                        +1.0 over the 120), pick3 0.630 +/- 0.003 against 0.629 +/- 0.005 (skew +0.4)
+#   the steps below      pick3 frequency 1.5 stands at the line itself (80.3%: 8 of its 10 planted histories are above
+#                        every fair one); lotto frequency 1.35 is seen in 48% (72% by pipeline 4's bound) and lotto
+#                        serial 0.15 in 58% (73%), 0.1 - one draw in ten - in 7% (24%); euromillions serial 0.1 in 50%;
+#                        keno serial 0.5 in 75%; pick3 serial 0.15 in 77%; Joker+ serial 0.25 and 0.2 in 73% and 77% -
+#                        its figure is 0.35 by the rule, the edge is flat
+SMALLEST_DETECTED = {
+    "measured": "2026-12-31", "window": 10, "draws": 1000, "windows_test": 496, "share": DETECT_SHARE,
+    "pipeline": PIPELINE_VERSION, "seeds": 20, "null_histories": NULL_HISTORIES,
+    "suites": {
+        "classical": {"lotto": None, "euromillions": None, "keno": None, "pick3": None, "jokerplus": None},
+        "full": {
+            "lotto": {"frequency": 1.5, "serial": 0.2},
+            "euromillions": {"frequency": 1.5, "serial": 0.15},
+            "keno": {"frequency": 1.35, "serial": 0.75},
+            "pick3": {"frequency": 1.5, "serial": 0.2},
+            "jokerplus": {"frequency": 1.5, "serial": 0.35},
+        },
+    },
+}
+
+# Pipeline 4's table, for the records made by it: a --reanalyze reads them so.
 # Pipeline 4 (2026-12-30): the rule of verdict version 7 - a planted history read over "seeds" fair histories against
 # the bound from "null_histories" fair histories read over the same seeds. A record made with other seeds or other
 # histories than these gets no figure (smallest_detected). Measured on the grid run of 2026-12-30 with the seven models
@@ -1463,9 +1714,9 @@ def suite_of(quantum):
 #                        50%; keno serial 0.5 in 74%; pick3 serial 0.15 in 79.8% and 0.1 in 38%; lotto frequency 1.35 in 79%;
 #                        Joker+ serial 0.25 and 0.2 in 75% and 78% - its figure is 0.35 by the rule, the edge is flat
 #   10 seeds             the same table but for pick3 frequency (1.75) and Joker+ serial (0.25), 68% of the 39 cells
-SMALLEST_DETECTED = {
+SMALLEST_DETECTED_4 = {
     "measured": "2026-12-30", "window": 10, "draws": 1000, "windows_test": 496, "share": DETECT_SHARE,
-    "pipeline": PIPELINE_VERSION, "seeds": 20, "null_histories": 20,
+    "pipeline": 4, "seeds": 20, "null_histories": 20,
     "suites": {
         "classical": {"lotto": None, "euromillions": None, "keno": None, "pick3": None, "jokerplus": None},
         "full": {
@@ -1525,15 +1776,15 @@ SMALLEST_DETECTED_2 = {
 def smallest_detected(game, window, draws, pipeline=PIPELINE_VERSION, quantum=False, windows_test=None, seeds=None,
                       histories=None):
     """
-    What a "within" rules out for this game: the row of its pipeline's table (SMALLEST_DETECTED, pipeline 3's or
-    pipeline 2's) for the record's suite (quantum: the record's flag; None - a record without it - is no suite), when
+    What a "within" rules out for this game: the row of its pipeline's table (SMALLEST_DETECTED, pipeline 4's, 3's
+    or 2's) for the record's suite (quantum: the record's flag; None - a record without it - is no suite), when
     the record was made at the window, draws and pipeline the table was measured at; None otherwise - never a number
     from another design. windows_test: the record's held-out windows when known; a history shorter than --draws gives
     fewer than the table's and gets None too. seeds, histories: the record's seeds and histories; a table measured
-    by the rule of pipeline 4 names its own ("seeds", "null_histories") and a record with other counts, or none,
-    gets None. A row not measured yet (None in the table) gives None.
+    by the rule of pipeline 4 or 5 names its own ("seeds", "null_histories") and a record with other counts, or none,
+    gets None (the reorderings are no part of "seen" and are not asked for). A row not measured yet (None in the table) gives None.
     """
-    measured = next((table for table in (SMALLEST_DETECTED, SMALLEST_DETECTED_3, SMALLEST_DETECTED_2)
+    measured = next((table for table in (SMALLEST_DETECTED, SMALLEST_DETECTED_4, SMALLEST_DETECTED_3, SMALLEST_DETECTED_2)
                      if table["pipeline"] == pipeline), None)
     if quantum is None or measured is None:
         return None
@@ -1620,7 +1871,7 @@ def direct_tests(game, draws_kept):
     game - and in every record written before - which every reader must take as "not available".
 
     Q2 is an omnibus check with little power (SMALLEST_DETECTED): one draw in ten keeping two numbers of the draw
-    before is found here in about a quarter of ten planted histories while counting those repeats gives z = 6.5. The planned family for the lottery games, each
+    before is found here in 7% of the cases (24% by the bound of 2026-12-30) while counting those repeats gives z = 6.5. The planned family for the lottery games, each
     test with its own fair-draw null and its own planted positive control, Holm over the family:
       number counts (chi-square), repeats from the previous draw, gaps between a number's appearances, pair counts,
       and for the positional games per-slot counts and lag-1 transitions.
@@ -1650,7 +1901,7 @@ def _self_check():
 
     def record(real, null, shuffled, windows=496):
         # a record of pipeline 3, a history pair per seed: the rule of versions 4 to 6, which must read it as it did
-        # (_self_check_grid_verdict has the records of pipeline 4)
+        # (_self_check_grid_verdict has the records of pipeline 4, _self_check_rank_verdict those of pipeline 5)
         return {"game": "lotto", "window": 10, "draws": 1000, "pipeline": 3, "quantum": False,
                 "shape": {"windows_train": 1486, "windows_test": windows, "features": 48},
                 "runs": {"real_vs_synthetic": runs(real), "synthetic_vs_synthetic": runs(null),
@@ -1737,16 +1988,23 @@ def _self_check():
     assert repetitions_error(["lotto", "crypto"], 20, 0) is None and repetitions_error(["lotto", "shares"], 999, 2) is None
     assert repetitions_error(["lotto"], 1, 0) and repetitions_error(["lotto"], 1000, 0) and repetitions_error(["lotto"], 0, 5)
     assert repetitions_error(["lotto", "crypto"], 20, 1) and repetitions_error(["crypto"], 20, 1000) and not repetitions_error(["lotto"], 20, 1)
-    # ... and the histories a bound is made from: 2 to 999 as well, 20 when not given
-    assert repetitions_error(["lotto"], 20, 0, 20) is None and repetitions_error(["lotto"], 20, 0, 2) is None and repetitions_error(["lotto"], 20, 0, 999) is None
-    assert "--histories" in repetitions_error(["lotto"], 20, 0, 1) and repetitions_error(["lotto"], 20, 0, 1000) and repetitions_error(["lotto"], 20, 0, 0)
+    # ... and the fair histories the real one is ranked among: 39 to 999, 39 when not given (2026-12-31: under 39 the
+    # rank cannot decide at 1 in 40) - and the reorderings, a count of their own: 2 to 999, 20 when not given
+    assert repetitions_error(["lotto"], 20, 0, 39) is None and repetitions_error(["lotto"], 20, 0, 79) is None and repetitions_error(["lotto"], 20, 0, 999) is None
+    assert "--histories 38" in repetitions_error(["lotto"], 20, 0, 38) and "--histories" in repetitions_error(["lotto"], 20, 0, 20) and repetitions_error(["lotto"], 20, 0, 1000)
+    assert "--histories" in repetitions_error(["lotto"], 20, 0, 2) and repetitions_error(["lotto"], 20, 0, 0), "the counts of pipeline 4 are no rank"
+    assert repetitions_error(["lotto"], 20, 0, 39, 20) is None and repetitions_error(["lotto"], 20, 0, 39, 2) is None and repetitions_error(["lotto"], 20, 0, 39, 999) is None
+    assert "--reorderings 1:" in repetitions_error(["lotto"], 20, 0, 39, 1) and repetitions_error(["lotto"], 20, 0, 39, 1000) and repetitions_error(["lotto"], 20, 0, 39, 0)
+    assert "--histories" in repetitions_error(["lotto"], 20, 0, 38, 1), "the first count outside is the one named"
     # the record keeps the rule it was judged by, by default controlRules.json's
     assert compute_verdict(record(real20, null20, shuffled20))["few_windows"] == FEW_WINDOWS
     _self_check_version_4(record, verdict, real20, null20, shuffled20)
     _self_check_market_verdict(record)
     grid_record = _self_check_grid_verdict(record, z)
-    _self_check_reanalyze(record, real20, null20, shuffled20, grid_record)
+    rank_record, small_record = _self_check_rank_verdict(record, z)
+    _self_check_reanalyze(record, real20, null20, shuffled20, grid_record, rank_record, small_record)
     _self_check_run_game()
+    _self_check_power_table()
     _self_check_write_and_exit()
     lanes = _self_check_lanes()
     clustered = _self_check_cluster()
@@ -1756,12 +2014,14 @@ def _self_check():
     print("RandomnessDiscrimination self-check OK: k from the count (5.227 / 2.433 / 2.193), too few draws by the "
           "windows, both bounds, a failed suite never reads within; the rbf_svm is scored on its decision function; "
           "a run is read on its best |AUC - 0.5|; a window carries its repeats from the draws before and no fitted "
-          "window shares a draw with a scored one; verdict version 7: the real history's mean over the seeds against "
-          "bounds from fair histories and reorderings read over the same seeds, older records read as they were; "
+          "window shares a draw with a scored one; verdict version 8: the real history's mean over the seeds ranked "
+          "among 39 fair histories read over the same seeds - above all of them, 1 in 40 whatever the spread of their "
+          "means - and against the bound of its own 20 reorderings; a record of pipeline 4 reads as it did under "
+          "version 7, older records as they were; "
           f"{lanes}; planted positive control on the lotto shape: {seen}; a bound no score can pass "
           f"reads cannot be decided, a market's bounds are worked out on the logit scale; the size of moves: {clustered}")
     table = SMALLEST_DETECTED
-    print("  smallest planted bias seen in 80% of planted histories (power_table, measured "
+    print("  smallest planted bias seen in 80% of planted histories (power_table, the measurement of "
           f"{table['measured']}, window {table['window']}, newest {table['draws']} draws, {table['seeds']} seeds, "
           f"{table['null_histories']} fair histories) - what a 'within' rules out, and all it rules out:")
     for suite, games in table["suites"].items():
@@ -1931,8 +2191,12 @@ def _self_check_market_verdict(record):
                       {"quantumKernel_encodingScale": 1.0}, {"quantumVqc_encodingScale": 1.0}], scales
 
 
-def _self_check_reanalyze(record, real20, null20, shuffled20, grid_record):
-    """--reanalyze on a folder of its own: every record keeps its pipeline and is read by the version that belongs to it."""
+def _self_check_reanalyze(record, real20, null20, shuffled20, grid_record, rank_record, small_record):
+    """
+    --reanalyze on a folder of its own: every record keeps its pipeline and is read by the version that belongs to it,
+    a record of pipeline 5 at the level its verdict holds (rank_record: 39 x 20, no verdict yet; small_record: 3 fair
+    histories read at 1 in 4).
+    """
     import contextlib
     import io
     import tempfile
@@ -1945,34 +2209,54 @@ def _self_check_reanalyze(record, real20, null20, shuffled20, grid_record):
         for name in ("keno", "sharesweek"):
             with open(os.path.join(folder, f"{name}-w10.json"), "w") as handle:
                 json.dump({**grid_record, "game": name}, handle)
+        # the records of pipeline 5 beside those, a lottery and a market game: read by version 8 at 1 in RANK_ONE_IN;
+        # and one a check made on a small design, whose verdict says it was read at 1 in 4: it is read so again, and
+        # one whose verdict holds no usable level is read at the run's
+        assert small_record["verdict"]["rank_one_in"] == 4 and small_record["verdict"]["status"] == "above", small_record["verdict"]
+        for name, made in (("jokerplus", rank_record), ("cryptoweek", rank_record), ("euromillions", small_record),
+                           ("eurodreams", {**small_record, "verdict": {"rank_one_in": "4"}})):
+            with open(os.path.join(folder, f"{name}-w10.json"), "w") as handle:
+                json.dump({**made, "game": name}, handle)
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
             assert reanalyze(folder) == 0
         read = {}
-        for name in ("lotto", "pick3", "crypto", "shares", "keno", "sharesweek"):
+        for name in ("lotto", "pick3", "crypto", "shares", "keno", "sharesweek", "jokerplus", "cryptoweek", "euromillions", "eurodreams"):
             with open(os.path.join(folder, f"{name}-w10.json")) as handle:
                 read[name] = json.load(handle)
-        # an older record stays a version-4 reading: it is not compared with a pipeline-3 one, nor that with a pipeline-4 one
+        # an older record stays a version-4 reading: it is not compared with a pipeline-3 one, nor that with a pipeline-4
+        # one, nor that with a pipeline-5 one
         assert {name: (r["pipeline"], r["verdict"]["version"]) for name, r in read.items()} == {
-            "lotto": (2, 4), "pick3": (3, 6), "crypto": (3, 5), "shares": (2, 4), "keno": (4, 7), "sharesweek": (4, 7)}, read
+            "lotto": (2, 4), "pick3": (3, 6), "crypto": (3, 5), "shares": (2, 4), "keno": (4, 7), "sharesweek": (4, 7),
+            "jokerplus": (5, 8), "cryptoweek": (5, 8), "euromillions": (5, 8), "eurodreams": (5, 8)}, read
         assert read["keno"]["runs"] == grid_record["runs"] and read["keno"]["verdict"] == {**compute_verdict({**grid_record, "game": "keno"})}
         assert (read["keno"]["verdict"]["scale"], read["sharesweek"]["verdict"]["scale"]) == ("auc", "logit")
+        assert "rank_one_in" not in read["keno"]["verdict"] and read["keno"]["verdict"]["band_k"] == 2.193, "pipeline 4 keeps its k"
+        assert read["jokerplus"]["runs"] == rank_record["runs"] and read["jokerplus"]["verdict"] == compute_verdict({**rank_record, "game": "jokerplus"})
+        assert (read["jokerplus"]["verdict"]["scale"], read["cryptoweek"]["verdict"]["scale"]) == ("auc", "logit")
+        assert read["jokerplus"]["verdict"]["rank_one_in"] == RANK_ONE_IN and read["jokerplus"]["verdict"]["status"] == "above" and read["jokerplus"]["verdict"]["band_k"] is None
+        assert read["euromillions"]["verdict"] == compute_verdict({**small_record, "game": "euromillions"}, one_in=4) and read["euromillions"]["verdict"]["status"] == "above"
+        assert read["eurodreams"]["verdict"]["rank_one_in"] == RANK_ONE_IN and read["eurodreams"]["verdict"]["status"] == "failed", "3 fair histories are no rank at 1 in 40"
         assert "per_seed_null" in read["pick3"]["verdict"] and "per_history_null" not in read["pick3"]["verdict"]
         # the log's line says which rule read the record
         lines = {line.split()[0]: line for line in said.getvalue().splitlines()}
         assert "fair histories" in lines["keno"] and "20 reorderings" in lines["keno"] and "fair histories" not in lines["lotto"] and "seeds 20/20/20" in lines["lotto"], lines
+        assert "(k 2.193, 20 histories" in lines["keno"] and "above 39 of 39 fair histories" in lines["jokerplus"] and "20 reorderings" in lines["jokerplus"], lines
+        assert "above 3 of 3 fair histories" in lines["euromillions"] and "1 in 4 " in lines["euromillions"] and "no rank: 3 fair histories scored" in lines["eurodreams"], lines
         assert read["lotto"]["verdict"]["smallest_detected"]["measured"] == "2026-12-22" != read["pick3"]["verdict"]["smallest_detected"]["measured"]
         assert read["crypto"]["direct_tests"] == {"version": 1, "tests": []} and read["lotto"]["verdict"]["status"] == "above"
 
 
 def _self_check_grid_verdict(record, z):
     """
-    Verdict version 7 (2026-12-30) on hand-made grids, no fit: like with like - the case the rule of before read
+    Verdict version 7 (2026-12-30) on hand-made grids of pipeline 4, no fit: like with like - the case the rule of before read
     "within" from the same runs -, the fair case, the rank among the histories, what counts as a history, failed,
     the market games' logit scale, and what a "within" may claim. Returns the first record, for --reanalyze's check.
     z: 20 values of mean 0 and sd 1.
     """
-    assert PIPELINE_VERSION == 4 and GRID_VERDICT_VERSION == 7 and NULL_HISTORIES == 20
+    # the records here say pipeline 4 themselves: version 7 reads them whatever PIPELINE_VERSION has become since
+    # (_self_check_rank_verdict has the records of pipeline 5)
+    assert GRID_VERDICT_VERSION == 7 and PIPELINE_VERSION >= 4
     models = ["logistic", "random_forest"]
 
     def results(v):
@@ -2144,7 +2428,7 @@ def _self_check_grid_verdict(record, z):
 
     # WHAT A "WITHIN" MAY CLAIM: the row of pipeline 4's table, only for a record made with the table's seeds and
     # histories; nothing while the row is not measured, and never a row of another pipeline's table
-    table = SMALLEST_DETECTED
+    table = SMALLEST_DETECTED_4
     assert table["pipeline"] == 4 and table["measured"] == "2026-12-30" and table["seeds"] == 20 and table["null_histories"] == 20, table
     assert table["window"] == 10 and table["draws"] == 1000 and table["windows_test"] == 496 and table["share"] == DETECT_SHARE
     assert set(table["suites"]) == {"classical", "full"}
@@ -2163,7 +2447,11 @@ def _self_check_grid_verdict(record, z):
         within = verdict(grid_record([0.655 + 0.03 * x for x in z], null, shuffled))
         found = smallest_detected("lotto", 10, 1000, 4, quantum=False, windows_test=496, seeds=20, histories=20)
         assert within["status"] == "within" and within["smallest_detected"] == found and found["serial"]["smallest"] == 0.2 and found["suite"] == "classical", within
-        assert smallest_detected("lotto", 10, 1000, seeds=20, histories=20) == found, "pipeline 4 is the default"
+        # version 7 goes by the seeds the run asked for, as it always did: a real history that lost a seed keeps the
+        # row (version 8 reads such a record as another design, _self_check_rank_verdict; 2026-12-31, review)
+        lost_one = verdict(grid_record([None] + [0.655 + 0.03 * x for x in z][1:], null, shuffled))
+        assert lost_one["seeds_scored"]["real"] == 19 and lost_one["smallest_detected"] == found, lost_one
+        assert smallest_detected("lotto", 10, 1000, seeds=20, histories=20) is None, "pipeline 4 is no longer the default: 20 histories are no row of pipeline 5's table"
         # other seeds, other histories or neither given: no figure
         assert smallest_detected("lotto", 10, 1000, 4, seeds=4, histories=20) is None and smallest_detected("lotto", 10, 1000, 4, seeds=20, histories=10) is None
         assert smallest_detected("lotto", 10, 1000, 4) is None and smallest_detected("lotto", 10, 1000, 4, seeds=20) is None
@@ -2180,14 +2468,367 @@ def _self_check_grid_verdict(record, z):
     return first
 
 
+def _self_check_rank_verdict(record, z):
+    """
+    Verdict version 8 (2026-12-31) on hand-made grids: the real history passes the null leg iff no fair history is at
+    or above it (39 histories), a tie with the highest fails, 38 scored histories are no rank, 79 allow one above;
+    the market games' logit scale; no k and no standard error, and nothing that is not JSON; a small design through
+    one_in; pipeline 4 beside it, read as it was. Then the two things the rank rests on: a seeded simulation on skewed
+    fair means (1 fair history in 40 passes, where the normal bound of version 7 lets clearly more pass), and - the
+    one part with fits, six comparisons on small tables - a fair history in the real leg scoring exactly what it
+    scores as a row of the null grid. Returns (a record of 39 x 20, one of a small design read at 1 in 4), for
+    --reanalyze's check. z: 20 values of mean 0 and sd 1.
+    """
+    assert PIPELINE_VERSION == 5 and RANK_VERDICT_VERSION == 8 and RANK_ONE_IN == 40, (PIPELINE_VERSION, RANK_VERDICT_VERSION, RANK_ONE_IN)
+    assert NULL_HISTORIES == RANK_ONE_IN - 1 == 39 and REORDERINGS == 20, (NULL_HISTORIES, REORDERINGS)
+    models = ["logistic", "random_forest"]
+
+    def results(v):
+        # the best of this two-model suite is v, as in _self_check's runs(); None = a run whose whole suite failed
+        return ({"logistic": {"auc": 0.5 + (v - 0.5) / 2, "seconds": 0.1}, "random_forest": {"auc": v, "balanced_accuracy": 0.5}}
+                if v is not None else {label: {"error": "ValueError: boom"} for label in models})
+
+    def grid(values, first):
+        return compact_grid(models, range(first, first + len(values)), [[results(v) for v in row] for row in values])
+
+    def rank_record(real, null, shuffled, game="lotto", windows=496):
+        # real: one score per seed; null and shuffled: rows (a history) of scores (a seed), as run_game stores them
+        runs = {"real_vs_synthetic": [results(v) for v in real], "synthetic_vs_synthetic": grid(null, 1001),
+                "shuffled_vs_synthetic": grid(shuffled, 1)}
+        return {**record([], [], [], windows), "game": game, "pipeline": 5, "repetitions": len(real),
+                "seeds": list(range(1, len(real) + 1)), "histories": len(null), "reorderings": len(shuffled), "runs": runs}
+
+    def verdict(rec, few=250, one_in=RANK_ONE_IN):
+        v = compute_verdict(rec, few_windows=few, one_in=one_in)
+        json.dumps(v, allow_nan=False)   # a rank has no k and no standard error: None, never NaN
+        assert v["version"] == 8 and v["pipeline"] == 5 and v["status"] in STATUSES and v["few_windows"] == few and v["rank_one_in"] == one_in, v
+        assert v["scale"] == ("logit" if helpers.is_market_game(rec["game"]) else "auc"), v
+        assert v["band_k"] is None and v["null_threshold_se"] is None, "a rank has no k and no standard error"
+        m = v["histories_scored"]["null"]
+        if v["null_threshold"] is None:
+            # no rank: every number of the null leg None, both flags False
+            assert v["status"] in ("failed", "too few draws") and not v["above_null_band"] and not v["survives_marginals_control"], v
+            assert all(v[k] is None for k in ("rank_allowed", "null_rank_p", "null_threshold_normal", "null_histories_above",
+                                              "shuffled_histories_above", "real_max_of_suite_mean", "null_max_of_suite_mean",
+                                              "shuffled_threshold", "shuffled_k")), v
+            return v
+        # the flag is the count's, the count is the listed means', and the bound says the same in one number
+        assert v["rank_allowed"] == (m + 1) // one_in - 1 >= 0 and v["above_null_band"] == (v["null_histories_above"] <= v["rank_allowed"]), v
+        assert v["null_rank_p"] == round((1 + v["null_histories_above"]) / (m + 1), 4), v
+        assert v["above_null_band"] == ((1 + v["null_histories_above"]) * one_in <= m + 1), "the same in whole numbers"
+        assert v["null_threshold"] == sorted(v["per_history_null"], reverse=True)[v["rank_allowed"]], v
+        if v["status"] not in ("too few draws", "cannot be decided"):
+            assert v["status"] == ("above" if v["above_null_band"] and v["survives_marginals_control"] else
+                                   "above band, not shuffled" if v["above_null_band"] else "within"), v
+        return v
+
+    # 39 FAIR HISTORIES x 20 seeds, their means 0.600, 0.601 .. 0.638 exactly (every row holds all of z around its
+    # mean); 20 reorderings around 0.60. The real history passes iff none of the 39 is at or above it
+    flat = lambda centre, spread=0.0: [round(centre, 4)] * 2 if not spread else [centre + spread * x for x in z]
+    null39 = [[0.600 + 0.001 * m + 0.03 * z[(s + 2 * m) % 20] for s in range(20)] for m in range(39)]
+    shuffled20 = [[0.60 + 0.004 * z[m] + 0.03 * z[(s + 3 * m) % 20] for s in range(20)] for m in range(20)]
+    assert min(min(row) for row in null39 + shuffled20) > 0.5
+    first = rank_record(flat(0.6405, 0.02), null39, shuffled20)
+    v = verdict(first)
+    assert v["status"] == "above" and v["above_null_band"] and v["null_histories_above"] == 0 and v["rank_allowed"] == 0 and v["null_rank_p"] == 0.025, v
+    assert v["histories_scored"] == {"null": 39, "shuffled": 20} and v["seeds_scored"] == {"real": 20, "null": 20, "shuffled": 20}, v
+    assert v["null_threshold"] == 0.638 == max(v["per_history_null"]) and len(v["per_history_null"]) == 39 and len(v["per_history_shuffled"]) == 20, v
+    assert abs(v["null_max_of_suite_mean"] - 0.619) < 1e-4 and abs(v["null_max_of_suite_sd"] - statistics.stdev(0.6 + 0.001 * m for m in range(39))) < 1e-4, v
+    # THE SAME SEEDS (2026-12-31): a real history that scored on its last ten seeds only is ranked among fair
+    # histories read over those ten and no other. Here every control scores 0.9 on the first ten seeds: read over
+    # all twenty each of them would stand far above the real 0.65 (within, 39 at or above)
+    half = lambda rows: [[0.9] * 10 + [round(statistics.fmean(row), 4)] * 10 for row in rows]
+    lost = rank_record([None] * 10 + [0.65] * 9 + [0.6501], half(null39), half(shuffled20))
+    seen = verdict(lost)
+    assert seen["seeds_scored"] == {"real": 10, "null": 10, "shuffled": 10} and seen["histories_scored"] == {"null": 39, "shuffled": 20}, seen
+    assert seen["status"] == "above" and seen["null_histories_above"] == 0 and seen["null_threshold"] == 0.638 and seen["shuffled_max_of_suite_mean"] < 0.61, seen
+    # a control history that scored on none of the real one's seeds does not count: 38 are left and the rank has no bound
+    gone = rank_record([None] * 10 + [0.65] * 9 + [0.6501], [[0.9] * 10 + [None] * 10] + half(null39)[1:], half(shuffled20))
+    seen = verdict(gone)
+    assert seen["status"] == "failed" and seen["histories_scored"] == {"null": 38, "shuffled": 20} and seen["null_threshold"] is None, seen
+    # a real history that scored on NO seed has no seeds to read the controls over: failed, and the controls are
+    # counted as they scored, so the log names the leg that failed (2026-12-31, review: it read "0 fair histories scored")
+    seen = verdict(rank_record([None] * 20, null39, shuffled20))
+    assert seen["status"] == "failed" and seen["seeds_scored"] == {"real": 0, "null": 20, "shuffled": 20} and seen["histories_scored"] == {"null": 39, "shuffled": 20}, seen
+    assert "no rank: 39 fair histories scored, but 0 real seeds and 20 reorderings" in verdict_line({"game": "lotto", "verdict": seen}), verdict_line({"game": "lotto", "verdict": seen})
+    # version 7 reads every seed of a control, as it did
+    assert compute_verdict({**lost, "pipeline": 4})["status"] == "within"
+    # version 7's bound over the same 39 means stands beside it and decides nothing: these means have no tail, so it
+    # lies above the real history that the rank lets pass
+    normal = 0.619 + band_factor(39) * statistics.stdev(0.6 + 0.001 * m for m in range(39))
+    assert abs(v["null_threshold_normal"] - normal) < 2e-4 and v["null_threshold_normal"] > v["real_max_of_suite_mean"] > v["null_threshold"], v
+    # the shuffled leg is version 7's, from its own count: k of 20 reorderings, the margin, the count at or above
+    error = 0.004 * math.sqrt(1 / 20 + 2.1934 ** 2 / 38)
+    assert v["shuffled_k"] == 2.193 and abs(v["shuffled_threshold_plain"] - (0.60 + 2.1934 * 0.004)) < 2e-4 and abs(v["shuffled_threshold_se"] - error) < 1e-4, v
+    assert abs(v["shuffled_threshold"] - (v["shuffled_threshold_plain"] + 2 * error)) < 2e-4 and v["shuffled_histories_above"] == 0 and v["shuffled_margin_se"] == 2.0, v
+    assert "rank" in v["rule"] and "1 time in 40" in v["rule"] and "39 fair histories" in v["rule"] and "one further fair history" not in v["rule"] and "logit" not in v["rule"], v["rule"]
+    # every key of version 7 stays; four are new
+    seven = compute_verdict({**first, "pipeline": 4})
+    assert seven["version"] == 7 and set(v) == set(seven) | {"rank_one_in", "rank_allowed", "null_rank_p", "null_threshold_normal"}, set(v) ^ set(seven)
+    assert seven["band_k"] == round(band_factor(39), 3) and abs(seven["null_threshold"] - v["null_threshold_normal"]) < 1e-4 and not seven["above_null_band"], seven
+    line = verdict_line({**first, "verdict": v})
+    assert "above 39 of 39 fair histories" in line and "20 reorderings" in line and "1 in 40" in line, line
+
+    # PASSES IFF NO FAIR HISTORY IS AT OR ABOVE: real means on a grid of values around the top of the 39, two seeds
+    # of one value each so that a mean is that value to the last bit
+    exact39 = [flat(0.600 + 0.001 * m) for m in range(39)]
+    quiet = [flat(0.55), flat(0.55)]        # two reorderings of one mean: their bound is 0.55, out of the way
+    for real in (0.61, 0.6375, 0.6379, 0.638, 0.6381, 0.65):
+        v = verdict(rank_record(flat(real), exact39, quiet))
+        above = sum(round(0.600 + 0.001 * m, 4) >= real for m in range(39))
+        assert v["null_histories_above"] == above and v["above_null_band"] == (above == 0) == (real > 0.638), (real, v)
+        assert v["status"] == ("above" if above == 0 else "within") and v["null_threshold"] == 0.638 and v["null_rank_p"] == round((1 + above) / 40, 4), (real, v)
+    # A TIE WITH THE HIGHEST FAILS: the real history is one of 40 and shares the top place
+    tie = verdict(rank_record(flat(0.638), exact39, quiet))
+    assert tie["real_max_of_suite_mean"] == tie["null_threshold"] == 0.638 and tie["null_histories_above"] == 1 and tie["status"] == "within" and tie["null_rank_p"] == 0.05, tie
+    assert "above 38 of 39 fair histories" in verdict_line({"game": "lotto", "verdict": tie})
+    # the real leg is read at the 4 decimals a grid keeps: 0.63804 is 0.6380 and ties, as it would as a row of the grid
+    assert verdict(rank_record([0.63804, 0.63804], exact39, quiet))["null_histories_above"] == 1
+    assert grid([[0.63804, 0.63804]], 1)["auc"][0][0][1] == 0.638
+    # the rank is on the means as they are, never on the 4 decimals the verdict shows: 0.638025 over four seeds is
+    # above a fair 0.638 while both read 0.638 in the record (2026-12-31, review: a rank on the rounded means passed
+    # every case before)
+    fine = verdict(rank_record([0.638, 0.638, 0.638, 0.6381], [[round(0.600 + 0.001 * m, 4)] * 4 for m in range(39)], [[0.55] * 4] * 2))
+    assert fine["above_null_band"] and fine["null_histories_above"] == 0 and fine["status"] == "above", fine
+    assert fine["real_max_of_suite_mean"] == fine["null_threshold"] == 0.638 and fine["null_rank_p"] == 0.025, fine
+    # a run is read on its best |AUC - 0.5| on either side, in the rank too: 0.36 counts as 0.64
+    low = verdict(rank_record(flat(0.6381), exact39[:38] + [[0.36, 0.36]], quiet))
+    assert low["null_histories_above"] == 1 and low["null_threshold"] == 0.64 and low["seeds_inverted"]["null"] == 2 and low["status"] == "within", low
+
+    # 38 SCORED HISTORIES ARE NO RANK: failed, no bound - whether 38 were run or one of 39 did not score at all
+    for null in (exact39[:38], exact39[:38] + [[None, None]], []):
+        v = verdict(rank_record(flat(0.70), null, quiet))
+        assert v["status"] == "failed" and v["null_threshold"] is None and v["histories_scored"]["null"] == min(38, len(null)), v
+    lost = verdict_line({"game": "lotto", "verdict": verdict(rank_record(flat(0.70), exact39[:38], quiet))})
+    assert "no rank: 38 fair histories scored, 1 in 40 needs 39" in lost, lost
+    # ... and so are fewer than 2 real seeds or fewer than 2 reorderings, as before
+    for broken in (rank_record([0.70, None], exact39, quiet), rank_record(flat(0.70), exact39, quiet[:1]), {**first, "runs": {}},
+                   {**first, "runs": {**first["runs"], "synthetic_vs_synthetic": record([], [0.6] * 39, [])["runs"]["synthetic_vs_synthetic"]}}):
+        v = verdict(broken)
+        assert v["status"] == "failed" and v["null_threshold"] is None, v
+    lost = verdict_line({"game": "lotto", "verdict": verdict(rank_record([0.70, None], exact39, quiet))})
+    assert "no rank: 39 fair histories scored, but 1 real seeds and 2 reorderings (2 of each are needed)" in lost, lost
+    # too few draws comes first: with a rank it keeps its numbers, without one it has no bound (main_game reads that)
+    v = verdict(rank_record(flat(0.70), exact39, quiet, windows=150))
+    assert v["status"] == "too few draws" and v["null_threshold"] == 0.638 and v["above_null_band"] and v["null_histories_above"] == 0, v
+    v = verdict(rank_record(flat(0.70), exact39[:38], quiet, windows=150))
+    assert v["status"] == "too few draws" and v["null_threshold"] is None and not v["above_null_band"], v
+    # a history that scored on one seed only still counts, on that seed (as version 7 counts it)
+    part = verdict(rank_record(flat(0.70), exact39[:38] + [[None, 0.61]], quiet))
+    assert part["status"] == "above" and part["histories_scored"]["null"] == 39 and part["seeds_scored"]["null"] == 1, part
+    # a bound no score can pass decides nothing: a fair history at the very top
+    v = verdict(rank_record([1.0, 1.0], exact39[:38] + [[1.0, 1.0]], quiet))
+    assert v["status"] == "cannot be decided" and v["undecidable"] and v["null_threshold"] == 1.0 and v["null_histories_above"] == 1, v
+
+    # 79 HISTORIES ALLOW ONE ABOVE: the bound is then the second highest. 78 still allow none
+    exact79 = [flat(0.600 + 0.0005 * m) for m in range(79)]          # 0.6000 .. 0.6390
+    for real, above in ((0.6395, 0), (0.639, 1), (0.6388, 1), (0.6385, 2), (0.6382, 2), (0.62, 39)):
+        v = verdict(rank_record(flat(real), exact79, quiet))
+        assert v["rank_allowed"] == 1 and v["null_histories_above"] == above and v["above_null_band"] == (above <= 1), (real, v)
+        assert v["null_threshold"] == 0.6385 == sorted(v["per_history_null"])[-2] and v["null_rank_p"] == round((1 + above) / 80, 4), (real, v)
+    v = verdict(rank_record(flat(0.6382), exact79[:78], quiet))
+    assert v["rank_allowed"] == 0 and v["null_histories_above"] == 1 and not v["above_null_band"] and v["null_threshold"] == 0.6385 and v["null_rank_p"] == round(2 / 79, 4), v
+    # the count allowed at every number of histories, and the same rule as a p: (1 + above) / (m + 1) <= 1 / 40
+    assert rank_bound([0.6] * 38, 0.7) is None and rank_bound([], 0.7) is None
+    for m, allowed in ((39, 0), (40, 0), (78, 0), (79, 1), (118, 1), (119, 2), (399, 9)):
+        means = [0.5 + 0.001 * i for i in range(m)]
+        for above in range(0, allowed + 3):
+            real = means[-above] - 0.0005 if above else 1.0
+            got = rank_bound(means, real)
+            assert got == (above, allowed, above <= allowed, sorted(means)[-1 - allowed]), (m, above, got)
+            assert got[2] == ((1 + above) / (m + 1) <= 1 / RANK_ONE_IN + 1e-12) == (real > got[3]), (m, above, got)
+    try:
+        rank_bound([0.6], 0.7, 1)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("1 in 1 is no level")
+
+    # THE MARKET GAMES keep the logit scale: a history's mean, the rank and the bound are taken there. The fair
+    # history [0.60, 0.80] is 0.70 as a mean of AUCs and 0.7101 on the logit scale: above a real 0.707 there only
+    days = [flat(0.55 + 0.002 * m) for m in range(37)] + [[0.60, 0.80], [0.70, 0.71]]
+    reordered = [[0.62 + 0.01 * z[m] + 0.02 * z[(s + m) % 20] for s in range(20)] for m in range(20)]
+    crypto = rank_record(flat(0.707), days, reordered, game="crypto")
+    v = verdict(crypto)
+    on_scale = [statistics.fmean(logit(value) for value in row) for row in days]
+    assert v["scale"] == "logit" and "on the logit scale" in v["rule"] and v["null_histories_above"] == 1 and v["status"] == "within", v
+    assert v["null_threshold"] == round(from_logit(max(on_scale)), 4) == 0.7101 and v["per_history_null"] == [round(from_logit(x), 4) for x in on_scale], v
+    assert abs(v["null_threshold_normal"] - from_logit(statistics.fmean(on_scale) + band_factor(39) * statistics.stdev(on_scale))) < 1e-4, v
+    assert abs(v["null_max_of_suite_mean"] - from_logit(statistics.fmean(on_scale))) < 1e-4, v
+    assert abs(v["null_max_of_suite_sd"] - statistics.stdev(from_logit(x) for x in on_scale)) < 1e-4, "the spread is that of the values the page draws"
+    assert v["real_max_of_suite_mean"] == 0.707 and v["shuffled_k"] == 2.193 and 0.62 < v["shuffled_threshold_plain"] < v["shuffled_threshold"] < 0.70, v
+    as_lottery = verdict({**crypto, "game": "lotto"})
+    assert as_lottery["scale"] == "auc" and as_lottery["null_histories_above"] == 0 and as_lottery["null_threshold"] == 0.705 and as_lottery["status"] == "above", as_lottery
+    # the real leg is read at the grid's 4 decimals on that scale too: 0.70004 and 0.71004 are the fair history
+    # [0.70, 0.71] to the last bit, a tie (2026-12-31, review: no case held a market game's real leg to it)
+    assert verdict(rank_record([0.70004, 0.71004], days, reordered, game="crypto"))["null_histories_above"] == 2
+    assert verdict(rank_record([0.7001, 0.7101], days, reordered, game="crypto"))["null_histories_above"] == 1
+    # a real history past every fair one and past its own reorderings reads above on that scale too; all at the top: no reading
+    assert verdict(rank_record(flat(0.95), days, reordered, game="crypto"))["status"] == "above"
+    top = verdict(rank_record([1.0, 1.0], days, [[1.0] * 20] * 20, game="crypto"))
+    assert top["status"] == "cannot be decided" and top["above_null_band"] and top["real_max_of_suite_mean"] == round(SCORE_TOP, 4), top
+    assert verdict(rank_record(flat(0.95), days, reordered, game="crypto", windows=112))["status"] == "too few draws"
+
+    # A SMALL DESIGN through one_in: 3 fair histories decide at 1 in 4, and at the run's own level they are no rank
+    small = rank_record([0.66, 0.68], [[0.60, 0.62], [0.63, 0.61], [0.64, 0.66]], [[0.60, 0.61], [0.61, 0.60]])
+    v = verdict(small, one_in=4)
+    assert v["status"] == "above" and v["rank_allowed"] == 0 and v["null_rank_p"] == 0.25 and v["null_threshold"] == 0.65 and "1 time in 4 " in v["rule"], v
+    assert verdict(small)["status"] == "failed" and verdict(small, one_in=5)["status"] == "failed", "under one_in - 1 histories"
+    assert verdict(small, one_in=2)["rank_allowed"] == 1 and verdict(small, one_in=2)["null_threshold"] == 0.62, "4 // 2 - 1 = 1 may be above"
+    # 1 in 2 decides on a single fair history, which has no spread: no sd and no normal bound, and still JSON
+    one = verdict({**small, "runs": {**small["runs"], "synthetic_vs_synthetic": grid([[0.60, 0.62]], 1001)}}, one_in=2)
+    assert one["status"] == "above" and one["null_max_of_suite_sd"] is None and one["null_threshold_normal"] is None and one["null_threshold"] == 0.61, one
+    # pipeline 4 does not know the level: the same record under that number is version 7's, whatever one_in says
+    assert compute_verdict({**small, "pipeline": 4}, one_in=4) == compute_verdict({**small, "pipeline": 4}) and "rank_one_in" not in compute_verdict({**small, "pipeline": 4})
+
+    # WHAT A "WITHIN" MAY CLAIM: the row of pipeline 5's table, only at its seeds, its 39 fair histories and its level;
+    # nothing while a row is not measured, and never a figure of pipeline 4's table
+    table = SMALLEST_DETECTED
+    assert table["pipeline"] == 5 and table["seeds"] == 20 and table["null_histories"] == 39 and table["measured"], table
+    assert table["window"] == 10 and table["draws"] == 1000 and table["windows_test"] == 496 and table["share"] == DETECT_SHARE
+    assert set(table["suites"]) == {"classical", "full"}
+    assert all(set(games) == {"lotto", "euromillions", "keno", "pick3", "jokerplus"} for games in table["suites"].values()), table["suites"]
+    for suite, games in table["suites"].items():
+        for game, row in games.items():
+            found = smallest_detected(game, 10, 1000, 5, quantum=suite == "full", windows_test=496, seeds=20, histories=39)
+            if row is None:
+                assert found is None, "a row not measured yet gives no figure"
+                continue
+            assert set(row) == set(PLANT_KINDS) and all(row[kind] is None or row[kind] in PLANT_LADDERS[kind] for kind in PLANT_KINDS), (game, row)
+            assert found["measured"] == table["measured"] and found["suite"] == suite and {k: found[k]["smallest"] for k in PLANT_KINDS} == row, found
+    kept_row = table["suites"]["classical"]["lotto"]
+    table["suites"]["classical"]["lotto"] = {"frequency": 1.5, "serial": 0.2}
+    try:
+        within = verdict(rank_record(flat(0.62, 0.02), null39, shuffled20))
+        found = smallest_detected("lotto", 10, 1000, 5, quantum=False, windows_test=496, seeds=20, histories=39)
+        assert within["status"] == "within" and within["smallest_detected"] == found and found["serial"]["smallest"] == 0.2 and found["suite"] == "classical", within
+        assert smallest_detected("lotto", 10, 1000, seeds=20, histories=39) == found, "pipeline 5 is the default"
+        assert smallest_detected("lotto", 10, 1000, 5, seeds=20, histories=20) is None and smallest_detected("lotto", 10, 1000, 5, seeds=10, histories=39) is None
+        assert smallest_detected("lotto", 10, 1000, 5) is None and smallest_detected("lotto", 10, 1000, 4, seeds=20, histories=39) is None
+        # the same record read at another level is another bar: no figure
+        assert verdict(rank_record(flat(0.62, 0.02), null39, shuffled20), one_in=20)["smallest_detected"] is None
+        # a record whose real history lost a seed was read over 19 seeds, the controls too: another design than the
+        # table's 20, no figure (2026-12-31, review)
+        short = verdict(rank_record([None] + flat(0.62, 0.02)[1:], null39, shuffled20))
+        assert short["status"] == "within" and short["seeds_scored"] == {"real": 19, "null": 19, "shuffled": 19} and short["smallest_detected"] is None, short
+        assert verdict(rank_record(flat(0.62, 0.02), null39[:38] + exact39[:1], shuffled20[:19]))["smallest_detected"] == found, "the reorderings are no part of what is seen"
+    finally:
+        table["suites"]["classical"]["lotto"] = kept_row
+    # pipeline 4's table is its own: 20 fair histories, the figures of 2026-12-30
+    assert SMALLEST_DETECTED_4["pipeline"] == 4 and SMALLEST_DETECTED_4["null_histories"] == 20 and SMALLEST_DETECTED_4["measured"] == "2026-12-30"
+    assert smallest_detected("lotto", 10, 1000, 4, quantum=True, seeds=20, histories=20)["serial"]["smallest"] == 0.2
+    assert [t["pipeline"] for t in (SMALLEST_DETECTED, SMALLEST_DETECTED_4, SMALLEST_DETECTED_3, SMALLEST_DETECTED_2)] == [5, 4, 3, 2]
+
+    # 1 IN 40, WHATEVER THE SHAPE (seeded): 20,000 times 40 fair-history means from one skewed distribution - a
+    # lognormal of skewness +0.78, the top of what the grid run of 2026-12-30 measured - the first in the real one's
+    # place. The rank lets 1 in 40 pass within its sampling error; version 7's bound over the same 39 (and over 20
+    # of them, as it ran) lets clearly more pass than the 2.3% it aims at
+    rng = np.random.default_rng(20261231)
+    trials, sigma = 20000, 0.25
+    raw = rng.lognormal(0.0, sigma, size=(trials, RANK_ONE_IN))
+    means = 0.60 + 0.012 * (raw - math.exp(sigma ** 2 / 2)) / math.sqrt((math.exp(sigma ** 2) - 1) * math.exp(sigma ** 2))
+    real, fair = means[:, 0], means[:, 1:]
+    by_rank = sum(rank_bound(list(row), value)[2] for row, value in zip(fair, real))
+    by_normal = int(np.sum(real > fair.mean(axis=1) + band_factor(39) * fair.std(axis=1, ddof=1)))
+    by_normal_20 = int(np.sum(real > fair[:, :20].mean(axis=1) + band_factor(20) * fair[:, :20].std(axis=1, ddof=1)))
+    expected, error = trials / RANK_ONE_IN, math.sqrt(trials * (1 / RANK_ONE_IN) * (1 - 1 / RANK_ONE_IN))
+    assert abs(by_rank - expected) < 3 * error, f"the rank passed {by_rank} of {trials} fair histories, 1 in 40 is {expected:.0f} +/- {error:.0f}"
+    aimed = trials * (1 - BAND_COVERAGE)
+    assert by_normal > expected + 6 * error and by_normal_20 > expected + 6 * error and min(by_normal, by_normal_20) > 1.5 * aimed, (by_normal, by_normal_20, aimed)
+    # ... and the verdicts say what that count says: the first 300 of those through compute_verdict, as a record of
+    # pipeline 5 and as the same grids under pipeline 4 (at the 4 decimals a grid keeps)
+    for row, value in zip(np.round(fair[:300], 4).tolist(), np.round(real[:300], 4).tolist()):
+        rec = rank_record([value, value], [[x, x] for x in row], quiet)
+        eight, seven = compute_verdict(rec), compute_verdict({**rec, "pipeline": 4})
+        expect = rank_bound(row, value)
+        assert (eight["null_histories_above"], eight["rank_allowed"], eight["above_null_band"], eight["null_threshold"]) == (*expect[:3], round(expect[3], 4)), (eight, expect)
+        assert seven["above_null_band"] == (value > statistics.fmean(row) + band_factor(39) * statistics.stdev(row)), seven
+        assert eight["null_threshold_normal"] == seven["null_threshold"] and seven["null_histories_above"] == eight["null_histories_above"], (eight, seven)
+
+    # THE EXCHANGEABILITY THE RANK RESTS ON, with real fits: a fair history in the real leg scores exactly the mean
+    # it scores as a row of the null grid - the same comparisons, the same seeds, the same 4 decimals. One fair
+    # history against the fair histories of three seeds, once in each place (six comparisons on small tables)
+    seeds = [1, 2, 3]
+    cut = lambda seed: ("ok", window_features("pick3", planted_draws("pick3", "fair", 0, seed, 160), 10))
+    history = cut(1001)
+    out = run_legs({"real_vs_synthetic": [history], "synthetic_vs_synthetic": [history]}, [cut(seed) for seed in seeds], seeds, 10, True, Lanes(1))
+    suite = list(classifiers(skip_quantum=True))
+    as_real = [results for results, _ in out["real_vs_synthetic"][0]]
+    as_row = compact_grid(suite, [1001], [[results for results, _ in out["synthetic_vs_synthetic"][0]]])
+    assert as_row["errors"] == 0 and all(set(run) == set(suite) and all("auc" in entry for entry in run.values()) for run in as_real), as_row
+    assert [[round(run[label]["auc"], 4) for label in suite] for run in as_real] == as_row["auc"][0], "the same comparison in either place"
+    # the reorderings' place is filled with the same row twice: only the null leg is read here
+    twice = {**as_row, "history_seeds": [1, 2], "auc": as_row["auc"] * 2}
+    placed = json.loads(json.dumps({"game": "pick3", "window": 10, "draws": 160, "pipeline": 5, "repetitions": 3, "seeds": seeds,
+                                    "histories": 1, "reorderings": 2, "quantum": False,
+                                    "runs": {"real_vs_synthetic": as_real, "synthetic_vs_synthetic": as_row, "shuffled_vs_synthetic": twice}}))
+    v = verdict(placed, few=1, one_in=2)
+    row_mean = grid_scores(placed["runs"]["synthetic_vs_synthetic"])[0][0]
+    assert v["null_histories_above"] == 1 and not v["above_null_band"] and v["null_rank_p"] == 1.0, "a tie to the last bit: the history is its own equal"
+    assert v["real_max_of_suite_mean"] == v["per_history_null"][0] == v["null_threshold"] == round(row_mean, 4) and v["shuffled_histories_above"] == 2, v
+    # unrounded, the real leg's mean would lie within the rounding of the grid of that - close, and not the same thing
+    unrounded = statistics.fmean(_best_folded(run) for run in as_real)
+    assert abs(unrounded - row_mean) < 5e-5, (unrounded, row_mean)
+    small["verdict"] = compute_verdict(small, one_in=4)
+    return first, small
+
+
+def _self_check_power_table():
+    """
+    power_table by the rule of pipeline 5, without a fit (2026-12-31, review: no check ran it - with its histories
+    read as a record of pipeline 4, or at another level than the one asked for, every check passed). run_legs is a
+    stand-in that gives every history a made-up score on every seed: the fair histories 0.600, 0.601, ... and the
+    planted ones of a strength the next score of a list. The bound is the highest fair mean, a planted history is
+    seen when it is above every fair one (a tie is not), a ladder stops at the first strength seen in under
+    DETECT_SHARE; under one_in - 1 fair histories a game has no row.
+    """
+    kept, scores, said = globals()["run_legs"], [], []
+
+    def stand_in(legs, fair, seeds, window, skip_quantum, lanes, log=None):
+        suite, out = list(classifiers(skip_quantum)), {}
+        for name, histories in legs.items():
+            assert name in ("synthetic_vs_synthetic", "real_vs_synthetic") and len(fair) == len(seeds), (name, len(fair))
+            given = [0.600 + 0.001 * m for m in range(len(histories))] if name == "synthetic_vs_synthetic" else [scores.pop(0)] * len(histories)
+            out[name] = [[({label: {"auc": score} for label in suite}, None) for _ in seeds] for score in given]
+        return out
+
+    def play(null_histories, planted, ladders, **level):
+        scores[:] = planted
+        said.clear()
+        table = power_table(games=("pick3",), draws=60, null_histories=null_histories, histories=2, seeds=2, ladders=ladders,
+                            log=said.append, jobs=1, **level)
+        assert not scores, f"strengths not tried: {scores}"
+        return table
+
+    globals()["run_legs"] = stand_in
+    try:
+        # the run's own design: 39 fair histories, 0.600 to 0.638, read at 1 in 40. Frequency 2.0 scores 0.64 and is
+        # seen, 1.5 ties with the highest fair history and is not; serial 0.5 lies under it
+        row = play(39, [0.64, 0.638, 0.63], {"frequency": (2.0, 1.5, 1.25), "serial": (0.5, 0.25)})["pick3"]
+        assert row["bound"] == 0.638 and row["one_in"] == RANK_ONE_IN and row["null_histories"] == 39 and row["seeds"] == 2, row
+        assert abs(row["null_mean"] - 0.619) < 1e-9 and row["frequency"] == {"smallest": 2.0, "shares": {2.0: 1.0, 1.5: 0.0}, "unit": row["frequency"]["unit"]}, row
+        assert row["serial"]["smallest"] is None and row["serial"]["shares"] == {0.5: 0.0}, row
+        assert "must be above 0.638 (all but 0 of them: 1 in 40)" in said[0] and "(rank, 1 in 40)" in said[-1], said
+        # a small design through one_in: 3 fair histories (top 0.602) decide at 1 in 4 ...
+        row = play(3, [0.70, 0.6025, 0.602, 0.601], {"frequency": (2.0, 1.5, 1.25), "serial": (0.5, 0.25)}, one_in=4)["pick3"]
+        assert row["bound"] == 0.602 and row["one_in"] == 4 and row["null_histories"] == 3, row
+        assert row["frequency"]["smallest"] == 1.5 and row["frequency"]["shares"] == {2.0: 1.0, 1.5: 1.0, 1.25: 0.0} and row["serial"]["smallest"] is None, row
+        # ... and are no rank at the run's own level: no row, and the log says why
+        assert play(3, [], {"frequency": (2.0,), "serial": (0.5,)}) == {} and "fewer than 39 fair histories scored" in said[0], said
+    finally:
+        globals()["run_legs"] = kept
+
+
 def _self_check_write_and_exit():
     """
     The record on disk whole or not at all, and the exit code of a run (2026-12-30): a write that breaks leaves the
     record that was there and no file that ends in .json; a run of which a game read "failed" ends with 1 after
     every game ran, any other with 0. main_game is a stand-in there: nothing is computed and RESULT_DIR is not
-    written. Then main_game itself on records made by hand (run_game is the stand-in, the folder a temporary one):
-    the record it writes, what it returns - "failed" for a record without a bound whatever its status - and its two
-    WARNING lines, which a healthy run never prints, a market game on --market-repetitions included.
+    written; a count of fair histories under 39 or of reorderings under 2 ends the run before its first game
+    (2026-12-31). Then main_game itself on records made by hand (run_game is the stand-in, the folder a temporary
+    one; the records are a small design, 5 fair histories read at 1 in 5): the record it writes, what it returns -
+    "failed" for a record without a bound whatever its status - and its two WARNING lines, which a healthy run never
+    prints, a market game on --market-repetitions included.
     """
     import tempfile
     with tempfile.TemporaryDirectory() as folder:
@@ -2214,12 +2855,32 @@ def _self_check_write_and_exit():
             for statuses, code in (({"lotto": "within", "pick3": "too few draws"}, 0), ({"lotto": "failed", "pick3": "above"}, 1)):
                 ran.clear()
                 globals()["main_game"] = lambda game, args, first_seed, lanes: ran.append(game) or statuses[game]
-                sys.argv = ["RandomnessDiscrimination.py", "-g", "lotto,pick3", "-n", "2", "--histories", "2", "--jobs", "1"]
+                sys.argv = ["RandomnessDiscrimination.py", "-g", "lotto,pick3", "-n", "2", "--histories", "39", "--reorderings", "2", "--jobs", "1"]
                 said = io.StringIO()
                 with contextlib.redirect_stdout(said):
                     assert main() == code, (statuses, said.getvalue())
                 assert ran == ["lotto", "pick3"], "a failed game does not cost the games after it"
                 assert ("ERROR: no result for lotto (failed)" in said.getvalue()) == (code == 1), said.getvalue()
+            # the counts are checked before the first game: under 39 fair histories the rank cannot decide, one
+            # reordering has no bound - the parser's error (exit code 2), no game run. The defaults are 39 and 20
+            for counts, named in ((["--histories", "38"], "--histories 38"), (["--histories", "20"], "--histories 20"),
+                                  (["--reorderings", "1"], "--reorderings 1"), (["--histories", "1000"], "--histories 1000")):
+                ran.clear()
+                sys.argv = ["RandomnessDiscrimination.py", "-g", "lotto,pick3", "-n", "2", "--jobs", "1"] + counts
+                said = io.StringIO()
+                try:
+                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(said):
+                        main()
+                except SystemExit as stopped:
+                    assert stopped.code == 2 and named in said.getvalue(), (stopped.code, said.getvalue())
+                else:
+                    raise AssertionError(f"{' '.join(counts)} ran")
+                assert ran == [], "no game runs on counts that cannot decide"
+            given = []
+            globals()["main_game"] = lambda game, args, first_seed, lanes: given.append((args.histories, args.reorderings)) or "within"
+            sys.argv = ["RandomnessDiscrimination.py", "-g", "lotto", "--jobs", "1"]
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert main() == 0 and given == [(39, 20)], given
 
             # main_game itself: a record of one model made by hand, None = a run that did not score
             def grid(rows):
@@ -2229,60 +2890,79 @@ def _self_check_write_and_exit():
 
             def made(game, real, null, reordered, windows=FEW_WINDOWS):
                 record = {"game": game, "window": 10, "draws": 1000, "repetitions": len(real), "seeds": list(range(5, 5 + len(real))),
-                          "histories": len(null), "quantum": False, "pipeline": PIPELINE_VERSION,
+                          "histories": len(null), "reorderings": len(reordered), "quantum": False, "pipeline": PIPELINE_VERSION,
                           "shape": {"windows_train": 3 * windows, "windows_test": windows, "features": 48},
                           "runs": {"real_vs_synthetic": [{"logistic": {"error": "ValueError: boom"} if value is None else {"auc": value}} for value in real],
                                    "synthetic_vs_synthetic": grid(null), "shuffled_vs_synthetic": grid(reordered)},
                           "direct_tests": None}
-                record["verdict"] = compute_verdict(record)
+                # a small design: 5 fair histories read at 1 in 5 (4 are the fewest that decide there, as 39 are at
+                # 1 in 40). main_game reads the verdict it is given and works out none
+                record["verdict"] = compute_verdict(record, one_in=5)
                 return record
 
             def play(record, market_repetitions=0):
                 asked = []
-                globals()["run_game"] = lambda game, window, draws, seeds, skip_quantum, histories, lanes=None: asked.append(
-                    (game, window, draws, list(seeds), skip_quantum, histories)) or record
-                args = argparse.Namespace(window=10, draws=1000, repetitions=3, market_repetitions=market_repetitions, histories=4, skip_quantum=True)
+                globals()["run_game"] = lambda game, window, draws, seeds, skip_quantum, histories, lanes=None, reorderings=None: asked.append(
+                    (game, window, draws, list(seeds), skip_quantum, histories, reorderings)) or record
+                args = argparse.Namespace(window=10, draws=1000, repetitions=3, market_repetitions=market_repetitions, histories=5,
+                                          reorderings=4, skip_quantum=True)
                 said = io.StringIO()
                 with contextlib.redirect_stdout(said):
                     returned = kept["main_game"](record["game"], args, 5, Lanes(1))
-                assert asked == [(record["game"], 10, 1000, record["seeds"], True, 4)], asked
+                assert asked == [(record["game"], 10, 1000, record["seeds"], True, 5, 4)], asked
                 with open(os.path.join(folder, f"{record['game']}-w10.json")) as handle:
                     assert json.load(handle) == record, "the record run_game gave is the record on disk"
                 return returned, said.getvalue()
 
-            fair = [[0.60, 0.62, 0.61], [0.63, 0.60, 0.62], [0.61, 0.64, 0.60], [0.62, 0.61, 0.63]]
-            healthy = made("lotto", [0.60, 0.61, 0.62], fair, fair)
+            fair = [[0.60, 0.62, 0.61], [0.63, 0.60, 0.62], [0.61, 0.64, 0.60], [0.62, 0.61, 0.63], [0.61, 0.62, 0.62]]
+            turned = fair[:4]
+            healthy = made("lotto", [0.60, 0.61, 0.62], fair, turned)
             returned, said = play(healthy)
+            assert healthy["verdict"]["version"] == RANK_VERDICT_VERSION and healthy["verdict"]["histories_scored"] == {"null": 5, "shuffled": 4}, healthy["verdict"]
             assert healthy["verdict"]["status"] == "within" and returned == "within" and "WARNING" not in said, said
+            assert "5 fair histories and 4 reorderings: 30 comparisons on 1 process" in said and "above 0 of 5 fair histories" in said, said
             # a market game on its own count of seeds (--market-repetitions 2 beside -n 3): healthy, so nothing is warned
-            market = made("crypto", [0.60, 0.61], [row[:2] for row in fair], [row[:2] for row in fair])
+            market = made("crypto", [0.60, 0.61], [row[:2] for row in fair], [row[:2] for row in turned])
             returned, said = play(market, market_repetitions=2)
             assert market["verdict"]["seeds_scored"] == {"real": 2, "null": 2, "shuffled": 2} and returned == market["verdict"]["status"] != "failed"
-            assert "2 repetitions (seeds 5..6)" in said and "WARNING" not in said, said
-            # a fair history that did not score at all: a bound from three of four, said
-            fewer = made("lotto", [0.60, 0.61, 0.62], [fair[0], [None] * 3, fair[2], fair[3]], fair)
+            assert "2 repetitions (seeds 5..6)" in said and "20 comparisons" in said and "WARNING" not in said, said
+            # a fair history that did not score at all: a rank among four of five - still the fewest that decide - said
+            fewer = made("lotto", [0.60, 0.61, 0.62], [fair[0], [None] * 3, fair[2], fair[3], fair[4]], turned)
             returned, said = play(fewer)
             assert returned == fewer["verdict"]["status"] == "within" and said.count("WARNING") == 1, said
-            assert ("WARNING: part of the controls did not score - fair histories 3 of 4 (fewest seeds in one: 3 of 3), "
+            assert ("WARNING: part of the controls did not score - fair histories 4 of 5 (fewest seeds in one: 3 of 3), "
                     "reorderings 4 of 4 (fewest seeds in one: 3 of 3)") in said, said
+            # one more lost and the rank has no bound at that level: the run failed, and says why
+            fewest = made("lotto", [0.60, 0.61, 0.62], [fair[0], [None] * 3, [None] * 3, fair[3], fair[4]], turned)
+            returned, said = play(fewest)
+            assert fewest["verdict"]["status"] == "failed" and fewest["verdict"]["null_threshold"] is None and returned == "failed", fewest["verdict"]
+            assert "WARNING" not in said and "-> failed:" in said and "no rank: 3 fair histories scored, 1 in 5 needs 4" in said, said
+            # a reordering that did not score at all: a bound from three of four, each count against its own
+            thin = made("lotto", [0.60, 0.61, 0.62], fair, [turned[0], [None] * 3, turned[2], turned[3]])
+            returned, said = play(thin)
+            assert returned == "within" and said.count("WARNING") == 1 and "fair histories 5 of 5 (fewest seeds in one: 3 of 3), reorderings 3 of 4 (" in said, said
             # a reordering read on two of the three seeds: said too
-            thinner = made("lotto", [0.60, 0.61, 0.62], fair, [fair[0], fair[1], [0.61, None, 0.60], fair[3]])
+            thinner = made("lotto", [0.60, 0.61, 0.62], fair, [turned[0], turned[1], [0.61, None, 0.60], turned[3]])
             returned, said = play(thinner)
             assert returned == "within" and said.count("WARNING") == 1 and "reorderings 4 of 4 (fewest seeds in one: 2 of 3)" in said, said
             # a seed of the real history that did not score: its mean is over the others, said
-            gap = made("lotto", [0.60, 0.61, None], fair, fair)
+            gap = made("lotto", [0.60, 0.61, None], fair, turned)
             returned, said = play(gap)
             assert returned == gap["verdict"]["status"] != "failed" and said.count("WARNING") == 1, said
             assert "WARNING: the real history scored on 2 of 3 seeds" in said, said
             # a short game: "too few draws" and a bound is no failure; without a bound it is one, whatever the status says
-            short = made("lotto", [0.60, 0.61, 0.62], fair, fair, windows=FEW_WINDOWS - 1)
+            short = made("lotto", [0.60, 0.61, 0.62], fair, turned, windows=FEW_WINDOWS - 1)
             returned, said = play(short)
             assert short["verdict"]["null_threshold"] is not None and returned == "too few draws" and "WARNING" not in said, said
-            broke = made("lotto", [0.60, None, None], fair, fair, windows=FEW_WINDOWS - 1)
+            broke = made("lotto", [0.60, None, None], fair, turned, windows=FEW_WINDOWS - 1)
             returned, said = play(broke)
             assert broke["verdict"]["status"] == "too few draws" and broke["verdict"]["null_threshold"] is None, broke["verdict"]
             assert returned == "failed" and said.count("WARNING") == 1 and "WARNING: this run failed as well" in said, said
-            lost = made("lotto", [0.60, None, None], fair, fair)
+            # ... and a short game whose fair histories are too few for a rank is one too (2026-12-31)
+            unranked = made("lotto", [0.60, 0.61, 0.62], fair[:3], turned, windows=FEW_WINDOWS - 1)
+            returned, said = play(unranked)
+            assert unranked["verdict"]["status"] == "too few draws" and returned == "failed" and "WARNING: this run failed as well" in said, said
+            lost = made("lotto", [0.60, None, None], fair, turned)
             returned, said = play(lost)
             assert lost["verdict"]["status"] == "failed" and returned == "failed" and "WARNING" not in said and "-> failed:" in said, said
             assert sorted(os.listdir(folder)) == ["crypto-w10.json", "lotto-w10.json"], os.listdir(folder)
@@ -2293,9 +2973,11 @@ def _self_check_write_and_exit():
 
 def _self_check_run_game():
     """
-    run_game end to end on stand-in draws and a two-model suite (no file read, about a second): the record of
-    pipeline 4 as the pages get it, the same twice, and a history that cannot be built or a comparison that raises
-    as so many failed runs - never a lost game (2026-12-30).
+    run_game end to end on stand-in draws and a two-model suite (no file read, a few seconds): the record of
+    pipeline 5 as the pages get it, the same twice, and a history that cannot be built or a comparison that raises
+    as so many failed runs - never a lost game (2026-12-30). A small design, 4 fair histories and 3 reorderings on 3
+    seeds: run_game reads it at 1 in RANK_ONE_IN as it reads every record - no rank from 4 histories - and the check
+    reads the same record at 1 in 5 for the rank's numbers. Then one game at the run's own 39 fair histories.
     """
     kept = {name: globals()[name] for name in ("control_draws", "classifiers", "compare")}
     broken, calls = set(), []
@@ -2321,39 +3003,50 @@ def _self_check_run_game():
             raise RuntimeError("boom")
         return kept["compare"](*args, **kwargs)
 
-    def play(seeds=(5, 6, 7), histories=4):
+    def play(seeds=(5, 6, 7), histories=4, reorderings=3):
         calls.clear()
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
-            record = run_game("pick3", 10, 150, list(seeds), True, histories)
+            record = run_game("pick3", 10, 150, list(seeds), True, histories, reorderings=reorderings)
         json.dumps(record, allow_nan=False)
         return record, said.getvalue()
 
     globals().update(control_draws=stand_in, classifiers=two_models, compare=counted)
     try:
         record, said = play()
-        assert record["pipeline"] == 4 and record["repetitions"] == 3 and record["seeds"] == [5, 6, 7] and record["histories"] == 4 and record["quantum"] is False
+        assert record["pipeline"] == 5 and record["repetitions"] == 3 and record["seeds"] == [5, 6, 7] and record["quantum"] is False
+        assert record["histories"] == 4 and record["reorderings"] == 3, "each grid's own count is in the record"
         assert list(record["runs"]) == list(COMPARISONS) and record["direct_tests"] is None and "shape_mismatch" not in record, list(record)
         # 150 draws are 141 windows a class: 106 before the cut and 35 held out, both classes together 212 and 70
         assert record["shape"] == {"windows_train": 212, "windows_test": 70, "features": 39, "windows_purged": 18, "windows_fitted": 194, "independent_windows_test": 7.0}, record["shape"]
         real, null, reordered = (record["runs"][name] for name in COMPARISONS)
         assert len(real) == 3 and all(set(run) == {"logistic", "rbf_svm"} and set(run["logistic"]) == {"auc", "balanced_accuracy", "seconds"} for run in real)
-        assert null["history_seeds"] == [1005, 1006, 1007, 1008] and reordered["history_seeds"] == [5, 6, 7, 8] and null["models"] == ["logistic", "rbf_svm"]
-        assert null["errors"] == reordered["errors"] == 0 and all(len(leg["auc"]) == 4 and all(len(row) == 3 for row in leg["auc"]) for leg in (null, reordered))
+        assert null["history_seeds"] == [1005, 1006, 1007, 1008] and reordered["history_seeds"] == [5, 6, 7] and null["models"] == ["logistic", "rbf_svm"]
+        assert null["errors"] == reordered["errors"] == 0 and (len(null["auc"]), len(reordered["auc"])) == (4, 3) and all(len(row) == 3 for leg in (null, reordered) for row in leg["auc"])
         # THE GRID: the real history, the fair histories of seeds first + 1000 + m and the reorderings of seeds
         # first + m, each compared once with the fair history of EVERY seed, that seed being the classifiers'
         windows = lambda kind, seed: window_features("pick3", stand_in("pick3", kind, seed, 150)[1], 10).tobytes()
-        positives = [("real", 0)] + [("synthetic", 1005 + m) for m in range(4)] + [("shuffled", 5 + m) for m in range(4)]
+        positives = [("real", 0)] + [("synthetic", 1005 + m) for m in range(4)] + [("shuffled", 5 + m) for m in range(3)]
         assert calls == [(windows(kind, seed), windows("synthetic", fair), fair) for kind, seed in positives for fair in (5, 6, 7)], "not the grid"
-        assert len({positive for positive, _, _ in calls}) == 9 and len({negative for _, negative, _ in calls}) == 3
-        assert "27 comparisons in" in said and "on 1 process" in said, said
-        assert said.count("AUC") == 6 and "synthetic_vs_synthetic (4 histories x 3 seeds)" in said, said
+        assert len({positive for positive, _, _ in calls}) == 8 and len({negative for _, negative, _ in calls}) == 3
+        # seeds x (histories + reorderings + 1) comparisons
+        assert "24 comparisons in" in said and "on 1 process" in said, said
+        assert said.count("AUC") == 6 and "synthetic_vs_synthetic (4 histories x 3 seeds)" in said and "shuffled_vs_synthetic (3 reorderings x 3 seeds)" in said, said
+        # run_game's own verdict is at 1 in RANK_ONE_IN, whatever the design: 4 fair histories are no rank there
         v = record["verdict"]
-        assert v["version"] == 7 and v["status"] == "too few draws" and v["windows_test"] == 70, v
-        assert v["seeds_scored"] == {"real": 3, "null": 3, "shuffled": 3} and v["histories_scored"] == {"null": 4, "shuffled": 4} and v["null_threshold"] is not None, v
-        assert v["per_seed_real"] == [round(max(folded_auc(entry["auc"]) for entry in run.values()), 4) for run in real]
+        assert v["version"] == 8 and v["rank_one_in"] == RANK_ONE_IN and v["status"] == "too few draws" and v["windows_test"] == 70, v
+        assert v["histories_scored"] == {"null": 4, "shuffled": 3} and v["null_threshold"] is None and v["null_histories_above"] is None, v
+        # the same record at 1 in 5, where 4 fair histories decide: the rank's numbers from run_game's own grids
+        v = compute_verdict(record, one_in=5)
+        assert v["version"] == 8 and v["rank_one_in"] == 5 and v["status"] == "too few draws" and v["rank_allowed"] == 0, v
+        assert v["seeds_scored"] == {"real": 3, "null": 3, "shuffled": 3} and v["histories_scored"] == {"null": 4, "shuffled": 3} and v["null_threshold"] is not None, v
+        assert v["per_seed_real"] == [round(max(folded_auc(round(entry["auc"], 4)) for entry in run.values()), 4) for run in real]
         by_hand = statistics.fmean(max(folded_auc(a) for a in cell) for cell in null["auc"][2])
         assert v["per_history_null"][2] == round(by_hand, 4), "a history is the mean of its runs' best over the seeds"
+        fair_means = [statistics.fmean(max(folded_auc(a) for a in cell) for cell in row) for row in null["auc"]]
+        real_mean = statistics.fmean(max(folded_auc(round(entry["auc"], 4)) for entry in run.values()) for run in real)
+        assert v["null_threshold"] == round(max(fair_means), 4) and v["null_histories_above"] == sum(mean >= real_mean for mean in fair_means), v
+        assert v["above_null_band"] == (v["null_histories_above"] == 0) and v["null_rank_p"] == round((1 + v["null_histories_above"]) / 5, 4) and v["shuffled_k"] == 5.227, v
         again, _ = play()
         strip = lambda rec: json.dumps({**rec, "generated_at": None, "runs": {**rec["runs"], "real_vs_synthetic": [
             {label: {k: x for k, x in entry.items() if k != "seconds"} for label, entry in run.items()} for run in rec["runs"]["real_vs_synthetic"]]}})
@@ -2363,18 +3056,33 @@ def _self_check_run_game():
         broken.update({("synthetic", 6), ("synthetic", 1006), ("shuffled", 7), 1})
         hurt, said = play()
         assert said.count("could not be built") == 3 and "the synthetic history of seed 1006 could not be built: ValueError: no synthetic 1006" in said, said
-        assert "failed: RuntimeError: boom" not in said and "27 comparisons in" in said, "a classifier that scored on another seed has its line"
+        assert "failed: RuntimeError: boom" not in said and "24 comparisons in" in said, "a classifier that scored on another seed has its line"
         real, null, reordered = (hurt["runs"][name] for name in COMPARISONS)
         assert real[0]["logistic"] == {"error": "RuntimeError: boom"} and "no history to compare: ValueError: no synthetic 6" in real[1]["logistic"]["error"] and "auc" in real[2]["logistic"], real
         assert null["auc"][1] == [[None, None]] * 3 and [cell == [None, None] for cell in null["auc"][0]] == [False, True, False], null["auc"][:2]
-        assert null["errors"] == 2 * (3 + 3) and reordered["errors"] == 2 * (3 + 3) and reordered["auc"][2] == [[None, None]] * 3, (null["errors"], reordered["errors"])
-        assert all(seed != 6 for _, _, seed in calls) and len(calls) == 1 + 1 + 3 * 2 + 3 * 2, len(calls)
+        assert null["errors"] == 2 * (3 + 3) and reordered["errors"] == 2 * (3 + 2) and reordered["auc"][2] == [[None, None]] * 3, (null["errors"], reordered["errors"])
+        assert all(seed != 6 for _, _, seed in calls) and len(calls) == 1 + 1 + 3 * 2 + 2 * 2, len(calls)
         v = hurt["verdict"]
-        assert v["status"] == "too few draws" and v["seeds_scored"] == {"real": 1, "null": 2, "shuffled": 2} and v["histories_scored"] == {"null": 3, "shuffled": 3}, v
-        assert compute_verdict(hurt, few_windows=50)["status"] == "failed", "one real seed scored: no result, whatever the controls say"
-        # a history is read on the seeds that scored: the first fair history on seeds 5 and 7
-        by_hand = statistics.fmean(max(folded_auc(a) for a in null["auc"][0][column]) for column in (0, 2))
+        # the real history scored on seed 7 only, so the controls are read on that seed and no other (2026-12-31)
+        assert v["status"] == "too few draws" and v["seeds_scored"] == {"real": 1, "null": 1, "shuffled": 1} and v["histories_scored"] == {"null": 3, "shuffled": 2}, v
+        assert compute_verdict(hurt, few_windows=50)["status"] == "failed" and compute_verdict(hurt, few_windows=50, one_in=4)["status"] == "failed", "one real seed scored: no result, whatever the controls say"
+        # a history is read on the seeds the real one scored on: the first fair history on seed 7, not on 5 and 7
+        by_hand = statistics.fmean(max(folded_auc(a) for a in null["auc"][0][column]) for column in (2,))
+        assert compute_verdict({**hurt, "pipeline": 4}, few_windows=50)["seeds_scored"] == {"real": 1, "null": 2, "shuffled": 2}, "version 7 reads every seed"
         assert len(v["per_history_null"]) == 3 and v["per_history_null"][0] == round(by_hand, 4) != record["verdict"]["per_history_null"][0], v["per_history_null"]
+        # ONE GAME AT THE RUN'S OWN COUNT of fair histories (39, on two seeds and two reorderings): the rank is read
+        # by run_game itself, at 1 in 40 - the real history's place among the 39, the bound their highest mean
+        broken.clear()
+        whole, said = play(seeds=(5, 6), histories=NULL_HISTORIES, reorderings=2)
+        v, null = whole["verdict"], whole["runs"]["synthetic_vs_synthetic"]
+        assert whole["histories"] == 39 and whole["reorderings"] == 2 and null["history_seeds"] == list(range(1005, 1044)) and "84 comparisons in" in said, said
+        assert v["version"] == 8 and v["rank_one_in"] == 40 and v["histories_scored"] == {"null": 39, "shuffled": 2} and v["rank_allowed"] == 0, v
+        fair_means = [statistics.fmean(max(folded_auc(a) for a in cell) for cell in row) for row in null["auc"]]
+        real_mean = statistics.fmean(max(folded_auc(round(entry["auc"], 4)) for entry in run.values()) for run in whole["runs"]["real_vs_synthetic"])
+        above = sum(mean >= real_mean for mean in fair_means)
+        assert v["null_threshold"] == round(max(fair_means), 4) == max(v["per_history_null"]) and v["null_histories_above"] == above, v
+        assert v["above_null_band"] == (above == 0) and v["null_rank_p"] == round((1 + above) / 40, 4) and v["band_k"] is None and v["null_threshold_se"] is None, v
+        assert v["status"] == "too few draws" and f"above {39 - above} of 39 fair histories" in verdict_line(whole), verdict_line(whole)
     finally:
         globals().update(kept)
 
@@ -2585,44 +3293,53 @@ def _self_check_features_and_split():
     assert compared == {**shape, "features": 2} and set(results) == set(classifiers(skip_quantum=True)), compared
 
 
-def _self_check_planted(seeds=(1, 2, 3), null_histories=3):
+def _self_check_planted(seeds=(1, 2, 3), null_histories=3, reorderings=3):
     """
-    The planted positive control, end to end on the lotto shape by the rule of pipeline 4 (1000 draws, window 10, the
-    classical suite, three seeds and three histories a bound - 36 comparisons, about a minute). A serial dependence Q2
-    must see AND tell from a marginal; a frequency bias it must see and must NOT call temporal; a fair history it must
-    not see anything in. Pipeline 1 read this serial plant 0.69 - inside the shuffled control's bound, so never "above".
+    The planted positive control, end to end on the lotto shape by the rule of pipeline 5 (1000 draws, window 10, the
+    classical suite, three seeds, three fair histories and three reorderings - 36 comparisons, about a minute). A
+    small design: three fair histories decide at 1 in 4 (one_in = null_histories + 1), where a run's 39 decide at 1 in
+    40 - the same rule, a planted history must be above every one of them. A serial dependence Q2 must see AND tell
+    from a marginal; a frequency bias it must see and must NOT call temporal; a fair history it must not see anything
+    in. Pipeline 1 read this serial plant 0.69 - inside the shuffled control's bound, so never "above".
     """
     seeds = list(seeds)
     cache = {}
-    serial = planted_record("lotto", "serial", 0.35, seeds, null_runs=cache, null_histories=null_histories)
+    one_in = null_histories + 1
+    serial = planted_record("lotto", "serial", 0.35, seeds, null_runs=cache, null_histories=null_histories, reorderings=reorderings, one_in=one_in)
     v = serial["verdict"]
     json.dumps(serial, allow_nan=False)
-    assert v["version"] == GRID_VERDICT_VERSION and v["status"] == "above" and v["above_null_band"] and v["survives_marginals_control"], verdict_line(serial)
+    assert v["version"] == RANK_VERDICT_VERSION and v["status"] == "above" and v["above_null_band"] and v["survives_marginals_control"], verdict_line(serial)
+    assert v["rank_one_in"] == one_in and v["rank_allowed"] == 0 and v["null_rank_p"] == round(1 / one_in, 4) and v["null_threshold"] == max(v["per_history_null"]), v
+    # at the run's own level the same record is no rank: three fair histories where 1 in 40 needs 39
+    assert compute_verdict(serial)["status"] == "failed" and compute_verdict(serial)["null_threshold"] is None
     assert v["real_max_of_suite_mean"] > 0.8 and v["shuffled_max_of_suite_mean"] < v["null_threshold"], verdict_line(serial)
     assert serial["shape"]["windows_purged"] == 18 and serial["shape"]["features"] == 48 and v["pipeline"] == PIPELINE_VERSION
     # the record is run_game's: the real side seed by seed, the two controls as grids of histories x seeds
     count = len(seeds)
-    assert serial["histories"] == null_histories and serial["repetitions"] == count and len(serial["runs"]["real_vs_synthetic"]) == count
+    assert serial["histories"] == null_histories and serial["reorderings"] == reorderings and serial["repetitions"] == count and len(serial["runs"]["real_vs_synthetic"]) == count
     null, reordered = serial["runs"]["synthetic_vs_synthetic"], serial["runs"]["shuffled_vs_synthetic"]
-    assert null["history_seeds"] == [seeds[0] + 1000 + m for m in range(null_histories)] and reordered["history_seeds"] == [seeds[0] + m for m in range(null_histories)]
+    assert null["history_seeds"] == [seeds[0] + 1000 + m for m in range(null_histories)] and reordered["history_seeds"] == [seeds[0] + m for m in range(reorderings)]
     assert null["models"] == list(classifiers(skip_quantum=True)) == list(serial["runs"]["real_vs_synthetic"][0]) and null["errors"] == reordered["errors"] == 0
-    assert all(len(leg["auc"]) == null_histories and all(len(row) == count and all(len(cell) == 5 for cell in row) for row in leg["auc"]) for leg in (null, reordered))
-    assert v["histories_scored"] == {"null": null_histories, "shuffled": null_histories} and v["seeds_scored"] == {"real": count, "null": count, "shuffled": count}, v
-    assert v["null_histories_above"] == 0 and v["shuffled_histories_above"] == 0 and v["band_k"] == round(band_factor(null_histories), 3), v
+    assert all(len(leg["auc"]) == rows and all(len(row) == count and all(len(cell) == 5 for cell in row) for row in leg["auc"])
+               for leg, rows in ((null, null_histories), (reordered, reorderings)))
+    assert v["histories_scored"] == {"null": null_histories, "shuffled": reorderings} and v["seeds_scored"] == {"real": count, "null": count, "shuffled": count}, v
+    assert v["null_histories_above"] == 0 and v["shuffled_histories_above"] == 0 and v["band_k"] is None and v["shuffled_k"] == round(band_factor(reorderings), 3), v
     # the null grid holds what its seeds say (2026-12-30: reorderings of the planted history in it passed every line
     # above): its first run is the fair history of seed first + 1000 against the first seed's fair history, that seed
     # the classifiers'
     again, _ = compare(*dataset_of("lotto", 10, planted_draws("lotto", "fair", 0, seeds[0] + 1000, 1000),
                                    planted_draws("lotto", "fair", 0, seeds[0], 1000)), 10, seeds[0], True)
     assert null["auc"][0][0] == [round(again[label]["auc"], 4) for label in null["models"]], "not the fair history its seed names"
-    frequency = planted_record("lotto", "frequency", 2.0, seeds, null_runs=cache, null_histories=null_histories)
+    frequency = planted_record("lotto", "frequency", 2.0, seeds, null_runs=cache, null_histories=null_histories, reorderings=reorderings, one_in=one_in)
     f = frequency["verdict"]
     # never "above", whichever of the two the shuffled bound gives: on three reorderings (k 5.23) it can lie past 1
     assert f["status"] in ("above band, not shuffled", "cannot be decided") and f["above_null_band"], verdict_line(frequency)
     assert (f["status"] == "cannot be decided") == (f["shuffled_threshold"] >= 1) and not f["survives_marginals_control"], verdict_line(frequency)
     assert f["shuffled_max_of_suite_mean"] > f["null_threshold"], "a frequency bias survives the reordering"
     assert frequency["runs"]["synthetic_vs_synthetic"] is null and f["null_threshold"] == v["null_threshold"], "one null grid for both plants"
-    # the negative control: a further fair history, read over the same seeds as the null histories were, stays under the bound
+    # the negative control: a further fair history, read over the same seeds as the null histories were, is not above
+    # all of them. By the rule itself 1 fair history in 4 is at this small design (and 1 in 40 at a run's 39): this
+    # one, of seed 2001, is not, and that rate is what _self_check_rank_verdict's simulation checks
     table = lambda history: ("ok", window_features("lotto", history, 10))
     out = run_legs({"real_vs_synthetic": [table(planted_draws("lotto", "fair", 0, 2001, 1000))]},
                    [table(planted_draws("lotto", "fair", 0, seed, 1000)) for seed in seeds], seeds, 10, True, Lanes(1))
@@ -2671,13 +3388,14 @@ def suite_lines(name, runs, log=print):
         log(f"    {label:<20} AUC {statistics.fmean(aucs):.3f}{spread}")
 
 
-def run_game(game, window, draws, seeds, skip_quantum, histories=NULL_HISTORIES, jobs=1, lanes=None):
+def run_game(game, window, draws, seeds, skip_quantum, histories=NULL_HISTORIES, jobs=1, lanes=None, reorderings=REORDERINGS):
     """
-    One game's record (pipeline 4): the real history against the fair history of every seed, then the two grids -
-    `histories` fair histories (seeds first + 1000 + m) and as many reorderings of the real history (seeds first + m),
-    each against every seed's fair history - and the verdict. 2 x histories x seeds + seeds comparisons, on `jobs`
-    processes (Lanes; 1 = in this process) or on the `lanes` of the caller, who then keeps one pool for its games.
-    Every history is read and cut into windows once (2 x histories + seeds + 1 of them), not once per comparison.
+    One game's record (pipeline 5): the real history against the fair history of every seed, then the two grids -
+    `histories` fair histories (seeds first + 1000 + m) and `reorderings` reorderings of the real history (seeds
+    first + m), each against every seed's fair history - and the verdict, always at 1 in RANK_ONE_IN. seeds x
+    (histories + reorderings + 1) comparisons, on `jobs` processes (Lanes; 1 = in this process) or on the `lanes` of
+    the caller, who then keeps one pool for its games. Every history is read and cut into windows once (histories +
+    reorderings + seeds + 1 of them), not once per comparison.
     Writes nothing - main() does - so a check can run a game into a folder of its own. shape is the first scored
     real run's; every run of a game is cut from the same history, --draws and --window, so a run whose shape differs
     is a bug: it is recorded (shape_mismatch) and the run goes on, rather than an assert costing the rest of the
@@ -2686,15 +3404,18 @@ def run_game(game, window, draws, seeds, skip_quantum, histories=NULL_HISTORIES,
     """
     if lanes is None:
         with Lanes(jobs) as own:
-            return run_game(game, window, draws, seeds, skip_quantum, histories, lanes=own)
+            return run_game(game, window, draws, seeds, skip_quantum, histories, lanes=own, reorderings=reorderings)
     started = time.time()
     seeds = [int(seed) for seed in seeds]
-    first, histories = seeds[0], int(histories)
+    first, histories, reorderings = seeds[0], int(histories), int(reorderings)
+    # "histories": the fair histories of the null grid; "reorderings": those of the shuffled grid, its own count since
+    # pipeline 5 (a record of pipeline 4 has "histories" alone, for both)
     record = {"game": game, "window": window, "draws": draws,
-              "repetitions": len(seeds), "seeds": seeds, "histories": histories, "quantum": not skip_quantum,
+              "repetitions": len(seeds), "seeds": seeds, "histories": histories, "reorderings": reorderings,
+              "quantum": not skip_quantum,
               "pipeline": PIPELINE_VERSION, "generated_at": datetime.now().isoformat(timespec="seconds"), "runs": {}}
     null_seeds = [first + 1000 + m for m in range(histories)]
-    shuffled_seeds = [first + m for m in range(histories)]
+    shuffled_seeds = [first + m for m in range(reorderings)]
     # the histories, each cut into windows once: the real one in this process (which says what an earlier version of
     # the game lost, once), the generated ones on the lanes
     real = _guarded(_history_task, (game, "real", 0, window, draws))
@@ -2723,11 +3444,11 @@ def run_game(game, window, draws, seeds, skip_quantum, histories=NULL_HISTORIES,
     models = list(classifiers(skip_quantum))
     record["runs"]["real_vs_synthetic"] = [results for results, _ in out["real_vs_synthetic"][0]]
     suite_lines("real_vs_synthetic", record["runs"]["real_vs_synthetic"])
-    for name in ("synthetic_vs_synthetic", "shuffled_vs_synthetic"):
+    for name, count, what in (("synthetic_vs_synthetic", histories, "histories"), ("shuffled_vs_synthetic", reorderings, "reorderings")):
         rows = [[results for results, _ in row] for row in out[name]]
         record["runs"][name] = compact_grid(models, history_seeds[name], rows)
         # the lines from the runs themselves, so a failed classifier says why
-        suite_lines(f"{name} ({histories} histories x {len(seeds)} seeds)", [results for row in rows for results in row])
+        suite_lines(f"{name} ({count} {what} x {len(seeds)} seeds)", [results for row in rows for results in row])
     record["verdict"] = compute_verdict(record)
     # the direct tests beside Q2's verdict: the market games' clustering of the size of moves (None = not available)
     try:
@@ -2736,22 +3457,26 @@ def run_game(game, window, draws, seeds, skip_quantum, histories=NULL_HISTORIES,
         # an hour of Q2 is not lost over it: the record says there is none
         record["direct_tests"] = None
         print(f"  the direct test failed: {type(exc).__name__}: {exc}")
-    comparisons = len(seeds) * (2 * histories + 1)
+    comparisons = len(seeds) * (histories + reorderings + 1)
     print(f"  {comparisons} comparisons in {time.time() - started:.0f} s on {lanes.jobs} process{'' if lanes.jobs == 1 else 'es'}")
     return record
 
 
-def repetitions_error(games, repetitions, market_repetitions, histories=NULL_HISTORIES):
+def repetitions_error(games, repetitions, market_repetitions, histories=NULL_HISTORIES, reorderings=REORDERINGS):
     """
-    Each game's own count of seeds (repetitions_for: --market-repetitions included) must be 2 to 999, and so must
-    --histories. One run has no spread and one history no bound. The seeds of a run are first .. first + n - 1 and
-    its null histories first + 1000 .. first + 1000 + M - 1, inside the week's 10,000-seed block (control_seed): from
-    1000 seeds on a seed's fair history would be a null history too, and 999 histories keep the null side under
-    first + 2000 (the reorderings take first .. first + M - 1, another generator). The message for the first count
-    outside that, or None. main() checks it before the first game runs, not an hour in.
+    Each game's own count of seeds (repetitions_for: --market-repetitions included) must be 2 to 999, --histories
+    RANK_ONE_IN - 1 = 39 to 999 and --reorderings 2 to 999. One run has no spread and one reordering no bound; under
+    39 fair histories the rank cannot decide at 1 in 40 and every game would read "failed" (2026-12-31). The seeds of
+    a run are first .. first + n - 1 and its null histories first + 1000 .. first + 1000 + M - 1, inside the week's
+    10,000-seed block (control_seed): from 1000 seeds on a seed's fair history would be a null history too, and 999
+    histories keep the null side under first + 2000 (the reorderings take first .. first + R - 1, another generator).
+    The message for the first count outside that, or None. main() checks it before the first game runs, not an hour in.
     """
-    if not 2 <= int(histories) <= 999:
-        return f"--histories {histories}: a bound needs 2 to 999 histories"
+    if not RANK_ONE_IN - 1 <= int(histories) <= 999:
+        return (f"--histories {histories}: the rank among the fair histories needs {RANK_ONE_IN - 1} to 999 of them "
+                f"(under {RANK_ONE_IN - 1} it cannot decide at 1 in {RANK_ONE_IN})")
+    if not 2 <= int(reorderings) <= 999:
+        return f"--reorderings {reorderings}: the shuffled bound needs 2 to 999 reorderings"
     for game in games:
         count = repetitions_for(game, repetitions, market_repetitions)
         if not 2 <= count <= 999:
@@ -2763,11 +3488,12 @@ def repetitions_error(games, repetitions, market_repetitions, histories=NULL_HIS
 MEANING = {
     "too few draws": "the history gives fewer held-out windows than the power rule asks for, so this record cannot "
                      "show evidence either way - fixed by the history's length before the run, not by these AUCs.",
-    "failed": "fewer than 2 seeds of the real history, 2 fair histories or 2 reorderings scored (see the errors "
-              "above), so there is no bound to read: not a negative result, no result.",
-    "within": "no evidence: the real history, read over the seeds, does not clear the bound that one more fair "
-              "history read over the same seeds stays under. That rules out only what this experiment can see "
-              "(smallest_detected).",
+    "failed": f"fewer than 2 seeds of the real history, {RANK_ONE_IN - 1} fair histories or 2 reorderings scored (see "
+              f"the errors above), so there is no rank and no bound to read: not a negative result, no result.",
+    "within": f"no evidence: the real history, read over the seeds, is not above enough of the fair histories read "
+              f"over the same seeds - above all {RANK_ONE_IN - 1} at the default count, which 1 fair history in "
+              f"{RANK_ONE_IN} is; one that ties counts against it. That rules out only what this experiment can see "
+              f"(smallest_detected).",
     "above band, not shuffled": "the real draws differ from fair ones, but not clearly more than the same draws "
                                 "reordered: frequencies or a rule may explain it, and whether the order adds to it "
                                 "this test cannot tell - the reorderings' bound carries a margin, so an order pattern "
@@ -2795,8 +3521,12 @@ def main():
     parser.add_argument("--market-repetitions", type=int, default=0,
                         help="Repetitions for the market games (crypto, shares and their week games); 0 = -n")
     parser.add_argument("--histories", type=int, default=NULL_HISTORIES,
-                        help=f"Fair histories the null bound is made from, and reorderings of the real history for the "
-                             f"shuffled bound, each compared with every seed's fair history: 2 to 999 (default {NULL_HISTORIES})")
+                        help=f"Fair histories the real one is ranked among, each compared with every seed's fair "
+                             f"history: {RANK_ONE_IN - 1} to 999 (default {NULL_HISTORIES}: the real history must be above "
+                             f"all of them, 1 in {RANK_ONE_IN}; from {2 * RANK_ONE_IN - 1} on one may be at or above it)")
+    parser.add_argument("--reorderings", type=int, default=REORDERINGS,
+                        help=f"Reorderings of the real history the shuffled bound is made from, each compared with "
+                             f"every seed's fair history: 2 to 999 (default {REORDERINGS})")
     parser.add_argument("--jobs", type=int, default=None,
                         help="Processes the comparisons run on, one thread each (default: this machine's cores minus 2; "
                              "1 = in this process, no pool). The record does not depend on it")
@@ -2815,7 +3545,7 @@ def main():
     if unknown:
         print(f"Unknown games: {', '.join(unknown)}")
         return 1
-    wrong = repetitions_error(games, args.repetitions, args.market_repetitions, args.histories)
+    wrong = repetitions_error(games, args.repetitions, args.market_repetitions, args.histories, args.reorderings)
     if wrong:
         parser.error(wrong)
     jobs = default_jobs() if args.jobs is None else args.jobs
@@ -2847,10 +3577,11 @@ def main_game(game, args, first_seed, lanes):
     repetitions = repetitions_for(game, args.repetitions, args.market_repetitions)
     seeds = list(range(first_seed, first_seed + repetitions))
     print(f"\n{game}: window {args.window} draws, newest {args.draws or 'all'} draws, "
-          f"{repetitions} repetitions (seeds {seeds[0]}..{seeds[-1]}), {args.histories} fair histories and as many "
-          f"reorderings: {repetitions * (2 * args.histories + 1)} comparisons on {lanes.jobs} "
+          f"{repetitions} repetitions (seeds {seeds[0]}..{seeds[-1]}), {args.histories} fair histories and "
+          f"{args.reorderings} reorderings: {repetitions * (args.histories + args.reorderings + 1)} comparisons on {lanes.jobs} "
           f"process{'' if lanes.jobs == 1 else 'es'}", flush=True)
-    record = run_game(game, args.window, args.draws, seeds, args.skip_quantum, args.histories, lanes=lanes)
+    record = run_game(game, args.window, args.draws, seeds, args.skip_quantum, args.histories, lanes=lanes,
+                      reorderings=args.reorderings)
     write_record(os.path.join(RESULT_DIR, f"{game}-w{args.window}.json"), record)
 
     verdict = record["verdict"]
@@ -2864,14 +3595,17 @@ def main_game(game, args, first_seed, lanes):
         print(f"  WARNING: this run failed as well - {MEANING['failed']}")
     scored, counted = verdict.get("seeds_scored") or {}, verdict.get("histories_scored") or {}
     if not no_bound and scored.get("real", 0) < repetitions:
-        print(f"  WARNING: the real history scored on {scored.get('real')} of {repetitions} seeds; its mean is over those")
-    if not no_bound and (min(scored.get("null", 0), scored.get("shuffled", 0)) < repetitions
-                         or min(counted.get("null", 0), counted.get("shuffled", 0)) < args.histories):
-        # a bound from fewer histories, or from histories read on fewer seeds, is a higher bar: said, not hidden
+        print(f"  WARNING: the real history scored on {scored.get('real')} of {repetitions} seeds; its mean is over those, and so are the controls' (the same seeds)")
+    # the controls are read over the seeds the real history scored on (version 8): that is their full count
+    read_on = scored.get("real", 0)
+    if not no_bound and (min(scored.get("null", 0), scored.get("shuffled", 0)) < read_on
+                         or counted.get("null", 0) < args.histories or counted.get("shuffled", 0) < args.reorderings):
+        # a rank among fewer fair histories, a bound from fewer reorderings, or histories read on fewer seeds than the
+        # real one are not quite like with like: said, not hidden
         print(f"  WARNING: part of the controls did not score - fair histories {counted.get('null')} of {args.histories} "
-              f"(fewest seeds in one: {scored.get('null')} of {repetitions}), reorderings {counted.get('shuffled')} of "
-              f"{args.histories} (fewest seeds in one: {scored.get('shuffled')} of {repetitions}); the bounds are made "
-              f"from what scored")
+              f"(fewest seeds in one: {scored.get('null')} of {read_on}), reorderings {counted.get('shuffled')} of "
+              f"{args.reorderings} (fewest seeds in one: {scored.get('shuffled')} of {read_on}); the rank and the "
+              f"bound are made from what scored")
     if verdict["status"] == "within" and verdict.get("smallest_detected"):
         print(f"     {smallest_detected_line(verdict['smallest_detected'])}")
     for test in (record["direct_tests"] or {}).get("tests", []):

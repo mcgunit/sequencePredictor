@@ -146,7 +146,7 @@ Class 1 = real historical draws
 ```
 
 ```
-python3 RandomnessDiscrimination.py -g lotto,pick3,euromillions -w 10 -n 20 --histories 20 --draws 1000
+python3 RandomnessDiscrimination.py -g lotto,pick3,euromillions -w 10 -n 20 --histories 39 --reorderings 20 --draws 1000
 ```
 
 ### Features, suite and split
@@ -166,42 +166,45 @@ One AUC cannot be read on its own, so every run measures three comparisons throu
 | Comparison | Role |
 |---|---|
 | real vs synthetic | the question: the real history against the fair history of every seed |
-| synthetic vs synthetic | the null band: 20 other fair histories (`--histories`), each against the fair history of every seed. The true answer is 0.5 |
-| shuffled vs synthetic | the marginals control: 20 reorderings of the real draws, each against the fair history of every seed. Frequencies survive, time order does not |
+| synthetic vs synthetic | the null band: 39 other fair histories (`--histories`), each against the fair history of every seed. The true answer is 0.5 |
+| shuffled vs synthetic | the marginals control: 20 reorderings of the real draws (`--reorderings`), each against the fair history of every seed. Frequencies survive, time order does not |
 
 The number of a comparison is the suite's best 0.5 + |AUC - 0.5|: a classifier that ranks the held-out windows the wrong way round has told the two sources apart as well. The best of seven classifiers is biased upwards even when all seven are worthless, so the real comparison is held against the null comparison's own best-of-suite, never against the mean of its individual classifiers.
 
 A history is read on the mean of that number over the seeds. This holds for the real history, for every fair history of the null band and for every reordering alike.
 
-A game is 820 comparisons at 20 seeds and 20 histories. They run side by side, one process per core less two (`--jobs`), one thread each. The record does not depend on the number of processes.
+A game is 1,200 comparisons at 20 seeds, 39 fair histories and 20 reorderings. They run side by side, one process per core less two (`--jobs`), one thread each. The record does not depend on the number of processes.
 
 ### The verdict
 
-`compute_verdict` gives one of six statuses. All games are on pipeline 4 and verdict version 7:
+`compute_verdict` gives one of six statuses. All games are on pipeline 5 and verdict version 8:
 
 | Status | Meaning |
 |---|---|
 | `too few draws` | fewer held-out test windows (both classes together) than `q2.few_windows` |
-| `failed` | fewer than two seeds of the real history, two fair histories or two reorderings scored; no number is shown, and the run ends with an error code |
-| `above` | the real mean clears the null bound and the reorderings' bound |
-| `above band, not shuffled` | the real mean clears the null bound but not the reorderings'. The real draws differ from fair ones; whether their order adds to it, Q2 cannot tell |
-| `within` | the real mean is inside the null band |
+| `failed` | fewer than two seeds of the real history, 39 fair histories or two reorderings scored; no number is shown, and the run ends with an error code |
+| `above` | the real mean is above every fair history's and clears the reorderings' bound |
+| `above band, not shuffled` | the real mean is above every fair history's but does not clear the reorderings' bound. The real draws differ from fair ones; whether their order adds to it, Q2 cannot tell |
+| `within` | at least one fair history reads as high as the real one or higher |
 | `cannot be decided` | a bound the real mean is held against is not under the highest score there is, so no data could have passed it |
 
 The reorderings' bound carries a margin: the bound from their means plus two of that bound's standard errors (`SHUFFLED_MARGIN_SE`). The bound moves by about one standard error from one block of seeds to the next, so without the margin a real mean that sits on it changes label from week to week. The record keeps both figures (`shuffled_threshold`, what the real mean is held against, and `shuffled_threshold_plain`). Because of the margin an order pattern that only just clears the null bound reads *above band, not shuffled* as well.
 
 - **The power rule**: 250 held-out windows, both classes together. Neighbouring windows share all but one draw, so at window 10 these are 25 windows that share no draw, about 12 per class (`independent_windows_test`, `few_independent_windows`). The rule lives in `controlRules.json` at the repository root (`{"q2": {"few_windows": 250}}`), read by both `RandomnessDiscrimination.py` and `controls.js`. It is a property of the history's length, `--draws` and `--window`, fixed before any classifier runs. Games under the line keep running, so their numbers stay on the admin pages. Every record stores the `few_windows` it was judged by; a version 1 record, which stores none, is read by the current value.
-- **Like with like.** *Above* needs the real history's mean over the seeds to clear the mean of the fair histories' means + k sd. That is the one-sided 97.725% prediction bound for one more fair history read over the same seeds, with k = t(M-1) x sqrt(1 + 1/M) from the number of histories M: 2.43 at 10, 2.19 at 20. The reorderings' bound is worked out the same way from their means. `--histories` sets M for both (default 20, allowed 2 to 999).
-- **Why histories.** A mean over the seeds moves far less than a single comparison: over fair histories a single comparison has a standard deviation of 0.039 to 0.048, the mean over 20 seeds one of 0.011 to 0.015. A bound made from single comparisons is therefore far too high for a mean. Under that rule, in use until 30 December 2026, none of 200 fair histories passed the bound, where 2.3% should, and 35% of the planted histories at the 39 strengths around today's limits were found. The rule above finds 72% of the same histories.
-- **False alarms.** The bound aims at 2.3% of fair histories passing it by luck. Measured on 200 fair histories of the five lottery shapes at 20 seeds, 4.7% pass, give or take 0.7 (10 of 200 when the other 39 of a game shape make the bound). At 10 seeds it is 3.2%, within the noise of 2.3%. The means of fair histories are skewed to the right, and a bound from a mean and a standard deviation covers that tail too thinly. How many fair histories pass both bounds is not measured; with other fair histories in the place of the reorderings it is about 1%. A bound from ranks is exact by construction: the real history above every one of 39 fair histories passes in 1 of 40 and finds 68% of the same planted histories ([roadmap](roadmap.md#6-quantum-research-what-phases-q0-to-q4-still-need)).
-- **The rank.** The record also holds the real history's place among the others: how many fair histories, and how many reorderings, read at least as high (`null_histories_above`, `shuffled_histories_above`).
+- **The rank.** *Above* needs the real history's mean over the seeds to be above the mean of every one of the 39 fair histories, each read over the same seeds. A fair history that reads exactly as high counts against the real one. If the real history is one more draw of the fair generator, the 40 means can stand in any order with the same chance, so it is the highest of them 1 time in 40, whatever their spread or skew. `null_threshold` is the highest fair mean, `null_histories_above` the number of fair histories at or above the real one, `null_rank_p` that number plus one over the histories plus one (0.025 at best with 39).
+- **More fair histories.** `--histories` takes 39 to 999 (default 39); under 39 the rank cannot decide at 1 in 40. With m fair histories scored, (m + 1) // 40 - 1 of them may read at or above the real one: none up to 78, one from 79 to 118.
+- **The same seeds.** Both controls are read over the seeds on which the real history scored, and no other, and the real history's scores are read at the four decimals the controls are stored at. A fair history that lost a seed the real one has is a mean over fewer comparisons; that errs to the safe side.
+- **The reorderings' bound** is the mean of the reorderings' means + k sd: the one-sided 97.725% prediction bound for one more reordering read over the same seeds, with k = t(R-1) x sqrt(1 + 1/R) from the number of reorderings R (2.19 at 20), plus the margin above. `--reorderings` sets R (default 20, allowed 2 to 999).
+- **Why histories.** A mean over the seeds moves far less than a single comparison: over fair histories a single comparison has a standard deviation of 0.040 to 0.046, the mean over 20 seeds one of 0.011 to 0.015. A bound made from single comparisons is therefore far too high for a mean. Under that rule, in use until 30 December 2026, none of 200 fair histories passed the bound and 35% of the planted histories at the 39 strengths around today's limits were found.
+- **Why a rank.** The means of fair histories are skewed to the right (+0.3 to +1.0 over 120 fair histories per game shape). A bound from their mean and standard deviation, the rule of 30 December 2026, covers that tail too thinly: 3.9% of 600 fair histories pass it (3.4% to 4.9% by game shape) where 2.3% is aimed at. The rank assumes no shape. It finds 69% of the planted histories at the same 39 strengths, the bound it replaces 72%.
+- **What the 1 in 40 covers.** It is exact against the generator of the fair histories: the drawing rule for a lottery game, a matched random walk for a market game. A market that differs from that walk in its frequencies passes the first tick for that reason; the reorderings' bound is there for it. *Above* needs both ticks, so at most 1 fair history in 40 reads *above*. The level holds per game and per run: over the eleven games of a Sunday run a fair history passes the first tick about once in four Sundays (11 in 40), before the rule for too few draws.
 - **A run of weeks is not independent evidence.** The seeds change every week, the history does not: consecutive weeks read the same draws plus a few new ones, so a history that is high by luck stays high.
-- **The markets' scale** (version 5). A score stops at 1, so a mean plus standard deviations can end above it: on crypto the shuffled bound stood at 1.009. For the market games means and bounds are worked out on the logit of the scores, clipped at 0.999, and given back as AUCs.
+- **The markets' scale** (version 5). A score stops at 1, so a mean plus standard deviations can end above it: on crypto the shuffled bound stood at 1.009. For the market games means, the rank and the reorderings' bound are worked out on the logit of the scores, clipped at 0.999, and given back as AUCs.
 - **Seeds.** `-n` defaults to 20 (allowed 2 to 999); `--market-repetitions` overrides it for the market games when set.
 
-The record stores `version`, `pipeline`, `scale`, `status`, `undecidable`, `few_windows`, `windows_test`, `independent_windows_test`, `smallest_detected`, `seeds_inverted` (the seeds whose best AUC was under 0.5), `band_coverage`, `band_k`, `shuffled_k`, `null_threshold`, `null_threshold_se`, `shuffled_threshold`, `seeds_scored`, `histories_scored`, the real history's value per seed, each control history's mean (`per_history_null`, `per_history_shuffled`), the two ranks, `rule` and `power_rule`, and never a NaN. The two controls are stored as grids of AUCs, one row per history and one cell per seed. The record is written whole or not at all, so a stopped run leaves the record of the week before. `--reanalyze` recomputes the verdicts of saved records under the current rule without rerunning anything; such a record keeps its own pipeline number and is read by the version that belongs to it. Self-check: `RandomnessDiscrimination._self_check()` (in `npm test`).
+The record stores `version`, `pipeline`, `scale`, `status`, `undecidable`, `few_windows`, `windows_test`, `independent_windows_test`, `smallest_detected`, `seeds_inverted` (the seeds whose best AUC was under 0.5), `band_coverage`, `shuffled_k`, `null_threshold`, `rank_one_in`, `rank_allowed`, `null_rank_p`, `shuffled_threshold`, `seeds_scored`, `histories_scored`, the real history's value per seed, each control history's mean (`per_history_null`, `per_history_shuffled`), the count of fair histories and of reorderings at or above the real one, `rule` and `power_rule`, and never a NaN. `null_threshold_normal` keeps the bound of 30 December 2026 over the same fair histories as context; it decides nothing. `band_k` and `null_threshold_se` are empty: a rank has neither. The two controls are stored as grids of AUCs, one row per history and one cell per seed. The record is written whole or not at all, so a stopped run leaves the record of the week before. `--reanalyze` recomputes the verdicts of saved records under the current rule without rerunning anything; such a record keeps its own pipeline number and is read by the version that belongs to it. Self-check: `RandomnessDiscrimination._self_check()` (in `npm test`).
 
-**Series break.** Verdict version 4 and pipeline 2 (built 22 December 2026) apply from the first Sunday run on that code, for all eleven games. No mean, bound or threshold of a version 4 record is comparable with an earlier one, and a run of weeks in the readings starts again. All games break once more at pipeline 3, where the quantum models run at 0.2 instead of 1.0: the market games at version 5 (built 28 December 2026), the lottery games at version 6 (built 29 December 2026). All games break a third time at pipeline 4 and verdict version 7 (built 30 December 2026), where the bounds come from histories. An older record keeps its version, and the pages end a run of weeks where the version changes. A stored record or reading of an earlier week that read *above band, not shuffled* against a shuffled bound of 1 or more is shown as *cannot be decided*.
+**Series break.** Verdict version 4 and pipeline 2 (built 22 December 2026) apply from the first Sunday run on that code, for all eleven games. No mean, bound or threshold of a version 4 record is comparable with an earlier one, and a run of weeks in the readings starts again. All games break once more at pipeline 3, where the quantum models run at 0.2 instead of 1.0: the market games at version 5 (built 28 December 2026), the lottery games at version 6 (built 29 December 2026). All games break a third time at pipeline 4 and verdict version 7 (built 30 December 2026), where the bounds come from histories, and a fourth time at pipeline 5 and verdict version 8 (built 31 December 2026), where the null bound is a rank. An older record keeps its version, and the pages end a run of weeks where the version changes. A stored record or reading of an earlier week that read *above band, not shuffled* against a shuffled bound of 1 or more is shown as *cannot be decided*.
 
 ### The direct test on the size of moves (markets)
 
@@ -216,7 +219,7 @@ Beside Q2 a market record holds one direct test (`direct_tests`, `size_cluster_t
 
 *Within* means that no bias of the size this experiment can see was found. That size is measured with a planted control (`planted_record`, `power_table`): a fair history with a known bias goes through the same features, split, suite and verdict. The record carries the result for its own design (`smallest_detected`), and the Controls drawer prints it.
 
-The smallest planted bias found in 80% of the planted histories, with the full suite, 20 seeds and 20 fair histories as the Sunday run uses them (window 10, newest 1,000 draws, measured 30 December 2026):
+The smallest planted bias found in 80% of the planted histories, with the full suite, 20 seeds and 39 fair histories as the Sunday run uses them (window 10, newest 1,000 draws, read on 31 December 2026 from comparisons run on 30 December):
 
 | Game | Frequency: five numbers (Pick3 and Joker+: one value per slot) this many times as likely | Serial: this share of the draws keeps two numbers of the draw before (Pick3 and Joker+: repeats it in one slot) |
 |---|---|---|
@@ -227,16 +230,16 @@ The smallest planted bias found in 80% of the planted histories, with the full s
 | Joker+ | 1.5 | 0.35 |
 
 - A weaker bias reads *within* too. *Within* is therefore no proof of randomness.
-- Each strength was tried on ten planted histories, against bounds made from 20 of 40 fair histories, so a figure is one step of the ladder wide. Three edges are flat: Pick3's serial plant at 0.15 and Lotto's frequency plant at 1.35 are found in 79 to 80%, and Joker+'s serial plant in 75% at 0.25 and 78% at 0.2.
-- Under the rule in use until 30 December 2026 the figures were 1.75 and 0.35 for Lotto, 2 and 0.25 for EuroMillions, 1.5 and 0.75 for Keno, 1.75 and 0.2 for Pick3, 1.75 and 0.35 for Joker+.
-- With 10 seeds instead of 20 the table is the same within one step (Pick3 1.75, Joker+ 0.25), and 68% of the planted histories at the edge are found instead of 72%.
-- The reorderings were tried on 14 histories, at 10 seeds and 20 reorderings. A serial plant at 0.25 (Lotto, Joker+) or 0.2 (EuroMillions) reads `above` in two of two histories. A frequency plant of 1.75 reads `above band, not shuffled` (Lotto and Pick3, one history each). A fair history reads `within` (Lotto and Pick3, one each). Below the figure the label is not reliable: Keno's serial plant at 0.5 reads `within` twice, and Pick3's at 0.15 reads `within` once and `above band, not shuffled` once.
+- Each strength was tried on ten planted histories, against the highest of 39 fair histories drawn from 120, so a figure is one step of the ladder wide. Pick3's frequency plant at 1.5 stands on the line itself (80%). These edges are flat: Pick3's serial plant at 0.15 is found in 77%, Keno's at 0.5 in 75%, and Joker+'s in 73% at 0.25 and 77% at 0.2.
+- A Lotto history in which one draw in ten keeps two numbers of the draw before is found in 7% of the cases, one in which five numbers are 1.35 times as likely in 48%.
+- The bound of 30 December 2026 gave the same table. Under the rule in use until then the figures were 1.75 and 0.35 for Lotto, 2 and 0.25 for EuroMillions, 1.5 and 0.75 for Keno, 1.75 and 0.2 for Pick3, 1.75 and 0.35 for Joker+.
+- The reorderings were tried on 14 histories, at 10 seeds and 20 reorderings (measured 30 December 2026, against the null bound of then). A serial plant at 0.25 (Lotto, Joker+) or 0.2 (EuroMillions) reads `above` in two of two histories. A frequency plant of 1.75 reads `above band, not shuffled` (Lotto and Pick3, one history each). A fair history reads `within` (Lotto and Pick3, one each). Below the figure the label is not reliable: Keno's serial plant at 0.5 reads `within` twice, and Pick3's at 0.15 reads `within` once and `above band, not shuffled` once.
 - The quantum models add no power to the verdict (measured 29 December 2026, under the rule of then): on their own they see weaker plants at 0.2 than at 1.0, but the classical models see more. The classical suite alone is not measured under the current rule, so a record of a run with `--skip-quantum` carries no figure.
 - Keno's serial figure is large partly because of its unit: keeping 2 of 20 numbers moves the expected repeats only from 5.7 to 6.8.
 - EuroDreams, Vikinglotto and the market games are not measured in this way, and neither is any other window or number of draws; their records say so. On the markets a smaller trial planted an order (one slot repeated on 40% of the days; measured 28 December 2026, under the rule of then): shares read `above` in 4 of 4 histories, crypto in 1 of 4. Q2's silence about the order of crypto's days is therefore no evidence.
 - The figures hold for this pipeline only. A change to the features, the split, the suite or the verdict needs a new measurement.
 
-Q2 is a broad check with little power. Exact tests on the same draws see far smaller effects: a Lotto history in which one draw in ten keeps two numbers of the draw before is found here in about a quarter of ten planted histories, while counting those repeats gives z = 6.5. They are the next research build ([roadmap](roadmap.md#next-research-build-exact-randomness-tests-and-a-forward-ledger)); a lottery record holds an empty place for them (`direct_tests`).
+Q2 is a broad check with little power. Exact tests on the same draws see far smaller effects: a Lotto history in which one draw in ten keeps two numbers of the draw before is found here in 7% of the cases, while counting those repeats gives z = 6.5. They are the next research build ([roadmap](roadmap.md#next-research-build-exact-randomness-tests-and-a-forward-ledger)); a lottery record holds an empty place for them (`direct_tests`).
 
 ### What a Q2 result may be read as
 
@@ -479,7 +482,7 @@ The scheduler's Sunday plan (*Weekly control experiments*) starts when Sunday's 
 | Job | Script and arguments | Cadence |
 |---|---|---|
 | Null histories (Q0 band, context) | `NullControls.py`, all eleven games, `-m both -n 3 --market-repetitions 5 --seed weekly -d 120` | first Sunday of the month |
-| Randomness discrimination (Q2) | `RandomnessDiscrimination.py`, all eleven games, `-w 10 -n 20 --histories 20 --seed weekly` | weekly |
+| Randomness discrimination (Q2) | `RandomnessDiscrimination.py`, all eleven games, `-w 10 -n 20 --histories 39 --reorderings 20 --seed weekly` | weekly |
 | Feature control | `IrrelevantFeatureControl.py`, all eleven games, `-r 3 -k 3 --seed weekly` | weekly |
 | Market rows | `MarketRows.py -g crypto,shares,cryptoweek,sharesweek -d 250` (see [markets](markets.md)) | weekly |
 

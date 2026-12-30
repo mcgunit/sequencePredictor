@@ -195,6 +195,47 @@ ok(readings.main(['--controls', controlsDir, '--sunday', '2026-10-18', '--databa
     && said7.some((l) => l.includes('Q2 failed - vs - (shuffled -, 20 seeds, 1 fair history, 496 test windows, rule 7)'))
     && said7.some((l) => l.includes('Q2 above band, not shuffled 0.691 vs 0.662±0.016 (shuffled 0.625, bound 0.763, 20 seeds, 496 test windows, rule 2)')),
     `the CLI line under rule 7 names the fair histories, an older record's line is as it was: ${said7.filter((l) => /^ {2}(lotto|crypto|keno|shares):/.test(l)).map((l) => l.replace(/Q0.*?\| /, '').replace(/ \| FC.*/, '')).join(' / ')}`);
+
+  // verdict rule 8 (2026-12-31): the null bound is a rank among the fair histories - the reading keeps the deciding
+  // number (how many read at or above the real one, and how many may) and the reorderings' own count; the threshold
+  // has no error, so the CLI line writes none. The week before stands under rule 7: a series break
+  const rule8 = rule7.rule8;
+  const dir8 = path.join(tmp, 'controls8');
+  ['results', 'discrimination', 'features', 'markets'].forEach((d) => fs.mkdirSync(path.join(dir8, d), { recursive: true }));
+  write(dir8, 'discrimination/lotto-w10.json', rule8.lottery({}, '2027-01-10T08:19:18'));
+  write(dir8, 'discrimination/crypto-w10.json', rule8.market({}, '2027-01-10T10:56:55'));
+  write(dir8, 'discrimination/keno-w10.json', { ...rule8.failed({}), game: 'keno', generated_at: '2027-01-10T09:02:11' });
+  write(dir8, 'discrimination/pick3-w10.json', { ...rule8.lottery({ status: 'above', histories_scored: { null: 79, shuffled: 20 }, real_max_of_suite_mean: 0.6262, null_threshold: 0.6207, rank_allowed: 1,
+    null_histories_above: 1, null_rank_p: 0.025, above_null_band: true, survives_marginals_control: true }, '2027-01-10T09:40:00'), game: 'pick3' });
+  write(dir8, 'discrimination/shares-w10.json', JSON.parse(fs.readFileSync(path.join(controlsDir, 'discrimination/shares-w10.json'), 'utf-8')));
+  const reading8 = readings.buildReading({ controlsDir: dir8, databaseDir, sunday: '2027-01-10', now: new Date('2027-01-10T21:00:00Z') });
+  const [l8, c8, k8] = [reading8.games.lotto.q2, reading8.games.crypto.q2, reading8.games.keno.q2];
+  ok(JSON.stringify(l8) === '{"status":"within","rule":8,"real":0.62,"shuffled":0.583,"shuffledThreshold":0.624,"threshold":0.63,"thresholdSe":null,"seeds":20,"windowsTest":496,"window":10,'
+    + '"drawsUsed":1000,"at":"2027-01-10T08:19:18Z","histories":39,"reorderings":20,"fairAbove":2,"rankAllowed":0,"rankOneIn":40}', `rule 8 in a reading, a lottery game within with 2 fair histories above: ${JSON.stringify(l8)}`);
+  ok(c8.status === 'above' && c8.rule === 8 && c8.threshold === 0.839 && c8.thresholdSe === null && c8.histories === 39 && c8.reorderings === 20 && c8.fairAbove === 0 && c8.rankAllowed === 0
+    && c8.direct.clusters === true && k8.status === 'failed' && k8.histories === 38 && k8.threshold === null && k8.rankAllowed === null && k8.fairAbove === null,
+    `rule 8 in a reading, a market above and a failed run with 38 fair histories: ${JSON.stringify([c8.status, c8.fairAbove, k8.status, k8.histories])}`);
+  ok(!('rankAllowed' in l7) && !('reorderings' in l7) && !('fairAbove' in c7) && !('rankAllowed' in reading8.games.shares.q2) && !('histories' in reading8.games.shares.q2),
+    'a record of rule 7 or older has no rule-8 key in a reading');
+  const out8 = path.join(tmp, 'readings8');
+  const week7 = JSON.parse(JSON.stringify(reading7));
+  week7.games.pick3 = JSON.parse(JSON.stringify(week7.games.lotto));
+  readings.writeReading(week7, { outDir: out8 });
+  readings.writeReading(reading8, { outDir: out8 });
+  const stored8 = admin.loadReadings(out8);
+  ok(stored8.sundays.join() === '2027-01-03,2027-01-10' && stored8.bySunday.get('2027-01-10').games.lotto.q2.fairAbove === 2, 'a reading with rule-8 records is written and read back');
+  const [sl8, sc8] = [admin.streakOf(stored8, 'lotto', 'q2', reading8.games.lotto), admin.streakOf(stored8, 'crypto', 'q2', reading8.games.crypto)];
+  ok(sl8.weeks === 1 && sl8.changed === false && sl8.ruleChanged === true && sl8.lastRule === 7 && sl8.rule === 8 && sc8.weeks === 1 && sc8.changed === false && sc8.ruleChanged === true
+    && sc8.lastRule === 7 && sc8.rule === 8, `the series break in the stored readings, 7 -> 8: ${JSON.stringify([sl8, sc8])}`);
+  const said8 = [];
+  ok(readings.main(['--controls', dir8, '--sunday', '2027-01-10', '--database', databaseDir, '--out', path.join(tmp, 'cli8')], (l) => said8.push(l), (l) => said8.push(l)) === 0
+    && said8.some((l) => l.includes('Q2 within 0.620 vs 0.630 (shuffled 0.583, bound 0.624, 20 seeds, 2 of 39 fair histories at or above (0 allowed), 20 reorderings, 496 test windows, rule 8)'))
+    && said8.some((l) => l.includes('Q2 above 0.975 vs 0.839 (shuffled 0.836, bound 0.901, 20 seeds, 0 of 39 fair histories at or above (0 allowed), 20 reorderings, 496 test windows, rule 8)'))
+    && said8.some((l) => l.includes('Q2 failed - vs - (shuffled -, 20 seeds, - of 38 fair histories at or above (- allowed), 20 reorderings, 496 test windows, rule 8)'))
+    && said8.some((l) => l.includes('Q2 above 0.626 vs 0.621 (shuffled 0.583, bound 0.624, 20 seeds, 1 of 79 fair histories at or above (1 allowed), 20 reorderings, 496 test windows, rule 8)'))
+    && said8.some((l) => l.includes('Q2 above band, not shuffled 0.691 vs 0.662±0.016 (shuffled 0.625, bound 0.763, 20 seeds, 496 test windows, rule 2)'))
+    && !said8.some((l) => /NaN|undefined|null|±-|± -/.test(l)),
+    `the CLI line under rule 8 names the rank and the reorderings and writes no ±: ${said8.filter((l) => /^ {2}(lotto|crypto|keno|pick3|shares):/.test(l)).map((l) => l.replace(/Q0.*?\| /, '').replace(/ \| FC.*/, '')).join(' / ')}`);
 }
 ok(readings.main(['--controls', controlsDir, '--sunday', '2026-10-17'], () => {}, (l) => complained.push(l)) === 2 && /not a Sunday/.test(complained[complained.length - 1]), 'a day that is not a Sunday is refused');
 ok(readings.main(['--sunday', '2026-10-18'], () => {}, (l) => complained.push(l)) === 2 && readings.main(['--controls', controlsDir, '--sunday', '2026-10-18', '--force'], () => {}, (l) => complained.push(l)) === 2

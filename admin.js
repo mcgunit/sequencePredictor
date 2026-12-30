@@ -374,13 +374,19 @@ function q2DrawsUsed(record, window) {
 }
 // status: controls.describeDiscrimination's - a record's own from 1 Nov 2026 on (verdict version 2), an older one's
 // derived from its flags - with 'failed' for a run where a comparison scored fewer than 2 seeds (rule 7: fewer than 2
-// real seeds, fair histories or reorderings), never read as within.
+// real seeds, fair histories or reorderings; rule 8: fewer than 2 real seeds, 39 fair histories or 2 reorderings),
+// never read as within.
 // rule: the verdict version it was read under (1 = mean + 2 sd of 3 seeds, 5 for the markets; 2 = the bounds from the
-// seed count; 7, decided 2026-12-30 = the bounds from histories read as the real one is). minWindows: the test windows
+// seed count; 7, decided 2026-12-30 = the bounds from histories read as the real one is; 8, decided 2026-12-31 = the
+// null bound a rank among the fair histories). minWindows: the test windows
 // the record was judged by - fewer read "too few draws" (fewWindows).
 // thresholdSe, shuffledThreshold and bandK (the k of the null bound) come with a version-2 record only, null before.
-// histories (rule 7 only, 2026-12-30): the fair histories the null bound was made from, each read over the same seeds
+// histories (rule 7 on, 2026-12-30): the fair histories the null bound was made from, each read over the same seeds
 // as the real one - the threshold is then the bound for one further fair history, and bandK comes from this count.
+// Rule 8 (2026-12-31, the rank among fair histories): the threshold is the fair history mean the real one must be
+// above - no k and no standard error, so bandK and thresholdSe are null - and four keys come with it: reorderings (the
+// shuffled bound's own count), fairAbove (the fair histories at or above the real one: the deciding number),
+// rankAllowed (how many may be, 0 at 39 histories) and rankOneIn (40: one fair history in that many passes by luck).
 function q2Of(record) {
   if (!record) return null;
   const d = controls.describeDiscrimination(record);
@@ -393,6 +399,7 @@ function q2Of(record) {
     // a market's direct test on the size of moves (2026-12-28), only when the record has one
     ...(d.direct ? { direct: d.direct } : {}),
     ...(d.grid ? { histories: d.grid.histories.null } : {}),
+    ...(d.rank ? { reorderings: d.grid.histories.shuffled, fairAbove: d.grid.above.null, rankAllowed: d.rank.allowed, rankOneIn: d.rank.oneIn } : {}),
   };
 }
 
@@ -598,7 +605,11 @@ function controlsOverview(inputs, report, now = new Date()) {
           + 'fixed by the history before the run; cannot be decided when a bound is not under 1, the highest score there is; failed when a comparison scored fewer than 2 seeds. '
           + 'Rule 5, the markets from 28 Dec 2026 on: the same on the logit scale. Rule 6, the lottery games from 29 Dec 2026 on: rule 4 with the quantum models at the width the served rows use. '
           + 'Rule 7, every game from 30 Dec 2026 on: both bounds from histories read as the real one is (M fair histories and M reorderings, each over the same seeds), '
-          + 'where a mean over seeds was held against the bound for a single run; failed there on fewer than 2 real seeds, fair histories or reorderings scored' },
+          + 'where a mean over seeds was held against the bound for a single run; failed there on fewer than 2 real seeds, fair histories or reorderings scored. '
+          // 2026-12-31: the null bound from ranks, exact whatever the spread of the fair histories' means
+          + 'Rule 8, every game from 31 Dec 2026 on: the real history must score above every one of the 39 fair histories read over the same seeds, so 1 fair history in 40 passes by luck, exactly '
+          + '(above all but 1 from 79 fair histories on); the reorderings\' bound as in rule 7 (mean + k sd + 2 standard errors, over 20 reorderings); '
+          + 'failed there on fewer than 2 real seeds, 39 fair histories or 2 reorderings scored' },
       fc: { share: "the noise columns' share of training importance", chanceShare: 'noise columns / (base-model columns + noise columns)',
         auc: '[held-out AUC without noise, with noise]', variants: Object.fromEntries(Object.entries(VARIANT_CODE).map(([k, c]) => [c, controls.VARIANT_LABELS[k] || k])) },
       rows: { score: 'mean log-score difference per draw against the reference (GARCH) and uniform, 95% interval', pnl: 'left out: price units' },
@@ -673,7 +684,10 @@ function q2Full(rec) {
       // side, how many read at least as high as the real mean, and each history's mean over the seeds (perSeed.null
       // and perSeed.shuffled are empty there); seedsScored.null and .shuffled: the fewest seeds scored in one history
       ...(d.grid ? { historiesScored: d.grid.histories, historiesAbove: d.grid.above,
-        perHistory: { null: d.grid.perHistory.null.map(r4), shuffled: d.grid.perHistory.shuffled.map(r4) } } : {}) };
+        perHistory: { null: d.grid.perHistory.null.map(r4), shuffled: d.grid.perHistory.shuffled.map(r4) } } : {}),
+      // rule 8 (2026-12-31): the real history's rank among the fair ones as a share, (1 + fairAbove) / (histories + 1),
+      // and rule 7's bound over the same means - context, never deciding
+      ...(d.rank ? { rankP: r4(d.rank.p), thresholdNormal: r4(d.rank.normal) } : {}) };
   }
   return q2;
 }
@@ -1326,7 +1340,10 @@ function readingOf(game, input, report) {
       thresholdSe: v.thresholdSe, seeds: v.seeds, windowsTest: v.windowsTest, window: v.window, drawsUsed: v.drawsUsed, at: v.at,
       ...(v.direct ? { direct: v.direct } : {}),
       // rule 7 (2026-12-30): the fair histories the bound was made from
-      ...(v.histories !== undefined ? { histories: v.histories } : {}) };
+      ...(v.histories !== undefined ? { histories: v.histories } : {}),
+      // rule 8 (2026-12-31): the deciding number - the fair histories at or above the real one, and how many may be -
+      // with the reorderings behind the shuffled bound
+      ...(v.rankAllowed !== undefined ? { reorderings: v.reorderings, fairAbove: v.fairAbove, rankAllowed: v.rankAllowed, rankOneIn: v.rankOneIn } : {}) };
   });
   const fc = guarded(errors, 'fc', () => {
     if (!input.fc) return null;
@@ -1463,7 +1480,8 @@ function streakOf(stored, game, part, entry) {
   // is another measurement - 3 seeds (5 for the markets) and a 0.8 ceiling, against 20 seeds and the windows rule from
   // 1 Nov 2026 - so the run of weeks stops there, and the change of rule is said apart (ruleChanged, with the rule and
   // the seeds of the week before), whether or not the status changed with it. Rule 7 (2026-12-30) is such a break for
-  // every game: the bounds are for one more fair history, where the weeks before held a mean against the bound for one run
+  // every game: the bounds are for one more fair history, where the weeks before held a mean against the bound for one run.
+  // Rule 8 (2026-12-31) is one too, after rule 7 as after an older rule: the null bound is a rank among fair histories
   const ruleOf = (x) => num(x && x.q2 && x.q2.rule) || 1;
   const sameRule = (day) => part !== 'q2' || ruleOf(storedPart(stored, day, game, part)) === ruleOf(entry);
   let weeks = 1;

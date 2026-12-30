@@ -691,7 +691,8 @@ function MatrixCard({ d, onOpen }: { d: WeekView; onOpen: (g: string) => void })
           rows confirmed and followed in the stored readings (a reading from before 1 Nov 2026 read the old band rule), and the line under it names the
           rows where today&apos;s report differs. jokerplus, pick3 and keno rank on profit and are tested on hits here, outside the tile. Q2: its status, the real AUC against
           the threshold and its seeds (from rule 7 on, 30 Dec 2026, with the fair histories the threshold comes from), or its test windows when there are too
-          few; failed when a comparison scored under 2 seeds (rule 7: under 2 real seeds, fair histories or reorderings); the first week under a new verdict
+          few; failed when a comparison scored under 2 seeds (rule 7: under 2 real seeds, fair histories or reorderings; rule 8, 31 Dec 2026: under 2
+          real seeds, 39 fair histories or 2 reorderings); the first week under a new verdict
           rule, that the week before was read under the old one. Feature control: the variants that fit the noise columns (a
           bad sign), are inconclusive, or ignore the noise. Market rows: the rows that beat the reference, and the reference against uniform, over the scored
           window. Gates: replaced · kept · reverted on the newest weekend.

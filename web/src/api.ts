@@ -753,7 +753,7 @@ export interface Q0 {
   bandUnreadable: boolean; // no band: a NullControls record is there but did not load
 }
 // failed: a comparison scored fewer than 2 seeds, so the run has no band (never read as within); under rule 7 fewer than
-// 2 real seeds, fair histories or reorderings
+// 2 real seeds, fair histories or reorderings; under rule 8 fewer than 2 real seeds, 39 fair histories or 2 reorderings
 // cannot be decided (2026-12-28): a bound the real mean was held against is not under the highest score there is
 export type Q2Status = 'above' | 'within' | 'too few draws' | 'above band, not shuffled' | 'cannot be decided' | 'failed';
 // a market game's direct test beside Q2 (2026-12-28): does the size of moves cluster from one day or week to the next. size:
@@ -770,16 +770,23 @@ export interface SizeCluster {
 export interface Q2 {
   status: Q2Status;
   // the verdict version it was read under: 1 = mean + 2 sd of 3 seeds (to 25 Oct 2026), 2 = bounds from the seed count,
-  // 7 (2026-12-30) = bounds from histories read as the real one is
+  // 7 (2026-12-30) = bounds from histories read as the real one is, 8 (2026-12-31) = the null bound a rank among them
   rule: number;
   real: number | null;
   threshold: number | null;
-  thresholdSe: number | null; // the threshold's own standard error (rule 2 only)
+  thresholdSe: number | null; // the threshold's own standard error (rules 2 to 7; a rank has none: null under rule 8)
   shuffled: number | null;
   shuffledThreshold: number | null; // the shuffled control's own bound (rule 2 only)
-  bandK: number | null; // k of the null bound, mean + k sd: from the seed count (rule 2 on), from the history count (rule 7)
+  bandK: number | null; // k of the null bound, mean + k sd: from the seed count (rule 2 on), from the history count (rule 7); null under rule 8
   seeds: number | null;
-  histories: number | null; // rule 7: the fair histories the threshold was made from, each read over the same seeds; null before
+  histories: number | null; // rule 7 on: the fair histories the threshold was made from, each read over the same seeds; null before
+  // rule 8 (2026-12-31), null before: the threshold is the fair history mean the real one must be above. reorderings:
+  // the shuffled bound's own count; fairAbove: the fair histories at or above the real one (the deciding number);
+  // rankAllowed: how many may be (0 at 39 histories); rankOneIn: one fair history in this many passes by luck (40)
+  reorderings: number | null;
+  fairAbove: number | null;
+  rankAllowed: number | null;
+  rankOneIn: number | null;
   windowsTest: number | null;
   fewWindows: boolean;
   minWindows: number | null; // the test windows the record was judged by: fewer read "too few draws"
@@ -883,7 +890,7 @@ export interface PartHistory {
   live: boolean;
   sinceReading: SinceReading | null;
   // Q2 only: the week before was read under another verdict rule (its rule and seeds), so the run of weeks starts again;
-  // now: this week's rule, named from rule 7 on (null before)
+  // now: this week's rule, named from rule 7 on (null before): 7 = bounds from histories, 8 = rank among fair histories
   ruleChanged: { rule: number; seeds: number | null; now: number | null } | null;
 }
 export interface GameHistory {
@@ -948,7 +955,7 @@ export interface ControlTiles {
     of: number;
     aboveGames: string[];
     tooFewGames: string[];
-    failedGames: string[]; // a run where a comparison scored fewer than 2 seeds (rule 7: fewer than 2 real seeds, fair histories or reorderings): no reading
+    failedGames: string[]; // a run where a comparison scored fewer than 2 seeds (rule 7: fewer than 2 real seeds, fair histories or reorderings; rule 8: 2 real seeds, 39 fair histories or 2 reorderings): no reading
     seeds: Record<string, number[]>;
     missing: string[];
     unreadable: string[];
@@ -1014,6 +1021,10 @@ export interface Q2Full extends Q2 {
   historiesScored: { null: number | null; shuffled: number | null } | null;
   historiesAbove: { null: number | null; shuffled: number | null } | null;
   perHistory: { null: number[]; shuffled: number[] } | null;
+  // rule 8 (2026-12-31), null before: the real history's rank as a share, (1 + fairAbove) / (histories + 1), and rule
+  // 7's bound over the same means - context, never deciding, and not shown
+  rankP: number | null;
+  thresholdNormal: number | null;
   independentWindows: number | null; // the held-out windows that share no draw (rule 4)
   sees: Q2Sees | null; // what a "within" rules out (rule 4; null: not measured for this game)
   aboveBand: boolean;
@@ -2087,6 +2098,10 @@ function q2Of(v: unknown): Q2 | null {
     bandK: opt(r.bandK),
     seeds: opt(r.seeds),
     histories: opt(r.histories),
+    reorderings: opt(r.reorderings),
+    fairAbove: opt(r.fairAbove),
+    rankAllowed: opt(r.rankAllowed),
+    rankOneIn: opt(r.rankOneIn),
     windowsTest: opt(r.windowsTest),
     fewWindows: bool(r.fewWindows),
     minWindows: opt(r.minWindows),
@@ -2306,6 +2321,7 @@ function normControlsGame(raw: unknown, game: string): ControlsGameView {
       historiesScored: has(x.historiesScored) ? { null: opt(o(x.historiesScored).null), shuffled: opt(o(x.historiesScored).shuffled) } : null,
       historiesAbove: has(x.historiesAbove) ? { null: opt(o(x.historiesAbove).null), shuffled: opt(o(x.historiesAbove).shuffled) } : null,
       perHistory: has(x.perHistory) ? { null: nums(o(x.perHistory).null), shuffled: nums(o(x.perHistory).shuffled) } : null,
+      rankP: opt(x.rankP), thresholdNormal: opt(x.thresholdNormal),
       independentWindows: opt(x.independentWindows), sees: q2SeesOf(x.sees),
       aboveBand: bool(x.aboveBand), survivesShuffled: bool(x.survivesShuffled), scale: x.scale === 'logit' ? 'logit' : 'auc',
     };
