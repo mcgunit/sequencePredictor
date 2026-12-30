@@ -10,5 +10,8 @@
   "window_size": 16,
   "num_heads": 8,
   "key_dim": 16,
+  "embedding_input_dim": 70,
+  "positional": false,
+  "reader_method": "2026-12-28",
   "weightsVersion": 2
 }

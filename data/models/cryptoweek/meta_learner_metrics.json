@@ -1,8 +1,8 @@
 {
   "game": "cryptoweek",
-  "trained_at": "2026-12-26T23:25:31.733571+00:00",
+  "trained_at": "2026-12-29T16:15:29.634865+00:00",
   "days": 300,
-  "table_days": 120,
+  "table_days": 121,
   "lockbox": {
     "from": "2025-12-01",
     "to": "2026-02-28",
@@ -23,17 +23,17 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.125,
-          0.125,
-          0.1667,
-          0.2083,
-          0.1667
+          0.12,
+          0.16,
+          0.2,
+          0.2,
+          0.2
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1583,
-        "argmax_profit_per_day": -0.7292,
+        "mean_top1": 0.176,
+        "argmax_profit_per_day": -0.592,
         "train_days": 96,
-        "test_days": 24
+        "test_days": 25
       }
     },
     "cryptoweek (v2)": {
@@ -41,17 +41,17 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.125,
-          0.0833,
-          0.1667,
-          0.1667,
-          0.125
+          0.16,
+          0.0,
+          0.12,
+          0.12,
+          0.12
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.1333,
-        "argmax_profit_per_day": -0.9,
+        "mean_top1": 0.104,
+        "argmax_profit_per_day": -1.012,
         "train_days": 96,
-        "test_days": 24
+        "test_days": 25
       }
     },
     "cryptoweek (quantum kernel)": {
@@ -59,57 +59,57 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.0417,
-          0.0833,
-          0.0833,
-          0.1667,
-          0.0833
+          0.16,
+          0.24,
+          0.12,
+          0.16,
+          0.2
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.0917,
-        "argmax_profit_per_day": -0.5833,
+        "mean_top1": 0.176,
+        "argmax_profit_per_day": -0.492,
         "train_days": 96,
-        "test_days": 24
+        "test_days": 25
       },
       "calibration": {
         "positions": [
           {
             "source": "decision sigmoid",
-            "rows": 240,
+            "rows": 242,
             "positives": 24,
-            "fitted_slope": 0.02038189352387476,
+            "fitted_slope": 0.03417081051179092,
             "inverted": false,
             "flat": false
           },
           {
             "source": "decision sigmoid",
-            "rows": 240,
+            "rows": 242,
             "positives": 24,
-            "fitted_slope": 0.016289526114128716,
+            "fitted_slope": 0.6217389958470964,
             "inverted": false,
             "flat": false
           },
           {
             "source": "decision sigmoid",
-            "rows": 240,
+            "rows": 242,
             "positives": 24,
-            "fitted_slope": 0.005701594487288253,
+            "fitted_slope": 0.7014392424635048,
             "inverted": false,
             "flat": false
           },
           {
             "source": "decision sigmoid",
-            "rows": 240,
+            "rows": 242,
             "positives": 24,
-            "fitted_slope": 0.2566181535270435,
+            "fitted_slope": 0.37201784437767893,
             "inverted": false,
             "flat": false
           },
           {
             "source": "decision sigmoid",
-            "rows": 240,
+            "rows": 242,
             "positives": 24,
-            "fitted_slope": 0.27422203168274134,
+            "fitted_slope": 0.6326235569726043,
             "inverted": false,
             "flat": false
           }
@@ -121,17 +121,17 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.125,
-          0.125,
-          0.0417,
-          0.0833,
-          0.25
+          0.2,
+          0.12,
+          0.2,
+          0.2,
+          0.16
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.125,
-        "argmax_profit_per_day": -0.7042,
+        "mean_top1": 0.176,
+        "argmax_profit_per_day": -0.408,
         "train_days": 96,
-        "test_days": 24
+        "test_days": 25
       }
     },
     "cryptoweek (classical svm)": {
@@ -139,57 +139,57 @@
       "positional": true,
       "metrics": {
         "per_position_top1": [
-          0.0833,
-          0.125,
-          0.2083,
-          0.1667,
-          0.2917
+          0.2,
+          0.16,
+          0.2,
+          0.16,
+          0.2
         ],
         "chance_top1": 0.1,
-        "mean_top1": 0.175,
-        "argmax_profit_per_day": -0.3333,
+        "mean_top1": 0.184,
+        "argmax_profit_per_day": -0.18,
         "train_days": 96,
-        "test_days": 24
+        "test_days": 25
       },
       "calibration": {
         "positions": [
           {
             "source": "decision sigmoid",
-            "rows": 240,
+            "rows": 242,
             "positives": 24,
-            "fitted_slope": -0.16322146538575222,
+            "fitted_slope": -0.03680018811695394,
             "inverted": true,
             "flat": false
           },
           {
             "source": "decision sigmoid",
-            "rows": 240,
+            "rows": 242,
             "positives": 24,
-            "fitted_slope": 0.10068816560689119,
+            "fitted_slope": 0.35401873572640996,
             "inverted": false,
             "flat": false
           },
           {
             "source": "decision sigmoid",
-            "rows": 240,
+            "rows": 242,
             "positives": 24,
-            "fitted_slope": 0.5312459141442804,
+            "fitted_slope": 0.7930387630176268,
             "inverted": false,
             "flat": false
           },
           {
             "source": "decision sigmoid",
-            "rows": 240,
+            "rows": 242,
             "positives": 24,
-            "fitted_slope": 0.32136290196519807,
+            "fitted_slope": 0.43595818091642563,
             "inverted": false,
             "flat": false
           },
           {
             "source": "decision sigmoid",
-            "rows": 240,
+            "rows": 242,
             "positives": 24,
-            "fitted_slope": 0.671536796820768,
+            "fitted_slope": 0.6808796130744899,
             "inverted": false,
             "flat": false
           }

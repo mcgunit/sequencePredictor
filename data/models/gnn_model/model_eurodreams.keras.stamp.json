@@ -1,8 +1,9 @@
 {
-  "fittedThrough": "2026-12-24",
-  "freshStart": "2026-12-24",
-  "cumulativeEpochs": 71,
+  "fittedThrough": "2026-12-28",
+  "freshStart": "2026-12-28",
+  "cumulativeEpochs": 61,
   "runs": 1,
-  "epochs": 71,
-  "savedAt": "2026-12-25T05:02:50+00:00"
+  "aboveCounts": 0,
+  "epochs": 61,
+  "savedAt": "2026-12-29T05:02:55+00:00"
 }
