@@ -27,8 +27,10 @@ Since 21 Dec 2026:
   special_learning_check
                         src/LearningCheck.learning_check with the masked windows left out of the special head:
                         its training frequencies are those of the windows it trained on, and the validation
-                        windows read are those whose special target counts. Without masked windows it is
-                        learning_check itself.
+                        windows read are those whose special target counts, oldest first. So the reading of the
+                        special numbers (specialReading, 2026-12-29) never scores a masked window; the main
+                        numbers' own (inputReading) reads the same windows as before. Without masked windows it
+                        is learning_check itself.
 
     python3 -m src.SpecialEraTargets     # self-check (TensorFlow on CPU, about a minute)
 """
@@ -311,6 +313,44 @@ def _self_check():
                                   (np.full((len(y_val), 1, 5), 0.2), y[train_keep][:, 6:], y_val[:, 6:], 0.05)])
         assert got == want, (got, want)
         assert learning_check(Fixed(), X_mixed, y, mixed_val, 6) is None, "unmasked, a viking of 8 breaks the check"
+
+        # 4b. the reading of the special numbers (2026-12-29) over masked windows among the validation windows: the same
+        #     as with those windows never there - in their place in time, whatever the row said on them - and of the
+        #     special head, the main one's staying what it is on the same windows
+        import LearningCheck as lc
+        rng = np.random.default_rng(5)
+        vikings = np.zeros(400, dtype=int)
+        for t in range(1, 400):
+            vikings[t] = (vikings[t - 1] + 1) % 5 if rng.random() < 0.6 else rng.integers(0, 5)
+        mains = np.sort(np.argsort(rng.random((400, 48)), axis=1)[:, :6], axis=1)
+        rows_all = np.concatenate([mains, vikings[:, None]], axis=1)
+        keep = np.ones(400, dtype=bool)
+        keep[[3, 40, 310, 311, 333, 360]] = False
+        rows_all[~keep, 6] = 7                       # a viking of 8: no class of the head
+        special_out = np.full((400, 1, 5), 0.1)
+        special_out[np.arange(1, 400), 0, (vikings[:-1] + 1) % 5] = 0.6
+        special_out[~keep] = [0.96, 0.01, 0.01, 0.01, 0.01]
+        main_out = np.exp(rng.normal(0, 0.3, (400, 6, 48)))
+        main_out /= main_out.sum(axis=-1, keepdims=True)
+
+        class Table:
+            loss = {"main_output": special_loss(0.0), "special_output": special_loss(0.0)}
+
+            def predict(self, x, verbose=0):
+                return [main_out[np.asarray(x)[:, 0]], special_out[np.asarray(x)[:, 0]]]
+        where = np.arange(400)[:, None]
+        era = special_learning_check(Table(), where[300:], rows_all[:300], rows_all[300:], 6, keep[:300], keep[300:], label="self-check")
+        kept = np.arange(300, 400)[keep[300:]]
+        assert era["specialReading"] == lc.special_reading(special_out[kept], rows_all[:300][keep[:300]][:, 6:], rows_all[kept][:, 6:]), era
+        assert era["specialReading"]["reads"] is True and era["specialReading"]["draws"] == len(kept) == 96, era
+        assert era["inputReading"] == lc.input_reading(main_out[kept], rows_all[:300, :6], rows_all[kept, :6]) and era["inputReading"]["reads"] is False
+        # another order of the windows is another reading: what a row said before a draw is what it is held against
+        turned = lc.special_reading(special_out[kept[::-1]], rows_all[:300][keep[:300]][:, 6:], rows_all[kept[::-1]][:, 6:])
+        assert turned["z"] != era["specialReading"]["z"], turned
+        few = special_learning_check(Table(), where[300:], rows_all[:300], rows_all[300:], 6, keep[:300],
+                                     keep[300:] & (np.arange(100) < 21), label="self-check")
+        assert few["verdict"] == "unchecked" and few["specialReading"] is None, few
+        assert got["specialReading"]["z"] == 0.0, "one output on every window reads exactly 0"
         trained = special_learning_check(Fixed(), X_val[:0], y, y_val[:0], 6, train_keep, val_keep[:0],
                                          label="self-check", X_train=X)
         assert trained["basis"] == "training" and trained["training"]["windows"] == int(train_keep.sum()), trained

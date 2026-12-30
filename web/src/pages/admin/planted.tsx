@@ -34,6 +34,10 @@ export function useUnchecked(game?: string, row?: string): boolean {
 const SHAPE_GAME: Record<string, string> = { pick3: 'Pick3', joker6: 'Joker+', lotto6: 'Lotto', keno: 'Keno', jokerplus: 'Joker+', lotto: 'Lotto', euromillions: 'EuroMillions', eurodreams: 'EuroDreams', vikinglotto: 'Vikinglotto' };
 const madeUp = (c: PlantedControl) => `made-up ${c.shape && SHAPE_GAME[c.shape] ? `${SHAPE_GAME[c.shape]} ` : ''}draws`;
 
+// the special numbers of a game (2026-12-29), named as signals.js names them (SPECIALS there)
+const SPECIALS: Record<string, { name: string; plural?: boolean }> = { euromillions: { name: 'stars', plural: true }, eurodreams: { name: 'dream number' }, vikinglotto: { name: 'Viking number' }, jokerplus: { name: 'zodiac sign' } };
+export const specialsOf = (game?: string) => (game && SPECIALS[game]) || { name: 'special numbers', plural: true };
+
 // Under a row's name in the Models drawer (25 Dec 2026): what the row was shown to see at its served settings, or that
 // this was not checked yet, and whether its probabilities move with its input. Facts beside the tag; none of them, nor
 // the tag, says anything about the draws being random.
@@ -41,7 +45,7 @@ export function SeesLines({ l, game, row }: { l: LearningCheck | null; game: str
   const c = usePlanted(game, row);
   const unchecked = useUnchecked(game, row);
   const moves = l ? movesText(l) : '';
-  const seen = c?.current && c.words ? `Test on ${madeUp(c)}: ${c.words}${c.far ? `; five draws back: ${c.far.seen ? 'seen' : 'not seen'}` : ''}` : '';
+  const seen = c?.current && c.words ? `Test on ${madeUp(c)}: ${c.words}${c.far ? `; five draws back: ${c.far.seen ? 'seen' : 'not seen'}` : ''}${c.special ? `; a rule in the ${specialsOf(game).name} alone: ${c.special.seen ? 'seen' : 'not seen'}` : ''}` : '';
   // a boosting row has no learning check: its line stands there once a control of it was recorded
   if (!l && !c) return null;
   return (
@@ -68,10 +72,26 @@ export const UNCHECKED_TITLE = 'Planted control: not checked yet at the served s
 // frequencies' can still react to the draws it reads. A claim to be confirmed on new draws, like a row that learns
 export const REACTS = 'reacts to the last draws, to be confirmed';
 export const reacts = (l: LearningCheck | null | undefined): boolean => Boolean(l && l.verdict === 'counts-only' && l.basis !== 'training' && l.inputReading?.reads);
+// The same reading of the special numbers alone (2026-12-29): a tag of its own words, so that it is never taken for the main
+// numbers'. A row that learns keeps the tag of its loss; its title says the rest
+export const reactsSpecial = (l: LearningCheck | null | undefined): boolean => Boolean(l && l.verdict === 'counts-only' && l.basis !== 'training' && l.specialReading?.reads);
+export function reactsText(l: LearningCheck, game?: string): string {
+  if (!reactsSpecial(l)) return REACTS;
+  const s = specialsOf(game);
+  return reacts(l) ? `numbers and ${s.name} react to the last draws, to be confirmed` : `${s.name} ${s.plural ? 'react' : 'reacts'} to the last draws, to be confirmed`;
+}
+const pct = (x: number) => `${(100 * x).toFixed(1)}%`;
+export function specialTitle(l: LearningCheck, game?: string): string {
+  const r = l.specialReading;
+  if (!r) return '';
+  const { name, plural } = specialsOf(game);
+  return `The ${name} read apart: the ${plural ? 'ones' : 'one'} it leans towards after a draw came ${r.reads ? 'more often than by chance' : 'not clearly more often than by chance'} (z ${r.z.toFixed(1)} over ${r.draws} draws, from 3 it counts). ${
+    plural ? `Its own top ${name} held ${pct(r.rowHit)} of the ones drawn, the most frequent ones` : `Its own top ${name} was the one drawn ${pct(r.rowHit)} of the time, the most frequent one`} ${pct(r.countsHit)}.${
+    r.reads && !l.inputReading?.reads ? ' That says the row reads its input, not that its tickets win.' : ''}`;
+}
 export function reactsTitle(l: LearningCheck): string {
   const r = l.inputReading;
   if (!r) return '';
-  const pct = (x: number) => `${(100 * x).toFixed(1)}%`;
   return `Second reading: the numbers it leans towards after a draw came ${r.reads ? 'more often than by chance' : 'not clearly more often than by chance'} (z ${r.z.toFixed(1)} over ${r.draws} draws, from 3 it counts). Its own top numbers held ${pct(r.rowHit)} of the numbers drawn, the most frequent numbers ${pct(r.countsHit)}.${
     r.reads ? ' That says the row reads its input, not that its tickets win.' : ''}`;
 }
@@ -97,9 +117,11 @@ export function plantedTitle(c: PlantedControl, game?: string): string {
     return `Planted control: not checked at the served settings - the last control${when} ${why} and read '${c.words ?? c.verdict ?? c.status}'.`;
   }
   const own = game && c.shape === 'pick3' && game !== 'pick3' ? ' The draws had the Pick3 shape, not this game\'s own.' : '';
+  // the plant in the special numbers (2026-12-29) runs on the game's own size, also for a row checked on Pick3's, and it can show something on a blind row
+  const special = c.special ? ` The ${specialsOf(game).name} alone${own ? ', on draws of this game\'s own size' : ''}: it ${c.special.words}.` : '';
   if (c.blind) {
-    return `Planted control${when}: at the served settings this row did not see a strong dependency planted in a made-up history (${cellText(c)}), so its reading of the real draws says nothing about them.${own}`;
+    return `Planted control${when}: at the served settings this row did not see a strong dependency planted in a made-up history (${cellText(c)}), so its reading of the real draws says nothing about them.${own}${special}`;
   }
   return `Planted control${when}: at the served settings this row ${c.words ?? c.verdict ?? 'sees a planted signal'} (${cellText(c)}).${
-    c.far ? ` On its own: it ${c.far.words}.` : ''} A weaker pattern, or one of another kind, can be in the draws without this row showing it.${own}`;
+    c.far ? ` On its own: it ${c.far.words}.` : ''}${own}${special} A weaker pattern, or one of another kind, can be in the draws without this row showing it.`;
 }

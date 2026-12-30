@@ -2,6 +2,49 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 29 December 2026
+
+Not live on this date. No changed page has been seen in a browser.
+
+### A learning check for the special numbers
+
+*Pages: [models](models.md), [research](research.md#signals), [tuning](tuning.md)*
+
+**Found.** A rule in the special numbers alone reached the deep-learning rows, but on the set games no check reported it. With the stars following the previous stars half of the time, six of six trainings read *counts-only*.
+
+**Built.** `specialReading`: the second reading of 28 December, for the stars, the dream number, the Viking number and the zodiac sign. It stands beside the verdict and decides nothing. A row that passes gets a tag on the Models page, its own line on the Signals card and a notification, always *to be confirmed*. The card also says when a game's special numbers were not read.
+
+**A different z.** These heads have 5 or 12 values and as few as 64 windows. There the mean over its standard error passes 3 on fair draws in up to 1.0% of the cases, for an output that avoids the last value. The reading takes its z from the exact law of fair special numbers instead: at most 0.25% in the same 56 cases of 20,000 histories each. The bar stays 3, and the reading of the main numbers is unchanged. The first version of the formula could read a wrong guess as a pass, when an output moved on one or a few windows only (up to 0.7% of fair histories, for one kind of output). It is now held to a bound that such a guess cannot pass.
+
+**A planted control.** The plant `special` puts a rule in the special numbers and leaves the main numbers fair. Seeds that saw a rule at strength 0.5, code defaults:
+
+| Row | EuroMillions | EuroDreams | Vikinglotto | Joker+ |
+|---|---|---|---|---|
+| Transformer | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| LSTM Base | 3 of 3 | 3 of 3 | 3 of 3 | 1 of 1 |
+| LSTM Smoothed | not run | 3 of 3 | 2 of 3 | not run |
+| Autoencoder | 3 of 3 | 3 of 3 | 2 of 3 | 3 of 3 |
+| TCN Base | 3 of 3 | **1 of 3** | 2 of 3 | 3 of 3 |
+| UnifiedLstmGruTcn | 3 of 3 | 3 of 3 | **1 of 3** | 3 of 3 |
+| UnifiedLstmTcn | 3 of 3 | 2 of 3 | **0 of 3** | 3 of 3 |
+| GNN | 2 of 3 | **1 of 3** | **0 of 3** | 3 of 3 |
+
+Strength 0.5 means a dream number that follows the previous one on 60% of the draws instead of 20%. That is a very strong rule, so a silent check of a row in bold says little about these games, and no row was tried on a weaker rule. The settings the rows are served with were not tested either.
+
+On fair draws 1 of 320 trainings of one day passed (z 3.07).
+
+### Q2: the quantum models at the width of the served rows
+
+*Page: [research](research.md#randomness-discrimination-q2)*
+
+**Built.** On the lottery games the two quantum models of Q2 run at an encoding scale of 0.2 instead of 1.0, as they do on the markets. The detection limits were measured again.
+
+**Measured.** On their own the quantum models see weaker biases: the kernel a frequency bias of 1.75 instead of 2.5 on Lotto and Pick3. **The verdict gains nothing.** The classical models see more than either, and at 0.2 the quantum models vary more on fair draws, which raises the bound for the whole suite. At the edge of the ladders the full suite finds 65% of the planted histories at 0.2 and 67% at 1.0; the classical suite alone finds 67%. That is the height of the bound, not a loss that is shown: at an equal rate of false alarms the three find the same share within the noise. In the table of limits three games lose one step: Lotto's serial plant (0.25 to 0.35), and the frequency plants of EuroMillions (1.75 to 2) and Joker+ (1.5 to 1.75). With the bound from 60 fair seeds instead of 20 only Lotto's step remains. The classical suite came out exactly as on 22 December.
+
+**Series break.** A lottery record made since is on pipeline 3 and verdict version 6, which is version 4's rule under its own number. It is not compared with an older one, and the runs of weeks start again.
+
+**Still open.** Q2 and the fair-count tests read the main numbers only.
+
 ## 28 December 2026
 
 Not live on this date: see [Deploying the build of 28 December](#deploying-the-build-of-28-december). No changed page has been seen in a browser.

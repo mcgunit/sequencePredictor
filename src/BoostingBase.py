@@ -1221,7 +1221,7 @@ def boosting_row_control(game, row, served=None, mode="full", seeds=CONTROL_SEED
               "settingsKey": hashlib.sha1(json.dumps([prefix, game, kept], sort_keys=True).encode("utf-8")).hexdigest()[:12],
               "atDefault": defaulted, "cells": cells, "seconds": round(time.time() - started, 1)}
     # the verdict is PlantedControl's own reading of the lag-1 ladder and the fair draws
-    record.update({key: value for key, value in pc.summary(cells, mode).items() if key not in ("cross", "lag5")})
+    record.update({key: value for key, value in pc.summary(cells, mode).items() if key not in ("cross", "lag5", "special")})
     tilt = next((c for c in cells if c["plant"] == "tilt"), None)
     record["tilt"] = None if tilt is None or pc.undecided(tilt) else bool(tilt["passed"])
     record["label"] = CONTROL_BLIND if record["blind"] else pc.label(record)

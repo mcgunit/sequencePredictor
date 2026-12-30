@@ -83,8 +83,7 @@ counts, repeats from the previous draw, gaps, pairs, per-slot counts, lag-1
 transitions) are the next research build for the lottery games; their results
 will sit beside Q2's in the record (direct_tests).
 
-THE MARKET GAMES since 28 Dec 2026 (pipeline 3, verdict version 5; the
-lottery games stay on pipeline 2 and version 4, number for number). The bound
+THE MARKET GAMES since 28 Dec 2026 (pipeline 3, verdict version 5). The bound
 of the shuffled control was mean + k sd on a score that stops at 1.0: on
 crypto it stood at 1.0088, so no data could have read "above" and the label
 was the bound's, not the days'. The bounds are now worked out on the logit of
@@ -93,6 +92,14 @@ game). "Above band, not shuffled" says that the real days are not clearly
 above the same days reordered; it does NOT say that their order carries
 nothing. What a market is known to have - large and small moves in clusters -
 is tested directly beside it (size_cluster_test).
+
+THE LOTTERY GAMES since 29 Dec 2026 (pipeline 3, verdict version 6). The two
+quantum models encode at 0.2 instead of 1.0, as they do on the markets and in
+the served rows; the verdict is version 4's rule, number for number. On their
+own they see weaker plants there (the kernel a frequency bias of 1.75 on Lotto
+and Pick3, 2.5 at 1.0). The verdict does not gain by it: the five classical
+models see more than either, and the two now spread more on fair draws, which
+lifts the null bound (SMALLEST_DETECTED).
 """
 
 import argparse
@@ -131,17 +138,13 @@ FEW_WINDOWS = int(Q2_RULES["few_windows"])
 # The record's pipeline (22 Dec 2026): 2 = order-aware window features and the purge at the split; a record without the
 # field is pipeline 1 (per-number counts only, the first window - 1 held-out windows per class sharing draws with the
 # training windows). --reanalyze re-reads an old record's AUCs under the current verdict rule and leaves its pipeline 1.
-PIPELINE_VERSION = 2
-# The market games' own (2026-12-28): 3 = the shuffled control reordered on either side of the first held-out draw
-# (ControlHistories.control_market, split) and the two quantum models at MARKET_QUANTUM_SCALE. The lottery games stay
-# on 2, so their records stay comparable; a market record of pipeline 3 is not compared with an older one.
-MARKET_PIPELINE_VERSION = 3
-# The quantum models' encoding scale, passed explicitly (2026-12-28) so that a change of the served default never moves
-# this experiment unseen: 1.0 is what every pipeline-2 record and SMALLEST_DETECTED ran on. The markets take 0.2, the
-# value decided for the served rows that day, with their new pipeline: planted signals in the market score tables were
-# told apart far better there (0.66-0.68 against 0.53-0.58). The lottery games follow at their own next pipeline.
-QUANTUM_SCALE = 1.0
-MARKET_QUANTUM_SCALE = 0.2
+# 3 = the two quantum models at QUANTUM_SCALE 0.2 (1.0 before); for the market games also the shuffled control reordered
+# on either side of the first held-out draw (ControlHistories.control_market, split). The markets are on it since
+# 2026-12-28, the lottery games since 2026-12-29. A record of pipeline 3 is not compared with an older one.
+PIPELINE_VERSION = 3
+# The quantum models' encoding scale, passed explicitly so that a change of the served default never moves this
+# experiment unseen. 0.2 is the value decided for the served rows on 2026-12-28; every pipeline-2 record ran at 1.0.
+QUANTUM_SCALE = 0.2
 # The share of the windows held out: the newest quarter, for both classes
 HOLDOUT = 0.25
 # The draws back a window's repeats are counted over: the draw before, two back, three back
@@ -269,11 +272,6 @@ def first_heldout_draw(draws, window, holdout=HOLDOUT):
     return int((draws - window) * (1 - holdout)) + 1
 
 
-def pipeline_of(game):
-    """The pipeline a record of this game is made by today."""
-    return MARKET_PIPELINE_VERSION if helpers.is_market_game(game) else PIPELINE_VERSION
-
-
 def chronological_split(X, y, order, holdout=HOLDOUT, purge=0):
     """
     The newest `holdout` of the windows are the test set, for both classes.
@@ -384,8 +382,7 @@ def run_comparison(game, name, window, seed, draws_kept, skip_quantum):
     positive = (positive[0], positive[1] + seed)
     negative = (negative[0], negative[1] + seed)
     X, y, order = dataset(game, window, positive, negative, draws_kept)
-    return compare(X, y, order, window, seed, skip_quantum,
-                   MARKET_QUANTUM_SCALE if helpers.is_market_game(game) else QUANTUM_SCALE)
+    return compare(X, y, order, window, seed, skip_quantum)
 
 
 def compare(X, y, order, window, seed, skip_quantum, quantum_scale=QUANTUM_SCALE):
@@ -449,8 +446,8 @@ BAND_COVERAGE = float(norm.cdf(2.0))   # 0.97725: the one-sided coverage "+ 2 sd
 #   the pipeline   the record's pipeline (PIPELINE_VERSION) and, for a game shape power_table has measured at the
 #                  record's window and draws, the smallest planted bias this experiment sees (smallest_detected).
 VERDICT_VERSION = 4
-# Version 5 (2026-12-28), for the market games' pipeline-3 records only - a SERIES BREAK for them; every lottery record
-# and every older market record is read by version 4, unchanged but for the status below:
+# Version 5 (2026-12-28), for the market games' pipeline-3 records only - a SERIES BREAK for them; every older market
+# record is read by version 4, unchanged but for the status below:
 #   the scale      both bounds and all three means on the logit of the seeds' scores, given back as AUCs. A score that
 #                  stops at 1 has no normal bound near its end: crypto's shuffled seeds, 0.827 +/- 0.060, gave
 #                  1.0088. A seed's score is clipped at SCORE_TOP first, or a single 1.0 would carry the mean and the
@@ -460,6 +457,10 @@ VERDICT_VERSION = 4
 # record held against one reads "cannot be decided" - never "not shuffled", which would be the bound's answer. A real
 # mean inside a null band that could have been passed still reads "within".
 MARKET_VERDICT_VERSION = 5
+# Version 6 (2026-12-29), for the lottery games' pipeline-3 records only: version 4's rule unchanged, on scores of a suite
+# whose quantum models encode at 0.2. Its own number because it is a SERIES BREAK: the pages end a run of weeks where
+# the version changes. An older lottery record is read by version 4.
+LOTTERY_VERDICT_VERSION = 6
 SCORE_TOP = 1 - 1e-3
 # The margin on the shuffled control's bound (version 3, 22 Nov 2026). The bound is worked out from 20 shuffled seeds
 # and moves from run to run by about its own standard error: crypto's real mean stood at 0.951-0.953 for three weeks
@@ -531,10 +532,12 @@ def compute_verdict(record, few_windows=FEW_WINDOWS):
         inverted[name] = int(wrong_way)
         return values
 
-    # version 5: a market record of pipeline 3 is read on the logit scale; everything else as version 4 read it
+    # version 5: a market record of pipeline 3 is read on the logit scale; everything else as version 4 read it, a
+    # lottery record of pipeline 3 under its own number (version 6)
     pipeline = record.get("pipeline") if isinstance(record.get("pipeline"), int) else 1
-    on_logit = bool(helpers.is_market_game(record.get("game"))) and pipeline >= MARKET_PIPELINE_VERSION
-    version = MARKET_VERDICT_VERSION if on_logit else VERDICT_VERSION
+    market = bool(helpers.is_market_game(record.get("game")))
+    on_logit = market and pipeline >= 3
+    version = VERDICT_VERSION if pipeline < 3 else MARKET_VERDICT_VERSION if market else LOTTERY_VERDICT_VERSION
     to_scale, to_auc = (logit, from_logit) if on_logit else (float, float)
     top = to_scale(SCORE_TOP) if on_logit else 1.0
 
@@ -871,7 +874,8 @@ def suite_of(quantum):
     return "full" if quantum else "classical"
 
 
-# The last measurement of power_table (22 Dec 2026: window 10, the newest 1000 draws - 496 held-out windows -, 20 null
+# The last measurement of power_table (29 Dec 2026, the quantum models at 0.2; the classical rows came out as on 22 Dec
+# 2026: window 10, the newest 1000 draws - 496 held-out windows -, 20 null
 # seeds, 10 planted histories per strength, 4 fair histories each): per suite and game shape the smallest planted bias
 # Q2 saw in 80% of the planted histories. None = not seen at the strongest strength tried. Ten histories per strength:
 # "80%" is 8 of 10, so read the edge as one ladder step wide, not as a decimal. A game missing here was not measured:
@@ -879,7 +883,7 @@ def suite_of(quantum):
 # a random walk, not a draw. Keno's serial figure is that large because of the plant's unit, not only of Q2: keeping
 # 2 of 20 numbers moves the expected repeats from the draw before from 5.7 to 6.8 of 20 even when every draw does it.
 SMALLEST_DETECTED = {
-    "measured": "2026-12-22", "window": 10, "draws": 1000, "windows_test": 496, "share": DETECT_SHARE,
+    "measured": "2026-12-29", "window": 10, "draws": 1000, "windows_test": 496, "share": DETECT_SHARE,
     "pipeline": PIPELINE_VERSION,
     "suites": {
         "classical": {
@@ -889,32 +893,49 @@ SMALLEST_DETECTED = {
             "pick3": {"frequency": 1.75, "serial": 0.2},
             "jokerplus": {"frequency": 1.5, "serial": 0.25},
         },
-        # the two quantum models never were the best on a planted history; they move the null bound (Joker+ 0.648 ->
-        # 0.661, which costs it one step on the serial ladder; pick3 0.667 -> 0.663)
+        # at 0.2 one of the two quantum models is the best in about one planted run in seven, and they
+        # lift the null bound (lotto 0.708 -> 0.720, euromillions 0.730 -> 0.761, Joker+ 0.648 -> 0.692). Against
+        # pipeline 2 that is one ladder step less on lotto (serial), euromillions and Joker+ (frequency); with a bound
+        # from 60 fair seeds instead of 20 only lotto's is left. Over the four strengths at the edge of each ladder, with
+        # bounds from 20 of 60 fair seeds: 65% seen at 0.2, 67% at 1.0, 67% without them (one more fair run passes the
+        # bound in 3.1%, 4.0% and 3.8%). That is the bound's height, not a loss shown: behind a bar that 5% of fair
+        # histories pass (24 a game, read over 4 seeds as the planted ones) the three see 82%, 83% and 83%
         "full": {
-            "lotto": {"frequency": 1.75, "serial": 0.25},
-            "euromillions": {"frequency": 1.75, "serial": 0.25},
+            "lotto": {"frequency": 1.75, "serial": 0.35},
+            "euromillions": {"frequency": 2.0, "serial": 0.25},
             "keno": {"frequency": 1.5, "serial": 0.75},
             "pick3": {"frequency": 1.75, "serial": 0.2},
-            "jokerplus": {"frequency": 1.5, "serial": 0.35},
+            "jokerplus": {"frequency": 1.75, "serial": 0.35},
         },
     },
+}
+
+# Pipeline 2's table (22 Dec 2026, the quantum models at 1.0), for the records made by it: a --reanalyze reads them so
+SMALLEST_DETECTED_2 = {
+    **SMALLEST_DETECTED, "measured": "2026-12-22", "pipeline": 2,
+    "suites": {"classical": SMALLEST_DETECTED["suites"]["classical"], "full": {
+        "lotto": {"frequency": 1.75, "serial": 0.25},
+        "euromillions": {"frequency": 1.75, "serial": 0.25},
+        "keno": {"frequency": 1.5, "serial": 0.75},
+        "pick3": {"frequency": 1.75, "serial": 0.2},
+        "jokerplus": {"frequency": 1.5, "serial": 0.35},
+    }},
 }
 
 
 def smallest_detected(game, window, draws, pipeline=PIPELINE_VERSION, quantum=False, windows_test=None):
     """
-    What a "within" rules out for this game: SMALLEST_DETECTED's row for the record's suite (quantum: the record's
+    What a "within" rules out for this game: the row of its pipeline's table (SMALLEST_DETECTED, or pipeline 2's) for the record's suite (quantum: the record's
     flag; None - a record without it - is no suite), when the record was made at the window, draws and pipeline the
     table was measured at; None otherwise - never a number from another design. windows_test: the record's held-out
     windows when known; a history shorter than --draws gives fewer than the table's and gets None too.
     """
-    measured = SMALLEST_DETECTED
-    if quantum is None:
+    measured = next((table for table in (SMALLEST_DETECTED, SMALLEST_DETECTED_2) if table["pipeline"] == pipeline), None)
+    if quantum is None or measured is None:
         return None
     suite = suite_of(quantum)
     row = measured["suites"].get(suite, {}).get(game)
-    if not row or window != measured["window"] or draws != measured["draws"] or pipeline != measured["pipeline"]:
+    if not row or window != measured["window"] or draws != measured["draws"]:
         return None
     if windows_test is not None and windows_test != measured["windows_test"]:
         return None
@@ -1030,7 +1051,8 @@ def _self_check():
     def verdict(rec, few=250):
         v = compute_verdict(rec, few_windows=few)
         json.dumps(v, allow_nan=False)   # never NaN, whatever failed
-        assert v["version"] == VERDICT_VERSION and v["status"] in STATUSES and v["few_windows"] == few, v
+        assert v["version"] == (LOTTERY_VERDICT_VERSION if rec.get("pipeline") == 3 else VERDICT_VERSION), v
+        assert v["status"] in STATUSES and v["few_windows"] == few, v
         assert v["scale"] == "auc" and (v["status"] == "cannot be decided") <= v["undecidable"], v
         if v["status"] not in ("too few draws", "failed", "cannot be decided"):
             # the status is the flags', and the flags are the numbers'
@@ -1137,7 +1159,12 @@ def _self_check_version_4(record, verdict, real20, null20, shuffled20):
     Verdict version 4 (22 Dec 2026) on hand-made records: the folded metric, the power rule said in independent
     windows, the pipeline a record was made by and what its "within" rules out.
     """
-    assert VERDICT_VERSION == 4 and PIPELINE_VERSION == 2
+    assert VERDICT_VERSION == 4 and LOTTERY_VERDICT_VERSION == 6 and PIPELINE_VERSION == 3
+    # version 6 is version 4's rule under its own number: the same record of either pipeline reads the same, but for the
+    # table a "within" is read from
+    six, four = (verdict({**record(real20, null20, shuffled20), "pipeline": p}) for p in (3, 2))
+    apart = {key for key in six if six[key] != four[key]}
+    assert (six["version"], four["version"]) == (6, 4) and {"version", "pipeline"} <= apart <= {"version", "pipeline", "smallest_detected"}, apart
     assert folded_auc(0.3) == folded_auc(0.7) == 0.7 and folded_auc(0.5) == 0.5
     # a suite that separates the classes the wrong way round has separated them: 0.20 is read as 0.80, and the best
     # of a suite is the AUC furthest from 0.5 - version 3 read this seed as 0.55 and the record as within
@@ -1213,8 +1240,7 @@ def _self_check_market_verdict(record):
     Verdict version 5 (2026-12-28) on hand-made records: a bound no score can pass is no reading, a market's bounds on
     the logit scale stay under the top, and nothing of it touches a lottery record.
     """
-    assert MARKET_VERDICT_VERSION == 5 and MARKET_PIPELINE_VERSION == 3 and pipeline_of("lotto") == 2 and pipeline_of("pick3") == 2
-    assert all(pipeline_of(game) == 3 for game in ("crypto", "shares", "cryptoweek", "sharesweek"))
+    assert MARKET_VERDICT_VERSION == 5
     assert abs(logit(0.5)) < 1e-12 and logit(1.0) == logit(SCORE_TOP) and abs(from_logit(logit(0.83)) - 0.83) < 1e-12
     # crypto on 27 Dec 2026: 20 shuffled seeds of 0.827 +/- 0.060 put the version-4 bound at 1.009. A suite that tells
     # the real days apart without one error still read "above band, not shuffled": the label was the bound's
@@ -1275,13 +1301,13 @@ def _self_check_market_verdict(record):
     kept = globals()["fit_quantum_kernel"], globals()["fit_quantum_vqc"]
     globals()["fit_quantum_kernel"] = globals()["fit_quantum_vqc"] = lambda X, y, params=None: scales.append(params)
     try:
-        for scale in (QUANTUM_SCALE, MARKET_QUANTUM_SCALE):
+        for suite in (classifiers(False, 0), classifiers(False, 0, 1.0)):
             for label in ("quantum_kernel", "quantum_vqc"):
-                classifiers(False, 0, scale)[label]().fit(None, None)
+                suite[label]().fit(None, None)
     finally:
         globals()["fit_quantum_kernel"], globals()["fit_quantum_vqc"] = kept
-    assert scales == [{"quantumKernel_encodingScale": 1.0}, {"quantumVqc_encodingScale": 1.0},
-                      {"quantumKernel_encodingScale": 0.2}, {"quantumVqc_encodingScale": 0.2}], scales
+    assert scales == [{"quantumKernel_encodingScale": 0.2}, {"quantumVqc_encodingScale": 0.2},
+                      {"quantumKernel_encodingScale": 1.0}, {"quantumVqc_encodingScale": 1.0}], scales
 
 
 def _self_check_reanalyze(record, real20, null20, shuffled20):
@@ -1290,18 +1316,19 @@ def _self_check_reanalyze(record, real20, null20, shuffled20):
     import io
     import tempfile
     with tempfile.TemporaryDirectory() as folder:
-        for name, over in (("lotto", {}), ("crypto", {"game": "crypto", "pipeline": 3, "direct_tests": {"version": 1, "tests": []}}),
-                           ("shares", {"game": "shares"})):
+        for name, over in (("lotto", {"pipeline": 2}), ("pick3", {"game": "pick3"}), ("crypto", {"game": "crypto", "pipeline": 3, "direct_tests": {"version": 1, "tests": []}}),
+                           ("shares", {"game": "shares", "pipeline": 2})):
             with open(os.path.join(folder, f"{name}-w10.json"), "w") as handle:
                 json.dump({**record(real20, null20, shuffled20), **over}, handle)
         with contextlib.redirect_stdout(io.StringIO()):
             assert reanalyze(folder) == 0
         read = {}
-        for name in ("lotto", "crypto", "shares"):
+        for name in ("lotto", "pick3", "crypto", "shares"):
             with open(os.path.join(folder, f"{name}-w10.json")) as handle:
                 read[name] = json.load(handle)
-        # an older market record stays a version-4 reading: it is not compared with a pipeline-3 one
-        assert {name: (r["pipeline"], r["verdict"]["version"]) for name, r in read.items()} == {"lotto": (2, 4), "crypto": (3, 5), "shares": (2, 4)}, read
+        # an older record stays a version-4 reading: it is not compared with a pipeline-3 one
+        assert {name: (r["pipeline"], r["verdict"]["version"]) for name, r in read.items()} == {"lotto": (2, 4), "pick3": (3, 6), "crypto": (3, 5), "shares": (2, 4)}, read
+        assert read["lotto"]["verdict"]["smallest_detected"]["measured"] == "2026-12-22" != read["pick3"]["verdict"]["smallest_detected"]["measured"]
         assert read["crypto"]["direct_tests"] == {"version": 1, "tests": []} and read["lotto"]["verdict"]["status"] == "above"
 
 
@@ -1476,7 +1503,7 @@ def run_game(game, window, draws, seeds, skip_quantum):
     the run goes on, rather than an assert costing the rest of the Sunday's games over metadata (27 Oct 2026).
     """
     record = {"game": game, "window": window, "draws": draws,
-              "repetitions": len(seeds), "seeds": seeds, "quantum": not skip_quantum, "pipeline": pipeline_of(game),
+              "repetitions": len(seeds), "seeds": seeds, "quantum": not skip_quantum, "pipeline": PIPELINE_VERSION,
               "generated_at": datetime.now().isoformat(timespec="seconds"), "runs": {}}
     for name in COMPARISONS:
         per_seed = []

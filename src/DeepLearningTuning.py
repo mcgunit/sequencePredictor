@@ -307,21 +307,24 @@ def day_windows(check, share=0):
     return 0 if _finite(share) and share > 0 and (check.get("basis") == "training" or windows == 0) else None
 
 
-def day_reading(check):
+def day_reading(check, key="inputReading"):
     """The z of one rebuilt day's second reading (src/LearningCheck.py inputReading, 2026-12-28; set games only), None
-    without one. On the trial's record only: neither the score nor a trial's pass rule reads it."""
-    reading = check.get("inputReading") if isinstance(check, dict) else None
+    without one; key "specialReading" (2026-12-29): that of the special head, on the games that have one. On the trial's
+    record only: neither the score nor a trial's pass rule reads it."""
+    reading = check.get(key) if isinstance(check, dict) else None
     z = reading.get("z") if isinstance(reading, dict) else None
     return float(z) if _finite(z) else None
 
 
-def with_readings(tuning, readings):
+def with_readings(tuning, readings, special=None):
     """The tuning record with the rebuilt days' second readings beside it: reading_z_mean, and reading_days, the days
     whose z passed the check's bar (READS_Z, repeated here so this module stays import-free). Left as it is without
-    one (a positional game, a child of before 2026-12-28)."""
-    known = [float(z) for z in (readings or []) if _finite(z)]
-    if known:
-        tuning.update(reading_z_mean=round(statistics.fmean(known), 2), reading_days=sum(1 for z in known if z > READS_Z))
+    one (a positional game, a child of before 2026-12-28). special (2026-12-29): the special head's, under
+    special_reading_z_mean and special_reading_days."""
+    for name, zs in (("reading", readings), ("special_reading", special)):
+        known = [float(z) for z in (zs or []) if _finite(z)]
+        if known:
+            tuning.update({f"{name}_z_mean": round(statistics.fmean(known), 2), f"{name}_days": sum(1 for z in known if z > READS_Z)})
     return tuning
 
 
@@ -821,6 +824,11 @@ def _self_check():
     read = with_readings(dict(plain), [4.2, None, 1.0])
     assert read["reading_z_mean"] == 2.6 and read["reading_days"] == 1 and {k: v for k, v in read.items() if k in plain} == plain
     assert with_readings(dict(plain), [None, None]) == with_readings(dict(plain), None) == plain
+    # ... the special head's the same, under its own names (2026-12-29)
+    both = {"inputReading": {"z": 1.0}, "specialReading": {"z": 5.0}}
+    assert (day_reading(both), day_reading(both, "specialReading"), day_reading({"specialReading": None}, "specialReading")) == (1.0, 5.0, None)
+    assert with_readings(dict(plain), [4.2, None, 1.0], [None, None, None]) == read
+    assert with_readings(dict(plain), None, [5.0, 1.0]) == dict(plain, special_reading_z_mean=3.0, special_reading_days=1)
 
     # the study's reason: every completed trial of this run carries it with no finite score
     class _State:

@@ -1006,7 +1006,7 @@ export interface Q2Full extends Q2 {
   sees: Q2Sees | null; // what a "within" rules out (rule 4; null: not measured for this game)
   aboveBand: boolean;
   survivesShuffled: boolean;
-  scale: 'logit' | 'auc'; // what the means and bounds were worked out on (rule 5: the logit, given back as AUCs)
+  scale: 'logit' | 'auc'; // what the means and bounds were worked out on (rule 5, the markets: the logit, given back as AUCs)
 }
 export interface FcVariantFull {
   key: string;
@@ -1164,6 +1164,9 @@ export interface LearningCheck {
   // `draws` windows (reads: above 3), with the shares of the drawn numbers in the row's own top and in the most frequent
   // numbers. null on the positional games and for a check of before
   inputReading: InputReading | null;
+  // the same of the special numbers alone (2026-12-29): the stars, the dream or Viking number, Joker+'s sign. null on a
+  // game without them and for a check of before
+  specialReading: InputReading | null;
   date: string | null; // the day file that carries it: the newest draw the check's data runs to
   // 'training' (20 Dec 2026): a row with validation share 0 read on all its training windows - 'counts-only' (its
   // loss there not below the training frequencies') or 'unchecked', never 'learns'; its numbers are in training (null
@@ -2397,6 +2400,7 @@ function learningCheckOf(v: unknown): LearningCheck | null {
     verdict: l.verdict, valLoss: opt(l.valLoss), baselineLoss: opt(l.baselineLoss), margin: opt(l.margin), sameTicket: opt(l.sameTicket),
     inputBlind: bool(l.inputBlind), windows: opt(l.windows), date: ostr(l.date),
     spread: numbersOf(l.spread, ['max', 'mean']), bestCase: numbersOf(l.bestCase, ['rho', 'chance', 'fair']), inputReading: inputReadingOf(l.inputReading),
+    specialReading: inputReadingOf(l.specialReading),
     basis, training: basis === 'training' && l.training ? trainingCheckOf(l.training) : null,
   };
 }
@@ -3777,12 +3781,12 @@ export type HyperoptApplied = { by: string; at: string; what: 'gate' | 'challeng
 // that study would write). label: 'blind at these settings', 'sees a planted signal down to rho ...', or 'not checked at the served
 // settings' when it is not current; verdict: the control's own words whatever is served. words (25 Dec 2026): the same in the reader's
 // terms, 'sees a digit that follows the previous one 28% of the time instead of 10%, not 19%'; far: what the plant five draws back showed,
-// on its own (null: not run); outdated: why it is not current - the row's settings, or its code, changed since, or the row is another network on this game. status 'error' / 'not run': no verdict (note says why).
+// on its own (null: not run); special (2026-12-29): the same of a pattern in the special numbers alone; outdated: why it is not current - the row's settings, or its code, changed since, or the row is another network on this game. status 'error' / 'not run': no verdict (note says why).
 export type PlantedCell = { plant: string; rho: number; learns: number; seeds: number; passed: boolean; recovered: number | null };
 export type PlantedControl = {
   model: string | null; row: string | null; status: 'passed' | 'blind' | 'error' | 'not run'; current: boolean; blind: boolean; passed: boolean;
   weakest: number | null; strongest: number | null; cross: boolean | null; fair: boolean | null; label: string | null; verdict: string | null; note: string | null;
-  words: string | null; far: { seen: boolean; words: string } | null; outdated: 'settings' | 'code' | 'network' | null;
+  words: string | null; far: { seen: boolean; words: string } | null; special: { seen: boolean; words: string } | null; outdated: 'settings' | 'code' | 'network' | null;
   at: string | null; of: string | null; shape: string | null; mode: string | null; seeds: number | null; days: number | null; epochs: number | null;
   trainSeconds: number | null; device: string | null; seconds: number | null; validationShare: number | null;
   cells: PlantedCell[]; settings: Record<string, ParamValue>;
@@ -3796,7 +3800,9 @@ function normPlanted(v: unknown): PlantedControl | null {
   return {
     model: ostr(c.model), row: ostr(c.row), status: str(c.status) as PlantedControl['status'], current: bool(c.current), blind: bool(c.blind), passed: bool(c.passed),
     weakest: opt(c.weakest), strongest: opt(c.strongest), cross: tri(c.cross), fair: tri(c.fair), label: ostr(c.label), verdict: ostr(c.verdict), note: ostr(c.note),
-    words: ostr(c.words), far: has(c.far) ? { seen: bool(o(c.far).seen), words: str(o(c.far).words) } : null, outdated: c.outdated === 'settings' || c.outdated === 'code' || c.outdated === 'network' ? c.outdated : null,
+    words: ostr(c.words), far: has(c.far) ? { seen: bool(o(c.far).seen), words: str(o(c.far).words) } : null,
+    special: has(c.special) ? { seen: bool(o(c.special).seen), words: str(o(c.special).words) } : null,
+    outdated: c.outdated === 'settings' || c.outdated === 'code' || c.outdated === 'network' ? c.outdated : null,
     at: ostr(c.at), of: ostr(c.of), shape: ostr(c.shape), mode: ostr(c.mode), seeds: opt(c.seeds), days: opt(c.days), epochs: opt(c.epochs),
     trainSeconds: opt(c.trainSeconds), device: ostr(c.device), seconds: opt(c.seconds), validationShare: opt(c.validationShare),
     cells: arr(c.cells as unknown[]).filter(has).map((x) => ({ plant: str(o(x).plant), rho: num(o(x).rho, 0), learns: num(o(x).learns, 0), seeds: num(o(x).seeds, 0), passed: bool(o(x).passed), recovered: opt(o(x).recovered) })),

@@ -430,11 +430,11 @@ A study from before this search (`DeepLearningTuning.SPACE_STAMP`) is archived a
 A row that reads *counts-only* on real draws may have found nothing, or may be unable to see anything at its settings. The planted control tells the two apart. After the gate, the settings are trained on made-up histories in which each position's next value follows the previous one with probability rho; on a set game's own shape every number of a draw comes back one higher with that probability. The control itself is described in [models](models.md) (*Planted control*).
 
 - **What is trained:** the values the gate writes; when it keeps what is served, this run's best trial.
-- **How:** rho 0.5 first, then 0.2 and 0.1 while the control passes (`ladder`). Each strength takes three seeds with a fresh day and a warm-started one, at most 60 epochs a day, and passes when two of three seeds learn (on a set game's own shape a seed also counts when the learning check's second reading passes). `strongest` stops after rho 0.5; `full` adds a fair history, and on the positional shapes a cross-position plant and one from five draws back. At most 18 trainings with `ladder`.
+- **How:** rho 0.5 first, then 0.2 and 0.1 while the control passes (`ladder`). Each strength takes three seeds with a fresh day and a warm-started one, at most 60 epochs a day, and passes when two of three seeds learn (on a set game's own shape a seed also counts when the learning check's second reading passes). `strongest` stops after rho 0.5; `full` adds a fair history, on the positional shapes a cross-position plant and one from five draws back, and on the games with special numbers a plant in those alone. At most 18 trainings with `ladder`.
 - **Verdict:** `passed` with the weakest strength seen, or *blind at these settings* when rho 0.5 is not learned. When failed runs could have decided it, the control says it could not be run and gives no verdict.
 - **On the record:** `planted_control` describes what is served, `planted_challenger` a best trial that was not written. A control is shown for a row only while the row is served with the settings it ran at.
 - It blocks nothing: the gate's decision stands.
-- **The shape:** on a set game every row but the LSTM is checked on the game's own number range and history length, main numbers only; Joker+ on its own six digits. The LSTM on a set game is checked on the Pick3 shape, so its pass says nothing about that game.
+- **The shape:** on a set game every row but the LSTM is checked on the game's own number range and history length, main numbers only; Joker+ on its own six digits. The LSTM on a set game is checked on the Pick3 shape, so its pass says nothing about that game. The plant in the special numbers runs on the game's own shape for every row.
 
 By hand, for the served values with their manual overrides:
 
@@ -472,7 +472,7 @@ Notes:
 
 The default reference is `Predictor.py`'s own defaults (`DeepLearningTuning.predictor_defaults`), trained and scored on the same draws with the same budget. The references cost one or two extra full trials per study.
 
-The record `tuningGate["<row> Model"]` adds `aim`, `loss_tolerance`, `train_seconds`, a `lockbox` note, the planted control, and per candidate `variety_mean`, `loss_penalty_mean`, `within_tolerance`, `learns_days`, `hits` (the total of the trial's tickets, each on the draw it was made for when `hits_pairing` is `same draw`), `val_loss_mean` and `excess_mean`. On a set game it also holds the learning check's second reading, `reading_z_mean` and `reading_days` (the days above 3); neither the score nor the gate reads them.
+The record `tuningGate["<row> Model"]` adds `aim`, `loss_tolerance`, `train_seconds`, a `lockbox` note, the planted control, and per candidate `variety_mean`, `loss_penalty_mean`, `within_tolerance`, `learns_days`, `hits` (the total of the trial's tickets, each on the draw it was made for when `hits_pairing` is `same draw`), `val_loss_mean` and `excess_mean`. On a set game it also holds the learning check's second reading, `reading_z_mean` and `reading_days` (the days above 3); on a game with special numbers `special_reading_z_mean` and `special_reading_days` say the same of those. Neither the score nor the gate reads them.
 
 Two limits of the score:
 

@@ -153,7 +153,7 @@ python3 RandomnessDiscrimination.py -g lotto,pick3,euromillions -w 10 -n 20 --dr
 
 - Windows of `-w` draws (default 10), one starting at every draw, become per-number relative counts; for pick3 and Joker+ the counts are kept per slot, so digit order survives.
 - A window also carries its repeats from the draw one, two and three back, which the counts cannot see: on the set games the share of a draw's numbers that were in that earlier draw, on the positional and market games per slot the share of draws with the same value.
-- The suite: logistic regression, RBF support-vector machine, random forest, gradient boosting, a small neural network, the quantum-kernel classifier and the variational quantum classifier. The quantum variants run on their defaults, except the encoding scale, which the pipeline fixes so that a change of the served default cannot move the experiment: 1.0 on the lottery games, 0.2 on the markets. `--skip-quantum` leaves them out.
+- The suite: logistic regression, RBF support-vector machine, random forest, gradient boosting, a small neural network, the quantum-kernel classifier and the variational quantum classifier. The quantum variants run on their defaults, except the encoding scale, which the pipeline fixes at 0.2 so that a change of the served default cannot move the experiment. `--skip-quantum` leaves them out.
 - The RBF support-vector machine is scored on its decision function (AUC) and on its own predictions at decision > 0 (balanced accuracy), not on libsvm's probability, whose internal cross-validated fit can flatten or invert the ranking. The others are scored on `predict_proba` with a 0.5 threshold.
 - The split is chronological: the newest 25% of the windows are the test set, for both classes. The newest `window - 1` training windows of each class are left out of the fit, so no fitted window shares a draw with a scored one.
 - `--draws` (default 1000) keeps only the most recent draws, where the rules have not changed. The window is cut before a history is shuffled, so the shuffled control keeps exactly the marginals of the draws it is compared on.
@@ -173,7 +173,7 @@ The number compared is, per repetition, the suite's best 0.5 + |AUC - 0.5|: a cl
 
 ### The verdict
 
-`compute_verdict` gives one of six statuses. The lottery games are on verdict version 4 and pipeline 2, the market games on version 5 and pipeline 3:
+`compute_verdict` gives one of six statuses. All games are on pipeline 3, the lottery games on verdict version 6 and the market games on version 5. Version 6 is the rule of version 4 under its own number:
 
 | Status | Meaning |
 |---|---|
@@ -193,7 +193,7 @@ The shuffled control's bound carries a margin: the bound from its seeds plus two
 
 The record stores `version`, `pipeline`, `scale`, `status`, `undecidable`, `few_windows`, `windows_test`, `independent_windows_test`, `smallest_detected`, `seeds_inverted` (the seeds whose best AUC was under 0.5), `band_coverage`, `band_k`, `shuffled_k`, `null_threshold`, `null_threshold_se`, `shuffled_threshold`, `seeds_scored`, the per-seed values, `rule` and `power_rule`, and never a NaN. `--reanalyze` recomputes the verdicts of saved records under the current rule without rerunning anything; such a record keeps its own pipeline number and is read by the version that belongs to it. Self-check: `RandomnessDiscrimination._self_check()` (in `npm test`).
 
-**Series break.** Verdict version 4 and pipeline 2 (built 22 December 2026) apply from the first Sunday run on that code, for all eleven games. No mean, bound or threshold of a version 4 record is comparable with an earlier one, and a run of weeks in the readings starts again. The market games break once more at version 5 and pipeline 3 (built 28 December 2026); the lottery series goes on. A stored record or reading of an earlier week that read *above band, not shuffled* against a shuffled bound of 1 or more is shown as *cannot be decided*.
+**Series break.** Verdict version 4 and pipeline 2 (built 22 December 2026) apply from the first Sunday run on that code, for all eleven games. No mean, bound or threshold of a version 4 record is comparable with an earlier one, and a run of weeks in the readings starts again. All games break once more at pipeline 3, where the quantum models run at 0.2 instead of 1.0: the market games at version 5 (built 28 December 2026), the lottery games at version 6 (built 29 December 2026). An older record keeps its version, and the pages end a run of weeks where the version changes. A stored record or reading of an earlier week that read *above band, not shuffled* against a shuffled bound of 1 or more is shown as *cannot be decided*.
 
 ### The direct test on the size of moves (markets)
 
@@ -208,18 +208,19 @@ Beside Q2 a market record holds one direct test (`direct_tests`, `size_cluster_t
 
 *Within* means that no bias of the size this experiment can see was found. That size is measured with a planted control (`planted_record`, `power_table`): a fair history with a known bias goes through the same features, split, suite and verdict. The record carries the result for its own design (`smallest_detected`), and the Controls drawer prints it.
 
-The smallest planted bias found in 80% of the planted histories, with the full suite the Sunday run uses (window 10, newest 1,000 draws, measured 22 December 2026):
+The smallest planted bias found in 80% of the planted histories, with the full suite the Sunday run uses (window 10, newest 1,000 draws, measured 29 December 2026):
 
 | Game | Frequency: five numbers (Pick3 and Joker+: one value per slot) this many times as likely | Serial: this share of the draws keeps two numbers of the draw before (Pick3 and Joker+: repeats it in one slot) |
 |---|---|---|
-| Lotto | 1.75 | 0.25 |
-| EuroMillions | 1.75 | 0.25 |
+| Lotto | 1.75 | 0.35 |
+| EuroMillions | 2 | 0.25 |
 | Keno | 1.5 | 0.75 |
 | Pick3 | 1.75 | 0.2 |
-| Joker+ | 1.5 | 0.35 |
+| Joker+ | 1.75 | 0.35 |
 
 - A weaker bias reads *within* too. *Within* is therefore no proof of randomness.
-- Each strength was tried on ten planted histories, so a figure is one step of the ladder wide.
+- Each strength was tried on ten planted histories, so a figure is one step of the ladder wide. The bound comes from 20 fair seeds and moves with them: from 60 seeds EuroMillions reads 1.75 instead of 2.
+- The quantum models add no power to the verdict. On their own they see weaker plants at 0.2 than at 1.0 (the kernel a frequency bias of 1.75 instead of 2.5 on Lotto and Pick3), but the classical models see more, and at 0.2 the quantum models vary more on fair draws, which raises the bound. At the edge of the ladders the full suite finds 65% of the plants at 0.2, 67% at 1.0, and the classical suite alone 67%. This is the height of the bound, not a loss that is shown: behind a bar that the same share of fair histories pass, the three find the same share within the noise.
 - Keno's serial figure is large partly because of its unit: keeping 2 of 20 numbers moves the expected repeats only from 5.7 to 6.8.
 - EuroDreams, Vikinglotto and the market games are not measured in this way, and neither is any other window or number of draws; their records say so. On the markets a smaller trial planted an order (one slot repeated on 40% of the days): shares read `above` in 4 of 4 histories, crypto in 1 of 4. Q2's silence about the order of crypto's days is therefore no evidence.
 - The figures hold for this pipeline only. A change to the features, the split, the suite or the verdict needs a new measurement.
@@ -515,6 +516,7 @@ The *Signals* card on Admin > Controls says per game whether a check found somet
 | Confirmed | Q0's follow-up | a row's hits above chance held on new live draws, and its method has not changed since |
 | To be confirmed | learning check | a deep-learning row's loss on draws it was not trained on is below that of the plain frequencies by more than an output that ignores its input can reach |
 | To be confirmed | learning check | on a set game, a deep-learning row's numbers follow the last draws (its second reading, z above 3) although its loss does not show it |
+| To be confirmed | learning check | the same for the special numbers alone, read apart: the stars, the dream number, the Viking number, the zodiac sign of Joker+ |
 | To be confirmed | Q0 | a row stays under 5% after the correction for the rows compared, or was confirmed before its method changed |
 | To be confirmed | Randomness watch | a fair-count test rings |
 | To be confirmed | Q2 | the verdict is `above` |
@@ -524,6 +526,9 @@ The *Signals* card on Admin > Controls says per game whether a check found somet
 - All seven lottery games are in it, also those that rank on profit, which the Q0 tile leaves out of its count.
 - On a market a signal can come from calm and wild stretches; it says no direction.
 - A second reading never becomes *confirmed* by repeating: two days in a row share nearly all their draws. New draws confirm a row, through Q0. The memorise rows are read too, about 75 readings over the five set games, so a false one now and then is expected.
+- The special numbers add about 60 readings: 15 rows on each of four games. With z above 3 about 0.08 of them pass by chance in one round if they are independent, so a false one now and then is expected here too.
+- A row whose main numbers and special numbers both follow the last draws gives two signals. A row whose loss says that it learns is named once, and that line also names its special numbers when they follow the last draws. Only when its main numbers are read as following them too do the special numbers get a signal of their own.
+- Each game with special numbers says under *Checked* or *Not checked* whether they were read. A day file from before 29 December 2026 has no such reading.
 - Not signals, because chance alone fills them every week: rows under 5% before the correction, followed rows, and market rows against GARCH. They stay on their own cards. Each market game names its market rows under *Not checked*, with the card to look at. The month games are not on the card.
 - A row whose hits did not hold on new draws is no signal, whatever its whole record reads: that record is the one that failed.
 - A learning check more than 14 days behind the game's newest draw belongs to a row that no longer runs and is left out. A check on training draws never counts.

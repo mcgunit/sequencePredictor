@@ -18,6 +18,8 @@ What this is. A reusable instrument:
              probability rho, else uniform (positional shapes only)
       lag5   next value at a position = the value five draws back at that position + 1, with probability rho, else
              uniform (positional shapes only; 25 Dec 2026)
+      special  the main numbers fair, each special number = one of the previous draw's + 1 (wrapping) with probability
+             rho, else fair (the games with special numbers only, SPECIAL_SHAPES; 2026-12-29)
       null   fair: independent uniform draws - the row must NOT read 'learns' on it
   run_control()      trains a row class at one configuration on those histories the way the daily run does - a fresh
       start, then warm-started days with a fresh optimiser, each run capped at the schedule's epochs (and seconds) -
@@ -31,7 +33,7 @@ the last day in at least two thirds of the seeds (2 of 3). The ladder runs the l
 then 0.1, and stops at the first strength that fails: the weakest strength seen is the last one that passed. A
 configuration that fails the strongest plant is blind: its 'counts-only' on the real draws is no evidence about the
 draws. A configuration that passes says only that it can see a dependency of that kind and size; the real draws may
-hold another kind (mode full also plants cross and lag5, each reported on its own: neither decides 'blind'), and a
+hold another kind (mode full also plants cross, lag5 and special, each reported on its own: none decides 'blind'), and a
 pass at rho 0.1 (0.037 nats per position on ten classes) is still far above anything a
 lottery draw could hold.
 
@@ -43,6 +45,14 @@ network on the set games is another one than on the positional ones is checked t
 number of balls and draws - and no longer left out. Which rows those are is read from their code: a module that carries
 a reader mark (READER_METHOD, or the GNN's GRAPH_METHOD) reads a set game's draw as a set of numbers. The LSTM rows carry none:
 one network on every game, checked on the Pick3 shape as before.
+
+The special numbers (2026-12-29). EuroMillions' stars, EuroDreams' dream number, VikingLotto's viking and Joker+'s sign have
+their own output head, and no plant above reaches it: a control that passes says nothing of a rule there. The plant
+'special' does, on the game's own shape with its own special pool, for every row - the LSTM rows too, whose other plants
+run on the Pick3 shape. The row is configured as Predictor.py does (the special column count, the head's own classes, and on
+VikingLotto the special era: the draws of before 9 June 2021 carry no special target). A seed sees it when the check of the
+special head passes (src/LearningCheck.py specialReading) or the verdict is 'learns'. Mode full runs it last; --plant
+special runs it alone.
 
 The reader's words (25 Dec 2026). Beside rho every record says what the row was shown to see as a share of the draws:
 the planted value comes with chance rho + (1 - rho) / K, against 1 / K without a plant - 'sees a digit that follows the
@@ -68,6 +78,9 @@ The validation share. The control always holds back 20% of the planted draws: th
                                                   the control on the served settings of a row (bestParams with the
                                                   manual overrides in place), printed; --out writes the record to a file;
                                                   --record keeps the verdict for the pages (config/plantedControls.json)
+    python3 -m src.PlantedControl --game eurodreams --plant special [--model ...] [--record]
+                                                  the plant in the special numbers alone; --record adds it to the row's
+                                                  hand-run control when that is current, and else keeps nothing
     python3 -m src.PlantedControl --game pick3 --record [--budget 7200] [--mode full]
                                                   every deep-learning row the game serves, one after the other (--all
                                                   says the same); a row whose control is still current for the served
@@ -105,6 +118,8 @@ BLIND_LABEL = "blind at these settings"
 # the lag5 plant's distance in draws, and the plants reported on their own in mode full (in the order they run)
 FAR = 5
 OWN_PLANTS = ("cross", "lag5")
+# the plant in the special numbers alone (2026-12-29), reported on its own as well; it has its own shapes (SPECIAL_SHAPES)
+SPECIAL = "special"
 
 # The version of a row's CODE, for the rows whose network changed since the first controls (25 Dec 2026). The settings
 # alone do not say that: a control made with the old network would stay current under the new one. A record carries the
@@ -131,6 +146,16 @@ SHAPES = {
     "vikinglotto": {"kind": "set", "positions": 6, "classes": 48, "first": 1, "draws": 318, "every": 7, "name": "vikinglotto"},
 }
 SET_GAMES = ("lotto", "euromillions", "eurodreams", "vikinglotto", "keno")
+# The games with special numbers, for the plant in those alone (2026-12-29): the game's own main numbers and history with the
+# special column(s) behind them - how many, of how many values, the first value, their names in the year file's header and
+# what a reader calls one (Helpers.SPECIAL_COLUMN_COUNTS and special_rule_labels; the self-check holds the numbers against
+# them). Joker+'s sign is written as its code 0-11, which the loader takes as it takes the name.
+SPECIAL_SHAPES = {
+    "euromillions": {**SHAPES["euromillions"], "specials": 2, "specialClasses": 12, "specialFirst": 1, "columns": ("Ster 1", "Ster 2"), "special": "star"},
+    "eurodreams": {**SHAPES["eurodreams"], "specials": 1, "specialClasses": 5, "specialFirst": 1, "columns": ("DreamNumber",), "special": "dream number"},
+    "vikinglotto": {**SHAPES["vikinglotto"], "specials": 1, "specialClasses": 5, "specialFirst": 1, "columns": ("Viking",), "special": "Viking number"},
+    "jokerplus": {**SHAPES["joker6"], "name": "jokerplus", "specials": 1, "specialClasses": 12, "specialFirst": 0, "columns": ("Sterrenbeeld",), "special": "zodiac sign"},
+}
 
 # model type -> (module, class, display name, bestParams prefix or None for the LSTM's bare keys, smoothed twin)
 ROWS = {
@@ -217,9 +242,12 @@ def achievable_gain(classes, rho):
 def planted_history(shape, plant="lag1", rho=0.5, seed=1, draws=None):
     """
     The draws of one planted history, oldest first: an int array (draws, positions). `shape` is a SHAPES name or a
-    dict of its fields. The same (shape, plant, rho, seed) always gives the same history.
+    dict of its fields. The same (shape, plant, rho, seed) always gives the same history. Plant special (2026-12-29): a
+    SPECIAL_SHAPES shape, the special columns behind the main ones; its main numbers are the null's of the same seed.
     """
     import numpy as np
+    if plant == SPECIAL:
+        return _special_history(shape, rho, seed, draws)
     s = dict(SHAPES[shape]) if isinstance(shape, str) else dict(shape)
     n = int(draws or s["draws"])
     positions, classes, first = int(s["positions"]), int(s["classes"]), int(s["first"])
@@ -254,6 +282,29 @@ def planted_history(shape, plant="lag1", rho=0.5, seed=1, draws=None):
     return out + first
 
 
+def _carry(rng, previous, classes, rho):
+    """The next set of distinct values: each of `previous` comes back one higher (wrapping) with probability rho, the
+    places left are filled fairly from the other values."""
+    carried = {int((v + 1) % classes) for v in previous if rng.random() < rho}
+    free = [int(v) for v in rng.permutation(classes) if int(v) not in carried]
+    return sorted(list(carried) + free[:len(previous) - len(carried)])
+
+
+def _special_history(shape, rho, seed, draws=None):
+    """planted_history's plant special (2026-12-29): fair main numbers, the rule in the special ones."""
+    import numpy as np
+    s = dict(SPECIAL_SHAPES[shape]) if isinstance(shape, str) else dict(shape)
+    if not s.get("specials"):
+        raise ValueError(f"the {SPECIAL} plant needs a shape with special numbers ({', '.join(SPECIAL_SHAPES)})")
+    main = planted_history(s, "null", 0.0, seed, draws)
+    count, classes = int(s["specials"]), int(s["specialClasses"])
+    rng = np.random.default_rng([int(seed), 5, int(round(float(rho) * 1000)), count, classes])
+    rows = [sorted(int(v) for v in rng.choice(classes, size=count, replace=False))]
+    while len(rows) < len(main):
+        rows.append(_carry(rng, rows[-1], classes, float(rho)))
+    return np.concatenate([main, np.array(rows, dtype=int) + int(s["specialFirst"])], axis=1)
+
+
 def chance_of(rho, classes):
     """How often the planted value comes at strength rho: rho + (1 - rho) / K; 1 / K without a plant (rho 0)."""
     return float(rho) + (1.0 - float(rho)) / int(classes)
@@ -268,6 +319,17 @@ def follow_share(shape, rho):
     k, n, rho = int(s["positions"]), int(s["classes"]), float(rho)
     others = sum(math.comb(k - 1, c) * rho ** c * (1.0 - rho) ** (k - 1 - c) * (k - c) / (n - c) for c in range(k))
     return rho + (1.0 - rho) * others
+
+
+def special_part(shape):
+    """The special numbers of a SPECIAL_SHAPES shape as a shape of their own: what follow_share reads."""
+    s = SPECIAL_SHAPES[shape] if isinstance(shape, str) else shape
+    return {"kind": "set", "positions": int(s["specials"]), "classes": int(s["specialClasses"])}
+
+
+def special_shape(game):
+    """The shape a game's rows are checked on with the plant in the special numbers, None for a game without them."""
+    return game if game in SPECIAL_SHAPES else None
 
 
 def successor(shape, plant, last):
@@ -292,7 +354,9 @@ def write_history(folder, draws, shape, end=None):
     for t in range(n):
         day = end - datetime.timedelta(days=int(round((n - 1 - t) * float(s.get("every", 1)))))
         rows.setdefault(day.year, []).append((day, draws[t]))
-    header = "Datum;" + ";".join(f"Nummer {i + 1}" for i in range(len(draws[0])))
+    # the special columns behind the main ones, named as in the game's own files (2026-12-29)
+    special = tuple(s["columns"]) if len(draws[0]) == int(s["positions"]) + int(s.get("specials") or 0) and s.get("specials") else ()
+    header = "Datum;" + ";".join([f"Nummer {i + 1}" for i in range(len(draws[0]) - len(special))] + list(special))
     for year, entries in rows.items():
         with open(os.path.join(folder, f"{s.get('name', 'pick3')}-gamedata-NL-{year}.csv"), "w") as handle:
             handle.write(header + "\n")
@@ -446,19 +510,21 @@ def _child(spec_path):
             epochs.append(len(history.history.get("loss", [])))
             return history
         model.train_model = counted
+        # the special columns are modelled apart, as Predictor.py asks for them (2026-12-29)
+        special = {"specialColumnCount": int(s["specials"])} if spec["plant"] == SPECIAL else {}
         days = int(spec["days"])
         raw = None
         for day in range(days):
             day_started = time.time()
             model.last_learning_check = None
             tf.keras.backend.clear_session()
-            raw, _labels = model.run(s.get("name", "pick3"), 0, skipRows=days - 1 - day)
+            raw, _labels = model.run(s.get("name", "pick3"), 0, skipRows=days - 1 - day, **special)
             check = getattr(model, "last_learning_check", None) or {}
             result["days"].append({
                 "verdict": check.get("verdict"), "excessLoss": check.get("excessLoss"), "valLoss": check.get("valLoss"),
                 "baselineLoss": check.get("baselineLoss"), "margin": check.get("margin"),
                 "sameTicket": check.get("sameTicket"), "windows": check.get("windows"), "spread": check.get("spread"),
-                "inputReading": check.get("inputReading"),
+                "inputReading": check.get("inputReading"), "specialReading": check.get("specialReading"),
                 "epochs": epochs[-1] if len(epochs) > day else None, "seconds": round(time.time() - day_started, 1)})
         target = successor(s, spec["plant"], draws[-FAR] if spec["plant"] == "lag5" else draws[-1])
         if target is not None and raw is not None:
@@ -540,12 +606,14 @@ def needed(seeds):
 def cell_verdict(plant, rho, runs, classes=None, positional=True):
     """
     One cell from its runs (one per seed): how many seeds saw the plant on the last day - the learning check read 'learns',
-    or on a set shape its second reading passed (2026-12-28) - whether that passes, and the learning check's numbers. recovered: the share of the plant's achievable gain the row got on its validation
+    or on a set shape its second reading passed (2026-12-28), for the plant special the reading of the special head
+    (2026-12-29) and never the main numbers' - whether that passes, and the learning check's numbers. recovered: the share of the plant's achievable gain the row got on its validation
     windows (minus the mean excess loss over the achievable nats; positional shapes), None when it cannot be said.
     """
     runs = [r for r in (runs or []) if isinstance(r, dict)]
     last = [(r.get("days") or [{}])[-1] if not r.get("error") and r.get("days") else {} for r in runs]
-    reading = [d.get("inputReading") if isinstance(d.get("inputReading"), dict) else {} for d in last]
+    key = "specialReading" if plant == SPECIAL else "inputReading"
+    reading = [d.get(key) if isinstance(d.get(key), dict) else {} for d in last]
     only_read = sum(1 for d, r in zip(last, reading) if r.get("reads") is True and d.get("verdict") != "learns")
     learns = sum(1 for d in last if d.get("verdict") == "learns") + only_read
     excess = [d.get("excessLoss") for d in last]
@@ -561,7 +629,7 @@ def cell_verdict(plant, rho, runs, classes=None, positional=True):
         "errors": [r.get("error") for r in runs if r.get("error")],
         "seconds": round(sum(float(r.get("seconds") or 0) for r in runs), 1),
     }
-    if not positional:
+    if not positional or plant == SPECIAL:
         out["byReading"] = only_read
         out["readingZ"] = [r.get("z") for r in reading]
     if gain:
@@ -588,14 +656,14 @@ def summary(cells, mode="ladder"):
     """
     The control's verdict from its cells. passed: the strongest lag-1 plant passed; blind: it was run and failed;
     weakest: the smallest lag-1 strength that passed with every stronger one (None when blind or not run);
-    cross / lag5 / null: those cells' pass (None when not run or not decided); none of them decides passed or blind.
+    cross / lag5 / special / null: those cells' pass (None when not run or not decided); none of them decides passed or blind.
     failedAt: the strongest lag-1 strength that failed, None when none did or its failed runs leave it open. status
     'error' when so many seeds of the strongest cell could not be run that they would decide it (undecided) - no
     verdict then, never 'blind'.
     """
     lag = sorted((c for c in cells if c["plant"] == "lag1"), key=lambda c: -c["rho"])
     out = {"mode": mode, "passed": None, "blind": None, "weakest": None, "strongest": lag[0]["rho"] if lag else None,
-           "failedAt": None, "cross": None, "lag5": None, "null": None, "status": "not run"}
+           "failedAt": None, "cross": None, "lag5": None, "special": None, "null": None, "status": "not run"}
     if lag:
         top = lag[0]
         if undecided(top):
@@ -609,7 +677,7 @@ def summary(cells, mode="ladder"):
                 out["failedAt"] = None if undecided(cell) else cell["rho"]
                 break
             out["weakest"] = cell["rho"]
-    for plant in ("cross", "lag5", "null"):
+    for plant in ("cross", "lag5", SPECIAL, "null"):
         cell = next((c for c in cells if c["plant"] == plant), None)
         if cell is not None:
             out[plant] = None if cell["passed"] is None or (plant != "null" and undecided(cell)) else bool(cell["passed"])
@@ -685,13 +753,26 @@ def lag5_words(record, classes, window=None):
     return f"does not see {how}" + (f": it reads only the last {int(window)} draws" if _finite(window) and window < FAR else "")
 
 
+def special_words(record):
+    """What the plant in the special numbers showed (2026-12-29), in the same terms: how often a special number comes that is
+    one higher than one of the draw before (follow_share), or None when it was not run or not decided."""
+    cell = next((c for c in record.get("cells") or [] if c.get("plant") == SPECIAL), None)
+    shape = SPECIAL_SHAPES.get(record.get("specialShape"))
+    if cell is None or shape is None or not isinstance(record.get("special"), bool):
+        return None
+    part = special_part(shape)
+    whom = "the previous one" if part["positions"] == 1 else "one of the previous draw"
+    return (f"{'sees' if record['special'] else 'does not see'} a {shape['special']} that follows {whom} "
+            f"{_share(follow_share(part, cell['rho']))} of the time instead of {_share(follow_share(part, 0.0))}")
+
+
 def brief(record):
     """What the gate's record and the pages keep of a control: the verdict, what it was run on, and per cell the
     seeds that learned - without the per-seed numbers."""
     if not isinstance(record, dict):
         return None
     keep = ("version", "at", "model", "row", "shape", "mode", "status", "passed", "blind", "weakest", "failedAt", "strongest", "cross",
-            "lag5", "null", "words", "lag5Words", "seedCount", "days", "epochs", "trainSeconds", "device", "seconds", "settingsKey", "settings", "atDefault",
+            "lag5", "special", "null", "words", "lag5Words", "specialWords", "specialShape", "seedCount", "days", "epochs", "trainSeconds", "device", "seconds", "settingsKey", "settings", "atDefault",
             "of", "label", "validationShare", "note", "tilt", "testDraws")     # the last two: a boosting row's own (src/BoostingBase.py)
     out = {k: record[k] for k in keep if k in record}
     out["cells"] = [{k: c.get(k) for k in ("plant", "rho", "learns", "seeds", "passed", "byReading", "recovered", "achievable", "chance", "edge", "edgeSe", "z") if k in c}
@@ -701,13 +782,15 @@ def brief(record):
 
 def run_control(model_type, params, shape="pick3", mode="ladder", seeds=SEEDS, days=DAYS, epochs=EPOCHS,
                 train_seconds=None, device="cpu", jobs=1, threads=4, work=None, draws=None, strengths=STRENGTHS,
-                cross_rho=None, root=None, log=print, runner=None, at_default=None, timeout=None):
+                cross_rho=None, root=None, log=print, runner=None, at_default=None, timeout=None, special=None, plant=None):
     """
     The planted control of one row at one configuration (the tuner's unprefixed parameter names). mode:
       strongest  the lag-1 plant at the strongest strength only: the 'blind' test (seeds x days runs)
       ladder     the lag-1 plant down the strengths, stopping at the first that fails
       full       the ladder, then - when the strongest passed - the cross-position plant and the plant five draws back
-                 at the strongest strength (positional shapes) and the fair null
+                 at the strongest strength (positional shapes), the fair null and, with `special` (a SPECIAL_SHAPES
+                 name, special_shape), the plant in the special numbers alone at that strength (2026-12-29)
+    plant "special" runs that last one only, whatever the mode: no verdict on the row then, only the special fields.
     Returns the record: summary()'s fields, the cells, the schedule and the settings it ran at. runner(specs) may
     stand in for the child processes (the self-check). Never raises for a failed run: the cell carries the errors.
     """
@@ -715,6 +798,8 @@ def run_control(model_type, params, shape="pick3", mode="ladder", seeds=SEEDS, d
         raise ValueError(f"{model_type} is not a deep-learning row the control knows")
     if mode not in MODES:
         raise ValueError(f"mode is one of {', '.join(MODES)}")
+    if plant not in (None, SPECIAL) or (plant == SPECIAL and special is None):
+        raise ValueError(f"the only plant run by itself is {SPECIAL}, on a game with special numbers ({', '.join(SPECIAL_SHAPES)})")
     s = dict(SHAPES[shape]) if isinstance(shape, str) else dict(shape)
     seeds = [int(v) for v in seeds]
     strengths = sorted((float(v) for v in strengths), reverse=True)
@@ -729,39 +814,46 @@ def run_control(model_type, params, shape="pick3", mode="ladder", seeds=SEEDS, d
     cells = []
 
     def cell(plant, rho):
+        own = dict(SPECIAL_SHAPES[special]) if plant == SPECIAL else s
+        by_reading = plant == SPECIAL or not positional
         specs = []
         for seed in seeds:
             folder = os.path.join(work, f"{plant}-{int(round(rho * 100)):03d}-s{seed}")
-            specs.append({"model": model_type, "params": dict(params or {}), "shape": s, "plant": plant, "rho": float(rho),
+            specs.append({"model": model_type, "params": dict(params or {}), "shape": own, "plant": plant, "rho": float(rho),
                           "seed": seed, "days": int(days), "epochs": int(epochs), "trainSeconds": train_seconds or None,
                           "threads": int(threads or 0), "draws": draws, "work": folder,
                           "result": os.path.join(folder, "result.json")})
         verdict = cell_verdict(plant, rho, run(specs), s["classes"], positional)
-        if not positional:
-            verdict["chance"] = round(follow_share(s, rho), 4)
+        if by_reading:
+            verdict["chance"] = round(follow_share(special_part(own) if plant == SPECIAL else s, rho), 4)
         cells.append(verdict)
         said = "passed" if verdict["passed"] else "failed"
         if plant == "null":
             said = "clean" if verdict["passed"] else "no reading" if verdict["passed"] is None else "FALSE ALARM"
-        log(f"Planted control ({DISPLAY[model_type]}, {plant} rho {rho:g}): {'learns' if positional else 'seen'!r} in {verdict['learns']} of "
+        log(f"Planted control ({DISPLAY[model_type]}, {plant} rho {rho:g}): {'seen' if by_reading else 'learns'!r} in {verdict['learns']} of "
             f"{verdict['seeds']} seeds - {said}"
-            + (f", z of the second reading {verdict['readingZ']}" if not positional else "")
+            + (f", z of the {'special numbers' if plant == SPECIAL else 'second'} reading {verdict['readingZ']}" if by_reading else "")
             + (f", {verdict['recovered']:.0%} of the achievable {verdict['achievable']:.3f} nats" if verdict.get("recovered") is not None else "")
             + (f" [{'; '.join(verdict['errors'][:2])}]" if verdict["errors"] else "")
             + f" ({verdict['seconds']:.0f} s of training)")
         return verdict
 
     try:
-        top = cell("lag1", strengths[0])
-        if top["passed"] and mode in ("ladder", "full"):
-            for rho in strengths[1:]:
-                if not cell("lag1", rho)["passed"]:
-                    break
-        if top["passed"] and mode == "full":
-            if positional:
-                cell("cross", cross_rho if cross_rho is not None else strengths[0])
-                cell("lag5", strengths[0])
-            cell("null", 0.0)
+        if plant == SPECIAL:
+            cell(SPECIAL, strengths[0])
+        else:
+            top = cell("lag1", strengths[0])
+            if top["passed"] and mode in ("ladder", "full"):
+                for rho in strengths[1:]:
+                    if not cell("lag1", rho)["passed"]:
+                        break
+            if top["passed"] and mode == "full":
+                if positional:
+                    cell("cross", cross_rho if cross_rho is not None else strengths[0])
+                    cell("lag5", strengths[0])
+                cell("null", 0.0)
+                if special is not None:
+                    cell(SPECIAL, strengths[0])
     finally:
         if own_work:
             shutil.rmtree(work, ignore_errors=True)
@@ -772,10 +864,12 @@ def run_control(model_type, params, shape="pick3", mode="ladder", seeds=SEEDS, d
               "trainSeconds": train_seconds or None, "device": device, "validationShare": VALIDATION_SHARE,
               "settings": served_keys(model_type, params), "settingsKey": settings_key(model_type, params),
               "atDefault": sorted(at_default or []), "cells": cells, "seconds": round(time.time() - started, 1)}
-    record.update(summary(cells, mode))
+    record.update(summary(cells, plant or mode))
+    record["specialShape"] = special if any(c["plant"] == SPECIAL for c in cells) else None
     record["label"] = label(record)
     record["words"] = reader_words(record, s["classes"] if positional else None)
     record["lag5Words"] = lag5_words(record, s["classes"], (params or {}).get("windowSize")) if positional else None
+    record["specialWords"] = special_words(record)
     return record
 
 
@@ -853,6 +947,21 @@ def save_record(root, game, record):
     return path
 
 
+def add_special(root, game, record, served):
+    """
+    Puts the special fields of a control that ran the plant special alone on the row's hand-run control (2026-12-29), and
+    returns the file's path. None, and nothing is written, when the row has no hand-run control that is current for
+    `served`: the plant alone gives no verdict on the row, so there is nothing to keep it on.
+    """
+    kept = load_records(root).get(store_key(game, record["model"]))
+    if not is_current(kept, served) or record.get("special") is None:
+        return None
+    own = brief(record)
+    kept = dict(kept, **{k: own[k] for k in ("special", "specialWords", "specialShape")})
+    kept["cells"] = [c for c in kept.get("cells") or [] if c.get("plant") != SPECIAL] + own["cells"]
+    return save_record(root, game, kept)
+
+
 def served_settings(root, game):
     """bestParams_<game>.json with the manual overrides in place; a game no tuner has written for yet (the month
     games) has no file and is served the code defaults, as Predictor.py does (2026-12-23)."""
@@ -928,17 +1037,19 @@ def other_network(game, model_type, shape):
     return model_type in SET_NETWORK and game in SET_GAMES and SHAPES[shape]["kind"] == "positional"
 
 
-def covers(record, mode, shape):
+def covers(record, mode, shape, special=None):
     """Whether a control answers what a run in `mode` on `shape` would: a blind one does (every mode stops there), else
     it ran the same mode or a longer one; for full it holds the lag5 plant too, which full lacked until 25 Dec 2026 (and
-    which a set shape does not have)."""
+    which a set shape does not have) and, on a game with special numbers (`special`), the plant in those, which full lacked
+    until 2026-12-29. A full control of before stays current on the pages; a new run in mode full makes it again."""
     if record.get("status") not in ("passed", "blind") or record.get("shape") != shape:
         return False
     if record["status"] == "blind":
         return True
     if record.get("mode") not in MODES or MODES.index(record["mode"]) < MODES.index(mode):
         return False
-    return mode != "full" or SHAPES[shape]["kind"] == "set" or any(c.get("plant") == "lag5" for c in record.get("cells") or [])
+    ran = {c.get("plant") for c in record.get("cells") or []}
+    return mode != "full" or ((SHAPES[shape]["kind"] == "set" or "lag5" in ran) and (special is None or SPECIAL in ran))
 
 
 def current_control(root, game, model_type, served, mode, shape):
@@ -947,18 +1058,20 @@ def current_control(root, game, model_type, served, mode, shape):
     gate = served.get("tuningGate") if isinstance(served.get("tuningGate"), dict) else {}
     of_row = gate.get(DISPLAY[model_type])
     found = [load_records(root).get(store_key(game, model_type)), of_row.get("planted_control") if isinstance(of_row, dict) else None]
-    found = [r for r in found if isinstance(r, dict) and r.get("model") == model_type and covers(r, mode, shape) and is_current(r, served)]
+    found = [r for r in found if isinstance(r, dict) and r.get("model") == model_type and covers(r, mode, shape, special_shape(game)) and is_current(r, served)]
     return max(found, key=lambda r: str(r.get("at") or "")) if found else None
 
 
-def run_game(root, game, mode="ladder", shape=None, budget=0, record=False, run=None, log=print, clock=time.monotonic, **schedule):
+def run_game(root, game, mode="ladder", shape=None, budget=0, record=False, run=None, log=print, clock=time.monotonic, plant=None, **schedule):
     """
     The controls of every deep-learning row the game serves, one after the other: {model type: record, or "current" /
     "budget" / "error" / "network" (SET_NETWORK)}. With `record` a row whose control is current is skipped and a verdict is kept (STORE) as soon as
     its row is done, so a run that is stopped keeps what it finished. After `budget` seconds (0: none) no new row starts;
     the one running is finished. The served settings are read again before each row: a row whose parameters change
     during the run is checked at the new ones. One row's failure never costs the others. The slow rows come last
-    (run_order), so a budget that ends early still leaves the quick rows checked.
+    (run_order), so a budget that ends early still leaves the quick rows checked. plant "special" runs the plant in the
+    special numbers alone for every row (2026-12-29); with `record` it is added to the row's hand-run control (add_special),
+    and a row that has it there already is "current".
     """
     asked, started, done = shape, clock(), {}
     for model_type in run_order(served_rows(served_settings(root, game))):
@@ -966,13 +1079,16 @@ def run_game(root, game, mode="ladder", shape=None, budget=0, record=False, run=
             served = served_settings(root, game)
         name = DISPLAY[model_type]
         shape = asked or shape_for(game, model_type)
-        if other_network(game, model_type, shape):
+        if plant is None and other_network(game, model_type, shape):
             log(f"{name}: not run, on {game} it is a different network than on {shape}-shaped draws")
             done[model_type] = "network"
             continue
-        kept = current_control(root, game, model_type, served, mode, shape) if record else None
+        kept = current_control(root, game, model_type, served, mode, shape) if record and plant is None else None
+        if record and plant == SPECIAL:
+            stored = load_records(root).get(store_key(game, model_type))
+            kept = stored if is_current(stored, served) and stored.get("special") is not None else None
         if kept is not None:
-            log(f"{name}: current, {str(kept.get('at') or '')[:10]} - {kept.get('words') or kept.get('label')}")
+            log(f"{name}: current, {str(kept.get('at') or '')[:10]} - {(kept.get('specialWords') if plant else None) or kept.get('words') or kept.get('label')}")
             done[model_type] = "current"
             continue
         if budget and clock() - started >= budget:
@@ -981,17 +1097,24 @@ def run_game(root, game, mode="ladder", shape=None, budget=0, record=False, run=
             continue
         params, defaulted = row_params(model_type, served)
         try:
-            result = (run or run_control)(model_type, params, shape=shape, mode=mode, at_default=defaulted, log=log, **schedule)
-            if record and result["status"] in ("passed", "blind"):
-                save_record(root, game, result)
+            result = (run or run_control)(model_type, params, shape=shape, mode=mode, at_default=defaulted, log=log, special=special_shape(game),
+                                            **({"plant": plant} if plant else {}), **schedule)
+            if record and plant == SPECIAL:
+                stored = add_special(root, game, result, served)
+            elif record and result["status"] in ("passed", "blind"):
+                stored = save_record(root, game, result)
+            else:
+                stored = None
         except Exception as e:
             log(f"{name}: could not be run ({type(e).__name__}: {e})")
             done[model_type] = "error"
             continue
         done[model_type] = result
-        log(f"{name}: {result.get('words') or result.get('label') or 'no verdict (' + result['status'] + ')'}"
-            + (f"; {result['lag5Words']}" if result.get("lag5Words") else "")
-            + (" - recorded" if record and result["status"] in ("passed", "blind") else ""))
+        if plant is None:
+            log(f"{name}: {result.get('words') or result.get('label') or 'no verdict (' + result['status'] + ')'}"
+                + "".join(f"; {result[k]}" for k in ("lag5Words", "specialWords") if result.get(k)) + (" - recorded" if stored else ""))
+        else:
+            log(f"{name}: {result.get('specialWords') or 'no reading, runs failed'}" + (" - recorded" if stored else " - not recorded, no current hand-run control to add it to" if record and result.get("special") is not None else ""))
     return done
 
 
@@ -1032,6 +1155,46 @@ def _self_check():
         counted = float(np.mean([len({(v % n) + 1 for v in h[t - 1]} & set(h[t])) for t in range(1, len(h))])) / h.shape[1]
         assert abs(counted - follow_share(game, rho)) < 0.015, (game, rho, counted, follow_share(game, rho))
     assert follow_share("pick3", 0.2) == chance_of(0.2, 10) and abs(follow_share("keno", 0) - 20 / 70) < 1e-12
+    # the special numbers (2026-12-29): the main ones are the null's, fair whatever the strength, and each special number
+    # follows as often as the words say; two stars stay two; the pools are the loader's own (read from its source: the
+    # module itself would load the scientific libraries)
+    for game, s in SPECIAL_SHAPES.items():
+        main, count, first = int(s["positions"]), s["specials"], s["specialFirst"]
+        for rho in (0.5, 0.0):
+            h = np.concatenate([planted_history(game, SPECIAL, rho, seed, draws=3000) for seed in (1, 2)])
+            stars = h[:, main:]
+            assert h.shape == (6000, main + count) and stars.min() == first and stars.max() == first + s["specialClasses"] - 1, game
+            assert np.array_equal(h[:3000, :main], planted_history(dict(s), "null", 0.0, 1, draws=3000)) and all(len(set(r)) == count and list(r) == sorted(r) for r in stars)
+            counted = float(np.mean([len({(v - first + 1) % s["specialClasses"] + first for v in stars[t - 1]} & set(stars[t])) for t in range(1, len(h))])) / count
+            assert abs(counted - follow_share(special_part(s), rho)) < 0.02, (game, rho, counted)
+        assert np.array_equal(planted_history(game, SPECIAL, 0.5, 3), planted_history(dict(s), SPECIAL, 0.5, 3)) and not np.array_equal(
+            planted_history(game, SPECIAL, 0.5, 3), planted_history(game, SPECIAL, 0.5, 4))
+        assert len(planted_history(game, SPECIAL, 0.5, 1)) == SHAPES["joker6" if game == "jokerplus" else game]["draws"]
+        with tempfile.TemporaryDirectory() as folder:
+            write_history(folder, planted_history(game, SPECIAL, 0.5, 1, draws=30), s)
+            with open(os.path.join(folder, f"{game}-gamedata-NL-2026.csv")) as handle:
+                lines = handle.read().splitlines()
+            assert lines[0] == "Datum;" + ";".join([f"Nummer {i + 1}" for i in range(main)] + list(s["columns"])) and len(lines[1].split(";")) == 1 + main + count, lines[:2]
+            write_history(folder, planted_history(dict(s), "null", 0.0, 1, draws=30), s)       # without its special columns: as before
+            with open(os.path.join(folder, f"{game}-gamedata-NL-2026.csv")) as handle:
+                assert handle.readline() == "Datum;" + ";".join(f"Nummer {i + 1}" for i in range(main)) + "\n"
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "Helpers.py")) as handle:
+        helpers = handle.read()
+    assert "SPECIAL_COLUMN_COUNTS = {" + ", ".join(f'"{g}": {s["specials"]}' for g, s in SPECIAL_SHAPES.items()) + "}" in helpers, "Helpers.SPECIAL_COLUMN_COUNTS"
+    for game, s in SPECIAL_SHAPES.items():
+        last = s["specialFirst"] + s["specialClasses"]
+        own = f'SPECIAL_ERA_LABELS = {{"{game}": np.arange({s["specialFirst"]}, {last})}}' if game == "vikinglotto" else f'"{game}": np.arange({s["specialFirst"]}, {last})'
+        assert own in helpers, f"today's special range of {game} in Helpers"
+    assert abs(follow_share(special_part("euromillions"), 0.0) - 2 / 12) < 1e-12 and abs(follow_share(special_part("eurodreams"), 0.5) - 0.6) < 1e-12
+    # ... two stars at 0.5, by hand: carried itself, or drawn for one of the places the other star leaves
+    assert abs(follow_share(special_part("euromillions"), 0.5) - (0.5 + 0.5 * (0.5 * 2 / 12 + 0.5 * 1 / 11))) < 1e-12
+    assert special_shape("jokerplus") == "jokerplus" and special_shape("lotto") is None and special_shape(None) is None and set(SPECIAL_SHAPES).isdisjoint({"keno", "pick3"})
+    for shape in ("lotto6", "pick3"):
+        try:
+            planted_history(dict(SHAPES[shape]), SPECIAL, 0.5)
+            raise AssertionError("the special plant needs a shape with special numbers")
+        except ValueError:
+            pass
     for plant in OWN_PLANTS:
         try:
             planted_history("lotto6", plant, 0.5)
@@ -1183,6 +1346,52 @@ def _self_check():
         assert digits["blind"] is True and "byReading" not in digits["cells"][0]
         assert "readingZ" not in brief(by_reading)["cells"][0] and brief(by_reading)["cells"][0]["byReading"] == 3
         assert covers(brief(by_reading), "full", "keno") and not covers(brief(by_reading), "full", "lotto")
+        # the plant in the special numbers (2026-12-29): last in mode full, on the game's own special shape also for a row
+        # whose other plants run on the Pick3 shape; seen by the special head's reading or by the loss, never by the main
+        # numbers' reading; it decides nothing
+        def special_runner(z, main_z=9.0, verdict="counts-only", asked=None):
+            def run(specs):
+                if asked is not None:
+                    asked.append((specs[0]["plant"], specs[0]["shape"]["name"], specs[0]["shape"].get("specials"), specs[0]["rho"]))
+                return [{"plant": s["plant"], "rho": s["rho"], "seed": s["seed"], "seconds": 1.0, "error": None, "days": [dict(
+                    day(verdict if s["plant"] == SPECIAL else "learns" if s["rho"] == 0.5 else "counts-only", 0.01),
+                    inputReading={"z": main_z, "reads": main_z > 3} if s["plant"] == SPECIAL else None, specialReading={"z": z, "reads": z > 3})]} for s in specs]
+            return run
+        asked = []
+        stars = run_control("lstm_model", lstm, shape="pick3", mode="full", work=work, log=quiet, special="euromillions", runner=special_runner(5.0, asked=asked))
+        assert [a[0] for a in asked] == ["lag1", "lag1", "cross", "lag5", "null", SPECIAL] and asked[-1] == (SPECIAL, "euromillions", 2, 0.5) and asked[0][1:3] == ("pick3", None), asked
+        assert stars["special"] is True and stars["specialShape"] == "euromillions" and stars["shape"] == "pick3" and stars["weakest"] == 0.5
+        assert stars["specialWords"] == "sees a star that follows one of the previous draw 56.4% of the time instead of 16.7%", stars["specialWords"]
+        assert stars["cells"][-1]["byReading"] == 3 and stars["cells"][-1]["readingZ"] == [5.0] * 3 and "recovered" not in stars["cells"][-1]
+        assert {k: brief(stars)[k] for k in ("special", "specialWords", "specialShape")} == {k: stars[k] for k in ("special", "specialWords", "specialShape")}
+        unseen = run_control("tcn_model", params, shape="eurodreams", mode="full", work=work, log=quiet, special="eurodreams", runner=special_runner(0.4))
+        assert unseen["special"] is False and unseen["passed"] is True and unseen["blind"] is False and unseen["label"].startswith("sees a planted signal")
+        assert unseen["specialWords"] == "does not see a dream number that follows the previous one 60% of the time instead of 20%", unseen["specialWords"]
+        by_loss = run_control("gnn_model", params, shape="joker6", mode="full", work=work, log=quiet, special="jokerplus", runner=special_runner(0.4, verdict="learns"))
+        assert by_loss["special"] is True and by_loss["cells"][-1]["byReading"] == 0 and by_loss["specialWords"].startswith("sees a zodiac sign that follows the previous one 54.2% of the time instead of 8.3%")
+        # by itself: that cell only and no verdict on the row; a game without special numbers has none
+        alone = run_control("tcn_model", params, shape="vikinglotto", work=work, log=quiet, special="vikinglotto", plant=SPECIAL, runner=special_runner(5.0))
+        assert [c["plant"] for c in alone["cells"]] == [SPECIAL] and alone["special"] is True and alone["passed"] is None and alone["status"] == "not run" and alone["label"] is None and alone["mode"] == SPECIAL
+        for wrong in ({"plant": SPECIAL}, {"plant": "lag5", "special": "eurodreams"}):
+            try:
+                run_control("tcn_model", params, work=work, log=quiet, runner=special_runner(0.0), **wrong)
+                raise AssertionError(f"{wrong} must be refused")
+            except ValueError:
+                pass
+        assert full["special"] is None and full["specialWords"] is None and full["specialShape"] is None, "a game without special numbers"
+        lost = run_control("tcn_model", params, shape="eurodreams", work=work, log=quiet, special="eurodreams", plant=SPECIAL,
+                           runner=lambda specs: [{"plant": s["plant"], "rho": s["rho"], "seed": s["seed"], "days": [], "error": "killed"} for s in specs])
+        assert lost["special"] is None and lost["specialWords"] is None, "runs that failed say nothing about the row"
+        assert covers(brief(stars), "full", "pick3", "euromillions") and not covers(brief(full), "full", "pick3", "euromillions") and covers(brief(full), "full", "pick3")
+        # with --record it goes on the row's hand-run control, when that is current; else nothing is kept
+        with tempfile.TemporaryDirectory() as root:
+            assert add_special(root, "vikinglotto", alone, served) is None and load_records(root) == {}
+            save_record(root, "vikinglotto", only)
+            assert add_special(root, "vikinglotto", alone, dict(served, tcn_windowSize=99)) is None
+            assert add_special(root, "vikinglotto", alone, {f"tcn_{k}": v for k, v in params.items()}) and add_special(root, "vikinglotto", alone, {f"tcn_{k}": v for k, v in params.items()})
+            both = load_records(root)["vikinglotto/tcn_model"]
+            assert both["special"] is True and both["specialWords"].startswith("sees a Viking number") and both["at"] == only["at"] and both["words"] == only["words"]
+            assert [c["plant"] for c in both["cells"]] == ["lag1", SPECIAL] and both["status"] == "passed" and both["settings"] == only["settings"]
         # every run of the strongest cell failed to run: no verdict, never 'blind'
         broken = run_control("tcn_model", params, work=work, log=quiet,
                              runner=lambda specs: [{"plant": s["plant"], "rho": s["rho"], "seed": s["seed"], "days": [], "error": "boom"} for s in specs])
@@ -1450,6 +1659,32 @@ def _self_check_game():
         assert keno["gnn_model"]["words"].startswith("sees a number that follows one of the previous draw")
         asked.clear()
         assert set(run_game(root, "keno", run=run, log=said.append, record=True).values()) == {"current"} and not asked
+        # the plant in the special numbers alone (2026-12-29): every row, each on its hand-run control when there is one
+        with open(os.path.join(root, "bestParams_eurodreams.json"), "w") as handle:
+            json.dump({}, handle)
+
+        def alone(model_type, params, shape, mode, at_default, log, special=None, plant=None, **schedule):
+            asked.append((model_type, special, plant))
+            reads = lambda specs: [{"plant": s["plant"], "rho": s["rho"], "seed": s["seed"], "error": None, "seconds": 1.0,
+                                    "days": [{"verdict": "learns" if s["plant"] == "lag1" else "counts-only", "specialReading": {"z": 5.0, "reads": True}}]} for s in specs]
+            return run_control(model_type, params, shape=shape, mode=mode, at_default=at_default, runner=reads, log=lambda m: None, work=root, special=special, plant=plant)
+        asked.clear()
+        run_game(root, "eurodreams", run=alone, log=said.append, record=True, plant=SPECIAL)
+        assert [a[0] for a in asked] == run_order(ROWS) and {a[1:] for a in asked} == {("eurodreams", SPECIAL)} and not any(k.startswith("eurodreams") for k in load_records(root)), asked
+        assert "not recorded" in said[-1]
+        run_game(root, "eurodreams", run=alone, log=said.append, record=True, mode="strongest")
+        run_game(root, "eurodreams", run=alone, log=said.append, record=True, plant=SPECIAL)
+        kept = {k: v for k, v in load_records(root).items() if k.startswith("eurodreams/")}
+        assert len(kept) == len(ROWS) and all(r["special"] is True and r["weakest"] is not None for r in kept.values()), kept
+        asked.clear()
+        assert set(run_game(root, "eurodreams", run=alone, log=said.append, record=True, plant=SPECIAL).values()) == {"current"} and not asked
+        # runs that failed are not recorded for that reason, not for want of a hand-run control (which every row has here)
+        for key, r in load_records(root).items():
+            if key.startswith("eurodreams/"):
+                save_record(root, "eurodreams", dict(r, special=None))
+        lost = lambda *a, **k: run_control(*a, **dict(k, log=lambda m: None, runner=lambda specs: [{"seed": s["seed"], "days": [], "error": "killed"} for s in specs]))
+        run_game(root, "eurodreams", run=lost, log=said.append, record=True, plant=SPECIAL)
+        assert said[-1].endswith("no reading, runs failed"), said[-1]
         by_hand = run_game(root, "keno", shape="pick3", run=run, log=said.append)
         assert {m for m, r in by_hand.items() if r == "network"} == set(SET_NETWORK), by_hand
     assert other_network("keno", "gnn_model", "pick3") and other_network("lotto", "gnn_model", "pick3")
@@ -1492,8 +1727,8 @@ def _boosting_row(parser, args):
     """
     if not args.game:
         parser.error("--row of a boosting row needs --game: its control has the game's own shape")
-    if args.set or args.shape or args.days != DAYS or args.epochs != EPOCHS or args.train_seconds or args.device != "cpu":
-        parser.error("--set, --shape, --days, --epochs, --train-seconds and --device belong to the deep-learning rows")
+    if args.set or args.shape or args.plant or args.days != DAYS or args.epochs != EPOCHS or args.train_seconds or args.device != "cpu":
+        parser.error("--set, --shape, --plant, --days, --epochs, --train-seconds and --device belong to the deep-learning rows")
     try:
         try:
             from src import BoostingBase as boosting
@@ -1537,6 +1772,8 @@ def _main(argv=None):
     parser.add_argument("--budget", type=float, default=0, help="every row of a game: start no new row after this many seconds (0: none)")
     parser.add_argument("--shape", default=None, choices=sorted(SHAPES), help="the planted shape (default: the game's, shape_for)")
     parser.add_argument("--mode", default="ladder", choices=MODES)
+    parser.add_argument("--plant", choices=(SPECIAL,), help="this plant alone, at the strongest strength: the special numbers "
+                                                             f"of {', '.join(SPECIAL_SHAPES)} (needs --game)")
     parser.add_argument("--seeds", default=",".join(str(s) for s in SEEDS))
     parser.add_argument("--days", type=int, default=DAYS)
     parser.add_argument("--epochs", type=int, default=EPOCHS)
@@ -1561,6 +1798,8 @@ def _main(argv=None):
         args.model = next((m for m, name in DISPLAY.items() if args.row in (name, m)), None)
         if args.model is None:
             return _boosting_row(parser, args)
+    if args.plant and (special_shape(args.game) is None or args.shape or args.mode != "ladder"):
+        parser.error(f"--plant {SPECIAL} is for a --game with special numbers ({', '.join(SPECIAL_SHAPES)}), on its own shape and without --mode")
     if args.all and (args.model or not args.game):
         parser.error("--all runs every row of one game: name --game and leave --model out")
     if not args.model and not args.game:
@@ -1580,11 +1819,11 @@ def _main(argv=None):
         if args.set:
             parser.error("--set is a setting of one row: name --model")
         done = run_game(root, args.game, mode=args.mode, shape=shape, budget=args.budget, record=args.record, seeds=seeds, days=args.days,
-                        epochs=args.epochs, train_seconds=args.train_seconds or None, device=args.device, jobs=args.jobs, threads=args.threads)
+                        epochs=args.epochs, train_seconds=args.train_seconds or None, device=args.device, jobs=args.jobs, threads=args.threads, plant=args.plant)
         if args.out:
             with open(args.out, "w") as handle:
                 json.dump(done, handle, indent=1)
-        kind = lambda r: r if isinstance(r, str) else "run" if r.get("status") in ("passed", "blind") else "none"
+        kind = lambda r: r if isinstance(r, str) else "run" if (r.get("special") is not None if args.plant else r.get("status") in ("passed", "blind")) else "none"
         said = lambda word: [DISPLAY[m] for m, r in done.items() if kind(r) == word]
         print(f"{args.game}: {len(said('run'))} rows run, {len(said('current'))} still current"
               + "".join(f", {what}: {', '.join(said(word))}" for word, what in (("none", "no verdict"), ("network", "another network on this game"), ("budget", "left for the next run"), ("error", "failed")) if said(word)))
@@ -1598,12 +1837,12 @@ def _main(argv=None):
         except ValueError:
             params[name] = text
         defaulted = [d for d in defaulted if d != name]
-    print(f"Planted control of {DISPLAY[args.model]} on the {shape} shape at {json.dumps(trained_settings(args.model, params), sort_keys=True)}")
+    print(f"Planted control of {DISPLAY[args.model]} on {f'the special numbers of {args.game}' if args.plant else f'the {shape} shape'} at {json.dumps(trained_settings(args.model, params), sort_keys=True)}")
     record = run_control(args.model, params, shape=shape, mode=args.mode, seeds=seeds,
                          days=args.days, epochs=args.epochs, train_seconds=args.train_seconds or None, device=args.device,
-                         jobs=args.jobs, threads=args.threads, at_default=defaulted)
-    print(f"Verdict: {record['label'] or record['status']} ({record['seconds']:.0f} s)")
-    for words in (record["words"], record["lag5Words"]):
+                         jobs=args.jobs, threads=args.threads, at_default=defaulted, special=special_shape(args.game), plant=args.plant)
+    print(f"Verdict: {record['label'] or (f'the {SPECIAL} plant only' if args.plant else record['status'])} ({record['seconds']:.0f} s)")
+    for words in (record["words"], record["lag5Words"], record["specialWords"]):
         if words:
             print(f"  {DISPLAY[args.model]} {words}")
     if args.out:
@@ -1611,7 +1850,12 @@ def _main(argv=None):
             json.dump(record, handle, indent=1)
     else:
         print(json.dumps(brief(record), indent=1))
-    if args.record:
+    if args.record and args.plant:
+        stored = add_special(root, args.game, record, served)
+        print(f"Added to the hand-run control of {args.game}'s {DISPLAY[args.model]}: {stored}" if stored else
+              "Not recorded: runs failed, so there is no reading" if record["special"] is None else
+              "Not recorded: the row has no hand-run control that is current for the served settings (run it with --record first)")
+    elif args.record:
         if record["status"] in ("passed", "blind"):
             print(f"Recorded as the control of {args.game}'s {DISPLAY[args.model]}: {save_record(root, args.game, record)}")
         else:

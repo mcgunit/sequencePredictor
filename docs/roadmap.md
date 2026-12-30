@@ -232,7 +232,7 @@ The design of the track, the controls and how to read them are in [research](res
 - Other window lengths (the `-w` flag exists; the scheduled run uses 10 draws) and other feature families than the counts and the repeats from the last three draws.
 - The planted control for other windows, and for a history near the line of 250 test windows (25 that share no draw), where nothing is measured. For Keno a serial plant that scales with its 20 numbers.
 - A rule-change map: synthetic histories with the exact rules of each period. A synthetic history reproduces today's rules over the whole calendar, so a longer window over a rule change differs for that reason alone. Only the era start per game (`Helpers.GAME_ERA_START`) is applied.
-- The lottery games' quantum models run at encoding scale 1.0, where they see little; they move to 0.2 with that pipeline's next change, so its series breaks once.
+- The special numbers: the features read the main numbers only, so a rule in the stars, the dream number, the Viking number or the zodiac sign alone cannot show in Q2.
 - Crypto's order: a planted order was found in 1 of 4 histories only.
 - Repeating the experiment across several chronological splits, next to the several synthetic seeds it already uses.
 
@@ -264,12 +264,13 @@ The design of the track, the controls and how to read them are in [research](res
 
 ### What the planted controls do not cover yet
 
-**Built.** `src/PlantedControl.py` trains a deep-learning row on a history with a known dependency and says whether the row can see it at its settings ([models](models.md#planted-control-srcplantedcontrolpy)). Since 28 December 2026 the set games have their own shapes, a second reading of the learning check shows what the loss hides there, and the boosting rows have a control of their own.
+**Built.** `src/PlantedControl.py` trains a deep-learning row on a history with a known dependency and says whether the row can see it at its settings ([models](models.md#planted-control-srcplantedcontrolpy)). Since 28 December 2026 the set games have their own shapes, a second reading of the learning check shows what the loss hides there, and the boosting rows have a control of their own. The special numbers have a reading and a plant of their own since 29 December 2026.
 
 **Remains.**
 
 - Recording a control for every served row, on the server and overnight. Until then the pages say that what a row can see is not known.
-- The special numbers: stars, dream number, viking and sign are in no plant.
+- The special numbers at the served settings, and at weaker strengths than 0.5. At the code defaults some rows miss even that strong a rule on EuroDreams (`GNN Model`, `TCN Base Model`) and Vikinglotto (`GNN Model` and the two unified rows).
+- The boosting and statistical rows' special numbers: in no control.
 - The LSTM rows on the set games: checked on the Pick3 shape only.
 - The market games: no shape of their own, so what the deep-learning rows see there is not known.
 - `UnifiedLstmTcn Model` on EuroDreams saw nothing at the two settings tried, and on Vikinglotto it is blind at the defaults the reset gives it (2 of 6 seeds). Its *counts-only* on both says nothing.

@@ -23,12 +23,13 @@ export default function SignalsCard({ load, onOpen }: { load: Load<SignalsView> 
           </p>
           <p>
             <b>To be confirmed</b>: a deep-learning row beats the plain frequencies on draws it was not trained on, or its numbers follow the last draws there
-            (z above 3, set games); a row&apos;s hits stay under 5% after the correction for the rows compared; the drawn numbers are uneven; Q2 tells the real draws from fair ones by their order; or the newest draw stands
+            (z above 3, set games), or its stars, dream number, Viking number or zodiac sign do, read apart; a row&apos;s hits stay under 5% after the correction for the rows compared; the drawn numbers are uneven; Q2 tells the real draws from fair ones by their order; or the newest draw stands
             out for the autoencoder. With this many rows and games, chance gives one now and then.
           </p>
           <p>
             <b>Nothing found</b> covers only what the checks can see. <i>Rows can see</i>: the weakest made-up pattern a deep-learning row was shown to see at
-            its served settings, and the strength it missed. <i>Count test sees</i>: how much likelier than the others one number has to be picked before the
+            its served settings, and the strength it missed; what it can see in the special numbers alone stands under
+            its name on Best model &amp; rankings, once tested. <i>Count test sees</i>: how much likelier than the others one number has to be picked before the
             test over all draws notices in half of its looks. Weaker patterns and other kinds stay open.
           </p>
           <p>

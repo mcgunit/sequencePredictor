@@ -88,6 +88,43 @@ const kinds = (g) => g.signals.map((s) => s.kind).join();
     'not on its training draws, and not without its z');
 }
 
+// --- the special numbers read apart: the stars, the dream and Viking number, Joker+'s sign (2026-12-29) -----------------
+{
+  const main = { z: 4.32, reads: true, rowHit: 0.301, countsHit: 0.284, draws: 700 };
+  const special = { z: 5.08, reads: true, rowHit: 0.252, countsHit: 0.171, draws: 700 };
+  const quiet = (r) => ({ ...r, z: 1.2, reads: false });
+  const at = (game, ...learning) => of({ game, unit: 'draws', learning });
+  const g = at('euromillions', dl('GNN Model', 'counts-only', { inputReading: quiet(main), specialReading: special }));
+  ok(g.state === 'lead' && g.signals.length === 1 && g.signals[0].key === 'euromillions|readsSpecial|GNN Model' && g.signals[0].kind === 'readsSpecial' && g.signals[0].state === 'lead'
+    && g.signals[0].words === 'GNN reacts to the draws before with its stars (z 5.1)', `a rule in the stars alone is a lead of its own: ${g.signals.map((s) => s.words).join()}`);
+  ok(/its own top stars held 25\.2% of the drawn ones, the most frequent stars 17\.1%\. Its loss does not show it\. The same reading after the next draw is no second proof/.test(g.signals[0].why), `with what it is worth: ${g.signals[0].why}`);
+  [['eurodreams', 'dream number'], ['vikinglotto', 'Viking number'], ['jokerplus', 'zodiac sign']].forEach(([game, name]) => {
+    const s = at(game, dl('GNN Model', 'counts-only', { specialReading: special })).signals;
+    ok(s.length === 1 && s[0].words === `GNN reacts to the draws before with its ${name} (z 5.1)` && s[0].why.includes(`its own ${name} was the drawn one 25.2% of the time, the most frequent ${name} 17.1%`), `${game}: ${s.map((x) => `${x.words}. ${x.why}`).join()}`);
+  });
+  ok(kinds(at('euromillions', dl('GNN Model', 'counts-only', { inputReading: main, specialReading: special }))) === 'reads,readsSpecial', 'main numbers and stars both: two findings');
+  // a row that learns: its loss is that of all its numbers, so the stars are named apart only beside main numbers that follow too
+  const learnt = at('euromillions', dl('GNN Model', 'learns', { inputReading: quiet(main), specialReading: special }));
+  ok(kinds(learnt) === 'learns' && /Its stars react to the draws before \(z 5\.1\), which may be the pattern\./.test(learnt.signals[0].why), `named once, by its loss, and the line says which numbers: ${learnt.signals[0].why}`);
+  ok(kinds(at('jokerplus', dl('GNN Model', 'learns', { specialReading: special }))) === 'learns' && /Its zodiac sign reacts to/.test(at('jokerplus', dl('GNN Model', 'learns', { specialReading: special })).signals[0].why), 'so on Joker+, whose digits have no reading of their own');
+  const two = at('euromillions', dl('GNN Model', 'learns', { inputReading: main, specialReading: special }));
+  ok(kinds(two) === 'learns,readsSpecial' && !/stars/.test(two.signals[0].why) && !/Its loss does not show it/.test(two.signals[1].why), 'its main numbers are behind the loss: the stars are a second finding');
+  ok(!/stars/.test(at('euromillions', dl('GNN Model', 'learns', { specialReading: quiet(special) })).signals[0].why), 'stars that do not react are not named');
+  ok([dl('GNN Model', 'counts-only', { specialReading: quiet(special) }), dl('GNN Model', 'counts-only', { specialReading: { ...special, z: null } }), dl('GNN Model', 'unchecked', { basis: 'training', windows: 0, specialReading: special })]
+    .every((x) => at('euromillions', x).signals.length === 0) && at('lotto', dl('GNN Model', 'counts-only', { specialReading: special })).signals.length === 0,
+  'not under its bar, without its z, on its training draws, nor on a game without special numbers');
+  // whether they were read is said; a day file of before has no such reading
+  ok(g.checked.includes('the stars of 1 deep-learning row') && !g.notChecked.some((x) => /stars/.test(x)), `read: ${g.checked.join()}`);
+  const before = at('euromillions', dl('GNN Model', 'counts-only', { inputReading: quiet(main) }));
+  ok(before.state === 'none' && before.signals.length === 0 && before.notChecked.includes('the stars (no reading yet)') && !before.checked.some((x) => /stars/.test(x)), `a check of before 2026-12-29: ${before.notChecked.join()}`);
+  const some = at('vikinglotto', dl('GNN Model', 'counts-only', { specialReading: quiet(special) }), dl('LSTM Base Model', 'counts-only'));
+  ok(some.checked.includes('the Viking number of 1 deep-learning row') && some.notChecked.includes('the Viking number of 1 deep-learning row (no reading yet)'), 'read on some rows only: both are said');
+  ok(['lotto', 'keno', 'pick3'].every((game) => { const x = at(game, dl('GNN Model', 'counts-only')); return ![...x.checked, ...x.notChecked].some((y) => /no reading yet/.test(y)); }), 'a game without special numbers says nothing of them');
+  // the pages use the same names
+  const page = fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', 'planted.tsx'), 'utf-8');
+  ok(Object.entries(signals.SPECIALS).every(([game, s]) => page.includes(`${game}: { name: '${s.name}'${s.plural ? ', plural: true' : ''} }`)), 'signals.js and the Models page name them alike');
+}
+
 // --- a row's hits -------------------------------------------------------------------------------------------------
 {
   ok(of({ q0: q0([line('A Model', 0.03, 0.4)]) }).state === 'none', 'under 5% before the correction: no signal, chance fills that every week');
@@ -208,6 +245,16 @@ try {
   sent.length = 0;
   for (let d = 0; d <= 20; d += 1) signals.announce(reacts(), { root: root4, notify, now: t + d * DAY });
   ok(sent.length === 1 && sent[0].title === 'Keno: a possible signal' && reacts().confirmed === 0 && reacts().leads === 1, 'twenty days in a row: one note, never confirmed');
+  // the special numbers beside it are a new signal of their own (2026-12-29), on a store that knows the main one already
+  const rule = (z) => ({ z, reads: z > 3, rowHit: 0.3, countsHit: 0.2, draws: 700 });
+  const stars = (special) => signals.view([parts({ game: 'euromillions', unit: 'draws', learning: [dl('GNN Model', 'counts-only', { inputReading: rule(4.3), ...(special ? { specialReading: rule(special) } : {}) })] })], { store: signals.load(root4) });
+  sent.length = 0;
+  signals.announce(stars(null), { root: root4, notify, now: t });
+  signals.announce(stars(1.1), { root: root4, notify, now: t + DAY });
+  for (let d = 2; d <= 20; d += 1) signals.announce(stars(5.1), { root: root4, notify, now: t + d * DAY });
+  ok(sent.length === 2 && /^GNN reacts to the draws before \(z 4\.3\)/.test(sent[0].body[0]) && /^GNN reacts to the draws before with its stars \(z 5\.1\)/.test(sent[1].body[0]) && sent[1].body.length === 2 && sent[1].title === 'EuroMillions: a possible signal',
+    `the stars are told apart from the main numbers, once: ${JSON.stringify(sent.map((n) => n.body))}`);
+  ok(stars(5.1).confirmed === 0 && stars(5.1).leads === 2 && stars(5.1).games[0].signals.map((s) => s.since).join() === [t, t + 2 * DAY].map((x) => new Date(x).toISOString()).join(), 'each with its own first day, never confirmed');
   // the known clustering of a market tells nobody anything
   sent.length = 0;
   signals.announce(signals.view([parts({ game: 'crypto', market: true, watch: watch([], { canRing: ['q2'], tests: null, q2: { status: 'cannot be decided', direct: { clusters: true, size: 0.09, p: 0.0003 } } }) })]), { root: root4, notify, now: t });

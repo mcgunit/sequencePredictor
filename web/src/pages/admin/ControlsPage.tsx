@@ -340,7 +340,8 @@ function Q2Card({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void })
           inside the part held out, and the bins re-cut from them); the faint tick is its bound, worked out the same way. A game is above when its dot is right
           of both ticks. Right of the first only: the real draws differ from fair ones, but whether their order adds to it Q2 cannot tell. Cannot be decided: a
           bound is out of reach, since no score is higher than 1. For the markets the means and bounds are worked out on the logit scale from the first run
-          after 28 Dec 2026 on, so those records are not compared with older ones. Size of moves (markets): a direct test beside Q2 of whether large moves
+          after 28 Dec 2026 on, so those records are not compared with older ones. For the lottery games the quantum models take the width of the served
+          rows from the first run after 29 Dec 2026 on; those records are not compared with older ones either. Size of moves (markets): a direct test beside Q2 of whether large moves
           follow large ones - known volatility clustering, which says nothing about up or down. Too few draws: under {d.meta.q2.fewWindows ?? DASH} test windows, fixed by the history&apos;s length before the run - the band there is too wide to show
           anything. Failed: a comparison scored fewer than 2 seeds, so there is no band. A record from before 1 Nov 2026 was read under the old rule (null mean
           + 2 sd of 3 seeds, 5 for the markets) and has no ± and no shuffled bound. {seedsText(d.tiles.q2.seeds.Lottery)} for lottery games,{' '}

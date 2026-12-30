@@ -361,6 +361,16 @@ writeServed(served0);
       const full = hyperopts.plantedView(seen({ words: 'sees it', lag5: false, lag5Words: 'does not see it', cells: [...seen().cells, { plant: 'lag5', rho: 0.5, learns: 0, seeds: 3, passed: false }] }), true);
       ok(full.words === 'sees it' && full.far.seen === false && full.far.words === 'does not see it' && full.cells.length === 3 && full.passed && !full.blind && hyperopts.plantedView(seen(), true).far === null
         && hyperopts.plantedView({ status: 'error', model: 'gnn_model' }, false).words === null, 'the plant five draws back stands on its own: not among the strengths, and it makes no row blind');
+      // the plant in the special numbers alone (2026-12-29): on its own too; a record of before it reads as it did
+      const stars = (extra) => seen({ shape: 'euromillions', words: 'sees it', special: false, specialWords: 'does not see a star', specialShape: 'euromillions', cells: [...seen().cells, { plant: 'special', rho: 0.5, learns: 0, seeds: 3, passed: false }], ...extra });
+      const sv = hyperopts.plantedView(stars(), true, 'euromillions');
+      ok(JSON.stringify(sv.special) === JSON.stringify({ seen: false, words: 'does not see a star' }) && sv.cells.length === 3 && sv.passed && !sv.blind && sv.current && sv.words === 'sees it'
+        && hyperopts.plantedView(stars({ special: true, specialWords: 'sees a star' }), true, 'euromillions').special.seen === true, `the stars' plant decides nothing: ${JSON.stringify(sv.special)}`);
+      ok([seen({ shape: 'euromillions' }), stars({ special: null, specialWords: null }), stars({ specialWords: undefined })].every((r) => { const x = hyperopts.plantedView(r, true, 'euromillions'); return x.special === null && x.current && x.passed; })
+        && hyperopts.plantedView({ status: 'error', model: 'gnn_model' }, false).special === null && hyperopts.plantedView(stars(), true, 'eurodreams').special === null,
+      'not run, not decided, of before, or on another game\'s special numbers: nothing extra, and the control stays current');
+      const { special, ...before } = hyperopts.plantedView(seen(), true, 'pick3');
+      ok(special === null && JSON.stringify(before) === JSON.stringify((({ special: _, ...rest }) => rest)(hyperopts.plantedView(seen({ special: null }), true, 'pick3'))) && before.current, 'a record without the fields reads as before');
     }
 
     // the Models page's line: the gate record's control while it is current, 'blind at these settings'
@@ -484,6 +494,11 @@ print("TABLE" + json.dumps({"rows": {v[2]: [k, v[2]] for k, v in b.CONTROL_ROWS.
     const sees = fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', 'planted.tsx'), 'utf-8');
     ok(/<SeesLines l=\{r\.learning\} game=\{d\.game\} row=\{r\.row\} \/>/.test(tag) && /What it can see: not checked yet at the served settings/.test(sees) && /known && game && row && !row\.includes\(' · '\) && !c\?\.current/.test(sees)
       && /known: false, data: \{\}/.test(sees) && /not that the draws hold none/.test(tag), 'the Models drawer: what the row can see, or not checked yet at the served settings');
+    // 2026-12-29: the special numbers' plant on the same line, nothing when it was not run; their reading has a tag of its own words
+    ok(/\$\{c\.special \? `; a rule in the \$\{specialsOf\(game\)\.name\} alone: \$\{c\.special\.seen \? 'seen' : 'not seen'\}` : ''\}/.test(sees) && /if \(!reactsSpecial\(l\)\) return REACTS;/.test(sees)
+      && /if \(!r\) return '';\n  const \{ name, plural \}/.test(sees) && /<Chip kind="hi">\{reactsText\(l, game\)\}<\/Chip>/.test(tag), 'the special numbers: named apart, and nothing extra without them');
+    // the plant in them runs on the game's own size: 'the draws had the Pick3 shape' stands before it, never over it; a blind row's title keeps it
+    ok((sees.match(/\$\{own\}\$\{special\}/g) || []).length === 2 && /says nothing about them\.\$\{own\}\$\{special\}`/.test(sees), 'the special plant in the title of a row checked on Pick3-shaped draws, and of a blind one');
   }
 
   // --- the other five tuners (12 Nov 2026): the CPU lane, the DL360's fallback, the variety line ---

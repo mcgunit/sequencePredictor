@@ -10,7 +10,7 @@ import ScopeSwitch from '../../components/admin/ScopeSwitch';
 import { Failed, Loading } from '../../components/admin/States';
 import { boundWord, chanceLine, freshText, isMarketGame, recordText, sinceValue, topWhose, units, valueCell } from './bits';
 import { MARGIN_MIN, aboveLevel } from '../../margin';
-import { REACTS, SeesLines, UNCHECKED_TITLE, plantedTitle, reacts, reactsTitle, usePlanted, useUnchecked } from './planted';
+import { SeesLines, UNCHECKED_TITLE, plantedTitle, reacts, reactsSpecial, reactsText, reactsTitle, specialTitle, specialsOf, usePlanted, useUnchecked } from './planted';
 import { FieldHelp } from '../../components/Help';
 
 // One game's ranking (GET /api/admin/models/:game?scope=all|top): every row, or its top five, with its
@@ -53,8 +53,10 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
   // a bare 'unchecked' label (no check on either basis) is counted in neither sentence (20 Dec 2026)
   const onValidation = checked.filter((r) => r.learning?.basis !== 'training' && r.learning?.verdict !== 'unchecked');
   const onTraining = checked.filter((r) => r.learning?.basis === 'training');
-  const flagged = onValidation.filter((r) => r.learning?.verdict === 'counts-only' && !reacts(r.learning)).length;
+  const flagged = onValidation.filter((r) => r.learning?.verdict === 'counts-only' && !reacts(r.learning) && !reactsSpecial(r.learning)).length;
   const reacting = onValidation.filter((r) => reacts(r.learning)).map((r) => short(r.row));
+  // the special numbers read apart (2026-12-29); a row of both is in both lists
+  const reactingSpecial = onValidation.filter((r) => reactsSpecial(r.learning)).map((r) => short(r.row));
   const learns = onValidation.filter((r) => r.learning?.verdict === 'learns').map((r) => short(r.row));
   const flaggedTraining = onTraining.filter((r) => r.learning?.verdict === 'counts-only').length;
   // too few validation windows to read (21 Dec 2026): named apart, counted in neither sentence above
@@ -124,6 +126,7 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
               {[
                 learns.length ? `${learns.join(', ')} ${learns.length === 1 ? 'sees' : 'see'} a pattern, to be confirmed` : '',
                 reacting.length ? `${reacting.join(', ')} ${reacting.length === 1 ? 'reacts' : 'react'} to the last draws, to be confirmed` : '',
+                reactingSpecial.length ? `${reactingSpecial.join(', ')} ${reactingSpecial.length === 1 ? 'reacts' : 'react'} to the last draws with ${reactingSpecial.length === 1 ? 'its' : 'their'} ${specialsOf(d.game).name}, to be confirmed` : '',
                 onValidation.length ? `${flagged} of ${plural(onValidation.length, 'deep-learning row')} no better than the frequencies` : '',
                 onTraining.length ? `${flaggedTraining} of ${onTraining.length} so on ${onTraining.length === 1 ? 'its' : 'their'} training draws` : '',
                 tooFew ? `${tooFew} not checked, too few validation windows` : '',
@@ -145,10 +148,13 @@ function RankingSection({ d, scope, setScope, busy }: { d: ModelsGameView; scope
             still missed it. A weaker pattern, or one of another kind, can pass unseen. Rows that read a draw of Lotto, EuroMillions, EuroDreams, Vikinglotto
             or Keno as a set of numbers are tested on draws of that game&apos;s size, with a number that follows one of the previous draw, and so is every boosting row on
             its own game. The others are tested on draws of the Pick3 shape (Joker+ has its own), so there the line speaks of the row&apos;s settings, not of the game.
+            &ldquo;A rule in the stars alone&rdquo; (or the dream number, Viking number or zodiac sign): the same test on draws of the game&apos;s own size, with
+            fair numbers and a pattern in those only. It stands there once it was run.
           </p>
           <p>
             &ldquo;Reacts to the last draws, to be confirmed&rdquo;, on those five games: its loss is no better than the frequencies&apos;, but the numbers it leans
             towards after a draw came more often than by chance. It says that the row reads its input, not that its tickets win; new draws have to confirm it.
+            The stars, dream number, Viking number and zodiac sign (Joker+) are read apart, and the tag then names them.
           </p>
           <p>
             &ldquo;Not checked yet at the served settings&rdquo;: no test since the row&apos;s settings or code last changed. On the server,{' '}
@@ -375,16 +381,16 @@ export function LearningTag({ l, game, row }: { l: LearningCheck | null | undefi
   const unchecked = useUnchecked(game, row);
   const withPlanted = (title: string) => (planted ? `${title} ${plantedTitle(planted, game)}` : unchecked ? `${title} ${UNCHECKED_TITLE}` : title);
   // 2026-12-28: before the blind tag and the frequencies', since a row that reacts here is neither
-  if (l && reacts(l)) {
+  if (l && (reacts(l) || reactsSpecial(l))) {
     return (
-      <span className="learns" title={withPlanted(learningTitle(l))}>
-        <Chip kind="hi">{REACTS}</Chip>
+      <span className="learns" title={withPlanted(learningTitle(l, game))}>
+        <Chip kind="hi">{reactsText(l, game)}</Chip>
       </span>
     );
   }
   if (l && l.verdict === 'counts-only' && planted && planted.current && planted.blind) {
     return (
-      <span className="tag" title={withPlanted(l.basis === 'training' && l.training ? trainingTitle(l, game) : learningTitle(l))}>
+      <span className="tag" title={withPlanted(l.basis === 'training' && l.training ? trainingTitle(l, game) : learningTitle(l, game))}>
         blind at these settings
       </span>
     );
@@ -409,7 +415,7 @@ export function LearningTag({ l, game, row }: { l: LearningCheck | null | undefi
   // counts once the row's hits hold on new draws (Controls › Signals)
   if (l && l.verdict === 'learns') {
     return (
-      <span className="learns" title={withPlanted(learningTitle(l))}>
+      <span className="learns" title={withPlanted(learningTitle(l, game))}>
         <Chip kind="hi">sees a pattern, to be confirmed</Chip>
       </span>
     );
@@ -423,13 +429,13 @@ export function LearningTag({ l, game, row }: { l: LearningCheck | null | undefi
     );
   }
   return (
-    <span className="tag" title={withPlanted(learningTitle(l))}>
+    <span className="tag" title={withPlanted(learningTitle(l, game))}>
       no better than the frequencies
     </span>
   );
 }
 
-function learningTitle(l: LearningCheck): string {
+function learningTitle(l: LearningCheck, game?: string): string {
   const bar = isNum(l.baselineLoss) && isNum(l.margin) ? l.baselineLoss - l.margin : null;
   // above the frequencies' own loss: the row memorises its training windows rather than collapsing onto the counts
   const worse = isNum(l.valLoss) && isNum(l.baselineLoss) && l.valLoss > l.baselineLoss;
@@ -441,6 +447,7 @@ function learningTitle(l: LearningCheck): string {
     l.spread ? `Between two of those windows a probability differs by at most ${(100 * l.spread.max).toFixed(2)} points, ${(100 * l.spread.mean).toFixed(2)} on average${l.inputBlind && l.spread.max >= 0.0005 ? ': one ticket, but its output does read its input' : ''}.` : '',
     l.bestCase ? `On these windows even a perfect reader would show a pattern only half of the time when at every position a value follows the previous one on ${share(l.bestCase.chance)} of the draws instead of ${share(l.bestCase.fair)}.` : '',
     reactsTitle(l),
+    specialTitle(l, game),
     `Checked on the data up to ${day(l.date)}; a label only, the ranking does not read it.`,
   ]
     .filter(Boolean)

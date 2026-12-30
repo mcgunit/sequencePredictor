@@ -743,7 +743,8 @@ def planted_control_of(model_type, game, served, target, of, mode, train_seconds
         record = (run or planted.run_control)(
             model_type, params, shape=planted.shape_for(game, model_type), mode=mode,
             train_seconds=max(int(train_seconds), dlt.TRAIN_SECONDS) if train_seconds else None,
-            device=device, jobs=PLANTED_JOBS if device == "cpu" else 1, at_default=defaulted, log=log)
+            device=device, jobs=PLANTED_JOBS if device == "cpu" else 1, at_default=defaulted, log=log,
+            special=planted.special_shape(game))     # mode full: the plant in the special numbers too (2026-12-29)
         out = planted.brief(record)
     except Exception as e:
         log(f"Planted control of {model_type} on {game} could not be run: {e}")
@@ -1082,6 +1083,7 @@ def predict(name, model_type ,dataPath, modelPath, file, skipLastColumns=0, maxR
             sameTickets = []
             dayWindows = []   # each day's validation window count (src/DeepLearningTuning.day_windows, 21 Dec 2026)
             readings = []     # each day's second reading on a set game (dlt.day_reading, 2026-12-28)
+            specialReadings = []   # ... and that of the special numbers, on the games that have them (2026-12-29)
             tickets = []
             for args in argsList:
                 dayFile, val_loss, check = process_single_history_entry(args)
@@ -1095,6 +1097,7 @@ def predict(name, model_type ,dataPath, modelPath, file, skipLastColumns=0, maxR
                 sameTickets.append(check.get("sameTicket") if isinstance(check, dict) else None)
                 dayWindows.append(dlt.day_windows(check, modelParams.get("validationShare", 0.2)))
                 readings.append(dlt.day_reading(check))
+                specialReadings.append(dlt.day_reading(check, "specialReading"))
                 try:
                     with open(dayFile) as dayHandle:
                         tickets.append(json.load(dayHandle).get("newPrediction"))
@@ -1120,7 +1123,7 @@ def predict(name, model_type ,dataPath, modelPath, file, skipLastColumns=0, maxR
             # hitsPairing: the pairing of this very total, said by the code that made it - the parent that stamps
             # the record may have been loaded from an older file (a run that pulls, a deploy during a run)
             # dates: the draws these lists are about, for a caller that read the history itself (RunBacktest).
-            return profit, avg_val_loss, dayExcess, dayLosses, verdicts, {"sameTickets": sameTickets, "tickets": tickets, "windows": dayWindows, "readings": readings,
+            return profit, avg_val_loss, dayExcess, dayLosses, verdicts, {"sameTickets": sameTickets, "tickets": tickets, "windows": dayWindows, "readings": readings, "specialReadings": specialReadings,
                                                                           "dates": [str(entry[0])[:10] for entry in historyData],
                                                                           "hitsPairing": backtestBook.PAIRING}
         else:
@@ -1531,6 +1534,9 @@ def _self_check_search():
         assert planted_control_of(row, "lotto", {}, {"x": 1}, "gate", "ladder", log=quiet, run=control) and calls.pop()[2]["shape"] == "lotto", row
     assert planted_control_of("lstm_model", "lotto", {}, {"x": 1}, "gate", "ladder", log=quiet, run=control) and calls.pop()[2]["shape"] == "pick3"
     assert planted_control_of("tcn_model", "crypto", {}, {"x": 1}, "gate", "ladder", log=quiet, run=control) and calls.pop()[2]["shape"] == "pick3"
+    # the game's own special numbers for the plant in those alone, for every row (2026-12-29)
+    for game, special in (("euromillions", "euromillions"), ("jokerplus", "jokerplus"), ("lotto", None)):
+        assert planted_control_of("lstm_model", game, {}, {"x": 1}, "gate", "full", log=quiet, run=control) and calls.pop()[2]["special"] == special
 
     # on the gate's record: the control of what is served once the record is written
     of_gate = dict(record, of="gate")
@@ -1605,7 +1611,8 @@ if __name__ == "__main__":
              'the gate would write - or, when it keeps what is served, this run\'s best trial - are trained on '
              'histories with a known dependency, and the record says whether they can see it. strongest: the strong '
              'plant only (%d seeds x %d days); ladder: on to the weaker strengths while it passes; full: the '
-             'cross-position plant and a fair history as well; off: no control. Default %%(default)s.'
+             'cross-position plant, the one from five draws back, a fair history and the plant in the special numbers '
+             'as well, where the game has them; off: no control. Default %%(default)s.'
              % (len(planted.SEEDS), planted.DAYS))
     parser.add_argument(
         '--trial-timeout', type=int, default=7200,
@@ -1898,7 +1905,7 @@ if __name__ == "__main__":
                         # no day scored, every check under 20 validation windows (21 Dec 2026): said, not a silent -inf
                         print(f"{dataset_name}-{model_type} trial {getattr(trial, 'number', 'reference')}: {tuning['reason']} - scored -inf")
                     tuning["hits_pairing"] = dayVariety.get("hitsPairing")
-                    dlt.with_readings(tuning, dayVariety.get("readings"))   # on the record only (2026-12-28)
+                    dlt.with_readings(tuning, dayVariety.get("readings"), dayVariety.get("specialReadings"))   # on the record only (2026-12-28)
                     trial.set_user_attr("tuning", attrs_for_trial(tuning))
                     return tuning["score"]
 

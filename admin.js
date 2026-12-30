@@ -590,7 +590,7 @@ function controlsOverview(inputs, report, now = new Date()) {
         rule: 'above = the real mean above the null bound (null mean + k sd: the 97.7% bound for one fair run, k from the seed count: 2.19 at 20) '
           + `and above the shuffled control's bound (shuffled mean + k sd, the same way; from 22 Nov 2026 on plus two standard errors of that bound); too few draws under ${controls.FEW_WINDOWS} test windows, `
           + 'fixed by the history before the run; cannot be decided when a bound is not under 1, the highest score there is; failed when a comparison scored fewer than 2 seeds. '
-          + 'Rule 5, the markets from 28 Dec 2026 on: the same on the logit scale' },
+          + 'Rule 5, the markets from 28 Dec 2026 on: the same on the logit scale. Rule 6, the lottery games from 29 Dec 2026 on: rule 4 with the quantum models at the width the served rows use' },
       fc: { share: "the noise columns' share of training importance", chanceShare: 'noise columns / (base-model columns + noise columns)',
         auc: '[held-out AUC without noise, with noise]', variants: Object.fromEntries(Object.entries(VARIANT_CODE).map(([k, c]) => [c, controls.VARIANT_LABELS[k] || k])) },
       rows: { score: 'mean log-score difference per draw against the reference (GARCH) and uniform, 95% interval', pnl: 'left out: price units' },
@@ -756,6 +756,7 @@ function learningOf(m) {
 // probability moves between two validation windows, and bestCase, the smallest pattern a perfect reader could show there.
 // A third on the set games (2026-12-28): inputReading, whether the numbers the row leans towards are the ones drawn - z
 // over `draws` windows, reads (z above 3), and the shares of the drawn numbers in its own and in the most frequent top.
+// A fourth on the games with special numbers (2026-12-29), Joker+ included: specialReading, the same of those alone.
 function movesOf(c) {
   const out = {};
   const pick = (v, keys) => (v && typeof v === 'object' && keys.every((k) => typeof v[k] === 'number' && Number.isFinite(v[k])) ? Object.fromEntries(keys.map((k) => [k, v[k]])) : null);
@@ -763,8 +764,10 @@ function movesOf(c) {
   const bestCase = pick(c.bestCase, ['rho', 'chance', 'fair']);
   if (spread) out.spread = spread;
   if (bestCase) out.bestCase = bestCase;
-  const reading = pick(c.inputReading, ['z', 'rowHit', 'countsHit', 'draws']);
-  if (reading && typeof c.inputReading.reads === 'boolean') out.inputReading = { ...reading, reads: c.inputReading.reads };
+  ['inputReading', 'specialReading'].forEach((key) => {
+    const reading = pick(c[key], ['z', 'rowHit', 'countsHit', 'draws']);
+    if (reading && typeof c[key].reads === 'boolean') out[key] = { ...reading, reads: c[key].reads };
+  });
   return out;
 }
 // A deep-learning row's newest training record (src/WeightsStamp.py, 2026-12-22), as Helpers.py writes it on the row's

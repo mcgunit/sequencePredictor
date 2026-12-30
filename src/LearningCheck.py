@@ -73,6 +73,18 @@ losses:
                 it is a claim to be confirmed on new draws (consecutive days share nearly all their windows, so the
                 same z the next day confirms nothing). Main numbers only. Null on the positional games, where the loss
                 has the power, and under MIN_WINDOWS windows
+  specialReading  the same question on the special head (2026-12-29): EuroMillions' two stars, EuroDreams' dream number,
+                VikingLotto's viking, Joker+'s sign. Until then a rule in the special numbers alone reached the networks and
+                on the set games no check reported it: with the stars following the previous stars half of the time, 6 of 6 trainings
+                read counts-only. The same keys and the same meaning, beside the verdict and never deciding it. The sum
+                over the windows is the one of inputReading; its z is not mean over standard error but the exact law of
+                fair specials (_fair_law_z), because the heads have 5 or 12 values and as few as about 64 windows: on fair
+                draws an output that leans away from the last value got above 3 in 0.8% to 1.0% of the cases at
+                EuroDreams' and VikingLotto's size that way, against 0.1% to 0.2% this way. It knows nothing of the main
+                numbers. Trained rows on fair EuroDreams- and VikingLotto-shaped draws: 1 of 320 got above 3 (3.07). The weights a
+                row keeps are the ones that did best on these same windows, so its z leans up a little: +0.27 (standard error
+                0.09) from the first to the tenth warm-started day on 76 fair histories, none above 3. Null without a
+                special head and under MIN_WINDOWS windows whose special target counts
 
 With fewer than MIN_WINDOWS validation windows (21 Dec 2026) nothing is read: the verdict is 'unchecked' with
 reason FEW_WINDOWS_REASON, inputBlind false and the numbers above kept. On 1-2 windows (sharesmonth's strict
@@ -183,6 +195,10 @@ and DeepLearningTuning.day_excess reads only the validation excessLoss.
     python3 -m src.LearningCheck     # self-check on synthetic data
 """
 
+import itertools
+import math
+import statistics
+
 import numpy as np
 
 try:
@@ -215,6 +231,9 @@ FEW_WINDOWS_REASON = "too few validation windows"
 READS_Z = 3.0
 # an inclusion probability that moves less than this over the windows is the float noise of one constant output
 STILL = 1e-6
+# the special head's reading goes through every set of numbers a draw can give (_fair_law_z, 2026-12-29): 5 to 66 of them on
+# today's games. A head with more than this is no special head and is not read
+MOST_SETS = 10000
 # the loss rule's allowance (20 Dec 2026): float noise only - an output equal to the frequencies sits on the bar
 LOSS_TOLERANCE = 1e-9
 
@@ -284,6 +303,97 @@ def is_set_draw(targets):
     return not np.any(ordered[:, 1:] == ordered[:, :-1])
 
 
+def _leaning(probs, val_targets):
+    """
+    What the two readings share (2026-12-28; one function for both heads since 2026-12-29): per window the row's inclusion
+    probability of each value, which values were drawn, and from the second window on how far each inclusion probability
+    lies from the row's own mean over the EARLIER windows (moved). probs (windows, positions, K).
+    """
+    probs = np.asarray(probs, dtype=float)
+    windows, _, num_classes = probs.shape
+    inclusion = (probs / probs.sum(axis=-1, keepdims=True)).sum(axis=1)
+    drawn = np.zeros((windows, num_classes))
+    np.put_along_axis(drawn, val_targets, 1.0, axis=1)
+    # what the row said before each draw, never after it: on fair draws every term then has mean 0
+    before = np.cumsum(inclusion, axis=0)[:-1] / np.arange(1, windows)[:, None]
+    return inclusion, drawn, inclusion[1:] - before
+
+
+def _standard_z(moved, drawn, size):
+    """The main head's z: the mean over the windows over its standard error."""
+    leaning = (moved * drawn[1:]).sum(axis=1)
+    error = leaning.std(ddof=1) / np.sqrt(len(leaning))
+    return float(leaning.mean() / error) if error > 0 else 0.0
+
+
+def _fair_law_z(moved, drawn, size):
+    """
+    The special head's z (2026-12-29): how unlikely so high a sum is when the specials are fair, as the z of the normal
+    law with that same chance. What the row said before a draw is fixed when the draw is made, and a fair draw takes
+    every value (every set of `size` values) equally often, so the law of the sum is known: a sum of independent
+    choices, one per window. Its tail by the saddlepoint formula (Barndorff-Nielsen's r*), which keeps the skew a normal
+    law loses. At the very top or bottom of what the sum can be that formula has no value: there Chernoff's bound on the
+    same chance, which is the chance itself at that point (three windows right out of three: 1 in 125 with five values).
+    """
+    # the sum a window would add, for every draw that can come: K values, or every set of `size` of them
+    sets = np.array(list(itertools.combinations(range(moved.shape[1]), size)))
+    could = moved[:, sets].sum(axis=-1)
+    could = could - could.mean(axis=1, keepdims=True)      # 0 already: the inclusion probabilities sum to the head's width
+    per_window = (could ** 2).mean(axis=1)
+    if not per_window.sum() > 0:
+        return 0.0
+    scale = np.sqrt(per_window.sum())
+    could, total = could / scale, float((moved * drawn[1:]).sum() / scale)
+
+    def law(tilt):
+        """the sum's log moment function at `tilt`, its slope and its curvature"""
+        raised = tilt * could
+        top = raised.max(axis=1, keepdims=True)
+        weight = np.exp(raised - top)
+        mass = weight.sum(axis=1, keepdims=True)
+        mean = (weight * could).sum(axis=1) / mass[:, 0]
+        square = (weight * could ** 2).sum(axis=1) / mass[:, 0]
+        return float((np.log(mass / len(sets)) + top).sum()), float(mean.sum()), float((square - mean ** 2).sum())
+    # the tilt under which the sum seen is the expected one: Newton steps, halved when they leave the bracket
+    low, high, tilt = -100.0, 100.0, 0.0
+    for _ in range(100):
+        height, slope, curve = law(tilt)
+        if abs(slope - total) < 1e-9 or high - low < 1e-9:
+            break
+        low, high = (tilt, high) if slope < total else (low, tilt)
+        step = tilt + (total - slope) / curve if curve > 0 else low
+        tilt = step if low < step < high else (low + high) / 2.0
+    height, slope, curve = law(tilt)
+    exponent = max(0.0, tilt * total - height)              # Chernoff: the chance is at most exp(-exponent)
+    root = float(np.sign(tilt) * np.sqrt(2.0 * exponent))
+    reach = tilt * np.sqrt(max(curve, 0.0))
+    if abs(root) < 1e-3:                                    # the formula's own limit at the middle of the law
+        return total + float((could ** 3).mean(axis=1).sum()) / 6.0
+    chance = np.exp(-exponent)
+    bound = float(np.sign(tilt) * -statistics.NormalDist().inv_cdf(max(chance, 1e-300)))
+    if curve > 1e-6:
+        # held to Chernoff's bound on its own side of the middle: where the law has gaps (a head that moves on one window and
+        # hardly on the others) the formula alone can read a wrong guess as a z above 3
+        z = float(root + np.log(reach / root) / root)
+        return min(z, bound) if tilt < 0 else max(z, bound)
+    return bound if chance < 0.5 else 0.0
+
+
+def _head_reading(probs, train_targets, val_targets, z_of):
+    """One head's reading: {"z", "reads", "rowHit", "countsHit", "draws"}. z_of(moved, drawn, size) is the head's test."""
+    inclusion, drawn, moved = _leaning(probs, val_targets)
+    windows, num_classes = drawn.shape
+    size = val_targets.shape[1]
+    moves = (inclusion.max(axis=0) - inclusion.min(axis=0)).max() > STILL
+    z = z_of(moved, drawn, size) if moves else 0.0
+    own = np.zeros_like(drawn)
+    np.put_along_axis(own, np.argsort(-inclusion, axis=1, kind="stable")[:, :size], 1.0, axis=1)
+    counts = np.bincount(train_targets.ravel(), minlength=num_classes)[:num_classes]
+    top = np.argsort(-counts, kind="stable")[:size]
+    return {"z": round(z, 2), "reads": bool(z > READS_Z), "rowHit": round(float((own * drawn).sum() / drawn.sum()), 4),
+            "countsHit": round(float(drawn[:, top].sum() / drawn.sum()), 4), "draws": int(windows)}
+
+
 def input_reading(probs, train_targets, val_targets):
     """
     The second reading of a set game's main head (2026-12-28, inputReading in the module text): {"z", "reads", "rowHit",
@@ -293,23 +403,26 @@ def input_reading(probs, train_targets, val_targets):
     train_targets, val_targets = np.asarray(train_targets, dtype=int), np.asarray(val_targets, dtype=int)
     if len(val_targets) < MIN_WINDOWS or not is_set_draw(np.concatenate([train_targets, val_targets])):
         return None
-    probs = np.asarray(probs, dtype=float)
-    windows, size, num_classes = probs.shape
-    inclusion = (probs / probs.sum(axis=-1, keepdims=True)).sum(axis=1)
-    drawn = np.zeros((windows, num_classes))
-    np.put_along_axis(drawn, val_targets, 1.0, axis=1)
-    # what the row said before each draw, never after it: on fair draws every term then has mean 0
-    before = np.cumsum(inclusion, axis=0)[:-1] / np.arange(1, windows)[:, None]
-    leaning = ((inclusion[1:] - before) * drawn[1:]).sum(axis=1)
-    error = leaning.std(ddof=1) / np.sqrt(windows - 1)
-    moves = (inclusion.max(axis=0) - inclusion.min(axis=0)).max() > STILL
-    z = float(leaning.mean() / error) if moves and error > 0 else 0.0
-    own = np.zeros_like(drawn)
-    np.put_along_axis(own, np.argsort(-inclusion, axis=1, kind="stable")[:, :size], 1.0, axis=1)
-    counts = np.bincount(train_targets.ravel(), minlength=num_classes)[:num_classes]
-    top = np.argsort(-counts, kind="stable")[:size]
-    return {"z": round(z, 2), "reads": bool(z > READS_Z), "rowHit": round(float((own * drawn).sum() / drawn.sum()), 4),
-            "countsHit": round(float(drawn[:, top].sum() / drawn.sum()), 4), "draws": int(windows)}
+    return _head_reading(probs, train_targets, val_targets, _standard_z)
+
+
+def special_reading(probs, train_targets, val_targets):
+    """
+    The same reading of the special head (2026-12-29, specialReading in the module text), on every game that has one: one
+    value per draw, or two or more distinct ones. None under MIN_WINDOWS windows, for values that repeat within a draw
+    and for an output of another width than the targets. The windows given are those whose special target counts, oldest
+    first (src/SpecialEraTargets.special_learning_check leaves the others out).
+    """
+    train_targets, val_targets = np.asarray(train_targets, dtype=int), np.asarray(val_targets, dtype=int)
+    if val_targets.ndim != 2 or train_targets.ndim != 2 or len(val_targets) < MIN_WINDOWS or not val_targets.shape[1]:
+        return None
+    if np.ndim(probs) != 3 or np.shape(probs)[:2] != val_targets.shape or train_targets.shape[1] != val_targets.shape[1]:
+        return None
+    if val_targets.shape[1] > 1 and not is_set_draw(np.concatenate([train_targets, val_targets])):
+        return None
+    if math.comb(np.shape(probs)[2], val_targets.shape[1]) > MOST_SETS:
+        return None
+    return _head_reading(probs, train_targets, val_targets, _fair_law_z)
 
 
 def _best_case(heads, bar, margin):
@@ -401,6 +514,8 @@ def check_predictions(heads):
         "bestCase": _best_case(sizes, floor, margin) if windows >= MIN_WINDOWS else None,
         # the second reading on the set games (2026-12-28), of the main head: beside the verdict as well
         "inputReading": input_reading(outputs[0], *sizes[0][:2]),
+        # ... and the same of the special head, on the games that have one (2026-12-29)
+        "specialReading": special_reading(outputs[1], *sizes[1][:2]) if len(sizes) > 1 else None,
     }
     if windows < MIN_WINDOWS:
         # too few windows to read (21 Dec 2026): the hindsight margin and the 95% ticket line cannot be resolved -
@@ -555,6 +670,11 @@ def facts_line(result):
         said += (f"; {'reacts to the last draws, to be confirmed' if reading['reads'] else 'no reaction to the last draws shown'} "
                  f"(z {reading['z']:+.1f} over {reading['draws']} draws, bar {READS_Z:g}; its own top numbers held "
                  f"{reading['rowHit']:.1%} of the drawn ones, the most frequent numbers {reading['countsHit']:.1%})")
+    special = result.get("specialReading")
+    if special:
+        said += (f"; the special numbers: {'reacts to the last draws, to be confirmed' if special['reads'] else 'no reaction to the last draws shown'} "
+                 f"(z {special['z']:+.1f} over {special['draws']} draws, bar {READS_Z:g}; its own top values held "
+                 f"{special['rowHit']:.1%} of the drawn ones, the most frequent {special['countsHit']:.1%})")
     return said
 
 
@@ -943,6 +1063,106 @@ if __name__ == "__main__":
     check(with_star["inputReading"] == ir, "the main numbers only")
     check("reacts to the last draws" in facts_line(reader) and "no reaction" in facts_line({"inputReading": aside}), facts_line(reader))
     json.dumps([reader, blind_set], allow_nan=False)
+
+    # 7e. the same reading of the special head (2026-12-29), on the games' own sizes: stars 2 of 12, dream number 1 of 5,
+    #     sign 1 of 12. The specials follow the previous ones + 1 with probability rho, the main numbers know nothing
+    def specials(rho, draws, count, values, seed):
+        r = np.random.default_rng([seed, 31])
+        rows = [sorted(r.choice(values, count, replace=False))]
+        while len(rows) < draws:
+            carried = {int(v + 1) % values for v in rows[-1] if r.random() < rho}
+            rows.append(sorted(list(carried) + [int(v) for v in r.permutation(values) if v not in carried][:count - len(carried)]))
+        return np.array(rows)
+
+    def follower(rows, first, values, lean, step=1):
+        """an output that leans to (or away from) the previous special numbers + step"""
+        tilt = np.zeros((len(rows) - first, values))
+        np.put_along_axis(tilt, (rows[first - 1:-1] + step) % values, float(lean), axis=1)
+        flat = np.exp(tilt) / np.exp(tilt).sum(axis=1, keepdims=True)
+        return np.repeat(flat[:, None], rows.shape[1], axis=1)
+    fair_main = set_history(0.0, 1040, 77, size=5, numbers=50)
+    flat_main = np.full((208, 5, 50), 1.0 / 50)
+    ruled_main = set_output(ruled[:1040], 832, 0.25, 0.5, 5)
+    for count, values, total, held in ((2, 12, 1040, 208), (1, 5, 328, 66), (1, 12, 1040, 208)):
+        rows, first = specials(0.5, total, count, values, 9), total - held
+        parts = lambda main, probs: check_predictions([main, (probs, rows[1:first], rows[first:], 0.05)])
+        quiet_main = (flat_main[:held], fair_main[:first], fair_main[first:total], 0.0)
+        seen = parts(quiet_main, follower(rows, first, values, 1.0))
+        sr = seen["specialReading"]
+        check(sr["reads"] is True and sr["z"] > READS_Z and sr["draws"] == held and sr["rowHit"] > sr["countsHit"] and set(sr) == set(ir)
+              and seen["inputReading"]["z"] == 0.0, f"a rule in {count} of {values} specials is read, on the special head alone: {seen}")
+        # a constant output is 0 whatever it hits, also while the MAIN head reads its input: the special reading that took
+        # the main head by mistake would read there
+        still = parts((ruled_main[:held], ruled[1:832], ruled[832:832 + held], 0.0), np.broadcast_to(smoothed_frequencies(rows[first:], values, 0.3), (held, count, values)))
+        check(still["specialReading"]["z"] == 0.0 and still["specialReading"]["reads"] is False and still["inputReading"]["z"] > READS_Z,
+              f"a constant special head reads 0 beside a main head that reads: {still}")
+        other = parts(quiet_main, follower(specials(0.5, total, count, values, 10), first, values, 1.0))["specialReading"]
+        check(other["reads"] is False, f"an output that follows another history: {other}")
+    check("the special numbers: reacts to the last draws" in facts_line(seen) and "the special numbers" not in facts_line(reader), facts_line(seen))
+    check(reader["specialReading"] is None and collapsed["specialReading"] is None and both["specialReading"]["z"] == 0.0,
+          "no special head: no reading; Joker+'s sign has one beside a positional main head")
+    # the guards: too few windows, another width than the targets, values that repeat within a draw
+    stars12 = specials(0.0, 400, 2, 12, 11)
+    lean12 = follower(stars12, 300, 12, 1.0)
+    check(special_reading(lean12, stars12[:300], stars12[300:]) is not None and special_reading(lean12[:20], stars12[:300], stars12[300:320]) is not None
+          and special_reading(lean12[:19], stars12[:300], stars12[300:319]) is None, "20 windows are read, 19 not")
+    twice = stars12.copy()
+    twice[5] = 3
+    check(special_reading(lean12[:, :1], stars12[:300], stars12[300:]) is None and special_reading(lean12, stars12[:300, :1], stars12[300:]) is None
+          and special_reading(lean12, stars12[:300], stars12[300:, 0]) is None and special_reading(lean12[1:], stars12[:300], stars12[300:]) is None
+          and special_reading(lean12, twice[:300], twice[300:]) is None, "another width, or a repeated star: no reading")
+    check(special_reading(ruled_main, ruled[1:832], ruled[832:1040]) is None, "20 of 70 is no special head")
+    # z against the law it stands for: the same leanings and 400,000 fair sets of draws
+    for count, values, windows in ((1, 5, 30), (2, 12, 40)):
+        r = np.random.default_rng([count, 33])
+        leans_of = np.exp(r.normal(0, 4.0, (windows, values)))
+        leans_of = count * (leans_of / leans_of.sum(axis=1, keepdims=True) - 1.0 / values)
+        sets = np.array(list(itertools.combinations(range(values), count)))
+        could = leans_of[:, sets].sum(axis=-1)
+        sums = np.zeros(400000)
+        for row in could:
+            sums += row[r.integers(0, len(sets), len(sums))]
+        for share in (0.3, 0.02, 0.002):
+            target = np.quantile(sums, 1.0 - share)
+            # the draw per window (one set) whose sum is nearest the target: greedy from the best windows down
+            pick = could.argmin(axis=1)
+            for w in np.argsort(could.min(axis=1) - could.max(axis=1)):
+                here = could[np.arange(windows), pick].sum() - could[w, pick[w]]
+                pick[w] = int(np.abs(here + could[w] - target).argmin())
+            drawn = np.zeros((windows + 1, values))
+            np.put_along_axis(drawn[1:], sets[pick], 1.0, axis=1)
+            total = could[np.arange(windows), pick].sum()
+            wanted = -statistics.NormalDist().inv_cdf(float((sums >= total).mean()))
+            check(abs(_fair_law_z(leans_of, drawn, count) - wanted) < 0.015, f"{count} of {values}: z {_fair_law_z(leans_of, drawn, count):.2f}, by simulation {wanted:.2f}")
+    # an output that moves on three windows and is right on all three: 1 in 125, not more
+    three = np.zeros((40, 5))
+    three[[3, 9, 20]] = [0.8, -0.2, -0.2, -0.2, -0.2]
+    first_drawn = np.concatenate([np.zeros((1, 5)), np.tile(np.eye(5)[0], (40, 1))])
+    check(2.2 < _fair_law_z(three, first_drawn, 1) < 2.42, f"three lucky windows: {_fair_law_z(three, first_drawn, 1)}")
+    # a head that stands still but for one window and is wrong there: nothing was seen. The formula alone gave up to 3.8
+    once = np.full((300, 1, 12), 1.0 / 12)
+    once[250, 0] = [0.945] + [0.005] * 11
+    wrong = []
+    for seed in range(300):
+        rows = np.random.default_rng([seed, 35]).integers(0, 12, (300, 1))
+        rows[250] = 1 + seed % 11
+        wrong.append(special_reading(once, rows, rows)["z"])
+    check(max(wrong) < 1.5, f"a head that moves once, and wrongly: z {max(wrong)}")
+    # fair specials read as often as a z does, for an output that leans away from the last value: the case where the mean
+    # over its standard error passes 3 in about 1% (EuroDreams' size)
+    away = {"law": [], "plain": []}
+    for seed in range(1500):
+        rows = np.random.default_rng([seed, 34]).integers(0, 5, (66 + 1, 1))
+        _, drawn, moved = _leaning(follower(rows, 1, 5, -3.0, step=0), rows[1:])
+        away["law"].append(_fair_law_z(moved, drawn, 1)), away["plain"].append(_standard_z(moved, drawn, 1))
+    check(special_reading(follower(rows, 1, 5, -3.0, step=0), rows, rows[1:])["z"] == round(away["law"][-1], 2) != round(away["plain"][-1], 2),
+          "the special head is judged by the fair law, not by the mean over its standard error")
+    shares = {k: float(np.mean(np.array(v) > READS_Z)) for k, v in away.items()}
+    print(f"specialReading on 1500 fair histories of EuroDreams' size, an output that avoids the last value: mean z {np.mean(away['law']):+.2f}, "
+          f"SD {np.std(away['law'], ddof=1):.2f}, above 3: {shares['law']:.2%} (mean over standard error: {shares['plain']:.2%})")
+    check(abs(np.mean(away["law"])) < 0.1 and 0.9 < np.std(away["law"]) < 1.1 and shares["law"] <= 0.005 and shares["plain"] > shares["law"],
+          f"the special head's z on fair draws: {shares}")
+    json.dumps([seen, still], allow_nan=False)
 
     # 8. the check on the training draws (20 Dec 2026): a row with no validation windows. The fake row reads its
     #    input: X is the window's index, the output that window's row of a fixed table

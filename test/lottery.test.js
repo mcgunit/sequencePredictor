@@ -101,7 +101,10 @@ const NAMES = ['A Model', 'B Model', 'C Model', 'D Model', 'E Model', 'F Model',
 const V1 = ['A Model', 'B Model', 'C Model', 'D Model', 'E Model', 'F Model', 'G Model', 'Z Model'];      // five: A-E
 const V2 = ['G Model', 'F Model', 'A Model', 'B Model', 'C Model', 'D Model', 'E Model', 'Z Model'];      // five: G F A B C
 const TODAY = ['C Model', 'B Model', 'G Model', 'A Model', 'F Model', 'E Model', 'D Model', 'Z Model'];   // five: C B G A F (uncommitted)
-const gameOf = (order, metric) => ({ metric, minDrawsForRanking: 10, models: order.map((name, i) => ({ name, draws: 20, [metric]: 2 - i / 10 })) });
+// every row carries a learning check that reacts, main and special numbers (2026-12-29): an administrator's fact, never sent here
+const REACTING = { z: 5.1, reads: true, rowHit: 0.25, countsHit: 0.17, draws: 700 };
+const CHECK = { verdict: 'counts-only', valLoss: 2.3, baselineLoss: 2.3, margin: 0.004, windows: 700, date: '2026-10-11', inputReading: REACTING, specialReading: REACTING };
+const gameOf = (order, metric) => ({ metric, minDrawsForRanking: 10, models: order.map((name, i) => ({ name, draws: 20, [metric]: 2 - i / 10, learning_check: CHECK })) });
 // Joker+ enters the ranking with the second version (as on production, after the first of all)
 const reportOf = (order, generatedAt, joker) => JSON.stringify({ generatedAt, games: { lotto: gameOf(order, 'avg_hits'), keno: gameOf(order, 'profit_bound'),
   ...(joker ? { jokerplus: gameOf(order, 'profit_per_bet') } : {}) } });
@@ -202,6 +205,7 @@ async function partOne() {
     ok(u.statusCode === 200 && u.headers['Cache-Control'] === 'no-store' && !/NaN|undefined/.test(JSON.stringify(u.body)), `${url}: 200 for a user (${u.statusCode} ${JSON.stringify(u.body).slice(0, 160)})`);
     ok(withoutBuiltAt(a.body) === withoutBuiltAt(u.body) && withoutBuiltAt(o.body) === withoutBuiltAt(u.body), `${url}: the administrator (and open access) get the same user view`);
     ok(!mentions(u.body, 'Z Model'), `${url}: the row ranked in nobody's five is never sent`);
+    ok(!/learning|inputReading|specialReading|countsHit/.test(JSON.stringify(a.body)), `${url}: a user's page carries nothing of the learning check`);
   }
 
   // --- the whitelist and the strict date ------------------------------------------------------------------------------

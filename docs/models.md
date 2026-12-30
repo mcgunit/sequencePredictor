@@ -320,6 +320,7 @@ After training, the row is read on its validation windows:
 - `spread`: the largest and the mean difference of one probability between two validation windows. One ticket on every window says only that the most likely value does not change; the probabilities can still follow the input.
 - `bestCase`: the smallest pattern these windows could show at all. When the next value is the previous one plus 1 on `chance` of the draws, at every position, a reader that knows the rule reads `learns` half of the time. At Pick3's size `chance` is about 13.5% instead of 10%. Null on the set games.
 - `inputReading`: a second reading, on the set games only (below).
+- `specialReading`: the same reading of the special numbers alone, on the four games that have them (below).
 
 Neither `counts-only` nor one constant ticket is evidence that the draws are random. They say that this row showed no pattern; what it could have shown is the planted control's subject.
 
@@ -330,13 +331,33 @@ Neither `counts-only` nor one constant ticket is evidence that the draws are ran
 - The row is compared with itself, so an output that ignores its input gives 0, whatever the frequencies do.
 - `reads` is true when `z` is above 3. On 166 trainings on fair Keno- and Lotto-shaped draws none passed and 4 were above 2; the rate of false passes is therefore at most about 2% (95% bound). On the nine trainings above all passed.
 - `rowHit` and `countsHit` are the shares of the drawn numbers in the row's own top numbers and in the most frequent ones: the size of the effect, not the test. `draws` is the number of windows.
-- Main numbers only, and null on Pick3, Joker+ and the markets, where the loss has the power. A rule in the special numbers alone shows in neither reading: with the stars following the previous stars half of the time, six of six trainings on the EuroMillions shape read `counts-only`.
+- Main numbers only, and null on Pick3, Joker+ and the markets, where the loss has the power.
 
 It leaves the verdict as it is and decides nothing; the tuner only records it. The pages tag such a row *reacts to the last draws, to be confirmed*. A pass says that the row reads its input, not that its tickets win. The same z the next day confirms nothing, because the two days share nearly all their windows.
 
+**The special numbers** (29 December 2026). The stars, the dream number, the viking and the sign have an output head of their own. On the set games a rule in them alone reached the networks, but neither the loss nor `inputReading` reported it: with the stars following the previous stars half of the time, six of six trainings on the EuroMillions shape read `counts-only`. `specialReading` asks the question of the second reading for that head, on EuroMillions, EuroDreams, Vikinglotto and Joker+. It has the same fields, and it stands beside the verdict without deciding it.
+
+- The sum over the windows is the same. The `z` is another one: it comes from the exact law of fair special numbers, in which every value (every pair of stars) is equally likely. It is the z of a normal law with the same chance.
+- The mean over its standard error does not hold on heads this small. The check on that: 20,000 simulated fair histories for each of 14 kinds of output, among them outputs that lean to or away from recent values, copy or avoid the last one, drift, or jump at random.
+
+| Game | Windows | Above 3, mean over standard error | Above 3, `specialReading` |
+|---|---|---|---|
+| EuroMillions, 2 of 12 | 208 | up to 0.31% | up to 0.20% |
+| EuroDreams, 1 of 5 | 66 | up to 0.85% | up to 0.25% |
+| Vikinglotto, 1 of 5 | 64 | up to 0.97% | up to 0.20% |
+| Joker+, 1 of 12 | 700 | up to 0.43% | up to 0.20% |
+| the fewest that are read, 1 of 5 | 20 | up to 1.99% | up to 0.18% |
+
+- The worst cases of the plain z are outputs that avoid the last value. A normal law gives 0.13%.
+- The law assumes that every value is equally likely. With one value drawn 1.2 times as often, an output that follows the recent frequencies still passes in at most 0.3% of simulated histories. An output that moves steadily towards that value over the windows passes in up to 5% (Joker+'s size). Such a pass points at uneven special numbers, not at a rule from one draw to the next.
+- `rowHit` is the share of the drawn special numbers in the row's own top one (top two for the stars), `countsHit` that of the most frequent ones.
+- Trained rows on fair draws: of 320 single-day trainings on the EuroDreams and Vikinglotto shapes (Transformer, TCN, GNN, Autoencoder, LSTM) one passed, at 3.07, and nine were above 2. The rate of false passes is therefore at most about 1.5% (95% bound). Of 52 trainings of two days on the three set games one passed, at 3.42.
+- A row keeps the weights that do best on the very windows this reading uses, so a warm-started row can drift up a little. On 76 fair histories of ten days in a row the mean z rose by 0.27 (standard error 0.09) from the first day to the tenth, and none passed on any day.
+- Null without special numbers and under 20 windows. A row without validation windows has no reading.
+
 With fewer than 20 validation windows nothing is read: the verdict is `unchecked` with reason `too few validation windows`, `inputBlind` is false, and the losses and `sameTicket` are kept. On one or two windows the margin is out of reach for any row, and one repeated ticket would read as input-blind. The Models drawer tags such a row *not checked: too few validation windows*. Since 28 December 2026 a row that would hold back so few draws holds none back, so the tag is that of older day files.
 
-On a game with a special era (VikingLotto; EuroMillions with more than about ten years of history) the special head's training frequencies are those of the windows it trained on, and validation windows whose target predates the era are not read.
+On a game with a special era (VikingLotto; EuroMillions with more than about ten years of history) the special head's training frequencies are those of the windows it trained on, and validation windows whose target predates the era are not read. `specialReading` therefore never scores such a window.
 
 A row with a validation share of 0, or with too few draws to hold any back, has no validation windows. It is read on all its training windows instead (`check_training`), with `basis: "training"` on the label and its numbers under `training`. A network can fit or memorise the draws it was trained on, so this evidence can never show that a row learns. The verdict comes from the loss alone:
 
@@ -380,6 +401,7 @@ A `counts-only` label cannot tell "there is nothing to learn" from "this row can
 - **The plant**: the next value at a position is the previous one plus one with probability ρ, and uniform otherwise. On ten values the most a row can gain is 0.626, 0.128 and 0.037 nats per position at ρ 0.5, 0.2 and 0.1. Two further histories exist: `cross` (the dependency runs through the neighbouring column) and `null` (fair draws).
 - **On a set game**: every number of a draw comes back one higher in the next with probability ρ. In the pages' words that is how often a number follows one of the previous draw: at ρ 0.5, 0.2 and 0.1 59%, 40% and 34% of the time on Keno instead of 29%, and at 0.5 and 0.2 54% and 29% on Lotto instead of 13%.
 - **From further back**: `lag5` plants the same rule from five draws back, on the positional shapes only. Mode `full` runs it and reports it on its own; it never decides *blind*.
+- **In the special numbers** (29 December 2026): `special` keeps the main numbers fair and lets each special number come back one higher in the next draw with probability ρ. It runs on the game's own shape with its own special numbers, for every row, the LSTM rows included. At ρ 0.5 a star follows one of the previous draw 56.4% of the time instead of 16.7%, a dream number or a viking 60% instead of 20%, a sign 54.2% instead of 8.3%. A seed sees it when `specialReading` passes or the verdict is `learns`. Mode `full` runs it last, on the games with special numbers, and reports it on its own; it never decides *blind*.
 - **The words**: for a digit the Models page gives the strength as how often the planted one comes: 55%, 28% and 19% of the time instead of 10% at ρ 0.5, 0.2 and 0.1.
 - **The rule**: a strength passes when at least 2 of 3 seeds see the plant: the learning check reads `learns`, or on a set game its second reading passes (`byReading` counts the seeds seen by that reading alone). The ladder goes ρ 0.5, 0.2, 0.1 and stops at the first strength that fails.
 - **The training**: two days, the first from fresh weights and the second warm-started, at most 60 epochs a day, 20% held back.
@@ -391,7 +413,10 @@ It runs at the end of every deep-learning tuner study (`--planted-control off|st
 python3 -m src.PlantedControl --game pick3 --model unified_lstm_tcn_model --record
 python3 -m src.PlantedControl --game keno --row "TCN Base Model" --record
 python3 -m src.PlantedControl --game pick3 --record --mode full --jobs 3 --budget 7200
+python3 -m src.PlantedControl --game eurodreams --plant special --record
 ```
+
+`--plant special` runs the plant in the special numbers alone, six trainings per row. With `--record` it is added to the row's hand-run control when that one is current; without such a control nothing is recorded, because this plant gives no verdict on the row. A full control from before 29 December 2026 stays current on the pages without it. Another run with `--mode full --record` makes that control again.
 
 `--row` takes the row's name as the pages show it.
 
@@ -402,7 +427,7 @@ Without `--model` it goes through every deep-learning row the game serves, skips
 **What a pass does not cover**:
 
 - *The game's shape.* A row that reads a set game's draw as a set of numbers (its module carries a `READER_METHOD` or `GRAPH_METHOD` mark: TCN, the two unified rows, Transformer, GNN, Autoencoder) is checked on that game's own shape: Keno 3,600 draws, Lotto and EuroMillions 1,040, EuroDreams 328, Vikinglotto 318, main numbers only. Joker+ has its own six-digit shape. The LSTM rows on the set games and every row on the markets are checked on the Pick3 shape (three digits), so a pass there says nothing about the row's power on that game.
-- *The special numbers.* Stars, dream number, viking and sign are in no plant.
+- *The special numbers.* The ladder says nothing about stars, dream number, viking and sign. Only the plant `special` does, and it is not part of the ladder.
 - *The validation share.* The control always asks for 20%, also for a row served at a share of 0.
 - *The length of the history.* The control uses the shape's own number of draws, whatever `yearsOfHistory` is served. A change of the share or of the history length does not mark the control as outdated.
 
@@ -427,6 +452,19 @@ Without `--model` it goes through every deep-learning row the game serves, skips
 - On Keno at ρ 0.3 and below only the second reading saw the plant.
 - EuroDreams and Vikinglotto leave about 65 validation windows. A control there will call the TCN blind.
 - These are single days; the recorded control trains two.
+
+**In the special numbers alone** (29 December 2026, the code defaults, ρ 0.5, two days, three seeds): the seeds of three that saw the plant.
+
+| Shape | TCN | Transformer | GNN | Autoencoder | UnifiedLstmTcn | UnifiedLstmGruTcn | LSTM Base | LSTM Smoothed |
+|---|---|---|---|---|---|---|---|---|
+| EuroMillions | 3 | 3 | 2 | 3 | 3 | 3 | 3 | - |
+| EuroDreams | 1 | 3 | 1 | 3 | 2 | 3 | 3 | 3 |
+| Vikinglotto | 2 | 3 | 0 | 2 | 0 | 1 | 3 | 2 |
+| Joker+ | 3 | 3 | 3 | 3 | 3 | 3 | 1 of 1 | - |
+
+- On Joker+ the loss shows the rule as well: every training there read `learns`. On the other three games only the reading of the special numbers saw it, but for two trainings of the Transformer on EuroMillions.
+- EuroDreams and Vikinglotto leave about 65 windows for one number of five. At the code defaults the GNN is blind there on both games, the TCN on EuroDreams, and the two unified rows on Vikinglotto. A row that is silent there says little about a rule in the dream number or the viking.
+- A dash was not run.
 
 **On the positional shapes**, measured on 22-23 December 2026, on the CPU, three seeds each, as the share of the achievable gain at ρ 0.5. The LSTM rows are not in the table, and every row in it has changed its network since:
 

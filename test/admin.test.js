@@ -584,6 +584,23 @@ ok(JSON.stringify(lr('A Model')) === JSON.stringify({ verdict: 'counts-only', va
   ok(JSON.stringify(Object.entries(one({ inputReading }).inputReading).sort()) === JSON.stringify(Object.entries(inputReading).sort()) && one({ inputReading }).verdict === 'counts-only',
     'the second reading reaches the drawer beside a counts-only verdict');
   ok(!('inputReading' in one({ inputReading: null })) && !('inputReading' in one({ inputReading: { ...inputReading, z: null } })) && !('inputReading' in one({ inputReading: { ...inputReading, reads: 'yes' } })), 'half a reading is none');
+  // the same of the special numbers alone (2026-12-29), each with or without the other; a check of before has neither
+  const specialReading = { z: 4.1, reads: true, rowHit: 0.241, countsHit: 0.169, draws: 700 };
+  const special = one({ inputReading: { ...inputReading, reads: false }, specialReading });
+  ok(JSON.stringify(Object.entries(special.specialReading).sort()) === JSON.stringify(Object.entries(specialReading).sort()) && special.inputReading.reads === false && special.verdict === 'counts-only'
+    && !('inputReading' in one({ inputReading: null, specialReading })) && one({ inputReading: null, specialReading }).specialReading.reads === true, 'the reading of the special numbers reaches the drawer beside the main one, or without it (Joker+)');
+  ok(!('specialReading' in one({})) && !('specialReading' in one({ specialReading: null })) && !('specialReading' in one({ specialReading: { ...specialReading, rowHit: undefined } })) && !('specialReading' in one({ specialReading: { ...specialReading, reads: 1 } })),
+    'half a reading of the special numbers is none');
+  // from the report to the Signals card, for the administrator only
+  const read = JSON.parse(JSON.stringify(report));
+  read.games.euromillions = JSON.parse(JSON.stringify(read.games.lotto));
+  read.games.euromillions.models.find((x) => x.name === 'A Model').learning_check.specialReading = specialReading;
+  write('database/modelPerformance.json', read);
+  const both = [USER, ADMIN].map((who) => request(app, '/api/admin/signals', who));
+  write('database/modelPerformance.json', report);
+  const stars = both[1].body.games.find((g) => g.game === 'euromillions');
+  ok(both[0].statusCode === 403 && !/stars/.test(JSON.stringify(both[0].body)) && stars.signals.filter((x) => x.kind === 'readsSpecial').map((x) => `${x.key} ${x.state}`).join() === 'euromillions|readsSpecial|A Model lead'
+    && stars.checked.some((x) => /^the stars of 1 deep-learning row$/.test(x)), `the stars' reading reaches the Signals card: ${JSON.stringify(stars.signals.map((x) => x.key))} ${stars.checked.join()}`);
   // a run that also tried a fresh start says whose weights it kept; a record without one is as it was
   const record = { epochs: 30, cumulativeEpochs: 30, runs: 1 };
   ok(admin.modelsGame(((c) => { c.games.lotto.models.find((x) => x.name === 'A Model').training_record = { ...record, challenge: { kept: 'fresh', stored: 2.32, fresh: 2.305 } }; return c; })(JSON.parse(JSON.stringify(report))), 'lotto')
@@ -1134,6 +1151,15 @@ const unruled = { ...stored, bySunday: new Map([...stored.bySunday].map(([day, r
 ok(admin.streakOf(unruled, 'lotto', 'q2', cur18.games.lotto).ruleChanged === undefined && admin.streakOf(unruled, 'lotto', 'q2', v2Now('above')).ruleChanged === true,
   'a reading written before 27 Oct 2026 has no rule: it was read under rule 1');
 ok(admin.streakOf(stored, 'lotto', 'fc', cur18.games.lotto).ruleChanged === undefined, 'only Q2 has a rule');
+// the lottery games' quantum models at another width (2026-12-29): the verdict's rule is version 4's, under version 6, so
+// that the week before is no week of the same series
+{
+  const at = (rule) => ({ ...cur18.games.lotto, q2: { ...cur18.games.lotto.q2, status: 'within', rule, seeds: 20 } });
+  const four = { ...stored, bySunday: new Map([...stored.bySunday].map(([day, r]) => { const x = JSON.parse(JSON.stringify(r)); x.games.lotto.q2.rule = 4; return [day, x]; })) };
+  const six = admin.streakOf(four, 'lotto', 'q2', at(6));
+  ok(six.weeks === 1 && six.changed === false && six.ruleChanged === true && six.lastRule === 4 && admin.streakOf(four, 'lotto', 'q2', at(4)).weeks === 2,
+    `a lottery week of pipeline 3 starts a new run of weeks: ${JSON.stringify(six)}`);
+}
 
 // Q0 once the reading of its own Sunday is stored: the state is that reading's (that Sunday's report), never today's;
 // where today's report follows or confirms other rows is said apart (sinceReading)

@@ -13,6 +13,10 @@
 //   reads       on a set game, a deep-learning row whose numbers follow the last draws though its loss does not show it
 //               (the check's inputReading, 2026-12-28). Never confirmed by reading so again: two days in a row share
 //               nearly all their draws, so tomorrow's reading is today's
+//   readsSpecial the same of the special numbers alone (2026-12-29, the check's specialReading): the stars, the dream
+//               number, the Viking number, Joker+'s sign. 15 rows on 4 games are 60 readings more; at z above 3 about
+//               0.08 of them would pass by chance in one round if they were independent, so a lead now and then is
+//               expected, and like the main reading it is never confirmed by itself
 //   holds       a row still under 5% after the correction for the rows compared (Q0, this report); not one whose hits
 //               were put to the test on new draws and did not hold: its record is the one that failed
 //   uneven      a fair-count test of the Randomness watch that rings (src/WatchNulls.py)
@@ -46,6 +50,10 @@ const NAMES = { lotto: 'Lotto', euromillions: 'EuroMillions', eurodreams: 'EuroD
   crypto: 'Crypto', shares: 'Stocks', cryptoweek: 'Crypto week', sharesweek: 'Stocks week' };
 const RING_WORDS = { window: (t, unit) => `the newest ${many(t.draws, unit)} against fair draws`, history: (t, unit) => `all ${many(t.draws, unit)} against fair draws`,
   change: (t, unit) => `the newest ${many(t.draws, unit)} against the ones before` };
+
+// The special numbers of a game as the pages name them (planted.tsx has the same names, test/signals.test.js holds
+// the two together).
+const SPECIALS = { euromillions: { name: 'stars', plural: true }, eurodreams: { name: 'dream number' }, vikinglotto: { name: 'Viking number' }, jokerplus: { name: 'zodiac sign' } };
 
 const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
 const short = (row) => String(row).replace(/ Model$/, '');
@@ -93,13 +101,26 @@ function rowSignals(game, unit, q0, market) {
   return out;
 }
 
+// The reading of the special numbers of a check, when it says that the row follows the draws before (2026-12-29).
+function specialOf(game, l) {
+  const r = SPECIALS[game] && l.basis !== 'training' ? l.specialReading : null;
+  return r && r.reads === true && isNum(r.z) ? r : null;
+}
+// Whether that is a finding of its own. Beside 'counts-only' always. The loss of a row that 'learns' is that of all its
+// numbers together: when its main numbers are read as following the draws, they are behind the loss and the special ones
+// are a second finding. When they are not (or cannot be read apart, on Joker+), the special numbers may be the very
+// thing the loss shows: one finding, named once, and the line of the row that learns says so.
+const specialApart = (l) => l.verdict !== 'learns' || Boolean(l.inputReading && l.inputReading.reads === true);
+
 function learnSignals(game, unit, checks, planted, market) {
   return checks.filter((x) => x.learning.verdict === 'learns').map(({ row, learning: l }) => {
     const c = (planted || {})[row];
     const gain = isNum(l.valLoss) && isNum(l.baselineLoss) ? l.baselineLoss - l.valLoss : null;
+    const special = specialApart(l) ? null : specialOf(game, l);
     return { key: `${game}|learns|${row}`, kind: 'learns', state: 'lead', row,
       words: `${short(row)} sees a pattern in the ${one(unit)}s before`,
       why: `On ${many(l.windows, unit)} it was not trained on, its loss is ${fixed(gain, 4)} below that of the plain frequencies. Without reading its input it could get at most ${fixed(l.margin, 4)} below.${
+        special ? ` Its ${SPECIALS[game].name} ${SPECIALS[game].plural ? 'react' : 'reacts'} to the ${one(unit)}s before (z ${special.z.toFixed(1)}), which may be the pattern.` : ''}${
         c && c.current && c.fair === false ? ' In its planted control it also read so on fair made-up draws, so this is no proof.' : ''}${market ? NO_DIRECTION : ''}` };
   });
 }
@@ -116,6 +137,21 @@ function readSignals(game, unit, running) {
         words: `${short(x.row)} reacts to the ${one(unit)}s before (z ${r.z.toFixed(1)})`,
         why: `On ${many(r.draws, unit)} it was not trained on, its own top numbers held ${share(r.rowHit)} of the drawn ones, the most frequent numbers ${share(r.countsHit)}. Its loss does not show it. The same reading after the next ${one(unit)} is no second proof: it is read on nearly the same ${one(unit)}s.` };
     });
+}
+
+// The same reading of the special numbers alone, under its own key (2026-12-29): a row whose main numbers and special
+// numbers both follow the draws before is two findings, seen and told apart.
+function readSpecialSignals(game, unit, running) {
+  return running.filter((x) => specialOf(game, x.learning) && specialApart(x.learning)).map((x) => {
+    const r = specialOf(game, x.learning);
+    const { name, plural } = SPECIALS[game];
+    const share = (v) => (isNum(v) ? `${(v * 100).toFixed(1)}%` : '-');
+    const size = plural ? `its own top ${name} held ${share(r.rowHit)} of the drawn ones, the most frequent ${name} ${share(r.countsHit)}`
+      : `its own ${name} was the drawn one ${share(r.rowHit)} of the time, the most frequent ${name} ${share(r.countsHit)}`;
+    return { key: `${game}|readsSpecial|${x.row}`, kind: 'readsSpecial', state: 'lead', row: x.row,
+      words: `${short(x.row)} reacts to the ${one(unit)}s before with its ${name} (z ${r.z.toFixed(1)})`,
+      why: `On ${many(r.draws, unit)} it was not trained on, ${size}.${x.learning.verdict === 'learns' ? '' : ' Its loss does not show it.'} The same reading after the next ${one(unit)} is no second proof: it is read on nearly the same ${one(unit)}s.` };
+  });
 }
 
 function drawSignals(game, unit, watch, market) {
@@ -160,7 +196,8 @@ const OWN_SHAPE = { pick3: ['pick3'], jokerplus: ['joker6', 'jokerplus'], lotto:
 function gameSignals({ game, unit, market, q0, learning, newest = null, watch, planted, errors = [] }) {
   const running = runningChecks(learning, newest);
   const checks = running.filter(hasVerdict);
-  const signals = [...rowSignals(game, unit, q0, market), ...learnSignals(game, unit, checks, planted, market), ...readSignals(game, unit, running), ...drawSignals(game, unit, watch, market)]
+  const signals = [...rowSignals(game, unit, q0, market), ...learnSignals(game, unit, checks, planted, market), ...readSignals(game, unit, running), ...readSpecialSignals(game, unit, running),
+    ...drawSignals(game, unit, watch, market)]
     .sort((a, b) => Number(b.state === 'confirmed') - Number(a.state === 'confirmed'));
   const checked = []; const not = [];
   const family = q0 && q0.test ? q0.test.family : 0;
@@ -173,6 +210,13 @@ function gameSignals({ game, unit, market, q0, learning, newest = null, watch, p
   if (few) not.push(`${dl(few)} (too few draws held back)`);
   if (none) not.push(`${dl(none)} (trained on every ${one(unit)})`);
   if (!running.length) not.push(`deep-learning rows (${(learning || []).length ? `none in the last ${STALE_DAYS} days` : 'no check yet'})`);
+  // whether the special numbers were read apart: a day file of before 2026-12-29 has no such reading, and says so
+  if (SPECIALS[game]) {
+    const { name } = SPECIALS[game];
+    const read = checks.filter((x) => x.learning.specialReading).length;
+    if (read) checked.push(`the ${name} of ${dl(read)}`);
+    if (read < checks.length || !read) not.push(`the ${name}${read ? ` of ${dl(checks.length - read)}` : ''} (no reading yet)`);
+  }
   if (family) checked.push(`hits of ${family} rows`);
   else not.push(`the rows' hits (${q0 && q0.test ? 'too few live results' : 'no row test'})`);
   if (can.some((k) => k in RING_WORDS)) checked.push('number counts');
@@ -283,4 +327,4 @@ function announce(current, { root, notify, now = Date.now() }) {
   return notes;
 }
 
-module.exports = { runningChecks, gameSignals, view, announce, load, noteOf, currentChecks, rowsSee, NAMES, QUIET_MS, FORGET_MS, STALE_DAYS, SIGNAL_LINK, fileOf };
+module.exports = { SPECIALS, runningChecks, gameSignals, view, announce, load, noteOf, currentChecks, rowsSee, NAMES, QUIET_MS, FORGET_MS, STALE_DAYS, SIGNAL_LINK, fileOf };

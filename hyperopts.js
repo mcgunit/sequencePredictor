@@ -794,8 +794,12 @@ function plantedWords(record) {
 }
 // A control as the pages read it. outdated: why it is not current, 'code' (the row's network changed since) or
 // 'settings', or 'network' (on this game the row is another network than the one the control trained). words / far: the reader's words, and what the plant five draws back showed, on its own (null: not run).
-// That plant is not among the cells, which the pages read as the strengths behind the verdict. current: it describes what is served; label: the words in place of 'counts-only'
+// special (2026-12-29): the same of the plant in the special numbers alone (the stars, the dream or Viking number, Joker+'s
+// sign), null for a record of before or one made on another game's special numbers.
+// Those plants are not among the cells, which the pages read as the strengths behind the verdict. current: it describes what is served; label: the words in place of 'counts-only'
 // ('blind at these settings') or beside it - never a verdict for settings the control did not run at.
+const SPECIAL_SHAPES = ['euromillions', 'eurodreams', 'vikinglotto', 'jokerplus'];
+const OWN_PLANTS = ['lag5', 'special'];
 function plantedView(record, isCurrent, game) {
   const other = Boolean(game && record && otherNetwork(game, record.model, record.shape));
   const current = isCurrent && !other;
@@ -803,15 +807,16 @@ function plantedView(record, isCurrent, game) {
     // a control that gave no verdict (it could not be run, or was not run at the applied settings): said, never a label
     const r = record && typeof record === 'object' ? record : {};
     return { model: typeof r.model === 'string' ? r.model : null, row: plantedRow(r.model) ? plantedRow(r.model)[0] : null, status: r.status === 'not run' ? 'not run' : 'error',
-      current: false, blind: false, passed: false, weakest: null, strongest: null, cross: null, fair: null, label: null, verdict: null, words: null, far: null, outdated: null,
+      current: false, blind: false, passed: false, weakest: null, strongest: null, cross: null, fair: null, label: null, verdict: null, words: null, far: null, special: null, outdated: null,
       note: typeof r.error === 'string' ? r.error : typeof r.note === 'string' ? r.note : null,
       at: null, of: typeof r.of === 'string' ? r.of : null, shape: null, mode: null, seeds: null, days: null, epochs: null, trainSeconds: null, device: null, seconds: null,
       validationShare: null, cells: [], settings: {} };
   }
-  const cells = (Array.isArray(record.cells) ? record.cells : []).filter((c) => c && typeof c === 'object' && c.plant !== 'lag5')
+  const cells = (Array.isArray(record.cells) ? record.cells : []).filter((c) => c && typeof c === 'object' && !OWN_PLANTS.includes(c.plant))
     .map((c) => ({ plant: String(c.plant || ''), rho: Number(c.rho) || 0, learns: Number(c.learns) || 0, seeds: Number(c.seeds) || 0, passed: c.passed === true,
       recovered: typeof c.recovered === 'number' ? c.recovered : null }));
   const blind = record.status === 'blind';
+  const elsewhere = Boolean(game && record.specialShape !== game && SPECIAL_SHAPES.includes(record.specialShape));
   const own = blind ? PLANTED_BLIND : typeof record.label === 'string' && record.label ? record.label : 'sees a planted signal';
   return {
     model: record.model, row: plantedRow(record.model)[0], status: record.status, current: Boolean(current), blind, passed: !blind,
@@ -819,6 +824,7 @@ function plantedView(record, isCurrent, game) {
     cross: typeof record.cross === 'boolean' ? record.cross : null, fair: typeof record.null === 'boolean' ? record.null : null,
     label: current ? own : PLANTED_STALE, verdict: own, note: null, words: plantedWords(record),
     far: typeof record.lag5 === 'boolean' && typeof record.lag5Words === 'string' ? { seen: record.lag5, words: record.lag5Words } : null,
+    special: !elsewhere && typeof record.special === 'boolean' && typeof record.specialWords === 'string' ? { seen: record.special, words: record.specialWords } : null,
     outdated: current ? null : other ? 'network' : record.settings && typeof record.settings === 'object' && !plantedSameCode(record) ? 'code' : 'settings',
     at: typeof record.at === 'string' ? record.at : null, of: typeof record.of === 'string' ? record.of : null, shape: typeof record.shape === 'string' ? record.shape : null,
     mode: typeof record.mode === 'string' ? record.mode : null, seeds: Number(record.seedCount) || null, days: Number(record.days) || null,
