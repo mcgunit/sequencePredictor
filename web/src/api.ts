@@ -752,7 +752,8 @@ export interface Q0 {
   band: Q0Band | null; // context only
   bandUnreadable: boolean; // no band: a NullControls record is there but did not load
 }
-// failed: a comparison scored fewer than 2 seeds, so the run has no band (never read as within)
+// failed: a comparison scored fewer than 2 seeds, so the run has no band (never read as within); under rule 7 fewer than
+// 2 real seeds, fair histories or reorderings
 // cannot be decided (2026-12-28): a bound the real mean was held against is not under the highest score there is
 export type Q2Status = 'above' | 'within' | 'too few draws' | 'above band, not shuffled' | 'cannot be decided' | 'failed';
 // a market game's direct test beside Q2 (2026-12-28): does the size of moves cluster from one day or week to the next. size:
@@ -768,14 +769,17 @@ export interface SizeCluster {
 }
 export interface Q2 {
   status: Q2Status;
-  rule: number; // the verdict version it was read under: 1 = mean + 2 sd of 3 seeds (to 25 Oct 2026), 2 = bounds from the seed count
+  // the verdict version it was read under: 1 = mean + 2 sd of 3 seeds (to 25 Oct 2026), 2 = bounds from the seed count,
+  // 7 (2026-12-30) = bounds from histories read as the real one is
+  rule: number;
   real: number | null;
   threshold: number | null;
   thresholdSe: number | null; // the threshold's own standard error (rule 2 only)
   shuffled: number | null;
   shuffledThreshold: number | null; // the shuffled control's own bound (rule 2 only)
-  bandK: number | null; // k of the null bound, mean + k sd: from the seed count (rule 2 only)
+  bandK: number | null; // k of the null bound, mean + k sd: from the seed count (rule 2 on), from the history count (rule 7)
   seeds: number | null;
+  histories: number | null; // rule 7: the fair histories the threshold was made from, each read over the same seeds; null before
   windowsTest: number | null;
   fewWindows: boolean;
   minWindows: number | null; // the test windows the record was judged by: fewer read "too few draws"
@@ -878,8 +882,9 @@ export interface PartHistory {
   noRunBefore: boolean;
   live: boolean;
   sinceReading: SinceReading | null;
-  // Q2 only: the week before was read under another verdict rule (its rule and seeds), so the run of weeks starts again
-  ruleChanged: { rule: number; seeds: number | null } | null;
+  // Q2 only: the week before was read under another verdict rule (its rule and seeds), so the run of weeks starts again;
+  // now: this week's rule, named from rule 7 on (null before)
+  ruleChanged: { rule: number; seeds: number | null; now: number | null } | null;
 }
 export interface GameHistory {
   q0: PartHistory | null;
@@ -943,7 +948,7 @@ export interface ControlTiles {
     of: number;
     aboveGames: string[];
     tooFewGames: string[];
-    failedGames: string[]; // a run where a comparison scored fewer than 2 seeds: no reading
+    failedGames: string[]; // a run where a comparison scored fewer than 2 seeds (rule 7: fewer than 2 real seeds, fair histories or reorderings): no reading
     seeds: Record<string, number[]>;
     missing: string[];
     unreadable: string[];
@@ -1000,8 +1005,15 @@ export interface Q2Full extends Q2 {
   shuffledSd: number | null;
   thresholdExact: number | null;
   shuffledK: number | null; // k of the shuffled control's bound (rule 2 only)
-  seedsScored: { real: number | null; null: number | null; shuffled: number | null } | null; // seeds whose suite scored (rule 2 only)
-  perSeed: { real: number[]; null: number[]; shuffled: number[] };
+  // seeds whose suite scored (rule 2 on); rule 7: null and shuffled are the fewest seeds scored in one counted history
+  seedsScored: { real: number | null; null: number | null; shuffled: number | null } | null;
+  perSeed: { real: number[]; null: number[]; shuffled: number[] }; // rule 7: real only
+  // rule 7 (2026-12-30), null on an older record. nullMean, nullSd, shuffledMean and shuffledSd are then over histories
+  // (realSd stays over seeds): the histories counted on each side, how many of them read at least as high as the real
+  // mean, and each history's mean over the seeds
+  historiesScored: { null: number | null; shuffled: number | null } | null;
+  historiesAbove: { null: number | null; shuffled: number | null } | null;
+  perHistory: { null: number[]; shuffled: number[] } | null;
   independentWindows: number | null; // the held-out windows that share no draw (rule 4)
   sees: Q2Sees | null; // what a "within" rules out (rule 4; null: not measured for this game)
   aboveBand: boolean;
@@ -1613,7 +1625,8 @@ export interface MatrixGame {
     bandUnreadable: boolean; // no band: a NullControls record is there but did not load
     history: PartHistory | null;
   } | null;
-  q2: { status: Q2Status; real: number | null; threshold: number | null; seeds: number | null; windowsTest: number | null; fewWindows: boolean; minWindows: number | null; at: string | null; history: PartHistory | null } | null;
+  // rule and histories: from rule 7 on only (the fair histories behind the threshold), null before
+  q2: { status: Q2Status; real: number | null; threshold: number | null; seeds: number | null; windowsTest: number | null; fewWindows: boolean; minWindows: number | null; at: string | null; history: PartHistory | null; rule: number | null; histories: number | null } | null;
   fc: { fits: number; inconclusive: number; ignored: number; failed: number; variants: number; at: string | null; history: PartHistory | null } | null;
   rows: { beat: number; scored: number; reference: string; window: number | null; referenceVsUniform: string | null; referenceVsFrequency: string | null; at: string | null; history: PartHistory | null } | null;
   gates: { replaced: number; kept: number; reverted: number; notThisWeekend: number } | null;
@@ -2073,6 +2086,7 @@ function q2Of(v: unknown): Q2 | null {
     shuffledThreshold: opt(r.shuffledThreshold),
     bandK: opt(r.bandK),
     seeds: opt(r.seeds),
+    histories: opt(r.histories),
     windowsTest: opt(r.windowsTest),
     fewWindows: bool(r.fewWindows),
     minWindows: opt(r.minWindows),
@@ -2158,7 +2172,7 @@ function partHistoryOf(v: unknown): PartHistory | null {
     state: str(r.state), sunday: ostr(r.sunday), weeks: num(r.weeks, 1), changed: typeof r.changed === 'boolean' ? r.changed : null, last: ostr(r.last), behind: bool(r.behind),
     noRunBefore: bool(r.noRunBefore), live: bool(r.live),
     sinceReading: has(r.sinceReading) ? { now: str(since.now), added: strs(since.added), dropped: strs(since.dropped), rankingAt: ostr(since.rankingAt) } : null,
-    ruleChanged: r.ruleChanged === true ? { rule: num(r.lastRule, 1), seeds: opt(r.lastSeeds) } : null,
+    ruleChanged: r.ruleChanged === true ? { rule: num(r.lastRule, 1), seeds: opt(r.lastSeeds), now: opt(r.rule) } : null,
   };
 }
 function gameHistoryOf(v: unknown): GameHistory {
@@ -2289,6 +2303,9 @@ function normControlsGame(raw: unknown, game: string): ControlsGameView {
       thresholdExact: opt(x.thresholdExact), shuffledK: opt(x.shuffledK),
       seedsScored: has(x.seedsScored) ? { real: opt(o(x.seedsScored).real), null: opt(o(x.seedsScored).null), shuffled: opt(o(x.seedsScored).shuffled) } : null,
       perSeed: { real: nums(ps.real), null: nums(ps.null), shuffled: nums(ps.shuffled) },
+      historiesScored: has(x.historiesScored) ? { null: opt(o(x.historiesScored).null), shuffled: opt(o(x.historiesScored).shuffled) } : null,
+      historiesAbove: has(x.historiesAbove) ? { null: opt(o(x.historiesAbove).null), shuffled: opt(o(x.historiesAbove).shuffled) } : null,
+      perHistory: has(x.perHistory) ? { null: nums(o(x.perHistory).null), shuffled: nums(o(x.perHistory).shuffled) } : null,
       independentWindows: opt(x.independentWindows), sees: q2SeesOf(x.sees),
       aboveBand: bool(x.aboveBand), survivesShuffled: bool(x.survivesShuffled), scale: x.scale === 'logit' ? 'logit' : 'auc',
     };
@@ -2717,7 +2734,8 @@ function matrixGameOf(v: unknown): MatrixGame {
       : null,
     q2: has(r.q2)
       ? { status: q2StatusOf(q2.status), real: opt(q2.real), threshold: opt(q2.threshold), seeds: opt(q2.seeds),
-          windowsTest: opt(q2.windowsTest), fewWindows: bool(q2.fewWindows), minWindows: opt(q2.minWindows), at: ostr(q2.at), history: historyIn(r.q2) }
+          windowsTest: opt(q2.windowsTest), fewWindows: bool(q2.fewWindows), minWindows: opt(q2.minWindows), at: ostr(q2.at), history: historyIn(r.q2),
+          rule: opt(q2.rule), histories: opt(q2.histories) }
       : null,
     fc: has(r.fc)
       ? { fits: num(fc.fits, 0), inconclusive: num(fc.inconclusive, 0), ignored: num(fc.ignored, 0), failed: num(fc.failed, 0), variants: num(fc.variants, 0), at: ostr(fc.at), history: historyIn(r.fc) }

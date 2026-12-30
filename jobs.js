@@ -353,10 +353,12 @@ const JOBS = [
     description: 'Can a classifier suite tell windows of real draws from fair simulated ones better than it tells two fair '
                + 'histories apart? Held to a null band and a shuffled control; the verdict on the Controls page and the Randomness watch '
                + '(RandomnessDiscrimination.py; for the market games (crypto, shares and their week games) the fair history is a matched '
-               + 'geometric random walk; twenty repetitions for every game on a fresh block of seeds every week, about 80 minutes, since '
-               + '1 Nov 2026 - three, five for the markets, left the band to the luck of the seeds; "too few draws" under the held-out '
-               + 'windows of controlRules.json, fixed by the history before the run).',
-    script: 'RandomnessDiscrimination.py', args: ['-g', 'lotto,euromillions,eurodreams,vikinglotto,keno,pick3,jokerplus,crypto,shares,cryptoweek,sharesweek', '-w', '10', '-n', '20', '--seed', 'weekly'],
+               + 'geometric random walk; twenty seeds for every game on a fresh block of seeds every week. Since 30 Dec 2026 both bounds '
+               + 'come from twenty fair histories and twenty reorderings of the real draws, each read over the same twenty seeds as the '
+               + 'real history is: 820 comparisons a game where there were 60, run side by side on the machine\'s cores, about 6 hours '
+               + 'on the DL360 and an hour and a half on this server; a game that ends "failed" ends the job with an error; "too few '
+               + 'draws" under the held-out windows of controlRules.json, fixed by the history before the run).',
+    script: 'RandomnessDiscrimination.py', args: ['-g', 'lotto,euromillions,eurodreams,vikinglotto,keno,pick3,jokerplus,crypto,shares,cryptoweek,sharesweek', '-w', '10', '-n', '20', '--histories', '20', '--seed', 'weekly'],
     log: 'randomnessDiscrimination.log', plan: CONTROLS_PLAN,
   },
   {

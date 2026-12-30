@@ -48,6 +48,14 @@ export function seedsText(seeds: number[] | undefined): string {
   return `${lo === hi ? lo : `${lo}-${hi}`} seed${hi === 1 ? '' : 's'}`;
 }
 
+// Q2 from verdict rule 7 on (2026-12-30): both bounds come from histories read as the real one is, so a run fails on
+// too few histories as well as on too few seeds, and the threshold has a count of fair histories behind it.
+export const q2FailedText = (rule: number | null | undefined) =>
+  isNum(rule) && rule >= 7 ? 'failed: under 2 real seeds, fair histories or reorderings scored' : 'failed: a comparison scored under 2 seeds';
+// " · 20 fair histories" after the seeds, nothing on a record from before rule 7
+export const historiesText = (rule: number | null | undefined, histories: number | null | undefined) =>
+  isNum(rule) && rule >= 7 ? ` · ${histories ?? DASH} fair ${histories === 1 ? 'history' : 'histories'}` : '';
+
 // The earliest and latest of a set of instants (ISO strings sort as time).
 export function earliest(xs: (string | null | undefined)[]): string | null {
   const v = xs.filter((x): x is string => Boolean(x)).sort();

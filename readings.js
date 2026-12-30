@@ -1,7 +1,8 @@
 // readings.js - the week's reading (21 Oct 2026, the decision): data/readings/<sunday>.json, one summary per
 // weekend of the four Sunday controls for every game - Q0's row tests as the report on disk ran them (27 Oct 2026: under
 // 5% against what chance puts there, holds, the rows followed and confirmed on new draws; the band as context), Q2's real,
-// shuffled and threshold AUC with its seeds and test windows; each feature-control variant's verdict, noise ratio
+// shuffled and threshold AUC with its seeds and test windows (from verdict rule 7 on, 2026-12-30, with the fair histories
+// the threshold was made from); each feature-control variant's verdict, noise ratio
 // and held-out AUC; every market row against uniform and against GARCH - each part with its own record's time.
 // data/controls/ is gitignored and overwritten by every control run; a reading is not: it is tracked in git (the daily
 // commit's `git add -A` sweeps it in), so "week after week" becomes something the admin pages can count ("2nd week
@@ -111,8 +112,10 @@ function describeGame(game, g) {
   // Q2: the threshold with its standard error and the shuffled control against its own bound from rule 2 (1 Nov 2026) on
   // (", bound": the real mean is what is held against it, as on the Controls page - not the shuffled mean)
   const shuffledBound = g.q2 && g.q2.shuffledThreshold !== null && g.q2.shuffledThreshold !== undefined ? `, bound ${f3(g.q2.shuffledThreshold)}` : '';
+  // rule 7 (2026-12-30): the threshold comes from fair histories read over the same seeds as the real one - named with the seeds
+  const histories = g.q2 && g.q2.histories !== undefined ? `, ${g.q2.histories === null ? '-' : g.q2.histories} fair ${g.q2.histories === 1 ? 'history' : 'histories'}` : '';
   const q2 = !g.q2 ? 'Q2 none' : `Q2 ${g.q2.status} ${f3(g.q2.real)} vs ${f3(g.q2.threshold)}${pm3(g.q2.thresholdSe)} (shuffled ${f3(g.q2.shuffled)}${shuffledBound}, `
-    + `${g.q2.seeds} seeds, ${g.q2.windowsTest} test windows, rule ${g.q2.rule || 1})`;
+    + `${g.q2.seeds} seeds${histories}, ${g.q2.windowsTest} test windows, rule ${g.q2.rule || 1})`;
   const fc = !g.fc ? 'FC none' : `FC ${g.fc.variants.map((v) => `${v.key} ${v.verdict}`).join(', ')}`;
   const rows = !g.rows ? '' : ` | rows ${g.rows.rows.filter((r) => r.vsReference && r.vsReference.verdict === 'better').length} of ${g.rows.rows.length - 1} beat ${g.rows.reference} over ${g.rows.window} ${g.unit}`;
   return `  ${game}: ${q0} | ${q2} | ${fc}${rows}${g.errors.length ? ` | unreadable: ${g.errors.join(', ')}` : ''}`;

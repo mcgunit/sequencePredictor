@@ -151,8 +151,8 @@ const isFile = (file) => { try { return fs.statSync(file).isFile(); } catch (e) 
 // One game's control records, each read through controls.js / markets.js and kept until its file changes.
 // unreadable: the parts whose file is there but did not load (cut short, not JSON, not this game's record) -
 // 'q2', 'fc', 'rows', and 'q0:<mode>' per control - so the page says so instead of "no record yet". The writers
-// (NullControls.py, RandomnessDiscrimination.py, IrrelevantFeatureControl.py, MarketRows.py) write in place, so a
-// Sunday reader can catch a file half written.
+// (NullControls.py, IrrelevantFeatureControl.py, MarketRows.py) write in place, so a Sunday reader can catch a file
+// half written; RandomnessDiscrimination.py writes a record whole or not at all since 30 Dec 2026.
 function readControls(dirs, game) {
   const cd = dirs.controlsDir;
   const q0Files = controls.MODES.map((mode) => path.join(cd, 'results', `${game}-${mode}.json`));
@@ -373,10 +373,14 @@ function q2DrawsUsed(record, window) {
   return train === null || test === null || num(window) === null ? null : Math.round((train + test) / 2) + window - 1;
 }
 // status: controls.describeDiscrimination's - a record's own from 1 Nov 2026 on (verdict version 2), an older one's
-// derived from its flags - with 'failed' for a run where a comparison scored fewer than 2 seeds, never read as within.
+// derived from its flags - with 'failed' for a run where a comparison scored fewer than 2 seeds (rule 7: fewer than 2
+// real seeds, fair histories or reorderings), never read as within.
 // rule: the verdict version it was read under (1 = mean + 2 sd of 3 seeds, 5 for the markets; 2 = the bounds from the
-// seed count). minWindows: the test windows the record was judged by - fewer read "too few draws" (fewWindows).
+// seed count; 7, decided 2026-12-30 = the bounds from histories read as the real one is). minWindows: the test windows
+// the record was judged by - fewer read "too few draws" (fewWindows).
 // thresholdSe, shuffledThreshold and bandK (the k of the null bound) come with a version-2 record only, null before.
+// histories (rule 7 only, 2026-12-30): the fair histories the null bound was made from, each read over the same seeds
+// as the real one - the threshold is then the bound for one further fair history, and bandK comes from this count.
 function q2Of(record) {
   if (!record) return null;
   const d = controls.describeDiscrimination(record);
@@ -388,6 +392,7 @@ function q2Of(record) {
     window: d.window, drawsCap: d.draws, drawsUsed: q2DrawsUsed(record, d.window), quantum: d.quantum, at: isoUtc(d.generatedAt),
     // a market's direct test on the size of moves (2026-12-28), only when the record has one
     ...(d.direct ? { direct: d.direct } : {}),
+    ...(d.grid ? { histories: d.grid.histories.null } : {}),
   };
 }
 
@@ -533,7 +538,8 @@ function controlsOverview(inputs, report, now = new Date()) {
       above: q2s.filter((g) => g.q2.status === 'above').length, of: q2s.length,
       aboveGames: q2s.filter((g) => g.q2.status === 'above').map((g) => g.game),
       tooFewGames: q2s.filter((g) => g.q2.status === 'too few draws').map((g) => g.game),
-      // a run where a comparison scored fewer than 2 seeds: no reading, named so it is never counted as within
+      // a run where a comparison scored fewer than 2 seeds (rule 7: fewer than 2 real seeds, fair histories or
+      // reorderings): no reading, named so it is never counted as within
       failedGames: q2s.filter((g) => g.q2.status === 'failed').map((g) => g.game),
       seeds: Object.fromEntries(GROUPS.map((grp) => [grp.name, seedsOf(q2s.filter(inGroup(grp.name)), (g) => g.q2.seeds)])),
       // the games out of the denominator, named: no record yet, or one that could not be read
@@ -590,7 +596,9 @@ function controlsOverview(inputs, report, now = new Date()) {
         rule: 'above = the real mean above the null bound (null mean + k sd: the 97.7% bound for one fair run, k from the seed count: 2.19 at 20) '
           + `and above the shuffled control's bound (shuffled mean + k sd, the same way; from 22 Nov 2026 on plus two standard errors of that bound); too few draws under ${controls.FEW_WINDOWS} test windows, `
           + 'fixed by the history before the run; cannot be decided when a bound is not under 1, the highest score there is; failed when a comparison scored fewer than 2 seeds. '
-          + 'Rule 5, the markets from 28 Dec 2026 on: the same on the logit scale. Rule 6, the lottery games from 29 Dec 2026 on: rule 4 with the quantum models at the width the served rows use' },
+          + 'Rule 5, the markets from 28 Dec 2026 on: the same on the logit scale. Rule 6, the lottery games from 29 Dec 2026 on: rule 4 with the quantum models at the width the served rows use. '
+          + 'Rule 7, every game from 30 Dec 2026 on: both bounds from histories read as the real one is (M fair histories and M reorderings, each over the same seeds), '
+          + 'where a mean over seeds was held against the bound for a single run; failed there on fewer than 2 real seeds, fair histories or reorderings scored' },
       fc: { share: "the noise columns' share of training importance", chanceShare: 'noise columns / (base-model columns + noise columns)',
         auc: '[held-out AUC without noise, with noise]', variants: Object.fromEntries(Object.entries(VARIANT_CODE).map(([k, c]) => [c, controls.VARIANT_LABELS[k] || k])) },
       rows: { score: 'mean log-score difference per draw against the reference (GARCH) and uniform, 95% interval', pnl: 'left out: price units' },
@@ -660,7 +668,12 @@ function q2Full(rec) {
       // rule 4 (2026-12-23 on the page): the held-out windows that share no draw, and what a "within" rules out - the
       // smallest planted bias of each kind this experiment saw in `share` of the planted histories (null: not measured
       // for this game, or a record from before)
-      independentWindows: num(v.independent_windows_test), sees: q2Sees(v.smallest_detected) };
+      independentWindows: num(v.independent_windows_test), sees: q2Sees(v.smallest_detected),
+      // rule 7 (2026-12-30): the null and shuffled figures are over histories, not seeds - the histories counted on each
+      // side, how many read at least as high as the real mean, and each history's mean over the seeds (perSeed.null
+      // and perSeed.shuffled are empty there); seedsScored.null and .shuffled: the fewest seeds scored in one history
+      ...(d.grid ? { historiesScored: d.grid.histories, historiesAbove: d.grid.above,
+        perHistory: { null: d.grid.perHistory.null.map(r4), shuffled: d.grid.perHistory.shuffled.map(r4) } } : {}) };
   }
   return q2;
 }
@@ -1182,6 +1195,7 @@ function randomnessOf(game, info, q2Record, full = false) {
     ae,
     q2: q2 ? (() => {
       const d = controls.describeDiscrimination(q2Record);
+      // rule 7: nullMean and nullSd are over q2.histories fair histories, realSd over the seeds
       return { ...q2, label: d.label, realSd: r3(d.realSd), nullMean: r3(d.nullMean), nullSd: r3(d.nullSd) };
     })() : null,
     trend: rw && Array.isArray(rw.trend) ? rw.trend.map((t) => {
@@ -1310,7 +1324,9 @@ function readingOf(game, input, report) {
     // under 1) - a run of weeks stops at a change of rule (streakOf); thresholdSe and shuffledThreshold: version 2 only
     return v && { status: v.status, rule: v.rule, real: v.real, shuffled: v.shuffled, shuffledThreshold: v.shuffledThreshold, threshold: v.threshold,
       thresholdSe: v.thresholdSe, seeds: v.seeds, windowsTest: v.windowsTest, window: v.window, drawsUsed: v.drawsUsed, at: v.at,
-      ...(v.direct ? { direct: v.direct } : {}) };
+      ...(v.direct ? { direct: v.direct } : {}),
+      // rule 7 (2026-12-30): the fair histories the bound was made from
+      ...(v.histories !== undefined ? { histories: v.histories } : {}) };
   });
   const fc = guarded(errors, 'fc', () => {
     if (!input.fc) return null;
@@ -1446,7 +1462,8 @@ function streakOf(stored, game, part, entry) {
   // Q2's rule (q2.rule, the verdict version; a reading without one was read under 1): a week read under another rule
   // is another measurement - 3 seeds (5 for the markets) and a 0.8 ceiling, against 20 seeds and the windows rule from
   // 1 Nov 2026 - so the run of weeks stops there, and the change of rule is said apart (ruleChanged, with the rule and
-  // the seeds of the week before), whether or not the status changed with it
+  // the seeds of the week before), whether or not the status changed with it. Rule 7 (2026-12-30) is such a break for
+  // every game: the bounds are for one more fair history, where the weeks before held a mean against the bound for one run
   const ruleOf = (x) => num(x && x.q2 && x.q2.rule) || 1;
   const sameRule = (day) => part !== 'q2' || ruleOf(storedPart(stored, day, game, part)) === ruleOf(entry);
   let weeks = 1;
@@ -1456,7 +1473,8 @@ function streakOf(stored, game, part, entry) {
   if (last === undefined && stored.bySunday.has(before)) out.noRunBefore = true;
   if (part === 'q2' && last) {
     const prev = storedPart(stored, before, game, part);
-    if (ruleOf(prev) !== ruleOf(entry)) Object.assign(out, { ruleChanged: true, lastRule: ruleOf(prev), lastSeeds: num(prev.q2.seeds) });
+    // rule: this week's own rule, named from rule 7 on (2026-12-30) - there the bound itself is of another kind
+    if (ruleOf(prev) !== ruleOf(entry)) Object.assign(out, { ruleChanged: true, lastRule: ruleOf(prev), lastSeeds: num(prev.q2.seeds), ...(ruleOf(entry) >= 7 ? { rule: ruleOf(entry) } : {}) });
   }
   if (part === 'q0' && !own) out.live = true;
   if (own) {
@@ -2034,7 +2052,9 @@ function weekView({ jobs = [], sched = null, slices = {}, controlsView, tuning, 
             at: g.q0.test ? controlsView.rankingAt || null : null, band: g.q0.band ? { at: g.q0.band.at, modes: g.q0.band.modes } : null,
             bandUnreadable: g.q0.bandUnreadable, history: h.q0 || null },
           q2: g.q2 ? { status: g.q2.status, real: g.q2.real, threshold: g.q2.threshold, seeds: g.q2.seeds, windowsTest: g.q2.windowsTest, fewWindows: g.q2.fewWindows,
-            minWindows: g.q2.minWindows, at: g.q2.at, history: h.q2 || null } : null,
+            minWindows: g.q2.minWindows, at: g.q2.at, history: h.q2 || null,
+            // rule 7 (2026-12-30): the rule and the fair histories behind the threshold, so the cell can name them
+            ...(g.q2.histories !== undefined ? { rule: g.q2.rule, histories: g.q2.histories } : {}) } : null,
           fc: g.fc ? { fits: g.fc.fits, inconclusive: g.fc.inconclusive, ignored: g.fc.ignored, failed: g.fc.failed, variants: g.fc.variants.length, at: g.fc.at, history: h.fc || null } : null,
           rows: g.rows ? { beat: g.rows.betterThanReference.length, scored: g.rows.rowsScored, reference: g.rows.reference, window: g.rows.window,
             referenceVsUniform: g.rows.referenceVsUniform ? g.rows.referenceVsUniform.verdict : null,

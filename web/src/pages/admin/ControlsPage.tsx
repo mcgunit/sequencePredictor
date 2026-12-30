@@ -12,7 +12,7 @@ import { Failed, Loading, PageHead } from '../../components/admin/States';
 import Streak, { historyNote, readingNote, streakWords } from '../../components/admin/Streak';
 import ControlsDrawer, { chanceText } from './ControlsDrawer';
 import SignalsCard from './SignalsCard';
-import { GameButton, GroupRow, chanceLine, earliest, freshText, isMarketGame, joinParts, latest, pText, q0TileFoot, seedsText, tableNote, units } from './bits';
+import { GameButton, GroupRow, chanceLine, earliest, freshText, historiesText, isMarketGame, joinParts, latest, pText, q0TileFoot, q2FailedText, seedsText, tableNote, units } from './bits';
 
 // /admin/controls: the four controls for all 11 games on one page (Q0 row tests, Q2 randomness, feature control,
 // market rows), games grouped Lottery / Markets, and per game a drawer with all four in full (?game=lotto). Every
@@ -81,6 +81,8 @@ function Tiles({ d }: { d: ControlsView }) {
   const games = d.groups.flatMap((g) => g.games);
   const q2Above = (group: string) => d.groups.find((g) => g.name === group)?.games.filter((g) => g.q2?.status === 'above').length ?? 0;
   const undecided = games.filter((g) => g.q2?.status === 'cannot be decided').map((g) => g.game);
+  // the newest rule among the failed records: what "failed" means differs from rule 7 on
+  const failedRule = Math.max(0, ...games.filter((g) => g.q2?.status === 'failed').map((g) => g.q2?.rule ?? 0));
   const rowsGames = games.filter((g) => g.rows);
   const scored = rowsGames.reduce((s, g) => s + (g.rows?.rowsScored ?? 0), 0);
   const reference = short(rowsGames[0]?.rows?.reference ?? 'GARCH Model');
@@ -105,7 +107,7 @@ function Tiles({ d }: { d: ControlsView }) {
           absent(t.q2.missing, t.q2.unreadable, 'record'),
           t.q2.tooFewGames.length ? `${t.q2.tooFewGames.length} too few draws, under ${d.meta.q2.fewWindows ?? DASH} test windows (${t.q2.tooFewGames.join(', ')})` : '',
           undecided.length ? `${undecided.length} cannot be decided: the bound is out of reach (${undecided.join(', ')})` : '',
-          t.q2.failedGames.length ? `${t.q2.failedGames.length} failed: a comparison scored under 2 seeds (${t.q2.failedGames.join(', ')})` : '',
+          t.q2.failedGames.length ? `${t.q2.failedGames.length} ${q2FailedText(failedRule)} (${t.q2.failedGames.join(', ')})` : '',
           span(t.q2.from, t.q2.at),
         ]}
       />
@@ -317,7 +319,7 @@ const clusterText = (c: SizeCluster) =>
     ? `size of moves clusters: ${fixed(c.size, 2)} (p ${pText(c.p)}) · says nothing about up or down`
     : `size of moves: no clustering shown (p ${pText(c.p)}${c.sees !== null ? `, seen from ${fixed(c.sees, 2)} on` : ''})`;
 
-function Q2Card({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void }) {
+export function Q2Card({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void }) {
   const [lo, hi] = d.meta.q2.axis;
   const scale = { min: lo, max: hi };
   const grid = ticks(lo, hi, 0.1, (v) => v.toFixed(1));
@@ -332,20 +334,25 @@ function Q2Card({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void })
       help={
         <>
           Dot: how well the classifiers tell the real draws from fair synthetic ones (each seed&apos;s AUC furthest from 0.5, written as 0.5 + the
-          distance, mean over seeds; the best AUC in records from before 22 Dec 2026). Within is no proof of randomness: a game&apos;s drawer says how large a
-          planted bias the test sees. Tick: the threshold, the highest
-          AUC one more run of fair draws against fair draws should reach - the null mean + k sd, the 97.7% bound for one run, with k from the seed count (2.19
-          at 20 seeds, wider on fewer); the short line through it is its own uncertainty (± its standard error), the shaded part the null band. Hollow dot: the
-          real draws reordered, which keeps every frequency and destroys time order (for a market the returns are reordered, inside the part trained on and
-          inside the part held out, and the bins re-cut from them); the faint tick is its bound, worked out the same way. A game is above when its dot is right
-          of both ticks. Right of the first only: the real draws differ from fair ones, but whether their order adds to it Q2 cannot tell. Cannot be decided: a
-          bound is out of reach, since no score is higher than 1. For the markets the means and bounds are worked out on the logit scale from the first run
-          after 28 Dec 2026 on, so those records are not compared with older ones. For the lottery games the quantum models take the width of the served
-          rows from the first run after 29 Dec 2026 on; those records are not compared with older ones either. Size of moves (markets): a direct test beside Q2 of whether large moves
-          follow large ones - known volatility clustering, which says nothing about up or down. Too few draws: under {d.meta.q2.fewWindows ?? DASH} test windows, fixed by the history&apos;s length before the run - the band there is too wide to show
-          anything. Failed: a comparison scored fewer than 2 seeds, so there is no band. A record from before 1 Nov 2026 was read under the old rule (null mean
-          + 2 sd of 3 seeds, 5 for the markets) and has no ± and no shuffled bound. {seedsText(d.tiles.q2.seeds.Lottery)} for lottery games,{' '}
-          {seedsText(d.tiles.q2.seeds.Markets)} for markets. The suite: logistic regression, an RBF SVM, a random forest, gradient boosting and a small network,
+          distance, mean over seeds). Within is no proof of randomness: a game&apos;s drawer says how large a planted bias the test sees. Tick: the
+          threshold, the highest mean one more fair history should reach when it is read over the same seeds - the mean of the fair histories&apos; means
+          + k sd, the 97.7% bound, with k from the number of histories (2.19 at 20; a game&apos;s drawer says how many). Measured on the five
+          lottery shapes, about 5 fair histories in 100 pass it by luck (3 to 6); how many pass both ticks is not measured. The short line through it is its own uncertainty (± its standard error), the shaded part the null band. Hollow dot: the real
+          draws reordered, which keeps every frequency and destroys time order (for a market the returns are reordered, inside the part trained on and
+          inside the part held out, and the bins re-cut from them), the mean over the reorderings; the faint tick is their bound, worked out the same
+          way plus two of its standard errors. A game is above when its dot is right of both ticks. Right of the first only: the real draws differ from
+          fair ones, but whether their order adds to it Q2 cannot tell. Cannot be decided: a bound is out of reach, since no score is higher than 1.
+          Consecutive weeks read the same history plus a few draws, so a history that is high by luck stays high: a run of weeks is not independent
+          evidence. Size of moves (markets): a direct test beside Q2 of whether large moves follow large ones - known volatility clustering, which says
+          nothing about up or down. Too few draws: under {d.meta.q2.fewWindows ?? DASH} test windows, fixed by the history&apos;s length before the run - the
+          band there is too wide to show anything. Failed: fewer than 2 real seeds, fair histories or reorderings scored, so there is no band.
+          Older records: this is rule 7, every game from the first run after 30 Dec 2026 on. Before it the real mean over the seeds was held against
+          the bound for a single run, a bar no fair history passed, and failed meant a comparison that scored fewer than 2 seeds. The markets are on
+          the logit scale from the first run after 28 Dec 2026 on; the lottery games&apos; quantum models take the width of the served rows from the first
+          run after 29 Dec 2026 on; before 22 Dec 2026 a seed was read on its best AUC; before 1 Nov 2026 the bound was the null mean + 2 sd of 3 seeds
+          (5 for the markets), with no ± and no shuffled bound. Records under different rules are not compared.{' '}
+          {seedsText(d.tiles.q2.seeds.Lottery)} for lottery games, {seedsText(d.tiles.q2.seeds.Markets)} for markets. The suite: logistic regression, an
+          RBF SVM, a random forest, gradient boosting and a small network,
           plus a quantum kernel and a VQC unless the run skipped them (a game&apos;s drawer says which).
         </>
       }
@@ -401,7 +408,7 @@ function Q2Card({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void })
                 q.status === 'too few draws'
                   ? `too few draws · ${q.windowsTest ?? DASH} test windows (under ${q.minWindows ?? DASH})`
                   : q.status === 'failed'
-                    ? 'failed: a comparison scored under 2 seeds'
+                    ? q2FailedText(q.rule)
                     : q.status === 'cannot be decided'
                       ? 'no score could have passed the bound'
                       : '';
@@ -434,6 +441,7 @@ function Q2Card({ d, onOpen }: { d: ControlsView; onOpen: (g: string) => void })
                     <small>
                       {why ? `${why} · ` : ''}shuffled {fixed(q.shuffled)}
                       {q.shuffledThreshold !== null ? `, bound ${fixed(q.shuffledThreshold)}` : ''} · {q.seeds ?? DASH} seeds
+                      {historiesText(q.rule, q.histories)}
                       {q.status === 'too few draws' ? '' : ` · ${q.windowsTest ?? DASH} test windows`}
                     </small>
                     {q.direct ? <small>{clusterText(q.direct)}</small> : null}

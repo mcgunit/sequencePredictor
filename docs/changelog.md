@@ -2,6 +2,48 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 30 December 2026
+
+Not live on this date. No changed page has been seen in a browser.
+
+### Q2: both bounds from histories read as the real one is
+
+*Pages: [research](research.md#randomness-discrimination-q2), [operations](operations.md), [roadmap](roadmap.md#6-quantum-research-what-phases-q0-to-q4-still-need)*
+
+**Found.** Q2 held the real history's mean over 20 seeds against a bound made for one single comparison. A mean over 20 seeds moves far less than one comparison (a standard deviation of 0.011 to 0.015 against 0.039 to 0.048), so the bar stood far too high. None of 200 fair histories passed it, where 2.3% should. The detection limits of 22 and 29 December were measured behind that bar. The bar was too high, so no *above* was made easier by it; a *within* ruled out less than a like-with-like bar would.
+
+**Decided.** Both bounds come from histories that are read exactly as the real one is. The null band is made from 20 fair histories and the shuffled bound from 20 reorderings of the real draws, each compared with the fair history of every seed and read on its mean over the seeds. The bound stays the 97.7% prediction bound, now for one more history, with k from the number of histories. The margin on the shuffled bound and the logit scale of the market games are kept. This is pipeline 4 and verdict version 7, for every game.
+
+**Measured.** 12,760 new comparisons with the seven models of the Sunday run, read together with 2,140 earlier ones of the same code: 40 fair histories per game shape, ten planted histories per strength, and reorderings of fair and planted histories.
+
+| | Rule until today | Rule of today |
+|---|---|---|
+| Planted histories found at the 39 strengths around the new limits, read over 20 seeds | 35% | 72% |
+| Fair histories that pass the null bound (aim 2.3%) | 0 of 200 | 4.7%, give or take 0.7 |
+| Fair histories that pass both bounds | not measured | not measured; about 1% with fair histories in the place of the reorderings |
+
+The 39 strengths lie one step lower than those of the 29 December entry, where the rule until today found 65%. Seven of the ten detection limits move, four by one step and three by two: Lotto 1.5 and 0.2 (was 1.75 and 0.35), EuroMillions 1.5 and 0.15 (2 and 0.25), Keno 1.35 and 0.75 (1.5 and 0.75), Pick3 1.5 and 0.2 (1.75 and 0.2), Joker+ 1.5 and 0.35 (1.75 and 0.35). The first figure is the frequency plant, the second the serial one. The limits of before were read over 4 seeds; one of the two steps of Lotto's serial plant comes from reading over 20. A Lotto history in which one draw in ten keeps two numbers of the draw before is found in about a quarter of ten planted histories.
+
+**The bound lets too many fair histories pass.** 4.7% against an aim of 2.3% at 20 seeds, give or take 0.7 (200 fair histories, one block of seeds per game shape; 10 of 200 when the other 39 of a game shape make the bound). At 10 seeds it is 3.2%, which is within the noise of 2.3%. The means of fair histories are skewed to the right, which a bound from a mean and a standard deviation does not cover. A bound from ranks is exact by construction: the real history above every one of 39 fair histories passes in 1 of 40 and finds 68% of the same planted histories. It is on the roadmap and not built.
+
+**Seeds.** The run keeps 20 seeds. With 10 the table is the same within one step and 68% is found instead of 72%, at half the comparisons.
+
+**A run of weeks is not independent evidence.** The seeds change every week and the history does not. A history that is high by luck stays high the week after. The Controls help says so.
+
+**Built.**
+
+- A game is 820 comparisons where it was 60. They run side by side, one process per core less two, and the record does not depend on the number of processes. From timing trials the Sunday run is estimated at about 6 hours on the DL360 (4.5 before) and about an hour and a half on the main server.
+- A record holds the two controls as grids, each control history's mean, and the real history's place among them. Older records are read as before: 396 of 396 verdict fields of eleven production records are unchanged.
+- A record is written whole or not at all. A game without a result ends the run with exit code 1 after every game has run, so the Jobs page no longer shows such a run as clean. The log warns when part of the controls did not score.
+- The Controls, This week and Randomness pages name the fair histories beside the seeds, and the drawer shows each history's mean and the rank.
+- `power_table` reads a planted history through the verdict's own code.
+
+**Reviewed.** Three independent reviews found no defect in the rule. What they found in the run was repaired afterwards: on Python before 3.11.5 a pool process that died kept the run from ending, although its records were written; a run with a failed game ended with 0; the record was not written whole; `--reanalyze` stopped on a damaged record; a rebuilt pool left no line in the log. A second round checked those repairs and every figure of this entry against the raw comparisons. Not seen: a full run at 20 seeds and 20 histories, a run on the DL360 beyond a timing trial, and any page in a browser.
+
+**Series break.** No bound, mean or label of a version 7 record is comparable with an older one, and the runs of weeks start again for every game. Production holds no record under versions 5 and 6: its first Sunday run on this code goes from pipeline 2 straight to pipeline 4.
+
+**Still open.** The classical suite alone, EuroDreams, Vikinglotto and the market games have no detection limit under this rule. Q2 reads the main numbers only.
+
 ## 29 December 2026
 
 Not live on this date. No changed page has been seen in a browser.

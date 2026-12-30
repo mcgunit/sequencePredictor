@@ -8,7 +8,7 @@ import Chip from '../../components/admin/Chip';
 import Drawer, { Section } from '../../components/admin/Drawer';
 import ScopeSwitch from '../../components/admin/ScopeSwitch';
 import { Failed, Loading, PageHead } from '../../components/admin/States';
-import { GameButton, GroupRow, units } from './bits';
+import { GameButton, GroupRow, historiesText, q2FailedText, units } from './bits';
 
 // /admin/randomness: the Randomness watch. Per game what can ring on the newest draws and the weekly Q2 verdict next
 // to it. Since 22 Dec 2026 no fixed tripwire (entropy under 0.95 and KL above 0.1 could not ring on the set games, so
@@ -173,6 +173,7 @@ function Lines({ name, games, onOpen }: { name: string; games: RandomnessLine[];
                 {fixed(g.q2.real)} vs {fixed(g.q2.threshold)}
                 <span className="sub">
                   {g.q2.status} · {g.q2.seeds ?? DASH} seeds
+                  {historiesText(g.q2.rule, g.q2.histories)}
                   {g.q2.fewWindows ? ` · ${g.q2.windowsTest ?? DASH} test windows (under ${g.q2.minWindows ?? DASH})` : ''}
                 </span>
               </>
@@ -341,12 +342,15 @@ function RandomnessDrawer({ game, meta, onClose }: { game: string; meta: Randomn
               <p className="line">
                 {/* k: the record's own, from its seed count (rule 2, 1 Nov 2026 on); 2 under the old rule */}
                 <b>{fixed(d.q2.real)}</b> vs threshold <b>{fixed(d.q2.threshold)}</b>
-                {d.q2.thresholdSe !== null ? ` ± ${fixed(d.q2.thresholdSe)}` : ''} (null {fixed(d.q2.nullMean)} ± {fixed(d.q2.nullSd)}, +{' '}
+                {d.q2.thresholdSe !== null ? ` ± ${fixed(d.q2.thresholdSe)}` : ''} (
+                {/* rule 7 (2026-12-30): the null mean and its sd are over fair histories, each read over the same seeds as the real one */}
+                {d.q2.rule >= 7 ? `${d.q2.histories ?? DASH} fair ${d.q2.histories === 1 ? 'history' : 'histories'}, each read over the same seeds: mean` : 'null'} {fixed(d.q2.nullMean)} ± {fixed(d.q2.nullSd)}
+                {d.q2.rule >= 7 ? ' across them' : ''}, +{' '}
                 {d.q2.bandK !== null ? fixed(d.q2.bandK, 2) : d.q2.rule >= 2 ? DASH : '2'} sd) · shuffled {fixed(d.q2.shuffled)}
                 {d.q2.shuffledThreshold !== null ? `, bound ${fixed(d.q2.shuffledThreshold)}` : ''} · {d.q2.seeds ?? DASH} seeds · {d.q2.windowsTest ?? DASH} test windows
                 {d.q2.fewWindows ? ` (under ${d.q2.minWindows ?? DASH}: too few draws)` : ''}
                 {d.q2.status === 'cannot be decided' ? ' · cannot be decided: no score could have passed the bound' : ''}
-                {d.q2.status === 'failed' ? ' · failed: a comparison scored under 2 seeds' : ''} · {stamp(d.q2.at)}
+                {d.q2.status === 'failed' ? ` · ${q2FailedText(d.q2.rule)}` : ''} · {stamp(d.q2.at)}
               </p>
             ) : (
               <p className="line">No Q2 record for this game yet.</p>

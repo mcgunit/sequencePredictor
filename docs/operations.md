@@ -534,7 +534,7 @@ Started when Sunday's lottery predictor finishes, in this order ([research](rese
 | Key | Command | When |
 |---|---|---|
 | `nullControls` | `NullControls.py -g <all games> -m both -n 3 --market-repetitions 5 --seed weekly -d 120` | first Sunday of the month only |
-| `randomnessDiscrimination` | `RandomnessDiscrimination.py -g <all games> -w 10 -n 20 --seed weekly` | every Sunday |
+| `randomnessDiscrimination` | `RandomnessDiscrimination.py -g <all games> -w 10 -n 20 --histories 20 --seed weekly` | every Sunday |
 | `featureControl` | `IrrelevantFeatureControl.py -g <all games> -r 3 -k 3 --seed weekly` | every Sunday |
 | `marketRows` | `MarketRows.py -g crypto,shares,cryptoweek,sharesweek -d 250` | every Sunday |
 
@@ -782,7 +782,7 @@ With a `cpu` entry in `config/workers.json`, the control plan's four jobs run on
 4. the control runs there detached from the ssh session (a network interruption does not end it), 48 hours at most; its output is copied into the job's log every 15 seconds;
 5. at the end the records it writes are copied back into `data/controls/`: the band's `results/` and game folders, `discrimination/`, `features/`, `markets/`.
 
-A feature control that wrote no game's record ends with status 1 and the line `NOTHING WRITTEN`: a run in which every cached table was refused is a failed run on the Jobs page, not a short successful one.
+A feature control that wrote no game's record ends with status 1 and the line `NOTHING WRITTEN`: a run in which every cached table was refused is a failed run on the Jobs page, not a short successful one. Q2 ends with status 1 when a game has no result (*failed*), after every game has run and every record is written.
 
 **Fallback.** Anything failing before the control started there (the machine does not come up, cannot be copied to) ends with 75. That control and every one waiting behind it are then queued on this server, in their order, and the scheduler's history keeps the attempt with the reason. A control waiting for the DL360 when its entry is taken out of `config/workers.json` runs here too.
 

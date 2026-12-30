@@ -157,6 +157,21 @@ const kinds = (g) => g.signals.map((s) => s.kind).join();
   ok(kinds(g) === 'uneven,discrim,unusual' && g.state === 'lead', 'a count test, Q2 and the autoencoder');
   ok(/all 7,963 days against fair draws/.test(g.signals[0].words) && /p 0\.004/.test(g.signals[0].why) && /under 0\.01/.test(g.signals[0].why), `which test, with its p and its rate: ${g.signals[0].words}`);
   ok(/easiest to reconstruct of 200 days; 1 in 100 does by chance\./.test(g.signals[2].why) && /hardest/.test(of({ watch: watch(['ae'], { ae: { crossing: 'high', pool: 200, falseAlarm: 0.01 } }) }).signals[0].why), 'the autoencoder: which way, and its rate');
+  // verdict rule 7 (2026-12-30): the bar is made from fair histories read as the real one is - the reason names them; an
+  // older record's reason is as it was. Hand-made records (test/q2rule7.js) through the Randomness watch's own builder
+  {
+    const rule7 = require('./q2rule7');
+    const admin = require('../admin');
+    const watch7 = (record) => admin.randomnessSummary({ games: { [record.game]: { models: [], randomnessWatch: {} } } }, { [record.game]: record }).games[0];
+    const m7 = signals.gameSignals(parts({ game: 'crypto', market: true, watch: watch7(rule7.market()) }));
+    ok(kinds(m7) === 'discrim' && m7.state === 'lead' && /^0\.973 against a bar of 0\.841, made from 12 fair histories read the same way, and above the same days in another order\./.test(m7.signals[0].why)
+      && /it says no direction/.test(m7.signals[0].why), `rule 7, a market above: a lead with its bar and what the bar is made from: ${m7.signals[0].why}`);
+    const l7 = signals.gameSignals(parts({ game: 'lotto', unit: 'draws', watch: watch7(rule7.lottery()) }));
+    ok(l7.state === 'none' && l7.signals.length === 0 && l7.checked.includes('Q2') && l7.notes.length === 0, 'rule 7, a lottery game within: checked, nothing found');
+    const f7 = signals.gameSignals(parts({ game: 'lotto', unit: 'draws', watch: watch7(rule7.failed()) }));
+    ok(f7.signals.length === 0 && !f7.checked.includes('Q2') && f7.notChecked.includes('Q2 (failed)'), 'rule 7, a failed run: not checked, and said');
+    ok(g.signals[1].why === '0.700 against a bar of 0.650, and above the same days in another order.', `an older record's reason is unchanged: ${g.signals[1].why}`);
+  }
   // the market caveat: on every kind there, on none of a lottery game
   const all = (market) => signals.gameSignals(parts({ market, q0: q0([line('A Model', 0.001, 0.02), line('B Model', 0.001, 0.02, { fresh: { state: 'confirmed', verdictLength: 60 } })]),
     learning: [dl('GNN Model', 'learns')], watch: watch(['q2', 'ae']) })).signals;

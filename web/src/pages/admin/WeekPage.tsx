@@ -13,7 +13,7 @@ import { historyNote, readingNote, ruleNote, streakWords } from '../../component
 import { Failed, Loading, PageHead } from '../../components/admin/States';
 import ControlsDrawer from './ControlsDrawer';
 import RunDrawer from './RunDrawer';
-import { GameButton, GroupRow, earliest, joinParts, q0TileFoot, seedsText, units } from './bits';
+import { GameButton, GroupRow, earliest, historiesText, joinParts, q0TileFoot, q2FailedText, seedsText, units } from './bits';
 import { marginText } from './gates';
 import { durationText, jobLabel, runId, usualBasis, usualText, weekStatus, type WeekStatus } from './week';
 
@@ -126,6 +126,8 @@ function Tiles({ d }: { d: WeekView }) {
   const unitOf = (game: string) => games.find((g) => g.game === game)?.unit ?? 'draws';
   const q2Above = (group: string) => games.filter((g) => g.group === group && g.q2?.status === 'above').length;
   const q2Undecided = games.filter((g) => g.q2?.status === 'cannot be decided').map((g) => g.game);
+  // the newest rule among the failed records: what "failed" means differs from rule 7 on
+  const q2FailedRule = Math.max(0, ...games.filter((g) => g.q2?.status === 'failed').map((g) => g.q2?.rule ?? 0));
   const rowsGames = games.filter((g) => g.rows);
   const scored = rowsGames.reduce((s, g) => s + (g.rows?.scored ?? 0), 0);
   const reference = short(rowsGames[0]?.rows?.reference ?? 'GARCH Model');
@@ -212,7 +214,7 @@ function Tiles({ d }: { d: WeekView }) {
           joinParts([`lottery ${q2Above('Lottery')}`, seedsText(t.q2.seeds.Lottery), `markets ${q2Above('Markets')}`, seedsText(t.q2.seeds.Markets)]),
           t.q2.tooFewGames.length ? `${t.q2.tooFewGames.length} too few draws, under ${d.matrix.fewWindows ?? DASH} test windows (${t.q2.tooFewGames.join(', ')})` : '',
           q2Undecided.length ? `${q2Undecided.length} cannot be decided: the bound is out of reach (${q2Undecided.join(', ')})` : '',
-          t.q2.failedGames.length ? `${t.q2.failedGames.length} failed: a comparison scored under 2 seeds (${t.q2.failedGames.join(', ')})` : '',
+          t.q2.failedGames.length ? `${t.q2.failedGames.length} ${q2FailedText(q2FailedRule)} (${t.q2.failedGames.join(', ')})` : '',
           joinParts([t.q2.missing.length ? `no record: ${t.q2.missing.join(', ')}` : '', t.q2.unreadable.length ? `unreadable: ${t.q2.unreadable.join(', ')}` : '']),
           span(t.q2.from, t.q2.at),
         ]}
@@ -615,10 +617,11 @@ function q0Cell(g: MatrixGame, rankingAt: string | null): Cell | null {
 // new verdict rule (1 Nov 2026: 20 seeds and the windows rule) every cell says the week before was read under the old
 // one - and a market game's that its shuffled control's bins were re-cut on 26 Oct 2026 too - so a change that week
 // may be the rule's rather than the draws'.
-function q2Cell(g: MatrixGame): Cell | null {
+export function q2Cell(g: MatrixGame): Cell | null {
   const q = g.q2;
   if (!q) return null;
-  const seeds = `${q.seeds ?? DASH} seeds`;
+  // from rule 7 on (2026-12-30) the threshold comes from fair histories read over the same seeds: named with the seeds
+  const seeds = `${q.seeds ?? DASH} seeds${historiesText(q.rule, q.histories)}`;
   const rule = ruleNote(q.history);
   const notes = [rule && g.group === 'Markets' && q.history?.ruleChanged?.rule === 1 ? `${rule}, and the shuffled control's bins were re-cut on 26 Oct` : rule];
   if (q.status === 'too few draws') {
@@ -626,7 +629,7 @@ function q2Cell(g: MatrixGame): Cell | null {
   }
   // 2026-12-28: right of the threshold and still no result, so the cell says why
   if (q.status === 'cannot be decided') return withHistory('dim', `cannot be decided: the bound is out of reach · ${seeds}`, q.history, q.status, notes);
-  if (q.status === 'failed') return withHistory('flat', `failed: a comparison scored under 2 seeds · ${seeds}`, q.history, q.status, notes);
+  if (q.status === 'failed') return withHistory('flat', `${q2FailedText(q.rule)} · ${seeds}`, q.history, q.status, notes);
   return withHistory(q.status === 'above' ? 'hi' : 'flat', `${q.status} · AUC ${fixed(q.real)} vs threshold ${fixed(q.threshold)} · ${seeds}`, q.history, q.status, notes);
 }
 // the feature control's verdicts in full: a variant that "fits noise" fits the noise columns, a bad sign
@@ -687,8 +690,9 @@ function MatrixCard({ d, onOpen }: { d: WeekView; onOpen: (g: string) => void })
           for the rows compared, those under 5% with what chance puts there, and those followed; only a confirmed row outlines the chip. Its weeks count the
           rows confirmed and followed in the stored readings (a reading from before 1 Nov 2026 read the old band rule), and the line under it names the
           rows where today&apos;s report differs. jokerplus, pick3 and keno rank on profit and are tested on hits here, outside the tile. Q2: its status, the real AUC against
-          the threshold and its seeds, or its test windows when there are too few; failed when a comparison scored under 2 seeds; the first week under a new
-          verdict rule (1 Nov 2026), that the week before was read under the old one. Feature control: the variants that fit the noise columns (a
+          the threshold and its seeds (from rule 7 on, 30 Dec 2026, with the fair histories the threshold comes from), or its test windows when there are too
+          few; failed when a comparison scored under 2 seeds (rule 7: under 2 real seeds, fair histories or reorderings); the first week under a new verdict
+          rule, that the week before was read under the old one. Feature control: the variants that fit the noise columns (a
           bad sign), are inconclusive, or ignore the noise. Market rows: the rows that beat the reference, and the reference against uniform, over the scored
           window. Gates: replaced · kept · reverted on the newest weekend.
         </>

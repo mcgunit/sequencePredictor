@@ -240,6 +240,76 @@ ok(crypto5.status === 'cannot be decided' && crypto5.scale === 'logit' && crypto
   `version 5: its status as written, the logit scale, the direct test beside it: ${JSON.stringify(crypto5.direct)}`);
 ok(crypto4({}).direct === null && crypto4({}).scale === 'auc' && controls.describeDiscrimination({ game: 'lotto', direct_tests: { tests: 'x' }, verdict: v2({}) }).direct === null, 'no direct test on a record without one');
 
+// verdict version 7 (pipeline 4, 2026-12-30): both bounds from histories read as the real one is. The real mean is over
+// the seeds; the null and shuffled means and sds are over M history means, which stand where an older record has its
+// per-seed values. Hand-made records in the contract's shape (test/q2rule7.js): 20 seeds, 12 histories.
+{
+  const rule7 = require('./q2rule7');
+  const lotto7 = controls.describeDiscrimination(rule7.lottery());
+  ok(lotto7.status === 'within' && lotto7.version === 7 && lotto7.scale === 'auc' && lotto7.real === 0.5686 && lotto7.threshold === 0.6276 && lotto7.thresholdSe === 0.0085
+    && lotto7.shuffledThreshold === 0.6369 && lotto7.bandK === 2.347 && lotto7.shuffledK === 2.347 && lotto7.repetitions === 20 && lotto7.label === 'within the null band' && !lotto7.evidence,
+    `version 7, a lottery game: its status and bounds as written: ${JSON.stringify([lotto7.status, lotto7.real, lotto7.threshold, lotto7.shuffledThreshold])}`);
+  ok(JSON.stringify(lotto7.grid.histories) === '{"null":12,"shuffled":12}' && JSON.stringify(lotto7.grid.above) === '{"null":11,"shuffled":9}'
+    && lotto7.grid.perHistory.null.length === 12 && lotto7.grid.perHistory.shuffled.length === 12 && lotto7.grid.perHistory.null[0] === 0.5898,
+    `version 7: the histories counted, the real history's rank among them and the history means: ${JSON.stringify(lotto7.grid.above)}`);
+  ok(lotto7.nullSd === 0.0147 && lotto7.realSd === 0.0426 && lotto7.nullMean === 0.593, 'version 7: the null spread is the histories\', the real spread the seeds\' - both pass through, the pages label them');
+  const crypto7 = controls.describeDiscrimination(rule7.market());
+  ok(crypto7.status === 'above' && crypto7.evidence && crypto7.version === 7 && crypto7.scale === 'logit' && crypto7.threshold === 0.8414 && crypto7.shuffledThreshold === 0.9106
+    && crypto7.grid.above.null === 0 && crypto7.grid.histories.null === 12 && crypto7.direct.clusters === true && crypto7.label === 'ABOVE both controls',
+    'version 7, a market game: the logit scale given back as AUCs, the direct test beside it');
+  const failed7 = controls.describeDiscrimination(rule7.failed());
+  ok(failed7.status === 'failed' && failed7.failed && failed7.threshold === null && failed7.grid.histories.null === 1 && failed7.grid.above.null === null
+    && failed7.label === 'failed: fewer than 2 real seeds, fair histories or reorderings scored' && /fewer than 2 seeds$/.test(failed.label),
+    `version 7: a run fails on too few histories too, and says so; an older failed record keeps its words: ${failed7.label}`);
+  // the count falls back on the means listed, then on what the run asked for; a broken list reads as none
+  const bare = rule7.lottery({ histories_scored: undefined });
+  const none = rule7.lottery({ histories_scored: undefined, per_history_null: 5, per_history_shuffled: undefined, null_histories_above: 'x' });
+  ok(controls.describeDiscrimination(bare).grid.histories.null === 12 && controls.describeDiscrimination(none).grid.histories.null === rule7.HISTORIES
+    && controls.describeDiscrimination(none).grid.perHistory.null.length === 0 && controls.describeDiscrimination(none).grid.above.null === null,
+    'version 7: a record without the count or the list still reads');
+  ok(controls.describeDiscrimination(rule7.lottery({ status: 'cannot be decided', undecidable: true })).status === 'cannot be decided'
+    && controls.describeDiscrimination(rule7.lottery({ status: 'too few draws', too_few_draws: true })).tooFew, 'version 7: the other statuses mean what they did');
+  // older records: no grid, and nothing else moves (the per-seed values are theirs)
+  ok(dv2.grid === null && crypto5.grid === null && crypto4({}).grid === null && d20.grid === null && failed.grid === null, 'a record of an older rule has no histories');
+  // review, 2026-12-30: the rule just before (version 6) stays without histories whatever its record holds, and the two
+  // controls keep their own counts - a reordering that could not be built leaves fewer of them than fair histories
+  ok(controls.describeDiscrimination({ game: 'lotto', window: 10, pipeline: 3, histories: 20, verdict: v2({ version: 6, per_history_null: [0.6, 0.61], histories_scored: { null: 2, shuffled: 2 } }) }).grid === null,
+    'version 6 is read as it was: no histories');
+  const uneven = controls.describeDiscrimination(rule7.lottery({ histories_scored: { null: 12, shuffled: 9 }, per_history_shuffled: rule7.lottery().verdict.per_history_shuffled.slice(0, 9) }));
+  ok(uneven.grid.histories.null === 12 && uneven.grid.histories.shuffled === 9 && uneven.grid.perHistory.shuffled.length === 9 && uneven.grid.perHistory.null.length === 12,
+    `version 7: each control keeps its own count of histories: ${JSON.stringify(uneven.grid.histories)}`);
+  // the pages: the null and shuffled values of a version-7 record are history means and are labelled so; the real
+  // spread (over seeds) and the null spread (over histories) are never written as the same kind
+  const page = (name) => fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'pages', 'admin', name), 'utf-8');
+  const drawer = page('ControlsDrawer.tsx');
+  ok(/q\.perHistory\?\.null/.test(drawer) && /q\.perHistory\?\.shuffled/.test(drawer) && /history means/.test(drawer) && /means per reordering/.test(drawer), 'the drawer draws the history means and names them');
+  ok(/the real mean over \$\{many\(realSeeds, 'seed', 'seeds'\)\}/.test(drawer) && /the mean of \$\{fairText\}, each read over the same seeds/.test(drawer)
+    && /the mean of \$\{reorderedText\} of the real \$\{units\(d\.unit\)\}, each read over the same seeds/.test(drawer), 'the drawer says what the three numbers are');
+  ok(/of \{fairText\} read at least as high as the real \{units\(d\.unit\)\}/.test(drawer) && /above\.null/.test(drawer), 'the drawer writes the rank as one line');
+  // review, 2026-12-30, each seen on a record the real compute_verdict wrote. A game with too few draws whose run scored no
+  // fair history has no rank (the status stays "too few draws"): the line read "— of 0 fair histories read at least as
+  // high". A history counts when one of its seeds scored, so "each read over the same seeds" is not so when fits failed:
+  // the fewest seeds scored in one history (seedsScored.null / .shuffled) is then said. And one history is "1 fair history".
+  ok(/\{grid && above && above\.null !== null && q\.status !== 'failed' \? \(/.test(drawer) && /\{above\.null \?\? DASH\} of \{fairText\} read at least as high/.test(drawer)
+    && /\$\{above\.shuffled\} of \$\{reorderedText\} of the real \$\{units\(d\.unit\)\} did/.test(drawer), 'the drawer writes no rank line without a rank, and each rank with its own control');
+  ok(/const thin = grid && q\.status !== 'failed' && \(fewer\(scored\?\.null\) \|\| fewer\(scored\?\.shuffled\)\);/.test(drawer) && /\{thin \? \(/.test(drawer)
+    && /Not every history was read over all \{q\.seeds\} seeds/.test(drawer), 'the drawer says so when a history was read on fewer seeds than the run has');
+  ok(/const fair = q\.historiesScored\?\.null \?\? q\.histories;/.test(drawer) && /const reordered = q\.historiesScored\?\.shuffled \?\? null;/.test(drawer)
+    && /historiesScored: has\(x\.historiesScored\) \? \{ null: opt\(o\(x\.historiesScored\)\.null\), shuffled: opt\(o\(x\.historiesScored\)\.shuffled\) \} : null,/
+      .test(fs.readFileSync(path.join(__dirname, '..', 'web', 'src', 'api.ts'), 'utf-8')), 'the drawer counts the fair histories and the reorderings each from its own count, and the web reader takes both');
+  ok(/d\.q2\.histories === 1 \? 'history' : 'histories'/.test(page('RandomnessPage.tsx')), 'the Randomness drawer writes one fair history in the singular');
+  ok(/\{grid \? <small>\{l\.over\}<\/small> : null\}/.test(drawer) && /over \$\{many\(realSeeds, 'seed', 'seeds'\)\}/.test(drawer) && /over \$\{many\(fair, 'history', 'histories'\)\}/.test(drawer),
+    'the drawer: each lane says what its spread is across');
+  const controlsPage = page('ControlsPage.tsx');
+  ok(/the highest mean one more fair history should reach when it is read over the same seeds/.test(controlsPage)
+    && /this is rule 7, every game from the first run after 30 Dec 2026 on/.test(controlsPage)
+    && /a history that is high by luck stays high: a run of weeks is not independent\s+evidence/.test(controlsPage), 'the Controls page: rule 7 and the caveat on runs of weeks, behind the help');
+  ok(/historiesText\(q\.rule, q\.histories\)/.test(controlsPage) && /q2FailedText\(q\.rule\)/.test(controlsPage) && /historiesText\(q\.rule, q\.histories\)/.test(page('WeekPage.tsx'))
+    && /historiesText\(g\.q2\.rule, g\.q2\.histories\)/.test(page('RandomnessPage.tsx')) && /fair \$\{d\.q2\.histories === 1 \? 'history' : 'histories'\}, each read over the same seeds: mean/.test(page('RandomnessPage.tsx')),
+    'the card, the week cell and the Randomness watch name the fair histories beside the seeds');
+  ok(!/random(?!ness)/i.test(drawer.slice(drawer.indexOf('export function Q2Section'), drawer.indexOf('const many ='))), 'the drawer\'s Q2 section never calls the draws random');
+}
+
 // every page that shows Q2's status says why a record right of its threshold is still no result: beside "0.92 vs 0.68" the
 // bare status read as a contradiction, and the This week tile counted the game under "of 11 above" without naming it
 for (const [page, says] of [['ControlsPage.tsx', /no score could have passed the bound/], ['ControlsDrawer.tsx', /no draws could have passed it/],

@@ -363,6 +363,7 @@ svg.axis text { fill: var(--muted); font-size: var(--fs-xs); font-family: var(--
 .lane .lab { font-size: var(--fs-sm); min-width: 0; overflow-wrap: anywhere; }
 .lane .lab small { display: block; color: var(--muted); font-size: var(--fs-xs); }
 .lane .val { font-size: var(--fs-sm); text-align: right; white-space: nowrap; }
+.lane .val small { display: block; color: var(--muted); font-size: var(--fs-xs); }
 .lane.axrow { padding-top: 0; }
 @media (max-width: 640px) {
   .lane { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "lab val" "strip strip"; }

@@ -109,11 +109,12 @@ fi
 # changes what is served: measurements of the rows, never inputs to them.
 # The Q0 band first (hours: a full backtest per control history; monthly in
 # the schedule since 1 Nov 2026, so the weekly reading follows the plan's last
-# job, which runs every Sunday), then Q2 (about 80 minutes: 20 seeds for every
-# game since 1 Nov 2026), the irrelevant-feature control on the meta-learner
-# table the chain just cached (refits only, about an hour) and the market rows
-# report. All write under data/controls/ for the History page's cards.
+# job, which runs every Sunday), then Q2 (20 seeds for every game since 1 Nov
+# 2026; since 30 Dec 2026 also 20 fair histories and 20 reorderings read over
+# those seeds, side by side on the cores: about an hour and a half here), the
+# irrelevant-feature control on the meta-learner table the chain just cached
+# (refits only, about an hour) and the market rows report. All write under data/controls/ for the History page's cards.
 python3 NullControls.py -g lotto,euromillions,eurodreams,vikinglotto,keno,pick3,jokerplus,crypto,shares,cryptoweek,sharesweek -m both -n 3 --market-repetitions 5 --seed weekly -d 120 >> /root/sequencePredictor/log/nullControls.log 2>&1
-python3 RandomnessDiscrimination.py -g lotto,euromillions,eurodreams,vikinglotto,keno,pick3,jokerplus,crypto,shares,cryptoweek,sharesweek -w 10 -n 20 --seed weekly >> /root/sequencePredictor/log/randomnessDiscrimination.log 2>&1
+python3 RandomnessDiscrimination.py -g lotto,euromillions,eurodreams,vikinglotto,keno,pick3,jokerplus,crypto,shares,cryptoweek,sharesweek -w 10 -n 20 --histories 20 --seed weekly >> /root/sequencePredictor/log/randomnessDiscrimination.log 2>&1
 python3 IrrelevantFeatureControl.py -g lotto,euromillions,eurodreams,vikinglotto,keno,pick3,jokerplus,crypto,shares,cryptoweek,sharesweek -r 3 -k 3 --seed weekly >> /root/sequencePredictor/log/featureControl.log 2>&1
 python3 MarketRows.py -g crypto,shares,cryptoweek,sharesweek -d 250 >> /root/sequencePredictor/log/marketRows.log 2>&1

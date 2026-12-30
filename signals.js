@@ -165,7 +165,8 @@ function drawSignals(game, unit, watch, market) {
   if (reasons.includes('q2')) {
     const q = watch.q2;
     out.push({ key: `${game}|discrim|q2`, kind: 'discrim', state: 'lead', row: null, words: `The real ${one(unit)}s can be told from fair ones by their order (Q2)`,
-      why: `${fixed(q.real)} against a bar of ${fixed(q.threshold)}, and above the same ${one(unit)}s in another order.${market ? NO_DIRECTION : ''}` });
+      // rule 7 (2026-12-30): the bar is the bound for one more fair history, made from q.histories of them read as the real one is
+      why: `${fixed(q.real)} against a bar of ${fixed(q.threshold)}${q.histories ? `, made from ${q.histories} fair histories read the same way` : ''}, and above the same ${one(unit)}s in another order.${market ? NO_DIRECTION : ''}` });
   }
   if (reasons.includes('ae')) {
     const a = watch.ae;

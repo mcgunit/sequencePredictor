@@ -70,7 +70,7 @@ ok(byKey.sharesPredictor.script === 'Predictor.py' && byKey.sharesPredictor.args
 ok(CHAIN_KEYS.join(',') === 'hyperoptStatistics,hyperoptBoost,hyperoptRLTicket,hyperoptEnsemble,hyperoptQuantum,trainMetaLearner,kenoSubsetTuning',
   'the weekly chain keeps the order runHyperopt.sh documented');
 ok(CONTROL_KEYS.join(',') === 'nullControls,randomnessDiscrimination,featureControl,marketRows',
-  'the control plan runs the Q0 band first (hours, context since 27 Oct 2026, monthly since 1 Nov 2026), then Q2 (about 80 minutes), the feature control (refits, about an hour) and the market rows report (minutes) - the last job every Sunday runs, which writes the reading');
+  'the control plan runs the Q0 band first (hours, context since 27 Oct 2026, monthly since 1 Nov 2026), then Q2 (about 6 hours on the DL360 since 30 Dec 2026), the feature control (refits, about an hour) and the market rows report (minutes) - the last job every Sunday runs, which writes the reading');
 ok(byKey.nullControls.name === 'Monthly controls: null histories (Q0 band, context)' && /context only/i.test(byKey.nullControls.description) && !/greyed under/.test(byKey.nullControls.description)
   && /first Sunday of the month/.test(byKey.nullControls.description) && /1 Nov 2026/.test(byKey.nullControls.description),
   'the null-histories job is named for what it writes since 27 Oct 2026 (the Q0 band, context - Q0 itself is the daily report\'s row test) and says it is monthly since 1 Nov 2026');
@@ -96,10 +96,11 @@ ok(['nullControls', 'randomnessDiscrimination', 'featureControl'].every((k) => b
 ok(byKey.marketRows.args.join(' ') === '-g crypto,shares,cryptoweek,sharesweek -d 250', 'the market rows report scores the four market games over an explicit window');
 // Q2 on 20 seeds for every game from 1 Nov 2026 (B2 of the 26 Oct reading): three, five for the markets, left its null
 // band to the luck of the seeds; the market games get the same 20, so no --market-repetitions (NullControls keeps its own)
-ok(byKey.randomnessDiscrimination.args.join(' ') === '-g lotto,euromillions,eurodreams,vikinglotto,keno,pick3,jokerplus,crypto,shares,cryptoweek,sharesweek -w 10 -n 20 --seed weekly'
+ok(byKey.randomnessDiscrimination.args.join(' ') === '-g lotto,euromillions,eurodreams,vikinglotto,keno,pick3,jokerplus,crypto,shares,cryptoweek,sharesweek -w 10 -n 20 --histories 20 --seed weekly'
   && !byKey.randomnessDiscrimination.args.includes('--market-repetitions') && byKey.nullControls.args.includes('--market-repetitions'),
-  `Q2 runs 20 repetitions for every game, the market games included: ${byKey.randomnessDiscrimination.args.join(' ')}`);
-ok(/80 minutes/.test(byKey.randomnessDiscrimination.description), 'the Jobs page says how long Q2 takes now');
+  `Q2 runs 20 seeds and 20 histories for every game, the market games included: ${byKey.randomnessDiscrimination.args.join(' ')}`);
+ok(/about 6 hours on the DL360 and an hour and a half on this server/.test(byKey.randomnessDiscrimination.description) && /820 comparisons a game/.test(byKey.randomnessDiscrimination.description),
+  'the Jobs page says how long Q2 takes now');
 ok(byKey.featureControl.args.includes('-r') && byKey.featureControl.args.includes('-k'), 'the feature control runs with explicit repeats and noise columns');
 
 // The shell scripts stay as the hand-run path, so they must not drift from

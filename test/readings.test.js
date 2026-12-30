@@ -157,6 +157,45 @@ ok(said.some((l) => l.includes('Q2 above band, not shuffled 0.691 vs 0.662±0.01
   `the CLI line: the threshold with its error and the shuffled bound under rule 2, the plain figures under rule 1: ${said.filter((l) => /lotto|shares/.test(l)).join(' / ')}`);
 ok(readings.main(['--controls', controlsDir, '--sunday', '2026-10-18', '--database', databaseDir, '--out', cliOut, '--note', 'backfilled from a copy'], (l) => said.push(l), (l) => complained.push(l)) === 0
   && said[said.length - 13].startsWith('unchanged '), 'run twice: unchanged');
+// verdict rule 7 (2026-12-30): the reading keeps the fair histories the threshold was made from beside the seeds, for a
+// lottery game (AUC scale) and a market (logit scale); the CLI line names them; a reading of an older record has no such key
+{
+  const rule7 = require('./q2rule7');
+  const dir7 = path.join(tmp, 'controls7');
+  ['results', 'discrimination', 'features', 'markets'].forEach((d) => fs.mkdirSync(path.join(dir7, d), { recursive: true }));
+  write(dir7, 'discrimination/lotto-w10.json', rule7.lottery());
+  write(dir7, 'discrimination/crypto-w10.json', rule7.market());
+  write(dir7, 'discrimination/keno-w10.json', { ...rule7.failed({}), game: 'keno' });
+  write(dir7, 'discrimination/shares-w10.json', JSON.parse(fs.readFileSync(path.join(controlsDir, 'discrimination/shares-w10.json'), 'utf-8')));
+  const reading7 = readings.buildReading({ controlsDir: dir7, databaseDir, sunday: '2027-01-03', now: new Date('2027-01-03T21:00:00Z') });
+  const [l7, c7, k7] = [reading7.games.lotto.q2, reading7.games.crypto.q2, reading7.games.keno.q2];
+  ok(JSON.stringify(l7) === '{"status":"within","rule":7,"real":0.569,"shuffled":0.579,"shuffledThreshold":0.637,"threshold":0.628,"thresholdSe":0.009,"seeds":20,"windowsTest":496,"window":10,'
+    + '"drawsUsed":1000,"at":"2027-01-03T08:19:18Z","histories":12}', `rule 7 in a reading, a lottery game: ${JSON.stringify(l7)}`);
+  ok(c7.status === 'above' && c7.rule === 7 && c7.real === 0.973 && c7.threshold === 0.841 && c7.shuffledThreshold === 0.911 && c7.histories === 12 && c7.direct.clusters === true
+    && k7.status === 'failed' && k7.histories === 1 && k7.threshold === null, `rule 7 in a reading, a market and a failed run: ${JSON.stringify([c7.status, c7.histories, k7.status, k7.histories])}`);
+  ok(!('histories' in reading7.games.shares.q2) && !('histories' in lotto.q2) && JSON.stringify(reading7.games.shares.q2) === JSON.stringify({ ...shares, at: reading7.games.shares.q2.at }),
+    'a record of an older rule reads in a reading as it did, beside rule-7 records');
+  // the stored file reads back, and the run of weeks ends where the rule changes
+  const out7 = path.join(tmp, 'readings7');
+  const before = JSON.parse(JSON.stringify(reading7));
+  before.sunday = '2026-12-27';
+  Object.values(before.games).forEach((g) => { if (g.q2) { g.q2 = { ...g.q2, rule: 6, at: g.q2.at.replace('2027-01-03', '2026-12-27') }; delete g.q2.histories; } });
+  before.games.crypto.q2.rule = 5;
+  readings.writeReading(before, { outDir: out7 });
+  readings.writeReading(reading7, { outDir: out7 });
+  const stored7 = admin.loadReadings(out7);
+  ok(stored7.sundays.join() === '2026-12-27,2027-01-03' && stored7.bySunday.get('2027-01-03').games.lotto.q2.histories === 12, 'a reading with rule-7 records is written and read back');
+  const [sl, sc] = [admin.streakOf(stored7, 'lotto', 'q2', reading7.games.lotto), admin.streakOf(stored7, 'crypto', 'q2', reading7.games.crypto)];
+  ok(sl.weeks === 1 && sl.changed === false && sl.ruleChanged === true && sl.lastRule === 6 && sl.rule === 7 && sc.weeks === 1 && sc.ruleChanged === true && sc.lastRule === 5 && sc.rule === 7,
+    `the series break in the stored readings, 6 -> 7 for a lottery game and 5 -> 7 for a market: ${JSON.stringify([sl, sc])}`);
+  const said7 = [];
+  ok(readings.main(['--controls', dir7, '--sunday', '2027-01-03', '--database', databaseDir, '--out', path.join(tmp, 'cli7')], (l) => said7.push(l), (l) => said7.push(l)) === 0
+    && said7.some((l) => l.includes('Q2 within 0.569 vs 0.628±0.009 (shuffled 0.579, bound 0.637, 20 seeds, 12 fair histories, 496 test windows, rule 7)'))
+    && said7.some((l) => l.includes('Q2 above 0.973 vs 0.841±0.008 (shuffled 0.831, bound 0.911, 20 seeds, 12 fair histories, 496 test windows, rule 7)'))
+    && said7.some((l) => l.includes('Q2 failed - vs - (shuffled -, 20 seeds, 1 fair history, 496 test windows, rule 7)'))
+    && said7.some((l) => l.includes('Q2 above band, not shuffled 0.691 vs 0.662±0.016 (shuffled 0.625, bound 0.763, 20 seeds, 496 test windows, rule 2)')),
+    `the CLI line under rule 7 names the fair histories, an older record's line is as it was: ${said7.filter((l) => /^ {2}(lotto|crypto|keno|shares):/.test(l)).map((l) => l.replace(/Q0.*?\| /, '').replace(/ \| FC.*/, '')).join(' / ')}`);
+}
 ok(readings.main(['--controls', controlsDir, '--sunday', '2026-10-17'], () => {}, (l) => complained.push(l)) === 2 && /not a Sunday/.test(complained[complained.length - 1]), 'a day that is not a Sunday is refused');
 ok(readings.main(['--sunday', '2026-10-18'], () => {}, (l) => complained.push(l)) === 2 && readings.main(['--controls', controlsDir, '--sunday', '2026-10-18', '--force'], () => {}, (l) => complained.push(l)) === 2
   && readings.main(['--controls', path.join(tmp, 'nowhere'), '--sunday', '2026-10-18'], () => {}, (l) => complained.push(l)) === 2, 'missing, unknown or wrong arguments are refused');

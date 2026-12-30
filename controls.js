@@ -186,6 +186,8 @@ const Q2_LABELS = {
   'too few draws': 'too few draws',
   failed: 'failed: a comparison scored fewer than 2 seeds',
 };
+// rule 7 (2026-12-30): a run fails on fewer than 2 real seeds, fair histories or reorderings scored
+const Q2_FAILED_7 = 'failed: fewer than 2 real seeds, fair histories or reorderings scored';
 
 // Evidence needs both: clearing the null band AND beating the shuffled history, otherwise the classifier is reading
 // marginals a fair process reproduces anyway. A record written from 1 Nov 2026 on (verdict version 2) carries its
@@ -197,7 +199,22 @@ const Q2_LABELS = {
 // 2026-12-28: a score stops at 1, so a shuffled bound of 1 or more decides nothing - crypto's stood at 1.009 on 27 Dec
 // and its record read "above band, not shuffled". A record written before that day has its status read so here too; one
 // written since carries it (RandomnessDiscrimination.py, verdict version 5 for the market games).
+// 2026-12-30, verdict version 7 (pipeline 4, every game): both bounds come from histories read exactly as the real one
+// is. The real mean is over the seeds, as before; the null mean and sd are over M fair HISTORIES, each read over the
+// same seeds, and the shuffled ones over M reorderings of the real draws - so nullSd and shuffledSd are another kind of
+// spread than realSd, and the pages label them. grid: null on an older record, else the histories counted on each
+// side, how many of them read at least as high as the real mean (an exact rank: the real history is one of M + 1) and
+// the history means themselves, which stand where an older record has its per-seed values.
 const boundOutOfReach = (status, shuffledBound) => status === 'above band, not shuffled' && num(shuffledBound) !== null && num(shuffledBound) >= 1;
+const numbers = (x) => (Array.isArray(x) ? x.map(num).filter((v) => v !== null) : []);
+function gridOf(record, v) {
+  const scored = v.histories_scored && typeof v.histories_scored === 'object' ? v.histories_scored : {};
+  const perHistory = { null: numbers(v.per_history_null), shuffled: numbers(v.per_history_shuffled) };
+  // the histories counted: the verdict's own count, else the means it lists, else what the run asked for
+  const counted = (side) => num(scored[side]) ?? (perHistory[side].length || num(record.histories));
+  return { histories: { null: counted('null'), shuffled: counted('shuffled') },
+    above: { null: num(v.null_histories_above), shuffled: num(v.shuffled_histories_above) }, perHistory };
+}
 function describeDiscrimination(record) {
   const v = record.verdict;
   const version = num(v.version) || 1;
@@ -227,7 +244,8 @@ function describeDiscrimination(record) {
     threshold, thresholdSe: num(v.null_threshold_se), bandK: num(v.band_k), shuffledK: num(v.shuffled_k), shuffledThreshold: num(v.shuffled_threshold),
     window: record.window, repetitions: record.repetitions, draws: record.draws,
     quantum: Boolean(record.quantum), generatedAt: record.generated_at || null,
-    label: Q2_LABELS[status],
+    label: status === 'failed' && version >= 7 ? Q2_FAILED_7 : Q2_LABELS[status],
+    grid: version >= 7 ? gridOf(record, v) : null,
     // the scale the means and bounds were worked out on (version 5: 'logit', given back as AUCs)
     scale: v.scale === 'logit' ? 'logit' : 'auc',
     direct: sizeClusterOf(record),

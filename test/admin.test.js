@@ -1160,6 +1160,81 @@ ok(admin.streakOf(stored, 'lotto', 'fc', cur18.games.lotto).ruleChanged === unde
   ok(six.weeks === 1 && six.changed === false && six.ruleChanged === true && six.lastRule === 4 && admin.streakOf(four, 'lotto', 'q2', at(4)).weeks === 2,
     `a lottery week of pipeline 3 starts a new run of weeks: ${JSON.stringify(six)}`);
 }
+// verdict rule 7 (pipeline 4, every game, 2026-12-30): both bounds from histories read as the real one is. Hand-made
+// records in the contract's shape (test/q2rule7.js: 20 seeds, 12 histories), a lottery game on the AUC scale and a
+// market on the logit scale, through every view that shows Q2
+{
+  const rule7 = require('./q2rule7');
+  const in7 = { ...broken, lotto: { ...broken.lotto, q2: rule7.lottery() }, crypto: { ...broken.crypto, q2: rule7.market() } };
+  // the Controls page: the status and the bounds as written, the fair histories behind the threshold beside the seeds
+  const over7 = admin.controlsOverview(in7, report);
+  const [l7, c7] = [over7.groups[0].games.find((g) => g.game === 'lotto').q2, over7.groups[1].games.find((g) => g.game === 'crypto').q2];
+  ok(JSON.stringify(l7) === '{"status":"within","rule":7,"real":0.569,"threshold":0.628,"thresholdSe":0.009,"shuffled":0.579,"shuffledThreshold":0.637,"bandK":2.35,"seeds":20,'
+    + '"windowsTest":496,"fewWindows":false,"minWindows":250,"window":10,"drawsCap":1000,"drawsUsed":1000,"quantum":true,"at":"2027-01-03T08:19:18Z","histories":12}',
+    `rule 7 on the Controls card, a lottery game: ${JSON.stringify(l7)}`);
+  ok(c7.status === 'above' && c7.rule === 7 && c7.real === 0.973 && c7.threshold === 0.841 && c7.shuffledThreshold === 0.911 && c7.histories === 12 && c7.seeds === 20 && c7.direct.clusters === true
+    && over7.tiles.q2.aboveGames.join() === 'crypto' && over7.tiles.q2.failedGames.length === 0, `rule 7 on the Controls card, a market: ${JSON.stringify(c7)}`);
+  // the drawer: the real figures over seeds, the null and shuffled ones over histories - the history means where an older
+  // record has its per-seed values, the histories counted and the real history's rank among them
+  const d7 = admin.controlsDrawer('lotto', in7.lotto, report).q2;
+  ok(d7.status === 'within' && d7.rule === 7 && d7.scale === 'auc' && d7.realMean === 0.5686 && d7.realSd === 0.0426 && d7.nullMean === 0.593 && d7.nullSd === 0.0147 && d7.thresholdExact === 0.6276
+    && d7.shuffledK === 2.35 && d7.label === 'within the null band' && d7.independentWindows === 49.6 && d7.sees.frequency.smallest === 1.75,
+    `rule 7 in the drawer: the means, spreads and bounds: ${JSON.stringify([d7.realMean, d7.nullMean, d7.thresholdExact])}`);
+  ok(d7.perSeed.real.length === 20 && d7.perSeed.null.length === 0 && d7.perSeed.shuffled.length === 0 && d7.perHistory.null.length === 12 && d7.perHistory.shuffled.length === 12
+    && d7.perHistory.null[4] === 0.6132 && JSON.stringify(d7.historiesScored) === '{"null":12,"shuffled":12}' && JSON.stringify(d7.historiesAbove) === '{"null":11,"shuffled":9}'
+    && JSON.stringify(d7.seedsScored) === '{"real":20,"null":20,"shuffled":20}',
+    `rule 7 in the drawer: per seed for the real draws only, per history for both controls, and the rank: ${JSON.stringify([d7.historiesScored, d7.historiesAbove])}`);
+  const m7 = admin.controlsDrawer('crypto', in7.crypto, report).q2;
+  ok(m7.status === 'above' && m7.rule === 7 && m7.scale === 'logit' && m7.aboveBand && m7.survivesShuffled && m7.historiesAbove.null === 0 && m7.historiesAbove.shuffled === 0
+    && m7.perHistory.shuffled[11] === 0.8902 && m7.sees === null && m7.label === 'ABOVE both controls', 'rule 7 in the drawer, a market: the logit scale, no fair history reads as high');
+  // a failed run: fewer than 2 fair histories scored - failed everywhere, with its own words, and nothing crashes on the nulls
+  const f7 = { ...in7, lotto: { ...broken.lotto, q2: rule7.failed() } };
+  const fd7 = admin.controlsDrawer('lotto', f7.lotto, report).q2;
+  ok(fd7.status === 'failed' && fd7.label === 'failed: fewer than 2 real seeds, fair histories or reorderings scored' && fd7.threshold === null && fd7.historiesScored.null === 1
+    && fd7.historiesAbove.null === null && fd7.seedsScored.null === 3 && fd7.perHistory.null.length === 1 && admin.controlsOverview(f7, report).tiles.q2.failedGames.join() === 'lotto'
+    && admin.weekReading(f7, report).games.lotto.q2.status === 'failed', `a failed rule-7 run reads failed in the drawer, the tile and the reading: ${fd7.label}`);
+  // review, 2026-12-30: each control keeps its own count of histories (here 1 fair history and 12 reorderings), and the
+  // card's count is the fair histories' - the ones the threshold is made from
+  ok(JSON.stringify(fd7.historiesScored) === '{"null":1,"shuffled":12}' && fd7.histories === 1, `the drawer counts the fair histories and the reorderings apart: ${JSON.stringify(fd7.historiesScored)}`);
+  // the week's reading keeps the histories with the seeds; the Randomness watch rings on an above as before
+  const r7 = admin.weekReading(in7, report).games;
+  ok(r7.lotto.q2.rule === 7 && r7.lotto.q2.histories === 12 && r7.lotto.q2.seeds === 20 && r7.lotto.q2.threshold === 0.628 && r7.crypto.q2.histories === 12 && r7.crypto.q2.direct.clusters === true
+    && admin.stateOf('q2', r7.lotto) === 'within' && admin.stateOf('q2', r7.crypto) === 'above', `rule 7 in the reading: ${JSON.stringify(r7.lotto.q2)}`);
+  const w7 = admin.randomnessSummary(report, { lotto: in7.lotto.q2, crypto: in7.crypto.q2 }).games;
+  const [wl, wc] = [w7.find((g) => g.game === 'lotto'), w7.find((g) => g.game === 'crypto')];
+  ok(wl.q2.status === 'within' && !wl.reasons.includes('q2') && wl.canRing.includes('q2') && wl.q2.histories === 12 && wl.q2.nullSd === 0.015 && wl.q2.realSd === 0.043
+    && wc.reasons.includes('q2') && wc.q2.histories === 12 && wc.q2.label === 'ABOVE both controls', 'rule 7 on the Randomness watch: within is quiet, above rings, the histories come with it');
+  // This week's matrix: the cell gets the rule and the histories from rule 7 on, and neither before
+  const matrix = (inputs) => admin.weekView({ controlsView: admin.withHistory(admin.controlsOverview(inputs, report), admin.weekReading(inputs, report), stored), tuning: null }).matrix.games;
+  const [mq7, mq1] = [matrix(in7).find((g) => g.game === 'lotto').q2, matrix(broken).find((g) => g.game === 'lotto').q2];
+  ok(mq7.status === 'within' && mq7.rule === 7 && mq7.histories === 12 && mq7.seeds === 20 && mq7.threshold === 0.628 && mq1.status === 'above' && !('rule' in mq1) && !('histories' in mq1),
+    `rule 7 in the week's matrix: ${JSON.stringify({ ...mq7, history: undefined })}`);
+  // an older record's view holds none of the new keys: it reads as it did
+  ok(!('histories' in d2) && !('historiesScored' in d2) && !('perHistory' in d2) && !('historiesAbove' in d2) && !('histories' in d4) && !('histories' in cur18.games.lotto.q2)
+    && !('histories' in cg.lotto.q2) && !('histories' in rl.q2) && d4.perSeed.null.length === 2, 'a record of an older rule has no histories in any view');
+  // the series break: a week under rule 7 is no week of the run before it, from the lottery games' rule 6 and from the
+  // markets' rule 5 alike; the change is said with both rules, and a second week under rule 7 counts on
+  const at = (game, rule, status = 'within') => ({ ...cur18.games[game], q2: { ...cur18.games.lotto.q2, status, rule, seeds: 20, ...(rule >= 7 ? { histories: 12 } : {}) } });
+  const under = (game, rule) => ({ ...stored, bySunday: new Map([...stored.bySunday].map(([day, r]) => {
+    const x = JSON.parse(JSON.stringify(r)); x.games[game].q2 = { ...x.games.lotto.q2, status: 'within', rule, seeds: 20, ...(rule >= 7 ? { histories: 12 } : {}) }; return [day, x];
+  })) });
+  const from6 = admin.streakOf(under('lotto', 6), 'lotto', 'q2', at('lotto', 7));
+  ok(JSON.stringify(from6) === '{"state":"within","sunday":"2026-10-18","weeks":1,"changed":false,"ruleChanged":true,"lastRule":6,"lastSeeds":20,"rule":7}',
+    `a lottery week under rule 7 after one under rule 6 starts a new run of weeks and names both rules: ${JSON.stringify(from6)}`);
+  const from5 = admin.streakOf(under('crypto', 5), 'crypto', 'q2', at('crypto', 7, 'above'));
+  ok(from5.weeks === 1 && from5.changed === true && from5.last === 'within' && from5.ruleChanged === true && from5.lastRule === 5 && from5.rule === 7,
+    `a market week under rule 7 after one under rule 5: ${JSON.stringify(from5)}`);
+  const on7 = admin.streakOf(under('lotto', 7), 'lotto', 'q2', at('lotto', 7));
+  ok(on7.weeks === 3 && on7.changed === false && on7.ruleChanged === undefined && on7.rule === undefined, `further weeks under rule 7 count on (both stored weeks here), with nothing said of the rule: ${JSON.stringify(on7)}`);
+  ok(admin.streakOf(under('lotto', 4), 'lotto', 'q2', at('lotto', 6)).rule === undefined, 'a change between older rules reads as it did: the week before\'s rule only');
+  // the rule's text, and what the pages say with it
+  ok(c.meta.q2.rule.endsWith('Rule 7, every game from 30 Dec 2026 on: both bounds from histories read as the real one is (M fair histories and M reorderings, each over the same seeds), '
+    + 'where a mean over seeds was held against the bound for a single run; failed there on fewer than 2 real seeds, fair histories or reorderings scored')
+    && c.meta.q2.rule.includes('Rule 6, the lottery games from 29 Dec 2026 on: rule 4 with the quantum models at the width the served rows use. Rule 7'), 'Q2 meta: rule 7 after rule 6');
+  const web = (rel) => fs.readFileSync(path.join(__dirname, '..', 'web', 'src', rel), 'utf-8');
+  ok(/verdict rule \$\{r\.now\} this week/.test(web('components/admin/Streak.tsx')) && /now: opt\(r\.rule\)/.test(web('api.ts')) && /histories: opt\(r\.histories\)/.test(web('api.ts'))
+    && /perHistory: has\(x\.perHistory\)/.test(web('api.ts')) && /historiesAbove: has\(x\.historiesAbove\)/.test(web('api.ts')), 'the web reader takes the rule-7 fields, and the chip names the new rule');
+}
 
 // Q0 once the reading of its own Sunday is stored: the state is that reading's (that Sunday's report), never today's;
 // where today's report follows or confirms other rows is said apart (sinceReading)

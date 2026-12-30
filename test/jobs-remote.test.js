@@ -88,6 +88,24 @@ async function until(cond, ms = 8000) {
       ok(told.filter((n) => n.kind === 'signal').length === 2, 'and its note goes to the notifications');
     }
 
+    // 1b. Q2 ends with 1 on the DL360 - a game without a result (2026-12-30): recorded and told once, never run again
+    // on this server (only 75 means that), and the signals are still looked at
+    {
+      const told = [];
+      c.setNotifier((n) => { told.push(n); return n; });
+      const before = looks().length;
+      fs.writeFileSync(code, '1');
+      copy.runNow('randomnessDiscrimination', 'tester');
+      ok(await until(() => { c.pollRemote(); return !st().remote.current; }), 'the run with a game without a result ends');
+      const h1 = st().history[0];
+      ok(h1.key === 'randomnessDiscrimination' && h1.exit === 1, `recorded with its exit code: ${JSON.stringify(h1)}`);
+      ok(st().queue.length === 0 && st().remote.queue.length === 0, 'not queued again, here or there');
+      const failed = told.filter((n) => n.kind === 'job-failed');
+      ok(failed.length === 1 && failed[0].level === 'error' && /ended with exit code 1/.test(failed[0].title), `told once: ${JSON.stringify(failed)}`);
+      ok(await until(() => looks().length === before + 1), 'and the signals are looked at, whatever the exit code');
+      fs.writeFileSync(code, '0');
+    }
+
     // 2. the DL360 does not come up: this control and the one behind it are queued here, in their order
     fs.writeFileSync(code, '75');
     copy.runNow('randomnessDiscrimination', 'tester');
