@@ -233,7 +233,7 @@ A setting a row does not read on a game is not searched there: the Markov row's 
 
 ### The market rows
 
-`Garch` and `RegimeHmm` tune `src/MarketModels.py`'s rows (`garch*` / `regimeHmm*` keys) on the four market games (`crypto`, `shares`, `cryptoweek`, `sharesweek`) with the log-score objective above.
+`Garch` and `RegimeHmm` tune `src/MarketModels.py`'s rows (`garch*` / `regimeHmm*` keys) on the day and week market games (`crypto`, `shares`, `cryptoweek`, `sharesweek`), and on a month game when it is named (see *The month games*), with the log-score objective above.
 
 - The three Regime HMM rows share the `regimeHmm*` keys; the defaults are `MarketModels.MARKET_DEFAULTS`.
 - The Regime HMM gate record adds `features`, the feature set the rows run on after the decision.

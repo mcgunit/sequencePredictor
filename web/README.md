@@ -1,7 +1,8 @@
 # web/ - the web app
 
-A Vite + React 18 + TypeScript single-page app: the whole interface (Home, Lottery, Crypto, Stocks,
-the Council, the account pages and the admin pages). It is built
+A Vite + React 18 + TypeScript single-page app: every page behind the sign-in (Home, Lottery, Crypto, Stocks,
+the Council, the account pages and the admin pages). The sign-in, "not found" and "server error" pages are
+the server's own (`shell.js`). It is built
 to `web/dist` and served by `server.js` under the URL prefix `/app`; nothing in here runs
 its own server.
 

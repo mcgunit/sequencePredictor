@@ -46,7 +46,7 @@ Each model produces a *row*: a ticket for the coming draw (or a call per instrum
 | Meta-learners | MetaLearner, MetaLearnerV2, QuantumMetaLearner, QuantumVQC, ClassicalSVM | stacking on the base rows' scores; the quantum kernel and variational classifier against a classical SVM control |
 | Vote ensembles | WeightedEnsemble, SubsetEnsemble | votes over the other rows' scores or tickets: all of them, or all but the ones the tuner leaves out |
 | Reinforcement learning | RL Ticket Model, RL Position Model | ticket construction from the other rows (lotteries); position sizing (markets) |
-| Council rows | one per local LLM of the Council, and their combination | tickets from language models given the recent draws and the other rows' votes, or the draws alone; lottery games only |
+| Council rows | from the draws alone one per local LLM of the Council and their combination; from the other rows' record one row from a single member | tickets from language models given the recent draws and the other rows' votes, or the draws alone; lottery games only |
 | Market rows | GARCH, Regime HMM (+ ZeroMean and Single ablations) | volatility and regime references for crypto and shares |
 
 **Methods around the models:** walk-forward backtesting; tuners that score a fixed design behind a champion/challenger gate, with a margin that allows for the number of trials; a lockbox period withheld from every tuner's selection except the deep-learning tuner's; a best-combination search with a fair-draw control; phase-shift (lag) analysis; a daily randomness watch (fair-count tests with a stated false-alarm rate); the controls (null bands, per-row chance test, randomness discrimination, irrelevant features, tuning on control histories, market rows under a proper score); a live record that only counts tickets saved before a draw's sales close; scoring on payout tables (Keno, Pick3, Joker+) and on each draw's own prize table (Lotto, EuroMillions, EuroDreams, Vikinglotto); a variety rule in the gates, so that a setting which makes a model repeat one ticket is not adopted; parameter overrides, backtests and hyperopts started from the admin pages, where a run only records its result until an administrator applies it.
@@ -66,7 +66,7 @@ The open work, in short. Each item is described in [docs/roadmap.md](docs/roadma
 - [ ] Tuners and meta-learners on profit for those four games (they tune on hits).
 - [ ] Lotto multi-pick: read the 7th-9th numbers against chance once enough draws are scored, then the euro value of a 7- to 9-number system play from the prize tables.
 - [ ] Vote per position for the positional games, phase 2.
-- [x] Council rows: tickets from the Council's LLMs, per member and combined, from the other rows' record and from the draws alone, on the lottery games.
+- [x] Council rows: tickets from the Council's LLMs on the lottery games: from the draws alone one per member and one combined, from the other rows' record one from a single member.
 - [ ] Council rows on the market games, after the first readings.
 - [ ] The backtest record for the rows it does not cover yet (deep-learning, quantum, ensemble, meta-learner, RL and Council rows; the market games).
 
@@ -75,6 +75,7 @@ The open work, in short. Each item is described in [docs/roadmap.md](docs/roadma
 - [ ] Bolero costs above 1,000 EUR a trade: check the upper tiers of the cost model against the tariff sheet.
 - [ ] The paper trader: a record long enough to read against chance, then a tuner for its rules; the month games in the tuning and the controls.
 - [ ] Review the crypto order-book variant.
+- [ ] The RL Position Model's objective (docs/roadmap.md item 4).
 - [ ] Sentiment feeds (above).
 
 **Users' side**

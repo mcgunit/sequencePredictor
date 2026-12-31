@@ -542,7 +542,7 @@ It takes `process.lock`. It runs as the last job of the Sunday controls plan wit
 
 ## What the market pages show
 
-The web app has two user pages, `/crypto` (Crypto) and `/shares` (Stocks), served from `GET /api/markets/:market` (`api.js`, `marketView`). Everything on them is the paper trader's record (`trader` in the answer, `traderView`): the card with the instructions, in the reader's perspective ("if you do not have it", "if you have it"), and its figures under it. The day and week cards and their figures are not on the user pages and not in the answer. The Home page's Crypto and Stocks cards show the same trader record in short.
+The web app has two user pages, `/app/crypto` (Crypto) and `/app/shares` (Stocks), served from `GET /api/markets/:market` (`api.js`, `marketView`). Everything on them is the paper trader's record (`trader` in the answer, `traderView`): the card with the instructions, in the reader's perspective ("if you do not have it", "if you have it"), and its figures under it. The day and week cards and their figures are not on the user pages and not in the answer. The Home page's Crypto and Stocks cards show the same trader record in short.
 
 - The trader's card: one instruction row per instrument ([the trader's card](#the-traders-card)), with live prices from `GET /api/quotes/:market`: Binance for crypto, Yahoo's quote of the Euronext listing (about 15 minutes late) for shares, cached for a minute; `{at: null, quotes: {}}` when unavailable. Until the trader's record exists the card says that the first instructions come with the next run, and the page shows no figures.
 - A status strip of six tiles on the trader's long positions: what the record made (sold positions, and open ones as if sold at the last close), the comparison with holding every instrument from the trader's first day, the sold positions won, the share of shifted reruns the trader did better than once the record is long enough, the best and worst instrument, and what is open now with the day's buys and sells.
@@ -553,7 +553,7 @@ The web app has two user pages, `/crypto` (Crypto) and `/shares` (Stocks), serve
 
 ## What the admin workbench shows
 
-`/admin/markets/crypto` and `/admin/markets/shares` (Crypto workbench, Stocks workbench) show everything in detail.
+`/app/admin/markets/crypto` and `/app/admin/markets/shares` (Crypto workbench, Stocks workbench) show everything in detail.
 
 | Card | Content |
 | --- | --- |

@@ -7,9 +7,9 @@ This page lists what is open or partly open in the project: for each item, what 
 | Area | Open items |
 |---|---|
 | Lottery | best-combination search on profit; tuners and meta-learners on profit; lotto multi-pick (item 10); positional soft vote (item 7); Council rows on the market games (item 12); the backtest record for the rows it does not cover yet (item 13) |
-| Markets | item 11: the paper trader's record, a tuner for its rules, the month games in the tuning and the controls; item 4: Bolero tiers, the order-book review, sentiment feeds, the first shares tuning reading, the RL Position Model's objective |
+| Markets | item 11: the paper trader's record, a tuner for its rules, the month games in the tuning and the controls; item 4: Bolero tiers, the order-book review, sentiment feeds, the first shares tuning reading, the RL Position Model's objective, the month games' sizes, the market rows report's run time on the DL360 |
 | Users' side | a beginners' page |
-| Research | the next research build: exact randomness tests and a forward ledger; item 6: Q2 extensions, Q3, Q4; dead deep-learning settings; the deep-learning tuner's lockbox; what the planted controls do not cover yet; the trained rows' inputs; the control readings; an experiment: tuning the Council's row models (item 14); two newer foundation rows, Chronos-3 and Timestral (item 18); a neural network of Transformers (item 19) |
+| Research | the next research build: exact randomness tests and a forward ledger; item 6: one qubit per base-model column (Q1), Q2 extensions, Q3, Q4; dead deep-learning settings; the deep-learning tuner's lockbox; what the planted controls do not cover yet; the trained rows' inputs; the control readings; an experiment: tuning the Council's row models (item 14); two newer foundation rows, Chronos-3 and Timestral (item 18); a neural network of Transformers (item 19) |
 | Platform | item 8: notifications to a chat app (Telegram or similar), low priority; item 9: day files to SQLite; cleanup |
 
 ## Research-first execution order (22 December 2026)
@@ -87,7 +87,7 @@ This priority overlay **does not renumber, remove or replace any existing roadma
 **Remains.**
 
 - Step 2: read the 7th to 9th numbers after about fifty draws against chance: 13.3% per extra number, 8.39% for three of six among nine. The reading belongs with the control readings: a hit rate above chance over a few weeks is what the best of some thirty rows shows by luck, unless it stays.
-- Step 3, done ahead of the reading for part of the rows: since 22 December 2026 the deep-learning rows and since 28 December 2026 the per-position boosting rows take their first six from the top of the same ranking as the extras ([models](models.md)). Rows that still pick per position on the set games, among them PoissonMonteCarlo and the foundation rows, are open; whether they follow depends on the reading of step 2.
+- Step 3, done ahead of the reading for part of the rows: with the build of 23 December 2026 the deep-learning rows and with the build of 28 December 2026 the per-position boosting rows take their first six from the top of the same ranking as the extras ([models](models.md)). Rows that still pick per position on the set games, among them PoissonMonteCarlo and the foundation rows, are open; whether they follow depends on the reading of step 2.
 - Step 4: the euro value of a 7- to 9-number system play. The prize per rank per draw it needs is available from the prize tables; the system-play value itself is not built.
 
 ### 7. Vote per position for the positional games: phase 2
@@ -376,7 +376,7 @@ The item tests newer technology against the same controls and is not an expected
 
 ### 8. Pipeline scheduling inside the server
 
-**Built.** The server's scheduler (`jobs.js`) owns the daily predictor runs, the Saturday tuning chain, the Sunday controls and the on-demand jobs. Each lottery game has a predictor job of its own, so one game's failure cannot cost the others their run; crypto and the stocks are one job each, because a base game and its week game share their data. A failed job, a run without data and a worker that misbehaves raise a notification for the administrator in the app. See [operations](operations.md).
+**Built.** The server's scheduler (`jobs.js`) owns the daily predictor runs, the Saturday tuning chain, the Sunday controls and the on-demand jobs. Each lottery game has a predictor job of its own, so one game's failure cannot cost the others their run; crypto and the stocks are one job each, because a base game and its week and month games share their data. A failed job, a run without data and a worker that misbehaves raise a notification for the administrator in the app. See [operations](operations.md).
 
 **Remains.**
 
@@ -420,7 +420,7 @@ They are read by:
 - **6, Q0 and Q1.** The null, shuffled, synthetic and irrelevant-feature controls, the lockbox, calibration metrics, and the quantum meta-learner rows with their classical SVM control ([research](research.md)).
 - **6, Q2 first build.** The randomness-discrimination experiment and its weekly run ([research](research.md)).
 - **7, phase 1.** The per-slot vote for Pick3 ([models](models.md)).
-- **8. Scheduler.** The server owns the schedule; the crontab entries are gone ([operations](operations.md)).
+- **8, the scheduler.** The server owns the schedule; the crontab entries are gone ([operations](operations.md)).
 - **10, step 1.** Three extra lotto numbers per row, scored against chance ([scoring](scoring.md)).
 - **Gates for every tuner**, the deep-learning tuner included ([tuning](tuning.md)).
 - **Prize-table scoring** for Lotto, EuroMillions, EuroDreams and Vikinglotto ([scoring](scoring.md)).

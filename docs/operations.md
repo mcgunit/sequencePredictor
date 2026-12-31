@@ -257,7 +257,7 @@ The interface is a React application in `web/` (Vite, TypeScript, ECharts), buil
 |---|---|---|
 | `api.js` | `GET /api/me`, `/api/markets/:market`, `/api/quotes/:market` | who is signed in; the user view of Crypto and Stocks and the live quotes ([markets](markets.md)) |
 | `lottery.js` | `GET /api/home`, `/api/lottery`, `/api/lottery/:game`, `/api/lottery/:game/:date` | Home and the users' Lottery pages ([scoring](scoring.md) for the top five) |
-| `admin.js` | `GET /api/admin/week`, `/controls`, `/models`, `/phase-shift`, `/randomness`, `/tuning` (each also per game), `/signals` | This week and the admin record pages |
+| `admin.js` | `GET /api/admin/week`, `/controls`, `/models`, `/phase-shift`, `/randomness`, `/tuning` (each also per game), `/signals`, `/standing`, `/phase-shift/:game/what-if` | This week and the admin record pages; the standing and the phase-shift what-if ([scoring](scoring.md)) |
 | `workbench.js` | `GET /api/admin/history/:game`, `/draw/:game/:date`, `/market/:market/workbench...` | Games workbench and the market workbench ([markets](markets.md)) |
 | `system.js` | `/api/admin/activity`, `/api/admin/jobs...`, `/api/admin/services/:name/:action`, `/api/admin/people...`, `/api/account...`, `/api/whats-new...` | Home's line for the administrator, Jobs & services, People, Account, What's new |
 | `notifications.js` | `GET /api/admin/notifications`, `POST /api/admin/notifications/read` | Notifications (see [Notifications](#notifications)) |
@@ -537,9 +537,9 @@ Started when Sunday's lottery predictor finishes, in this order ([research](rese
 
 | Key | Command | When |
 |---|---|---|
-| `nullControls` | `NullControls.py -g <all games> -m both -n 3 --market-repetitions 5 --seed weekly -d 120` | first Sunday of the month only |
-| `randomnessDiscrimination` | `RandomnessDiscrimination.py -g <all games> -w 10 -n 20 --histories 39 --reorderings 20 --seed weekly` | every Sunday |
-| `featureControl` | `IrrelevantFeatureControl.py -g <all games> -r 3 -k 3 --seed weekly` | every Sunday |
+| `nullControls` | `NullControls.py -g <the eleven day and week games> -m both -n 3 --market-repetitions 5 --seed weekly -d 120` | first Sunday of the month only |
+| `randomnessDiscrimination` | `RandomnessDiscrimination.py -g <the eleven day and week games> -w 10 -n 20 --histories 39 --reorderings 20 --seed weekly` | every Sunday |
+| `featureControl` | `IrrelevantFeatureControl.py -g <the eleven day and week games> -r 3 -k 3 --seed weekly` | every Sunday |
 | `marketRows` | `MarketRows.py -g crypto,shares,cryptoweek,sharesweek -d 250` | every Sunday |
 
 - The controls are measurements of the rows, never inputs to them, and take hours; that is why they have their own day instead of the tail of the chain.
@@ -844,7 +844,7 @@ For the latest draws of every game: `https://apim.prd.natlot.be/api/v4/draw-game
 
 ### The year files
 
-A game's draws are in `data/trainingData/<game>/<game>-gamedata-NL-<year>.csv`: a header line, then one row per draw, `YYYY-MM-DD;n;...`, newest first. One function writes them, `DataFetcher.update_game`. The daily run reaches it through `DataFetcher.daily_fetch` and the three tuners through `DataFetcher.tuner_fetch`; the entry points hold no fetch code of their own. The self-check of `src/DataFetcher.py` runs both functions with the API and the download stubbed, and fails when an entry point calls `update_game`, lists the year files or downloads the export by itself.
+A game's draws are in `data/trainingData/<game>/<game>-gamedata-NL-<year>.csv`: a header line, then one row per draw, `YYYY-MM-DD;n;...`, newest first. One function writes them, `DataFetcher.update_game`. One function reads their rows, `YearFiles.read_rows` (`src/YearFiles.py`), for the readers in `src/Helpers.py`: a file with one row gives that row and a file with only its header gives none. The daily run reaches it through `DataFetcher.daily_fetch` and the three tuners through `DataFetcher.tuner_fetch`; the entry points hold no fetch code of their own. The self-check of `src/DataFetcher.py` runs both functions with the API and the download stubbed, and fails when an entry point calls `update_game`, lists the year files or downloads the export by itself.
 
 - **The start is the newest row of the game's folder**, whatever year file holds it, at 00:00 UTC; the end is the moment of the call. That day's draw is asked again and left out by its date. A folder without a row asks for the last 30 days. Every moment is UTC, so a scheduled run (`TZ=UTC`) and a run by hand give the same result.
 - **Each draw goes to the file of its own year.** The draw of 31 December is fetched on 1 January and lands on top of the old year's file.

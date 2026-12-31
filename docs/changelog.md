@@ -10,7 +10,7 @@ The build of this date went live at 00:37. No changed page has been seen in a br
 
 *Pages: [research](research.md#randomness-discrimination-q2), [operations](operations.md), [roadmap](roadmap.md#6-quantum-research-what-phases-q0-to-q4-still-need)*
 
-**Found.** The null bound of 30 December, the mean of the fair histories' means + k sd, lets more fair histories pass than the 2.3% it aims at, because those means are skewed to the right. Measured again on 600 fair histories (120 per game shape, 80 more than the day before): 3.9% pass with a bound from 20 histories, 3.4% to about 5% by game shape, and 21 of 600 (3.5%) when all the other 119 of a game shape make the bound. The 4.7% of the entry of 30 December came from 200 fair histories and was too high; the excess over 2.3% stands.
+**Found.** The null bound of 30 December, the mean of the fair histories' means + k sd, lets more fair histories pass than the 2.3% it aims at, because those means are skewed to the right. Measured again on 600 fair histories (120 per game shape, 80 more than the day before): 3.9% pass with a bound from 20 histories, 3.4% to 4.9% by game shape, and 21 of 600 (3.5%) when all the other 119 of a game shape make the bound. The 4.7% of the entry of 30 December came from 200 fair histories and was too high; the excess over 2.3% stands.
 
 **Decided.** The real history is held against the fair histories by its rank. It reads above the null band when its mean over the seeds is above the mean of every one of 39 fair histories, each read over the same seeds; a fair history that reads exactly as high counts against it. If the real history is one more draw of the fair generator, the 40 means can stand in any order with the same chance, so this happens 1 time in 40, whatever their spread or skew. The reorderings' bound, its margin, the seeds (20) and the logit scale of the market games are kept. This is pipeline 5 and verdict version 8, for every game.
 
@@ -43,7 +43,7 @@ The rank costs power just under the limits, most on Lotto, whose fair means are 
 
 ## 30 December 2026
 
-The entries of 29 December went live on this date at 18:05, this date's entry at 20:14. No changed page has been seen in a browser.
+The entries of 29 December reached production on this date at 18:05, pulled by the evening stocks run, so the pipeline ran them from then on. Their pages, the Signals card line and the notification went live with this date's entry, at the server restart of 20:14. No changed page has been seen in a browser.
 
 ### Q2: both bounds from histories read as the real one is
 
@@ -85,7 +85,7 @@ The 39 strengths lie one step lower than those of the 29 December entry, where t
 
 ## 29 December 2026
 
-The build of 28 December went live on this date at 00:35, with its reset of 110 served values. The entries of this date are not live on it. No changed page has been seen in a browser.
+The build of 28 December went live on this date at 00:35, with its reset of 110 served values; the meta-learner retrain that follows it ended at about 17:45, for all eleven games. The entries of this date are not live on it. No changed page has been seen in a browser.
 
 ### A learning check for the special numbers
 
@@ -1369,7 +1369,7 @@ A `counts-only` here is no proof that the row has nothing to read: a weak signal
 
 **Not checked.** A write against the live API, the four entry points as a real run, an answer of more than 62 draws, when the draw of 31 December becomes payable, the worker machines.
 
-**Before 1 January 2027.** This and `src/YearFiles.py` go live together before that morning's run: the first draw of 2027 makes a one-row file, which the readers in production drop for every game with a column cut off. Once a row of 2027 is stored, the draws of 31 December 2026 are asked for by hand only.
+**Before 1 January 2027.** This and `src/YearFiles.py` went live together on this date at 23:02, ahead of that morning's run: the first draw of 2027 makes a one-row file, which the readers before this build dropped for every game with a column cut off. Once a row of 2027 is stored, the draws of 31 December 2026 are asked for by hand only.
 
 ## 18 December 2026
 
