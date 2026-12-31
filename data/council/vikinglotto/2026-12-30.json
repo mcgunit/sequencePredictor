@@ -1,0 +1,179 @@
+{
+  "game": "vikinglotto",
+  "day": "2026-12-30",
+  "runs": [
+    {
+      "game": "vikinglotto",
+      "day": "2026-12-30",
+      "askedAt": "2026-12-31T08:05:16+00:00",
+      "kinds": {
+        "record": {
+          "prompt": "Game: Vikinglotto. Choose a ticket for the next draw.\n\nThe last 8 draws, oldest first (numbers + Viking number):\n2 6 21 30 35 42 + 2\n5 9 11 15 23 24 + 4\n7 26 29 36 39 41 + 1\n6 13 26 35 43 48 + 5\n1 12 24 41 43 45 + 5\n4 13 19 29 35 44 + 5\n6 15 31 39 44 48 + 2\n4 21 29 32 37 43 + 1\n\nPrediction models, the best of the long record first. For each: how many numbers it had right on each of those draws (oldest first, - when it did not play), and what it plays for the next draw:\nQuantumVQC Model | right on those draws: 0 0 0 1 1 0 2 1 | plays now: 35 1 9 47 17 8 + 1\nCatBoostMultiLabel Model | right on those draws: 2 1 0 1 0 1 0 1 | plays now: 45 36 14 9 40 44 + 4\nTimesFM Model | right on those draws: 0 1 1 1 2 1 1 2 | plays now: 1 37 12 48 22 30 + 5\nLSTM Base Model | right on those draws: 2 1 2 3 1 1 1 1 | plays now: 39 9 31 44 2 43 + 5\nCatBoost Model | right on those draws: 1 0 0 1 0 1 0 0 | plays now: 40 35 48 39 2 44 + 5\nTransformer Model | right on those draws: 2 1 2 2 1 1 0 1 | plays now: 39 2 9 22 32 23 + 5\nMarkov Model | right on those draws: 1 0 2 0 2 0 1 1 | plays now: 34 35 22 44 11 39 + 2\nMarkovBayesianEnhanched Model | right on those draws: 0 1 0 2 1 1 0 0 | plays now: 44 35 29 1 23 4 + 3\nMarkovBayesian Model | right on those draws: 0 1 0 1 0 0 0 1 | plays now: 44 39 35 22 9 14 + 5\nPoissonMarkov Model | right on those draws: 1 1 1 1 1 1 1 1 | plays now: 18 34 26 11 46 7 + 5\n\nAnswer with one line: TICKET: followed by 6 different numbers from 1 to 48, the one you find most likely first, then a plus sign and 1 Viking number from 1 to 5. That is exactly 7 numbers in all, no more and no fewer.\nFormat: TICKET: N N N N N N + S",
+          "members": {
+            "Gemma-4-26B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1851003592,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 35 39 44 1 22 9 + 5",
+                  "seconds": 53.7
+                }
+              ],
+              "seed": 1851003592,
+              "ticket": [
+                35,
+                39,
+                44,
+                1,
+                22,
+                9,
+                5
+              ]
+            }
+          },
+          "head": null
+        },
+        "draws": {
+          "prompt": "Game: Vikinglotto. Choose a ticket for the next draw.\n\nThe last 30 draws, oldest first (numbers + Viking number):\n7 27 34 35 38 46 + 1\n7 9 19 21 35 47 + 3\n10 12 18 24 42 47 + 4\n1 2 9 28 36 45 + 5\n1 7 24 29 44 48 + 2\n1 5 12 34 37 40 + 5\n1 29 35 37 42 44 + 3\n10 13 27 35 37 44 + 5\n3 6 10 24 35 40 + 4\n1 3 11 12 16 25 + 4\n7 19 22 26 34 45 + 1\n3 12 14 22 31 42 + 3\n1 2 11 25 41 48 + 3\n1 12 13 14 32 34 + 5\n4 11 13 26 28 43 + 1\n4 22 25 29 38 46 + 1\n15 19 23 40 44 46 + 5\n1 11 31 32 34 44 + 1\n3 16 20 21 37 38 + 3\n18 22 29 30 34 40 + 4\n4 9 11 16 23 46 + 3\n11 18 23 36 42 44 + 5\n2 6 21 30 35 42 + 2\n5 9 11 15 23 24 + 4\n7 26 29 36 39 41 + 1\n6 13 26 35 43 48 + 5\n1 12 24 41 43 45 + 5\n4 13 19 29 35 44 + 5\n6 15 31 39 44 48 + 2\n4 21 29 32 37 43 + 1\n\nAnswer with one line: TICKET: followed by 6 different numbers from 1 to 48, the one you find most likely first, then a plus sign and 1 Viking number from 1 to 5. That is exactly 7 numbers in all, no more and no fewer.\nFormat: TICKET: N N N N N N + S",
+          "members": {
+            "Granite-4.2-8B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 386147899,
+                  "temperature": 0.7,
+                  "answer": "</think>TICKET: 7 27 35 38 42 46 + 1",
+                  "seconds": 0.6
+                }
+              ],
+              "seed": 386147899,
+              "ticket": [
+                7,
+                27,
+                35,
+                38,
+                42,
+                46,
+                1
+              ]
+            },
+            "Nemotron-3.5-Bolt": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 726930031,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 9 13 24 35 37 44 + 5",
+                  "seconds": 0.5
+                }
+              ],
+              "seed": 726930031,
+              "ticket": [
+                9,
+                13,
+                24,
+                35,
+                37,
+                44,
+                5
+              ]
+            },
+            "Llama-3.1-8B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1820193336,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 12 35 38 42 44 5 + 4",
+                  "seconds": 0.9
+                }
+              ],
+              "seed": 1820193336,
+              "ticket": [
+                12,
+                35,
+                38,
+                42,
+                44,
+                5,
+                4
+              ]
+            },
+            "Gemma-4-26B": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 1489462298,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 35 44 1 12 29 42 + 5",
+                  "seconds": 47.9
+                }
+              ],
+              "seed": 1489462298,
+              "ticket": [
+                35,
+                44,
+                1,
+                12,
+                29,
+                42,
+                5
+              ]
+            },
+            "gpt-oss-20b": {
+              "temperature": 0.7,
+              "attempts": [
+                {
+                  "seed": 685095080,
+                  "temperature": 0.7,
+                  "answer": "TICKET: 1 7 19 35 44 47 + 3",
+                  "seconds": 247.9
+                }
+              ],
+              "seed": 685095080,
+              "ticket": [
+                1,
+                7,
+                19,
+                35,
+                44,
+                47,
+                3
+              ]
+            }
+          },
+          "head": {
+            "temperature": 0.0,
+            "attempts": [
+              {
+                "seed": 42,
+                "temperature": 0.0,
+                "answer": "TICKET: 35 44 42 1 7 12 + 5",
+                "seconds": 84.1
+              }
+            ],
+            "seed": 42,
+            "prompt": "Game: Vikinglotto. Choose a ticket for the next draw.\n\nThe last 30 draws, oldest first (numbers + Viking number):\n7 27 34 35 38 46 + 1\n7 9 19 21 35 47 + 3\n10 12 18 24 42 47 + 4\n1 2 9 28 36 45 + 5\n1 7 24 29 44 48 + 2\n1 5 12 34 37 40 + 5\n1 29 35 37 42 44 + 3\n10 13 27 35 37 44 + 5\n3 6 10 24 35 40 + 4\n1 3 11 12 16 25 + 4\n7 19 22 26 34 45 + 1\n3 12 14 22 31 42 + 3\n1 2 11 25 41 48 + 3\n1 12 13 14 32 34 + 5\n4 11 13 26 28 43 + 1\n4 22 25 29 38 46 + 1\n15 19 23 40 44 46 + 5\n1 11 31 32 34 44 + 1\n3 16 20 21 37 38 + 3\n18 22 29 30 34 40 + 4\n4 9 11 16 23 46 + 3\n11 18 23 36 42 44 + 5\n2 6 21 30 35 42 + 2\n5 9 11 15 23 24 + 4\n7 26 29 36 39 41 + 1\n6 13 26 35 43 48 + 5\n1 12 24 41 43 45 + 5\n4 13 19 29 35 44 + 5\n6 15 31 39 44 48 + 2\n4 21 29 32 37 43 + 1\n\n5 advisers who read the same each chose a ticket.\nNumbers the advisers chose (and how many of them chose it): 35 (5x), 44 (4x), 42 (3x), 1 (2x), 7 (2x), 12 (2x), 38 (2x), 5 (1x), 9 (1x), 13 (1x), 19 (1x), 24 (1x), 27 (1x), 29 (1x), 37 (1x), 46 (1x), 47 (1x)\nFor the Viking number the advisers chose: 5 (2x), 1 (1x), 3 (1x), 4 (1x)\n\nChoose the final ticket from these.\nAnswer with one line: TICKET: followed by 6 different numbers from 1 to 48, the one you find most likely first, then a plus sign and 1 Viking number from 1 to 5. That is exactly 7 numbers in all, no more and no fewer.\nFormat: TICKET: N N N N N N + S",
+            "ticket": [
+              35,
+              44,
+              42,
+              1,
+              7,
+              12,
+              5
+            ],
+            "combines": [
+              "Granite-4.2-8B",
+              "Nemotron-3.5-Bolt",
+              "Llama-3.1-8B",
+              "Gemma-4-26B",
+              "gpt-oss-20b"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
