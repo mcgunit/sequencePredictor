@@ -1,6 +1,6 @@
 {
  "market": "cryptomonth",
- "generated_at": "2026-12-30T00:14:51+00:00",
+ "generated_at": "2026-12-31T00:14:23+00:00",
  "k": 10,
  "fee": 0.001,
  "chance": {
@@ -24,13 +24,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 48074.98,
-   "last_date": "2026-12-29",
+   "last_close": 49999.98,
+   "last_date": "2026-12-30",
    "closes": [
-    [
-     "2025-12-30",
-     88485.49
-    ],
     [
      "2025-12-31",
      87648.22
@@ -1486,10 +1482,13 @@
     [
      "2026-12-29",
      48074.98
+    ],
+    [
+     "2026-12-30",
+     49999.98
     ]
    ],
    "edges": [
-    null,
     [
      -0.181638,
      -0.083353,
@@ -1973,10 +1972,10 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     -0.03047039,
     null,
     null,
@@ -2340,11 +2339,11 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "course": {
     "Markov Model": [
-     null,
      6,
      null,
      null,
@@ -2680,6 +2679,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -2711,7 +2711,6 @@
      null
     ],
     "MarkovMonteCarlo Model": [
-     null,
      5,
      null,
      null,
@@ -3047,6 +3046,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -3078,7 +3078,6 @@
      null
     ],
     "PoissonMonteCarlo Model": [
-     null,
      5,
      null,
      null,
@@ -3414,6 +3413,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -3445,7 +3445,6 @@
      null
     ],
     "LaplaceMonteCarlo Model": [
-     null,
      3,
      null,
      null,
@@ -3781,6 +3780,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -3812,7 +3812,6 @@
      null
     ],
     "OrderStatistics Baseline": [
-     null,
      5,
      null,
      null,
@@ -4148,6 +4147,7 @@
      null,
      null,
      5,
+     null,
      null,
      null,
      null,
@@ -4179,7 +4179,6 @@
      null
     ],
     "GARCH Model": [
-     null,
      5,
      null,
      null,
@@ -4543,10 +4542,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "XGBoost Model": [
-     null,
      6,
      null,
      null,
@@ -4910,10 +4909,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "LightGBM Model": [
-     null,
      6,
      null,
      null,
@@ -5277,10 +5276,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "CatBoost Model": [
-     null,
      6,
      null,
      null,
@@ -5644,10 +5643,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
-     null,
      6,
      null,
      null,
@@ -5983,6 +5982,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -6014,7 +6014,6 @@
      null
     ],
     "RL Position Model": [
-     null,
      6,
      null,
      null,
@@ -6350,6 +6349,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -6715,8 +6715,8 @@
      null,
      null,
      null,
-     null,
      6,
+     null,
      null,
      null,
      null,
@@ -7082,8 +7082,8 @@
      null,
      null,
      null,
-     null,
      6,
+     null,
      null,
      null,
      null,
@@ -7123,13 +7123,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 1537.75,
-   "last_date": "2026-12-29",
+   "last_close": 1596.18,
+   "last_date": "2026-12-30",
    "closes": [
-    [
-     "2025-12-30",
-     2973.69
-    ],
     [
      "2025-12-31",
      2971.64
@@ -8585,10 +8581,13 @@
     [
      "2026-12-29",
      1537.75
+    ],
+    [
+     "2026-12-30",
+     1596.18
     ]
    ],
    "edges": [
-    null,
     [
      -0.223076,
      -0.163308,
@@ -9072,10 +9071,10 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     -0.00658071,
     null,
     null,
@@ -9439,11 +9438,11 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "course": {
     "Markov Model": [
-     null,
      3,
      null,
      null,
@@ -9779,6 +9778,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -9810,7 +9810,6 @@
      null
     ],
     "MarkovMonteCarlo Model": [
-     null,
      3,
      null,
      null,
@@ -10146,6 +10145,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -10177,7 +10177,6 @@
      null
     ],
     "PoissonMonteCarlo Model": [
-     null,
      3,
      null,
      null,
@@ -10513,6 +10512,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -10544,7 +10544,6 @@
      null
     ],
     "LaplaceMonteCarlo Model": [
-     null,
      3,
      null,
      null,
@@ -10908,10 +10907,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "OrderStatistics Baseline": [
-     null,
      3,
      null,
      null,
@@ -11247,6 +11246,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -11278,7 +11278,6 @@
      null
     ],
     "GARCH Model": [
-     null,
      8,
      null,
      null,
@@ -11614,6 +11613,7 @@
      null,
      null,
      8,
+     null,
      null,
      null,
      null,
@@ -11645,7 +11645,6 @@
      null
     ],
     "XGBoost Model": [
-     null,
      8,
      null,
      null,
@@ -12009,10 +12008,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "LightGBM Model": [
-     null,
      8,
      null,
      null,
@@ -12376,10 +12375,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "CatBoost Model": [
-     null,
      3,
      null,
      null,
@@ -12743,10 +12742,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
-     null,
      3,
      null,
      null,
@@ -13082,6 +13081,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -13113,7 +13113,6 @@
      null
     ],
     "RL Position Model": [
-     null,
      3,
      null,
      null,
@@ -13449,6 +13448,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -13814,8 +13814,8 @@
      null,
      null,
      null,
-     null,
      1,
+     null,
      null,
      null,
      null,
@@ -14181,8 +14181,8 @@
      null,
      null,
      null,
-     null,
      9,
+     null,
      null,
      null,
      null,
@@ -14222,13 +14222,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 457.0,
-   "last_date": "2026-12-29",
+   "last_close": 463.7,
+   "last_date": "2026-12-30",
    "closes": [
-    [
-     "2025-12-30",
-     861.65
-    ],
     [
      "2025-12-31",
      864.3
@@ -15684,10 +15680,13 @@
     [
      "2026-12-29",
      457.0
+    ],
+    [
+     "2026-12-30",
+     463.7
     ]
    ],
    "edges": [
-    null,
     [
      -0.1916,
      -0.099735,
@@ -16171,10 +16170,10 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     -0.01265818,
     null,
     null,
@@ -16538,11 +16537,11 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "course": {
     "Markov Model": [
-     null,
      4,
      null,
      null,
@@ -16878,6 +16877,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -16909,7 +16909,6 @@
      null
     ],
     "MarkovMonteCarlo Model": [
-     null,
      4,
      null,
      null,
@@ -17245,6 +17244,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -17276,7 +17276,6 @@
      null
     ],
     "PoissonMonteCarlo Model": [
-     null,
      4,
      null,
      null,
@@ -17612,6 +17611,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -17643,7 +17643,6 @@
      null
     ],
     "LaplaceMonteCarlo Model": [
-     null,
      5,
      null,
      null,
@@ -17979,6 +17978,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -18010,7 +18010,6 @@
      null
     ],
     "OrderStatistics Baseline": [
-     null,
      4,
      null,
      null,
@@ -18346,6 +18345,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -18377,7 +18377,6 @@
      null
     ],
     "GARCH Model": [
-     null,
      5,
      null,
      null,
@@ -18741,10 +18740,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "XGBoost Model": [
-     null,
      4,
      null,
      null,
@@ -19108,10 +19107,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "LightGBM Model": [
-     null,
      4,
      null,
      null,
@@ -19475,10 +19474,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "CatBoost Model": [
-     null,
      4,
      null,
      null,
@@ -19842,10 +19841,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
-     null,
      4,
      null,
      null,
@@ -20181,6 +20180,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -20212,7 +20212,6 @@
      null
     ],
     "RL Position Model": [
-     null,
      4,
      null,
      null,
@@ -20548,6 +20547,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -20913,8 +20913,8 @@
      null,
      null,
      null,
-     null,
      2,
+     null,
      null,
      null,
      null,
@@ -21280,8 +21280,8 @@
      null,
      null,
      null,
-     null,
      7,
+     null,
      null,
      null,
      null,
@@ -21321,13 +21321,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 0.7503,
-   "last_date": "2026-12-29",
+   "last_close": 0.7571,
+   "last_date": "2026-12-30",
    "closes": [
-    [
-     "2025-12-30",
-     1.8776
-    ],
     [
      "2025-12-31",
      1.8423
@@ -22783,10 +22779,13 @@
     [
      "2026-12-29",
      0.7503
+    ],
+    [
+     "2026-12-30",
+     0.7571
     ]
    ],
    "edges": [
-    null,
     [
      -0.306558,
      -0.185022,
@@ -23270,10 +23269,10 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     -0.15677593,
     null,
     null,
@@ -23637,11 +23636,11 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "course": {
     "Markov Model": [
-     null,
      4,
      null,
      null,
@@ -23977,6 +23976,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -24008,7 +24008,6 @@
      null
     ],
     "MarkovMonteCarlo Model": [
-     null,
      4,
      null,
      null,
@@ -24344,6 +24343,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -24375,7 +24375,6 @@
      null
     ],
     "PoissonMonteCarlo Model": [
-     null,
      4,
      null,
      null,
@@ -24711,6 +24710,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -24742,7 +24742,6 @@
      null
     ],
     "LaplaceMonteCarlo Model": [
-     null,
      5,
      null,
      null,
@@ -25078,6 +25077,7 @@
      null,
      null,
      5,
+     null,
      null,
      null,
      null,
@@ -25109,7 +25109,6 @@
      null
     ],
     "OrderStatistics Baseline": [
-     null,
      4,
      null,
      null,
@@ -25445,6 +25444,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -25476,7 +25476,6 @@
      null
     ],
     "GARCH Model": [
-     null,
      7,
      null,
      null,
@@ -25840,10 +25839,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "XGBoost Model": [
-     null,
      4,
      null,
      null,
@@ -26207,10 +26206,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "LightGBM Model": [
-     null,
      4,
      null,
      null,
@@ -26574,10 +26573,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "CatBoost Model": [
-     null,
      8,
      null,
      null,
@@ -26913,6 +26912,7 @@
      null,
      null,
      1,
+     null,
      null,
      null,
      null,
@@ -26944,7 +26944,6 @@
      null
     ],
     "WeightedEnsemble Model": [
-     null,
      4,
      null,
      null,
@@ -27280,6 +27279,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -27311,7 +27311,6 @@
      null
     ],
     "RL Position Model": [
-     null,
      4,
      null,
      null,
@@ -27647,6 +27646,7 @@
      null,
      null,
      4,
+     null,
      null,
      null,
      null,
@@ -28012,8 +28012,8 @@
      null,
      null,
      null,
-     null,
      3,
+     null,
      null,
      null,
      null,
@@ -28379,8 +28379,8 @@
      null,
      null,
      null,
-     null,
      6,
+     null,
      null,
      null,
      null,
@@ -28420,13 +28420,9 @@
    "quote": "USDT",
    "active": true,
    "quote_symbol": null,
-   "last_close": 59.35,
-   "last_date": "2026-12-29",
+   "last_close": 60.4,
+   "last_date": "2026-12-30",
    "closes": [
-    [
-     "2025-12-30",
-     125.01
-    ],
     [
      "2025-12-31",
      124.65
@@ -29882,10 +29878,13 @@
     [
      "2026-12-29",
      59.35
+    ],
+    [
+     "2026-12-30",
+     60.4
     ]
    ],
    "edges": [
-    null,
     [
      -0.42473,
      -0.266484,
@@ -30369,10 +30368,10 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "moves": [
-    null,
     -0.06844184,
     null,
     null,
@@ -30736,11 +30735,11 @@
     null,
     null,
     null,
+    null,
     null
    ],
    "course": {
     "Markov Model": [
-     null,
      3,
      null,
      null,
@@ -31076,6 +31075,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -31107,7 +31107,6 @@
      null
     ],
     "MarkovMonteCarlo Model": [
-     null,
      3,
      null,
      null,
@@ -31443,6 +31442,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -31474,7 +31474,6 @@
      null
     ],
     "PoissonMonteCarlo Model": [
-     null,
      3,
      null,
      null,
@@ -31810,6 +31809,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -31841,7 +31841,6 @@
      null
     ],
     "LaplaceMonteCarlo Model": [
-     null,
      5,
      null,
      null,
@@ -32177,6 +32176,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -32208,7 +32208,6 @@
      null
     ],
     "OrderStatistics Baseline": [
-     null,
      3,
      null,
      null,
@@ -32544,6 +32543,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -32575,7 +32575,6 @@
      null
     ],
     "GARCH Model": [
-     null,
      6,
      null,
      null,
@@ -32911,6 +32910,7 @@
      null,
      null,
      6,
+     null,
      null,
      null,
      null,
@@ -32942,7 +32942,6 @@
      null
     ],
     "XGBoost Model": [
-     null,
      7,
      null,
      null,
@@ -33278,6 +33277,7 @@
      null,
      null,
      2,
+     null,
      null,
      null,
      null,
@@ -33309,7 +33309,6 @@
      null
     ],
     "LightGBM Model": [
-     null,
      7,
      null,
      null,
@@ -33645,6 +33644,7 @@
      null,
      null,
      2,
+     null,
      null,
      null,
      null,
@@ -33676,7 +33676,6 @@
      null
     ],
     "CatBoost Model": [
-     null,
      7,
      null,
      null,
@@ -34040,10 +34039,10 @@
      null,
      null,
      null,
+     null,
      null
     ],
     "WeightedEnsemble Model": [
-     null,
      3,
      null,
      null,
@@ -34379,6 +34378,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -34410,7 +34410,6 @@
      null
     ],
     "RL Position Model": [
-     null,
      3,
      null,
      null,
@@ -34746,6 +34745,7 @@
      null,
      null,
      3,
+     null,
      null,
      null,
      null,
@@ -35111,8 +35111,8 @@
      null,
      null,
      null,
-     null,
      3,
+     null,
      null,
      null,
      null,
@@ -35478,8 +35478,8 @@
      null,
      null,
      null,
-     null,
      6,
+     null,
      null,
      null,
      null,
@@ -46115,7 +46115,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-29"
+    "traded_since": "2026-12-30"
    },
    "ETH": {
     "last_close": 1665.49,
@@ -46257,7 +46257,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-29"
+    "traded_since": "2026-12-30"
    },
    "BNB": {
     "last_close": 554.72,
@@ -46399,7 +46399,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-29"
+    "traded_since": "2026-12-30"
    },
    "XRP": {
     "last_close": 0.943,
@@ -46541,7 +46541,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-29"
+    "traded_since": "2026-12-30"
    },
    "SOL": {
     "last_close": 72.57,
@@ -46683,7 +46683,7 @@
       "size": 0.0
      }
     ],
-    "traded_since": "2026-12-29"
+    "traded_since": "2026-12-30"
    }
   }
  },
