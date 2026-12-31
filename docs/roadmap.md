@@ -87,7 +87,7 @@ This priority overlay **does not renumber, remove or replace any existing roadma
 **Remains.**
 
 - Step 2: read the 7th to 9th numbers after about fifty draws against chance: 13.3% per extra number, 8.39% for three of six among nine. The reading belongs with the control readings: a hit rate above chance over a few weeks is what the best of some thirty rows shows by luck, unless it stays.
-- Step 3: if the extra numbers carry signal, rethink the first six from the same ranking (argmax by ranking).
+- Step 3, done ahead of the reading for part of the rows: since 22 December 2026 the deep-learning rows and since 28 December 2026 the per-position boosting rows take their first six from the top of the same ranking as the extras ([models](models.md)). Rows that still pick per position on the set games, among them PoissonMonteCarlo and the foundation rows, are open; whether they follow depends on the reading of step 2.
 - Step 4: the euro value of a 7- to 9-number system play. The prize per rank per draw it needs is available from the prize tables; the system-play value itself is not built.
 
 ### 7. Vote per position for the positional games: phase 2
@@ -111,7 +111,7 @@ This priority overlay **does not renumber, remove or replace any existing roadma
 
 ### 13. A backtest record beside the best model, the best combination and the top 5
 
-**Built.** Home and the Lottery page show, beside the best model, the best combination and each of the top 5, in how many of ten past calendar months the row's ticket ended in profit, with the same count for random tickets; a row without a record reads "not tested yet". Only months outside the draws a row's settings were chosen on count; the Lottery page shows the others greyed. The statistical and boosting rows of the seven lottery games are covered; Lotto, EuroMillions, EuroDreams and Vikinglotto are counted in euro from each draw's prize table. See [tuning](tuning.md), *The backtest record*.
+**Built.** Home and the Lottery page show, beside the best model, the best combination and each of the top 5, in how many of ten past calendar months the row's ticket ended in profit, with the same count for random tickets; a covered row without a record reads "not done yet", and a row of a type the record does not cover reads "not backtested for this type of model". Only months outside the draws a row's settings were chosen on count; the Lottery page shows the others greyed. The statistical and boosting rows of the seven lottery games are covered; Lotto, EuroMillions, EuroDreams and Vikinglotto are counted in euro from each draw's prize table. See [tuning](tuning.md), *The backtest record*.
 
 **Remains.**
 
@@ -270,7 +270,7 @@ The design of the track, the controls and how to read them are in [research](res
 
 **Remains.**
 
-- Recording a control for every served row, on the server and overnight. Until then the pages say that what a row can see is not known.
+- Recording a control for every served row, on the server and overnight. Only Pick3 has records, seven made by hand from 25 to 27 December 2026; those of `UnifiedLstmTcn Model` and `Autoencoder Model` are of the networks before 28 December 2026 and no longer count. For a row without a current record the pages say that what it can see is not known.
 - The special numbers at the served settings, and at weaker strengths than 0.5. At the code defaults some rows miss even that strong a rule on EuroDreams (`GNN Model`, `TCN Base Model`) and Vikinglotto (`GNN Model` and the two unified rows).
 - The boosting and statistical rows' special numbers: in no control.
 - The LSTM rows on the set games: checked on the Pick3 shape only.
@@ -287,7 +287,7 @@ The design of the track, the controls and how to read them are in [research](res
 
 **Built.** The Sunday control jobs and the reading the scheduler writes to `data/readings` when the last of them finishes. See [research](research.md) and [operations](operations.md).
 
-**Remains.** Reading them, week after week: with many rows tested against a two-sigma band, one clears it by chance in many weeks, so only a result that stays counts. Two decisions wait for them:
+**Remains.** Reading them, week after week: with this many rows, columns and games tested, one passes by chance in many weeks, so only a result that stays counts. Two decisions wait for them:
 
 - Which market test counts, the block shuffle or the forward difference, after both have run side by side ([research](research.md)).
 - Whether a tuner's replacement of a boosting row's settings should restart its follow-up. It does now, so a row that is replaced often may never reach a verdict.
@@ -325,7 +325,7 @@ The design of the track, the controls and how to read them are in [research](res
 
 **Decided (18 December 2026).**
 
-- Checkpoints: `amazon/chronos-3-small` or `amazon/chronos-3-base`, and `mistralai/Timestral-209M`. The main server is CPU-only with 16 GB; the first timing there settles the Chronos-3 size.
+- Checkpoints: `amazon/chronos-3-small` or `amazon/chronos-3-base`, and `mistralai/Timestral-209M`. On the main server the foundation workers run on the CPU (the library directory holds a CPU build of torch; the card is used by the deep-learning rows), with 16 GB of memory; the first timing there settles the Chronos-3 size.
 - The rows are on by default, as the existing two. The meta-learner feature columns are off by default: a default-on column changes the base-model set, so every cached score table is recollected, and a machine without the model's package gives an all-zero column.
 - Weights and wheels are fetched beforehand under the 1 MB/s limit of the line ([tuning](tuning.md)), on the main server and on the CPU worker, never by a nightly run: a worker process loads from the local cache only ([models](models.md), *Fetching the weights*), so a model whose weights are not there gives no row.
 - Revisions are pinned as for the two existing rows: the checkpoint revisions, and the Timestral commit.
@@ -392,11 +392,13 @@ The item tests newer technology against the same controls and is not an expected
 
 - `Predictor.py`: the fresh day, both steps of the history rebuild, `update_matching_numbers`;
 - `HyperoptDeepLearning.py`'s rebuild;
-- `src/MarketSettle.py`, which settles the market days.
+- `src/MarketSettle.py`, which settles the market days;
+- `CouncilRows.py`, which adds the Council rows to each lottery game's newest day file.
 
 They are read by:
 
-- the app's JSON: `workbench.js` and `lottery.js` (a game's draws, one draw and the coming one, scored by `draws.js`);
+- the app's JSON: `workbench.js` and `lottery.js` (a game's draws, one draw and the coming one, scored by `draws.js`), and `standing.js` and `phasewhatif.js` through `workbench.js`'s `dayFilesOf` and `readDay`;
+- `src/RowChance.py` (the method changes) and `src/MarketOrders.py` (when a ticket was made), which read the folders themselves;
 - `Helpers.generate_model_performance_report`, which scans every file of every game in each run and feeds the ranking, the null band, the since ranking and the combination search with its fair-draw control;
 - `HyperoptRLTicket.py` and `HyperoptEnsemble.py`, which learn from the stored days.
 
@@ -414,7 +416,7 @@ They are read by:
 - **1. Settings dropdown removed.** The global model filter and the unused Keno form are gone; every page shows every row.
 - **2. Best combination of models.** The portfolio report with its fair-draw control, and the tuned `SubsetEnsemble Model` row ([scoring](scoring.md), [tuning](tuning.md)).
 - **3. Login.** A login form with roles, sessions and user management ([operations](operations.md)).
-- **5. Foundation models.** `Chronos Model` and `TimesFM Model` as zero-shot per-position rows beside the `OrderStatistics Baseline` ([models](models.md)).
+- **5. Foundation models.** `Chronos Model` and `TimesFM Model` as zero-shot rows beside the `OrderStatistics Baseline` ([models](models.md)).
 - **6, Q0 and Q1.** The null, shuffled, synthetic and irrelevant-feature controls, the lockbox, calibration metrics, and the quantum meta-learner rows with their classical SVM control ([research](research.md)).
 - **6, Q2 first build.** The randomness-discrimination experiment and its weekly run ([research](research.md)).
 - **7, phase 1.** The per-slot vote for Pick3 ([models](models.md)).
@@ -426,5 +428,6 @@ They are read by:
 - **Watches with a stated false-alarm rate**, and a planted control behind Q2's *within* ([research](research.md)).
 - **Worker machines.** A GPU lane and a CPU lane, with the Sunday controls on the CPU worker ([operations](operations.md)).
 - **Hyperopts, backtests and parameter overrides from the admin pages**, and variant rows per model ([tuning](tuning.md), [models](models.md)).
+- **15. Experiment: a Pick3 network with hand-written weights.** Closed: neither the written nor the trained network beats the plain counts ([changelog](changelog.md), 22 November 2026).
 - **16. How long a place is held.** Beside the best model, the best combination and each of the top 5: the draws in a row and a score, with a table of who held the top ([scoring](scoring.md)).
 - **17. The phase-shift page as a "what if".** Each lottery row played at its peak lag, in euro, beside the row as played and a lag picked at random; on the Phase-shift page only ([scoring](scoring.md)).

@@ -262,6 +262,7 @@ The interface is a React application in `web/` (Vite, TypeScript, ECharts), buil
 | `system.js` | `/api/admin/activity`, `/api/admin/jobs...`, `/api/admin/services/:name/:action`, `/api/admin/people...`, `/api/account...`, `/api/whats-new...` | Home's line for the administrator, Jobs & services, People, Account, What's new |
 | `notifications.js` | `GET /api/admin/notifications`, `POST /api/admin/notifications/read` | Notifications (see [Notifications](#notifications)) |
 | `params.js`, `backtests.js`, `hyperopts.js` | `/api/admin/parameters/:game...`, `/api/admin/backtests...`, `/api/admin/hyperopts...` | Parameters, Backtests, Hyperopts ([tuning](tuning.md)) |
+| `llmManager.js` | `/api/admin/llm...` | LLM manager ([tuning](tuning.md)) |
 | `traderRules.js` | `GET /api/admin/trader-rules/:market`, `POST .../try`, `POST .../serve` | the Trader rules card on the market workbench ([markets](markets.md)) |
 | `docs.js` | `GET /api/admin/docs`, `/api/admin/docs/:page` | the wiki |
 | `workers.js` | `GET /api/admin/workers`, `POST /api/admin/workers/cpu/on`, `/off` | the Workers card |
@@ -300,13 +301,14 @@ The administrator also sees the Admin menu:
 | Models | Games workbench | `/app/admin/games`, `/app/admin/games/<game>`, `/app/admin/games/<game>/<date>` |
 | Models | Crypto workbench, Stocks workbench | `/app/admin/markets/crypto`, `/app/admin/markets/shares` |
 | System | Jobs & services | `/app/admin/jobs` |
+| System | LLM manager | `/app/admin/llm` |
 | System | People | `/app/admin/people` |
 | System | Wiki | `/app/admin/wiki` |
 | System | What's new | `/app/whats-new` |
 
 The dot on This week is red when a run failed or an output is missing and amber when a run has a new warning signature. Which rows a table shows is display only: nothing is dropped from the day files.
 
-The page topics are documented where they belong: the controls in [research](research.md), the tuning gates, parameters, backtests and hyperopts in [tuning](tuning.md), rankings and phase-shift in [scoring](scoring.md), the market pages and workbench in [markets](markets.md).
+The page topics are documented where they belong: the controls in [research](research.md), the tuning gates, parameters, backtests, hyperopts and the LLM manager in [tuning](tuning.md), rankings and phase-shift in [scoring](scoring.md), the market pages and workbench in [markets](markets.md).
 
 ### The wiki (Admin › Wiki)
 
@@ -416,7 +418,9 @@ Recorded events:
 - passwords: changed by the user, wrong current password, set by the administrator;
 - accounts: created, deleted;
 - parameters: a manual override set or released;
-- backtests: started, cancelled or stopped, deleted;
+- backtests: started, cancelled or stopped, deleted, their settings served; a language model asked for proposals, and its proposed tries queued;
+- the paper trader's rules: changed;
+- language models: a download started or stopped, a file served, a model no longer served, files deleted;
 - hyperopts: settings saved, started, cancelled, applied, deleted;
 - the DL360: switched on or off by hand.
 
@@ -772,6 +776,7 @@ With a `cpu` entry in `config/workers.json`, the control plan's four jobs run on
 - The scheduler's history carries them with `worker: 'cpu'`; the Jobs page's runs say *on the DL360*.
 - They have their own first-in-first-out queue in `jobs.js` (`state.remote` in `config/scheduler.json`): one at a time, beside this server's run, taking no `process.lock` here. The daily runs do not wait behind them.
 - The band takes about twice as long there as on this server, so on a first Sunday the weekly controls and the reading come later, inside the plan's window (until Tuesday 09:00).
+- Q2 is 1,200 comparisons a game ([research](research.md#randomness-discrimination-q2)): by estimate about 9 hours on the DL360 and two hours on this server. No run at full size has been timed.
 - The Jobs page's usual times mix the runs here and there.
 
 `worker/remote-control.sh` does one control:
@@ -811,7 +816,7 @@ npm test
 
 `npm test` is the test suite. It runs, one after the other and stopping at the first failure:
 
-- the thirty-one Node tests in `test/*.test.js`: announcements, jobs, jobs-remote, notifications, readings, council, controls, prizes, params, backtests, backtestGuide, llmManager, workers, hyperopts, traderRules, docs, markets, api, admin, workbench, lottery, backtestRecord, standing, phasewhatif, pipeline, system, server, switchover, gates, marketRowsApi, marketRowsForecast;
+- the thirty-three Node tests in `test/*.test.js`: announcements, jobs, jobs-remote, notifications, signals, activity, readings, gates, council, controls, prizes, params, backtests, backtestGuide, llmManager, workers, hyperopts, traderRules, docs, markets, marketRowsApi, marketRowsForecast, api, admin, workbench, lottery, backtestRecord, standing, phasewhatif, pipeline, system, server, switchover;
 - the Python self-checks: `python3 -m src.<Module>` for the modules that carry one (for example `src.TuningScore`, `src.TuningResult`, `src.TuningGate`, `src.Lockbox`, `src.PrizeTables`, `src.MarketSettle`, `src.MarketOrders`, `src.Markov`, `src.MarkovMonteCarlo`, `src.Helpers`, `src.WeightsStamp`, `src.WatchNulls`, `src.PlantedControl`; `src.StudyArchive` and `src.ResetServedParams` take `--self-check`), the `_self_check()` of `src.DataFetcher` and the self-checks of the entry points, among them `NullControls`, `RandomnessDiscrimination`, `TuningControls`, the six tuners, `Predictor`, `RunBacktest`, `MarketRows` and `SwitchSharesEuronext`.
 
 The full list is the `test` script in `package.json`. Each test can be run on its own, for example `node test/jobs.test.js` or `python3 -m src.TuningResult`.

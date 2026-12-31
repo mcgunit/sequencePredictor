@@ -1,6 +1,6 @@
 # Markets: crypto and shares
 
-The crypto and shares track runs the lottery predictor's models on market prices: each trading day (and each week) is turned into a lottery-shaped draw, every model row predicts it, and the predictions are settled against the real returns and booked as paper money. It is a predictor with tracked, scored predictions, not a trading bot: every figure is paper money, nothing places an order, and nothing here is financial advice. This page covers the data and the store, the four market games, settlement, the market-specific models, the paper books, the week game, the guarded week, the crypto order book, and what the market pages and the admin workbench show.
+The crypto and shares track runs the lottery predictor's models on market prices: each trading day (and each week and calendar month) is turned into a lottery-shaped draw, every model row predicts it, and the predictions are settled against the real returns and booked as paper money. It is a predictor with tracked, scored predictions, not a trading bot: every figure is paper money, nothing places an order, and nothing here is financial advice. This page covers the data and the store, the six market games, settlement, the market-specific models, the paper books, the week and month games, the guarded week, the paper trader, the crypto order book, and what the market pages and the admin workbench show.
 
 ## The research question
 
@@ -43,7 +43,7 @@ Everything lives in `data/markets.sqlite3` (`src/MarketData.py`). The file is gi
 | Table | Content |
 | --- | --- |
 | `meta` | store-level keys |
-| `instruments` | the universe: market, slot, symbol, source, currency, active flag; the week games' instruments are rows of their own that read their bars through the base market's instrument |
+| `instruments` | the universe: market, slot, symbol, source, currency, active flag; the week and month games' instruments are rows of their own that read their bars through the base market's instrument |
 | `bars` | daily open, high, low, close per instrument |
 | `intraday_bars` | Binance 1h and 1m bars for the crypto order book, and the shares' 1h bars from Yahoo for the paper trader |
 | `dividends` | per share and ex-date: the gross amount per share, the currency, the source, and whether the payment is already taken out of the older prices (`in_prices`) |
@@ -53,7 +53,7 @@ Everything lives in `data/markets.sqlite3` (`src/MarketData.py`). The file is gi
 | `model_performance` | created, not written by any code |
 
 - `install_universe` adds missing instruments and never changes a row; an entry whose slot is held by another symbol is reported as a conflict.
-- Week-game instruments are never fetched.
+- Week-game and month-game instruments are never fetched.
 
 ## Fetching and checks
 

@@ -1670,7 +1670,7 @@ def suite_of(quantum):
 #   against pipeline 4   the same ten figures. Over the 39 cells at the ladders' edge the rank sees 69.1% of the
 #                        planted histories where pipeline 4's bound sees 71.7% (72.2% made from 39 histories)
 #   false alarms         1 in 40 by construction; drawn from the 120 as a check of the reading: 2.49%. Pipeline 4's
-#                        bound on the same 600 fair histories: 3.9% from 20 histories (3.4% to 4.9% by game shape),
+#                        bound on the same 600 fair histories: 3.9% from 20 histories (3.4% to about 5% by game shape),
 #                        3.9% from 39, and 21 of 600 = 3.5% with all the other 119 of a game shape as the null - less
 #                        than the 4.7% read from 200 on 2026-12-30, and still above the 2.3% it aims at
 #   the bound            the highest of 39 fair means moves more from one draw of the 39 to the next than mean + k sd

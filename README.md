@@ -55,7 +55,7 @@ Each model produces a *row*: a ticket for the coming draw (or a call per instrum
 
 - Q3: direct quantum scoring of each candidate number; Q4: a Grover-style candidate-search cost study (docs/research.md).
 - Sentiment signals for the markets (CryptoPanic, LunarCrush, QuantMuse) as meta-learner features, not as predictors.
-- Lotto multi-pick: a first six rethought from the ranking (argmax by ranking) if the 7th-9th numbers turn out to carry signal.
+- Lotto multi-pick: a first six taken from the ranking for the rows that still pick per position, if the 7th-9th numbers turn out to carry signal (the deep-learning and per-position boosting rows already do).
 
 ## Roadmap and to-do
 
@@ -68,6 +68,7 @@ The open work, in short. Each item is described in [docs/roadmap.md](docs/roadma
 - [ ] Vote per position for the positional games, phase 2.
 - [x] Council rows: tickets from the Council's LLMs, per member and combined, from the other rows' record and from the draws alone, on the lottery games.
 - [ ] Council rows on the market games, after the first readings.
+- [ ] The backtest record for the rows it does not cover yet (deep-learning, quantum, ensemble, meta-learner, RL and Council rows; the market games).
 
 **Markets**
 - [ ] Shares: read the first tunings on the five Euronext shares under the fixed designs.
@@ -84,7 +85,11 @@ The open work, in short. Each item is described in [docs/roadmap.md](docs/roadma
 - [ ] Q2 extensions, Q3 and Q4 of the quantum track.
 - [ ] Wire or remove the six LSTM settings that are not read and the unused `SelfAttentionBlock` in `src/LSTM.py`.
 - [ ] The deep-learning tuner's score on validation windows outside the lockbox.
-- [ ] What the planted controls do not cover yet: the special numbers, the LSTM rows on the set games and the market games; and a recorded control for every served row (docs/roadmap.md).
+- [ ] What the planted controls do not cover yet: the special numbers at the served settings, at weaker strengths and for the boosting and statistical rows, the LSTM rows on the set games and the market games; and a recorded control for every served row (docs/roadmap.md).
+- [ ] The trained rows' inputs: the RL Ticket Model's rank feature and MarkovMonteCarlo's vote on Lotto.
+- [ ] An experiment: tuning the Council's row models (docs/roadmap.md item 14).
+- [ ] Two newer foundation rows: Chronos-3 and Timestral (docs/roadmap.md item 18).
+- [ ] A neural network of Transformers, tested on planted rules first (docs/roadmap.md item 19).
 - [ ] Follow the control readings the scheduler writes after every Sunday's controls.
 
 **Platform**

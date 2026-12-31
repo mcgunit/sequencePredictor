@@ -13,9 +13,9 @@ This page covers how a stored prediction is scored against its draw: how hits ar
 | EuroMillions | 5 numbers + 2 stars | set | the draw's prize table |
 | EuroDreams | 6 numbers + dream number | set | the draw's prize table |
 | Vikinglotto | 6 numbers + viking number | set | the draw's prize table |
-| Crypto, shares and their week games | one bin per instrument | positional | settled on [markets](markets.md) |
+| Crypto, shares and their week and month games | one bin per instrument | positional | settled on [markets](markets.md) |
 
-A game is **positional** when its draw is an ordered sequence in which values may repeat: `Helpers.is_positional_game` (`POSITIONAL_GAMES`: pick3, Joker+, crypto, shares; a week game's name contains its market's, so it matches too). Every positional branch in the code asks that predicate instead of testing a game name. Positional games use per-position models and have no set-style rows; the vote rows take a per-slot form there (see [models](models.md)).
+A game is **positional** when its draw is an ordered sequence in which values may repeat: `Helpers.is_positional_game` (`POSITIONAL_GAMES`: pick3, Joker+, crypto, shares; a week or month game's name contains its market's, so it matches too). Every positional branch in the code asks that predicate instead of testing a game name. Positional games use per-position models and have no set-style rows; the vote rows take a per-slot form there (see [models](models.md)).
 
 ## Joker+ (`jokerplus`)
 
@@ -210,7 +210,7 @@ Per game the report also holds the ranking's `metric`, `minDrawsForRanking`, `be
 |---|---|
 | Keno, Pick3, Joker+ | `profit_bound` |
 | Lotto, EuroMillions, EuroDreams, Vikinglotto | `profit_bound` (average hits while a game has no prize table) |
-| Crypto, shares and their week games | `avg_hits` (slot hits) |
+| Crypto, shares and their week and month games | `avg_hits` (slot hits) |
 
 The **profit bound** (`Helpers._profit_bound`, `src/TuningScore.score_bets_by_day`'s capped bound):
 

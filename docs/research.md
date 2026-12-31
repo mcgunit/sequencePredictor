@@ -96,7 +96,7 @@ The encoding uses four qubits. `encodingScale` is the bandwidth of the kernel: a
 | VQC | 0.79 at 0.2 | 0.39 at 1.0 |
 | Classical SVM | 0.82 at gamma 0.05 | 0.79 at `scale`, 0.55 at 1.54 |
 
-- The two quantum rows were served at 0.25 to 2.0 until that date, mostly at 1.0 or more. At those widths they lose more than half of a signal. **Their results from before the retrain that follows this change are no evidence that a game or a market is random**, and neither is a comparison in which they did no better than their classical control. Pick3 is the exception in part: its rows ran at 0.45 and 0.25.
+- The two quantum rows were served at 0.25 to 2.0 until that date, mostly at 1.0 or more. At those widths they lose more than half of a signal. **Their results from before the retrain of 29 December 2026, which trained all eleven games at the decided widths, are no evidence that a game or a market is random**, and neither is a comparison in which they did no better than their classical control. Pick3 is the exception in part: its rows ran at 0.45 and 0.25.
 - On tables without a plant all three rows read 0.50 on average.
 - The strength planted was high (0.8). What the rows see of a weaker signal was not measured.
 - The reduction to four components still costs something: a signal carried by one of some columns is recovered at about 0.7 instead of 0.9.
@@ -196,7 +196,7 @@ The reorderings' bound carries a margin: the bound from their means plus two of 
 - **The same seeds.** Both controls are read over the seeds on which the real history scored, and no other, and the real history's scores are read at the four decimals the controls are stored at. A fair history that lost a seed the real one has is a mean over fewer comparisons; that errs to the safe side.
 - **The reorderings' bound** is the mean of the reorderings' means + k sd: the one-sided 97.725% prediction bound for one more reordering read over the same seeds, with k = t(R-1) x sqrt(1 + 1/R) from the number of reorderings R (2.19 at 20), plus the margin above. `--reorderings` sets R (default 20, allowed 2 to 999).
 - **Why histories.** A mean over the seeds moves far less than a single comparison: over fair histories a single comparison has a standard deviation of 0.040 to 0.046, the mean over 20 seeds one of 0.011 to 0.015. A bound made from single comparisons is therefore far too high for a mean. Under that rule, in use until 30 December 2026, none of 200 fair histories passed the bound and 35% of the planted histories at the 39 strengths around today's limits were found.
-- **Why a rank.** The means of fair histories are skewed to the right (+0.3 to +1.0 over 120 fair histories per game shape). A bound from their mean and standard deviation, the rule of 30 December 2026, covers that tail too thinly: 3.9% of 600 fair histories pass it (3.4% to 4.9% by game shape) where 2.3% is aimed at. The rank assumes no shape. It finds 69% of the planted histories at the same 39 strengths, the bound it replaces 72%.
+- **Why a rank.** The means of fair histories are skewed to the right (+0.3 to +1.0 over 120 fair histories per game shape). A bound from their mean and standard deviation, the rule of 30 December 2026, covers that tail too thinly: 3.9% of 600 fair histories pass it (3.4% to about 5% by game shape) where 2.3% is aimed at. The rank assumes no shape. It finds 69% of the planted histories at the same 39 strengths, the bound it replaces 72%.
 - **What the 1 in 40 covers.** It is exact against the generator of the fair histories: the drawing rule for a lottery game, a matched random walk for a market game. A market that differs from that walk in its frequencies passes the first tick for that reason; the reorderings' bound is there for it. *Above* needs both ticks, so at most 1 fair history in 40 reads *above*. The level holds per game and per run: over the eleven games of a Sunday run a fair history passes the first tick about once in four Sundays (11 in 40), before the rule for too few draws.
 - **A run of weeks is not independent evidence.** The seeds change every week, the history does not: consecutive weeks read the same draws plus a few new ones, so a history that is high by luck stays high.
 - **The markets' scale** (version 5). A score stops at 1, so a mean plus standard deviations can end above it: on crypto the shuffled bound stood at 1.009. For the market games means, the rank and the reorderings' bound are worked out on the logit of the scores, clipped at 0.999, and given back as AUCs.
@@ -267,7 +267,7 @@ The daily performance report tests each lottery game's own draws against a fair 
 
 - **Set games**: one chi-square over the main numbers, scaled by (N - 1) / (N - k) because numbers drawn without replacement spread less than independent ones. The special columns are not tested.
 - **Pick3 and Joker+**: one chi-square per digit position, the smallest p corrected for the number of positions.
-- **Fewer than 60 stored draws** (Vikinglotto): only the history test.
+- **Fewer than 60 stored draws**: only the history test. Vikinglotto is the one game there (59 stored draws on 31 December 2026) and gets the two window tests from its 60th.
 - **Market games**: no test, because a market has no fair draw. The page gives that reason with the figures.
 
 Each fair-draw test states its power (`sees`): the smallest bias of one number it finds in half of its looks, in times the fair chance. On the histories up to 21 December 2026:
@@ -306,7 +306,7 @@ The special columns have their own era start (`Helpers.SPECIAL_ERA_START`): Euro
 
 ### Seeds
 
-The control scripts take `--seed`. A number gives a reproducible run (default 1). `weekly` gives a fresh block of seeds every week: (ISO year x 100 + ISO week of the weekend's Saturday) x 10000 + 1 onwards (`ControlHistories.control_seed`). The week is the weekend's, so a catch-up run on Monday keeps its block, and a block is 10,000 seeds wide, so Q2's +1000 null side and the feature control's +1000 noise offsets stay inside it. The scheduled runs use `weekly`, so each week uses new control histories and is not a rerun of the last one. The seeds used are in every record.
+`NullControls.py`, `RandomnessDiscrimination.py` and `IrrelevantFeatureControl.py` take `--seed` as a number or as `weekly`; `TuningControls.py` takes a number only. A number gives a reproducible run (default 1). `weekly` gives a fresh block of seeds every week: (ISO year x 100 + ISO week of the weekend's Saturday) x 10000 + 1 onwards (`ControlHistories.control_seed`). The week is the weekend's, so a catch-up run on Monday keeps its block, and a block is 10,000 seeds wide, so Q2's +1000 null side and the feature control's +1000 noise offsets stay inside it. The scheduled runs use `weekly`, so each week uses new control histories and is not a rerun of the last one. The seeds used are in every record.
 
 ## Null histories: the Q0 band (`NullControls.py`)
 
@@ -395,7 +395,7 @@ python3 TuningControls.py -g lotto -m both -n 10
 - Like with like: the maximum of n trials grows with n, so without `-t` and `-d` each row runs the tuner's own number of trials and scored draws (`HyperoptStatistics.ROW_TRIALS`, `SCORED_DAYS`). The control withholds the lockbox days the tuner withholds. A gate record made with other trials, another window or another number of withheld lockbox days gets no verdict and says why.
 - The control scores the same fixed points as the tuner. Against a gate record from before the fixed designs (a study guided by the trials of earlier weeks) the band is a floor on the selection effect.
 - Defaults: `-g lotto -m both -n 10`. `--recent N` builds the control from the newest N draws. Records go to `data/controls/tuning/<game>-<mode>.json`.
-- Pick3's control counts hits as the ranking's average hits do (a box counts three), which deliberately differs from the slot-hit objective the tuners score pick3 on; Joker+ is runs on both sides.
+- The control scores through the tuner's own objective, so Pick3 is read on slot hits and Joker+ on its runs on both sides, as in the gate record it stands beside.
 
 It is run by hand only and is not part of the schedule. Self-check: `TuningControls._self_check()` (in `npm test`).
 
@@ -456,7 +456,8 @@ The daily predictor is never subject to it. Who honours it, and how:
 | `MarketRows.py` | withholds the period's days from every score |
 | `HyperoptStatistics.py`, `HyperoptBoost.py`, `HyperoptEnsemble.py`, `HyperoptRLTicket.py` (ticket and position studies) | withhold the days from selection (below) |
 | `TuningControls.py` | withholds the same days as the statistical tuner |
-| `RunBacktest.py` (front-end backtests) | a statistical or boosting backtest scores through the tuner's objective with the lockbox loaded, so the same days are withheld; a deep-learning backtest does not withhold, as its tuner |
+| `RunBacktest.py` (front-end backtests) | a statistical or boosting backtest scores through the tuner's objective with the lockbox loaded, so the same days are withheld; a deep-learning backtest retrains on the lockbox draws and leaves them out of its score, totals and day lines; each retrain's validation split still contains the period, as in its tuner |
+| `BacktestRecord.py` | backtests the ten newest complete calendar months outside the period; lockbox days are never scored (see [scoring](scoring.md)) |
 | `HyperoptDeepLearning.py` | does **not** withhold it: its score is the validation loss on the last 20% of each retrain's history, which contains the period; its gate records say so |
 
 ### Withheld from selection, not from fitting
@@ -695,7 +696,7 @@ Claude implements bounded coding tasks; the independent research partner challen
 
 ## Not built
 
-- **Exact randomness tests and a forward ledger**: the next research build, described on the [roadmap](roadmap.md#next-research-build-exact-randomness-tests-and-a-forward-ledger). `RandomnessDiscrimination.direct_tests` returns nothing until then.
+- **Exact randomness tests and a forward ledger**: the next research build, described on the [roadmap](roadmap.md#next-research-build-exact-randomness-tests-and-a-forward-ledger). `RandomnessDiscrimination.direct_tests` returns nothing for the lottery games until then; for the market games it holds one test, on the size of moves ([above](#the-direct-test-on-the-size-of-moves-markets)).
 - **A neural network of Transformers**: the comparison and its test are [above](#candidate-method-a-neural-network-of-transformers-nnt), the work on the [roadmap](roadmap.md#19-a-neural-network-of-transformers-nnt-with-smaller-steps-first).
 - **Q3, direct quantum scoring**: a quantum-assisted score for every candidate number, reusing ticket construction, special-column handling, Keno subsets, the Backtester and the tracking.
 - **Q4, candidate search**: a ticket-level score and threshold with a toy Grover oracle on a deliberately small candidate space, compared with direct classical ranking on cost (circuit depth, two-qubit gate count, noise sensitivity, data loading).

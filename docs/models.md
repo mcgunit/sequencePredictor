@@ -48,7 +48,7 @@ On the five games in `MultiPick.PROBABILITY_ORDER` (vikinglotto, euromillions, e
 | Vote | `WeightedEnsemble Model`, `SubsetEnsemble Model` |
 | Reinforcement learning | `RL Ticket Model` (lottery), `RL Position Model` (markets) |
 | Variants | `<row> · Memorise`, `<row> · Sampled` |
-| Council | `Council (record): <member>`, `Council (draws): <member>`, and `Council (record): combined`, `Council (draws): combined` (lottery games) |
+| Council | `Council (record): <member>` (one member), `Council (draws): <member>` and `Council (draws): combined` (lottery games) |
 
 ## Statistical models (`src/`)
 
@@ -104,6 +104,8 @@ All models share one interface (`setDataPath`, `run(...)`), so `Predictor.py` an
 | `useHybridStatisticalModel` | on |
 
 On positional games MarkovBayesian, MarkovBayesianEnhanced, PoissonMarkov and HybridStatisticalModel are skipped (they have no per-position model), and `useMarkov`, `useMarkovMonteCarlo`, `usePoissonMonteCarlo` and `useLaplaceMonteCarlo` are on when their key is absent.
+
+No set game's file holds `useMarkovMonteCarlo`, so `MarkovMonteCarlo Model` is not a served row on Lotto, EuroMillions, EuroDreams, Vikinglotto and Keno. There it is tuned and is a base-model column for the trained rows only; Pick3, Joker+ and the market games serve it.
 
 ### Defaults
 
@@ -270,7 +272,7 @@ With a share of 0 the row trains on every draw up to the newest one. Nothing is 
 
 **One rule for the windows.** Every deep-learning row reads its validation the same way, served, tuned and backtested: one window per held-back draw. The draw is the target; the input before it reaches back into the training draws. No target is ever trained on.
 
-**Too few draws to hold any back.** When the share gives fewer than 20 validation windows, or leaves no training window, nothing is held back. The row then trains on every draw, as with a share of 0, and is checked on its training draws. That is the case on cryptomonth (about 57 draws): a check on about a dozen draws reads nothing, and the newest draws would be missing from the training.
+**Too few draws to hold any back.** When the share gives fewer than 20 validation windows, or leaves no training window, nothing is held back. The row then trains on every draw, as with a share of 0, and is checked on its training draws. That is the case on cryptomonth (about 50 draws): a check on about ten draws reads nothing, and the newest draws would be missing from the training.
 
 Until 28 December 2026 the rows other than the LSTM were served on windows whose input also lay after the split, while the tuner and the backtest read the present ones. The training draws were the same, except on cryptomonth.
 

@@ -4,13 +4,13 @@ What was decided, built, fixed, measured and found in this project, by date, new
 
 ## 31 December 2026
 
-Not live on this date. No changed page has been seen in a browser.
+The build of this date went live at 00:37. No changed page has been seen in a browser.
 
 ### Q2: the null bound is a rank
 
 *Pages: [research](research.md#randomness-discrimination-q2), [operations](operations.md), [roadmap](roadmap.md#6-quantum-research-what-phases-q0-to-q4-still-need)*
 
-**Found.** The null bound of 30 December, the mean of the fair histories' means + k sd, lets more fair histories pass than the 2.3% it aims at, because those means are skewed to the right. Measured again on 600 fair histories (120 per game shape, 80 more than the day before): 3.9% pass with a bound from 20 histories, 3.4% to 4.9% by game shape, and 21 of 600 (3.5%) when all the other 119 of a game shape make the bound. The 4.7% of the entry of 30 December came from 200 fair histories and was too high; the excess over 2.3% stands.
+**Found.** The null bound of 30 December, the mean of the fair histories' means + k sd, lets more fair histories pass than the 2.3% it aims at, because those means are skewed to the right. Measured again on 600 fair histories (120 per game shape, 80 more than the day before): 3.9% pass with a bound from 20 histories, 3.4% to about 5% by game shape, and 21 of 600 (3.5%) when all the other 119 of a game shape make the bound. The 4.7% of the entry of 30 December came from 200 fair histories and was too high; the excess over 2.3% stands.
 
 **Decided.** The real history is held against the fair histories by its rank. It reads above the null band when its mean over the seeds is above the mean of every one of 39 fair histories, each read over the same seeds; a fair history that reads exactly as high counts against it. If the real history is one more draw of the fair generator, the 40 means can stand in any order with the same chance, so this happens 1 time in 40, whatever their spread or skew. The reorderings' bound, its margin, the seeds (20) and the logit scale of the market games are kept. This is pipeline 5 and verdict version 8, for every game.
 
@@ -43,7 +43,7 @@ The rank costs power just under the limits, most on Lotto, whose fair means are 
 
 ## 30 December 2026
 
-Not live on this date. No changed page has been seen in a browser.
+The entries of 29 December went live on this date at 18:05, this date's entry at 20:14. No changed page has been seen in a browser.
 
 ### Q2: both bounds from histories read as the real one is
 
@@ -85,7 +85,7 @@ The 39 strengths lie one step lower than those of the 29 December entry, where t
 
 ## 29 December 2026
 
-Not live on this date. No changed page has been seen in a browser.
+The build of 28 December went live on this date at 00:35, with its reset of 110 served values. The entries of this date are not live on it. No changed page has been seen in a browser.
 
 ### A learning check for the special numbers
 
@@ -290,7 +290,7 @@ No study needs archiving, and no old policy or weights file needs deleting.
 
 ## 27 December 2026
 
-The TCN Base build of 26 December went live on this date at 11:52, the Signals card at 13:02. *Home says what runs* is not live.
+The TCN Base build of 26 December went live on this date at 11:52, the Signals card at 13:02, *Home says what runs* at 19:53.
 
 ### Home says what runs on every machine
 
@@ -471,7 +471,7 @@ A separate review with its own seeds found the same, and one limit: when every K
 
 **Built.** The sections below give each finding and what the code does now. One is addressed in part: the market row test keeps its shuffle, with a second figure recorded beside it. The same build adds new default searches for the tuners. It was reviewed on this date. The full test chain passes: 107 steps, 0 failed.
 
-**Not live on this date.** Production runs the code of the 21 December entries. This build and the three first entries of 22 December (the Markov set-game tickets, the EuroDreams range, *History*) go live together: see [Deploy of this build](#deploy-of-this-build). No changed page has been seen in a browser.
+**Live on this date at 15:22**, together with the three first entries of 22 December (the Markov set-game tickets, the EuroDreams range, *History*): see [Deploy of this build](#deploy-of-this-build). No changed page has been seen in a browser.
 
 ### The tuning gate counts the choosing
 

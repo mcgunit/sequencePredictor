@@ -19,7 +19,7 @@ Common to all six:
 - The trials are a fixed design: the same settings on every run, not new random ones (see *The default search*).
 - A run's best trial is the challenger of the gate (`src/TuningGate.py`); nothing writes a study's all-time best.
 - Every decision is recorded under `bestParams_<game>.json["tuningGate"][<row>]`.
-- The lockbox days are never scored (see [research](research.md)); every gate record carries `lockbox_days_withheld` next to `window_days`.
+- The lockbox days are never scored by the statistical, boosting, RL, ensemble and quantum tuners (see [research](research.md)); their gate records carry `lockbox_days_withheld` next to `window_days`. The deep-learning tuner does not withhold them, and its record says so in a `lockbox` note (see *The deep-learning tuner*).
 - Every tuner holds `process.lock` while it runs.
 - `--result-file <path>` also writes each study's progress and verdict as JSON (`src/TuningResult.py`); the Hyperopts page runs the tuners this way.
 - `--variety-line <share>` sets the variety rule's line for the run (0.5-1.0 or 50-100; default the setting in `config/tuning.json`, else 0.95).
@@ -87,7 +87,7 @@ Rules that hold in every tuner:
 - A row without tuned keys has the default as its incumbent.
 - A reference that cannot be scored (timeout, error) cannot block, and the record says so.
 - Fail closed: with k > 0 and nothing to measure the margin with, the challenger is never written (`no standard error - kept`). The default can still be served back; that comparison does not involve the challenger.
-- `--no-gate` writes the run's best trial without the comparison.
+- `--no-gate` (`--gate false` on the deep-learning tuner) writes the run's best trial without the comparison.
 - `modelScores[<row>]` holds the score of what is served after the decision (the challenger on a replace, the re-scored incumbent on a keep). A row the gate could not score this run loses its entry. `Predictor.py` maps these scores to vote weights.
 
 ### The margin
@@ -373,7 +373,7 @@ The selection is made on the rows' stored history, so on the day it is written i
 
 Tunes the two quantum meta-learners and their classical control (`quantumKernel_*`, `quantumVqc_*`, `classicalSvm_*` keys). The rows themselves are described in [research](research.md).
 
-- Flags: `-g` (default: every game except the week games), `-v` / `--variants` (`quantum_kernel`, `quantum_vqc`, `classical_svm`; default all three), `-d` (300), `-t` (4), `--parallel-trials`, `--trial-timeout` (1800 s for one fit), `-s`, `--gate-margin`, `--gate-se-margin` (2.5), `--no-gate`, `--result-file`, `--variety-line`, `--ranges`, `--choices`, `--study-tag`, `--fresh`, `--history-from`, `--continue-history`.
+- Flags: `-g` (default: the lottery games, crypto and shares; the week games only when named, the month games never), `-v` / `--variants` (`quantum_kernel`, `quantum_vqc`, `classical_svm`; default all three), `-d` (300), `-t` (4), `--parallel-trials`, `--trial-timeout` (1800 s for one fit), `-s`, `--gate-margin`, `--gate-se-margin` (2.5), `--no-gate`, `--result-file`, `--variety-line`, `--ranges`, `--choices`, `--study-tag`, `--fresh`, `--history-from`, `--continue-history`.
 - **One searched setting per row, four values, the same on every game.** The encoding scale of the kernel and the VQC: 0.1, 0.2, 0.4 and 0.75 (range 0.1-0.75). The gamma of the classical SVM: 0.01, 0.05, 0.2 and 0.5 (range 0.01-1). The defaults, a scale of 0.2 and a gamma of 0.05, are decided values: they were measured with planted signals, because draws without one cannot tell one width from another ([research](research.md#feature-encoding)). The gate protects them only as the default it compares with; what guards the width is the self-check of `src/QuantumModels.py`. Fixed: C at 1.0, two layers, 2000 training samples, and for the VQC learning rate 0.05, 60 epochs and batch 128.
 - **Three seeds.** Every trial and every gate reference is the mean of three fits (seeds 0, 1, 2), because a score moves with the seed of the fit alone. The standard error holds that spread. A trial may take three times `--trial-timeout`.
 - Per game the backtest score table is collected once and cached in `data/hyperOptCache/meta_score_table_<game>.joblib` (positional games: `meta_position_table_<game>.joblib`). `TrainMetaLearner.py` reuses it when no draw and no base-model parameter changed. The table stores the dates of the history it was collected on (`history_dates`): the trainer and the quantum tuner recollect it when the number of draws differs, and also when the number is equal but the dates are not. A table without dates is reused on the count alone. A table of another format (`TrainMetaLearner.META_TABLE_FORMAT`, 6 since 28 December 2026, raised when a base model's scores change) is refused and collected again. A table also carries the label ranges it was collected under (`label_ranges`: the main range and the special range): a reader refuses a table whose ranges differ from the game's current ones and says so in one line.
@@ -850,7 +850,7 @@ The drawer reads its record again every 5 seconds while that run, a run of its g
 
 ### LLM manager
 
-*LLM manager* in the sidebar (`llmManager.js`, `/admin/llm`) is about the language models, not the prediction models.
+*LLM manager* in the sidebar (`llmManager.js`, `/app/admin/llm`) is about the language models, not the prediction models.
 
 - **Models that answer.** The served models, each with its file: the row council's (`llmUrl`) and the ones served from this page on the guide's own llama.cpp server (`guideUrl`), a newer build for the models the council's build cannot load. A model is asked on the server that lists it. *Stop serving* takes a model of this page off the list; its file stays. The DL360 is off unless there is work, so the last list read is kept (`config/llm-models.json`) and shown with its time. These are the models *Who answers* offers.
 - **Files on the share.** Every GGUF file in the models folder of the share, with the room left, read on the GPU worker, which is always on. *Serve* makes a file a model that can be asked; *Delete* removes it.
@@ -961,7 +961,7 @@ Trains five stacking variants per game on the base models' backtest scores: `Met
 python3 TrainMetaLearner.py --games lotto,keno --days 300
 ```
 
-Flags: `-g` / `--games` (default every game), `-d` / `--days` (300), `--lockbox-report`.
+Flags: `-g` / `--games` (default every game but the two month games, which it does not train), `-d` / `--days` (300), `--lockbox-report`.
 
 ### The training table
 
