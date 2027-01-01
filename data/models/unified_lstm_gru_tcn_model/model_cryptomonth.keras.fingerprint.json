@@ -1,0 +1,18 @@
+{
+  "max_value": 9,
+  "num_classes": 10,
+  "digitsPerDraw": 5,
+  "specialColumnCount": 0,
+  "specialNumClasses": 0,
+  "lstm_units": 32,
+  "gru_units": 32,
+  "tcn_units": 32,
+  "num_tcn_layers": 2,
+  "window_size": 12,
+  "num_heads": 2,
+  "key_dim": 16,
+  "embedding_input_dim": 10,
+  "positional": true,
+  "reader_method": "2026-12-28",
+  "weightsVersion": 2
+}

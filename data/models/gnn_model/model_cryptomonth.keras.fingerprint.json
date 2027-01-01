@@ -1,0 +1,13 @@
+{
+  "num_classes": 10,
+  "digitsPerDraw": 5,
+  "specialColumnCount": 0,
+  "specialNumClasses": 0,
+  "gcn_units": 32,
+  "num_gcn_layers": 1,
+  "embedding_dim": 16,
+  "window_size": 12,
+  "graph_method": "2026-12-25",
+  "positional_readout": true,
+  "weightsVersion": 2
+}

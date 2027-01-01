@@ -1,0 +1,14 @@
+{
+  "num_classes": 10,
+  "digitsPerDraw": 5,
+  "specialColumnCount": 0,
+  "specialNumClasses": 0,
+  "latent_dim": 16,
+  "encoder_units": 64,
+  "num_encoder_layers": 2,
+  "window_size": 4,
+  "embedding_input_dim": 10,
+  "positional": true,
+  "reader_method": "2026-12-28",
+  "weightsVersion": 2
+}

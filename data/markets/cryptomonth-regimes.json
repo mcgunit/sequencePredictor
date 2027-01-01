@@ -1,0 +1,117 @@
+{
+ "Regime HMM Model": [
+  {
+   "date": "2026-12-31",
+   "row": "Regime HMM Model",
+   "regimes": 2,
+   "features": [
+    "returns"
+   ],
+   "dominant": 1,
+   "volatility_rank": 1,
+   "label": "calm",
+   "probability": 0.9386175150089107,
+   "weights": [
+    0.061382484991089406,
+    0.9386175150089107
+   ],
+   "expected_return": [
+    0.007636659988052719,
+    -0.00041996132191006864,
+    0.020241063622254273,
+    -0.011277743793078584,
+    0.012157433563070058
+   ],
+   "volatility": [
+    0.1623458505178755,
+    0.21019044562571923,
+    0.21272700908932066,
+    0.2709122822566661,
+    0.3373042585815893
+   ],
+   "template": 2,
+   "selected_through": "2025-07-31",
+   "template_distance": 0.0,
+   "templates": [
+    1,
+    2
+   ]
+  }
+ ],
+ "updated": "2026-12-31",
+ "Regime HMM ZeroMean Model": [
+  {
+   "date": "2026-12-31",
+   "row": "Regime HMM ZeroMean Model",
+   "regimes": 2,
+   "features": [
+    "returns"
+   ],
+   "dominant": 0,
+   "volatility_rank": 1,
+   "label": "calm",
+   "probability": 0.94631443076482,
+   "weights": [
+    0.94631443076482,
+    0.05368556923518012
+   ],
+   "expected_return": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "volatility": [
+    0.16171168650698767,
+    0.2101771899779002,
+    0.20962486661709173,
+    0.2656233149718808,
+    0.34245510720188005
+   ],
+   "template": 1,
+   "selected_through": "2025-07-31",
+   "template_distance": 0.0,
+   "templates": [
+    1,
+    2
+   ]
+  }
+ ],
+ "Regime HMM Single Model": [
+  {
+   "date": "2026-12-31",
+   "row": "Regime HMM Single Model",
+   "regimes": 1,
+   "features": [
+    "returns"
+   ],
+   "dominant": 0,
+   "volatility_rank": 1,
+   "label": "normal",
+   "probability": 1.0,
+   "weights": [
+    1.0
+   ],
+   "expected_return": [
+    0.01904788111331299,
+    0.018701106168564928,
+    0.040010068033935066,
+    0.012475060851428577,
+    0.03763253312575325
+   ],
+   "volatility": [
+    0.17353823063485754,
+    0.2196584155028901,
+    0.25852399565559997,
+    0.3373896103397817,
+    0.3735478760480532
+   ],
+   "template": 1,
+   "template_distance": 0.0,
+   "templates": [
+    1
+   ]
+  }
+ ]
+}
