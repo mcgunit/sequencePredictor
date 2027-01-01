@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2027-01-01T07:31:02",
+  "generatedAt": "2027-01-01T17:05:20",
   "games": {
     "crypto": {
       "metric": "avg_hits",
@@ -87685,13 +87685,13 @@
           "LaplaceMonteCarlo Model \u00b7 Memorise": 0.7586,
           "XGBoost Model \u00b7 Memorise": 0.1151,
           "LightGBM Model \u00b7 Memorise": 0.1563,
-          "Council (draws): combined": 0.2914,
-          "Council (draws): Granite-4.2-8B": 0.4378,
-          "Council (draws): Nemotron-3.5-Bolt": 0.2995,
-          "Council (draws): Llama-3.1-8B": 0.3401,
-          "Council (record): Gemma-4-26B": 0.3001,
-          "Council (draws): Gemma-4-26B": 0.5292,
-          "Council (draws): gpt-oss-20b": 0.2366
+          "Council (draws): combined": 0.2892,
+          "Council (draws): Granite-4.2-8B": 0.4463,
+          "Council (draws): Nemotron-3.5-Bolt": 0.2842,
+          "Council (draws): Llama-3.1-8B": 0.3338,
+          "Council (record): Gemma-4-26B": 0.3025,
+          "Council (draws): Gemma-4-26B": 0.5234,
+          "Council (draws): gpt-oss-20b": 0.2315
         }
       }
     },
@@ -137522,13 +137522,13 @@
           "WeightedEnsemble Model \u00b7 Sampled": 0.0785,
           "SubsetEnsemble Model \u00b7 Sampled": 0.0674,
           "RL Ticket Model \u00b7 Sampled": 0.0736,
-          "Council (draws): combined": 0.1806,
-          "Council (draws): Granite-4.2-8B": 0.2107,
-          "Council (draws): Nemotron-3.5-Bolt": 0.1051,
-          "Council (draws): Llama-3.1-8B": 0.1309,
-          "Council (record): Gemma-4-26B": 0.1875,
-          "Council (draws): Gemma-4-26B": 0.102,
-          "Council (draws): gpt-oss-20b": 0.2051
+          "Council (draws): combined": 0.1746,
+          "Council (draws): Granite-4.2-8B": 0.2101,
+          "Council (draws): Nemotron-3.5-Bolt": 0.1014,
+          "Council (draws): Llama-3.1-8B": 0.1222,
+          "Council (record): Gemma-4-26B": 0.1765,
+          "Council (draws): Gemma-4-26B": 0.1012,
+          "Council (draws): gpt-oss-20b": 0.2032
         }
       }
     },
@@ -184177,13 +184177,13 @@
           "LaplaceMonteCarlo Model \u00b7 Memorise": 0.7748,
           "XGBoost Model \u00b7 Memorise": 0.2142,
           "LightGBM Model \u00b7 Memorise": 0.1621,
-          "Council (draws): combined": 0.2336,
-          "Council (draws): Granite-4.2-8B": 0.4705,
-          "Council (draws): Nemotron-3.5-Bolt": 0.3362,
-          "Council (draws): Llama-3.1-8B": 0.334,
-          "Council (record): Gemma-4-26B": 0.9701,
-          "Council (draws): Gemma-4-26B": 0.7043,
-          "Council (draws): gpt-oss-20b": 0.3373
+          "Council (draws): combined": 0.2345,
+          "Council (draws): Granite-4.2-8B": 0.4685,
+          "Council (draws): Nemotron-3.5-Bolt": 0.336,
+          "Council (draws): Llama-3.1-8B": 0.3484,
+          "Council (record): Gemma-4-26B": 0.8929,
+          "Council (draws): Gemma-4-26B": 0.7359,
+          "Council (draws): gpt-oss-20b": 0.3292
         }
       }
     },
