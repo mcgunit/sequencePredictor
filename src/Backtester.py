@@ -55,6 +55,19 @@ def _worker_dies_with_parent():
         pass
 
 
+def _payout_game(game):
+    """
+    "pick3" or "keno" when the game argument names that game - the exact
+    name, a folder of it (a control history under .../pick3/synthetic-seed1)
+    or a label that carries it - else None: the two games whose profit is
+    written from here by name (Joker+ is recognised by Helpers.is_jokerplus).
+    Helpers.game_of is the one reader of a game out of a name or a path, so
+    "vikinglotto" is never "lotto" and a market week game never its market.
+    """
+    found = helpers.game_of(game) if game else None
+    return found if found in ("pick3", "keno") else None
+
+
 def _positional_hits(prediction, actual, game):
     """
     Hit count of one positional-game ticket in the game's own currency.
@@ -157,6 +170,16 @@ def _backtest_single_day(i):
     # set-style backtest every other caller expects.
     is_positional = helpers.is_positional_game(game)
     is_jokerplus = helpers.is_jokerplus(game)
+    # Pick3's and Keno's profit are recognised with Helpers.game_of, like the
+    # label ranges and the rest of the code (2027-01-02). Until then they
+    # needed the argument to equal "pick3" or "keno" exactly, while the
+    # positional handling and Joker+ above read the name inside a folder or a
+    # label: a synthetic Pick3 history passed by its control folder got
+    # positional tickets and no "_profit", so the tuning score lost its
+    # tie-breaker and the month count read every draw as unscored, without a
+    # message. The production callers pass the exact names, for which
+    # game_of answers the same name: no stored figure moves.
+    payout_game = _payout_game(game)
 
     total_rows = len(numbers)
 
@@ -268,7 +291,7 @@ def _backtest_single_day(i):
                     actual
                 )
 
-            if game == "pick3":
+            if payout_game == "pick3":
                 profit = helpers.pick3_ticket_profit(predicted_numbers, actual)
                 if profit is not None:
                     row[f"{model_name}_profit"] = profit
@@ -285,7 +308,7 @@ def _backtest_single_day(i):
                 for subset_size, subset in subsets.items():
                     subset = list(map(int, subset))
 
-                    if game == "keno":
+                    if payout_game == "keno":
                         profit = helpers.keno_ticket_profit(subset, actual)
                         if profit is not None:
                             row[f"{model_name}_subset_{subset_size}_profit"] = profit
@@ -427,7 +450,7 @@ def _backtest_single_day(i):
                 row[f"{baseline_name}_hits"] = Metrics.count_hits(prediction, actual_for_baselines)
                 row[f"{baseline_name}_matching_numbers"] = Metrics.matching_numbers(prediction, actual_for_baselines)
 
-            if game == "pick3":
+            if payout_game == "pick3":
                 profit = helpers.pick3_ticket_profit(prediction, actual)
                 if profit is not None:
                     row[f"{baseline_name}_profit"] = profit
@@ -443,7 +466,7 @@ def _backtest_single_day(i):
         # of only being scored on the full (non-playable) 20-number ticket.
         # Baselines aren't individually tuned like the real models, so if
         # generate_subsets is a per-model dict, just union every model's sizes.
-        if game == "keno":
+        if payout_game == "keno":
             baseline_subset_sizes = (
                 sorted(set().union(*generate_subsets.values())) if isinstance(generate_subsets, dict) and generate_subsets
                 else (generate_subsets if isinstance(generate_subsets, list) else [])

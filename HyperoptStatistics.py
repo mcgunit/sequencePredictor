@@ -27,6 +27,7 @@ from src.MultiPick import in_score_order
 from src.RowVariants import stash_scores
 from src.VoteRows import voting_rows, vote_ranks, weight_scores
 from src.ModelFactory import BASE_MODEL_NAMES, build_models, prepare_foundation_scores
+from src.BoostingBase import data_fingerprint
 from src.MarketModels import GARCH_NAME, HMM_NAME, LOG_FLOOR, MARKET_DEFAULTS, build_market_models
 from src.TuningScore import score_rows, score_bets_by_day, attrs_for_trial, describe
 from src.TuningGate import challenge, make_defaults, prune_keno_flags, evaluate_reference
@@ -798,7 +799,8 @@ def objective_hybrid(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, y
 
 
 # Caches the (expensive, one-time) precompute build_keno_ensemble_day_data does
-# for objective_keno_subset_tuning, keyed by dataset_name - study.optimize()
+# for objective_keno_subset_tuning, keyed by keno_table_key (the game, the root,
+# the data path and the data folder's content, 2027-01-02) - study.optimize()
 # calls the objective once per trial in the same process, and none of that
 # precompute depends on the subset mode/temperature being searched, so it only
 # needs to run once per hyperopt invocation instead of once per trial.
@@ -865,6 +867,39 @@ def objective_regime_hmm(trial, dataset_name, dataPath, game_cfg, days_to_rebuil
 
 
 _KENO_SUBSET_TUNING_CACHE = {}
+
+
+def keno_table_key(dataset_name, dataPath, root=None):
+    """
+    What a Keno day table belongs to (2027-01-02): the game, the root its settings and meta copies are read from
+    (the working directory when none is given), the data path, and what the data folder holds
+    (src/BoostingBase.data_fingerprint: the bytes of its year files; None for a folder that is not there).
+
+    The cache was keyed by the game's name until that day. One run of this tuner is one process on one history, so
+    nothing was wrong there; a process that runs the step for a second history, or for a later origin of the same
+    one, was handed the first table: the same decision and the same scores on other draws. The folder's content
+    rather than its row count and newest draw date, which the finding proposed: it moves whenever those two move,
+    it also tells two histories on one calendar apart under one path, and it costs a read of the files (about 1 ms
+    on keno) where the count and the date cost a load - in every trial process, which asks for the key once.
+    Not in the key: bestParams_<game>.json and the meta copies under the root. A process that changes those and
+    keeps the data has to drop the table itself (forget_keno_day_tables).
+    """
+    return (dataset_name, os.path.abspath(os.getcwd() if root is None else root), os.path.normpath(str(dataPath)),
+            data_fingerprint(dataPath))
+
+
+def keep_keno_day_table(key, table):
+    """Stores a day table under its key; a table of what the same folder held before is dropped (it is never asked for again)."""
+    for held in [held for held in _KENO_SUBSET_TUNING_CACHE
+                 if isinstance(held, tuple) and isinstance(key, tuple) and held[:3] == key[:3] and held != key]:
+        del _KENO_SUBSET_TUNING_CACHE[held]
+    _KENO_SUBSET_TUNING_CACHE[key] = table
+    return table
+
+
+def forget_keno_day_tables():
+    """Drops every cached day table (for a process that changed the settings or the meta copies a table was built with)."""
+    _KENO_SUBSET_TUNING_CACHE.clear()
 
 # The meta rows whose Keno sub-selection mode/temperature the subset tuning searches, with their artifact
 # (data/models/keno/) and the bestParams keys Predictor.runMetaLearnerVariant reads for them. The quantum
@@ -950,7 +985,7 @@ def keno_day_vote(row, model_names, dataset_name, draw_size, vote_scores):
     return (ticket["predictions"][0], votes) if ticket else (None, {})
 
 
-def build_keno_ensemble_day_data(dataset_name, dataPath, game_cfg, days_to_rebuild, years_back):
+def build_keno_ensemble_day_data(dataset_name, dataPath, game_cfg, days_to_rebuild, years_back, root=None):
     """
     Backtests the 7 base models once, using their OWN already-tuned
     bestParams_<dataset_name>.json params (not re-tuned here), then
@@ -969,8 +1004,13 @@ def build_keno_ensemble_day_data(dataset_name, dataPath, game_cfg, days_to_rebui
     their rows played Keno subsets with the untuned softmax/0.5 defaults.
     Since 21 Dec 2026 the meta rows are ranked by their out-of-sample copies
     (KENO_SUBSET_TUNING_DIR), on the days after each copy's newest training day.
+
+    `root` (2027-01-02): where bestParams_<dataset_name>.json and the meta copies (data/models/<game>/...) are read
+    from. None is the working directory, as it always was: this tuner is started from its root. A caller that
+    replays a history elsewhere names that root, so that copies fitted on the real game never rank its days.
     """
-    bestParamsPath = os.path.join(os.getcwd(), f"bestParams_{dataset_name}.json")
+    root = os.getcwd() if root is None else root
+    bestParamsPath = os.path.join(root, f"bestParams_{dataset_name}.json")
     bestParams = {}
     if os.path.exists(bestParamsPath):
         with open(bestParamsPath, "r") as infile:
@@ -1072,7 +1112,7 @@ def build_keno_ensemble_day_data(dataset_name, dataPath, game_cfg, days_to_rebui
     def load_meta_artifact(meta_row, filename):
         # the out-of-sample copy only (21 Dec 2026, see KENO_SUBSET_TUNING_DIR): the served artifact was fitted on this
         # window's days, and ranking them with it tuned the row in sample
-        artifact_path = keno_subset_tuning_artifact_path(os.getcwd(), dataset_name, filename)
+        artifact_path = keno_subset_tuning_artifact_path(root, dataset_name, filename)
         if not os.path.exists(artifact_path):
             print(f"{dataset_name} keno subsets: {meta_row} has no out-of-sample copy ({artifact_path}; TrainMetaLearner.py "
                   f"writes it) - the row is left out of this step: not tuned, not scored, not gated")
@@ -1158,7 +1198,7 @@ def keno_subset_settings(trial, present):
     return settings
 
 
-def objective_keno_subset_tuning(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, years_back):
+def objective_keno_subset_tuning(trial, dataset_name, dataPath, game_cfg, days_to_rebuild, years_back, root=None):
     """
     Tunes Helpers.generate_subset_from_scores' mode/temperature for
     WeightedEnsemble Model and the meta rows of KENO_SUBSET_META_ROWS
@@ -1173,10 +1213,13 @@ def objective_keno_subset_tuning(trial, dataset_name, dataPath, game_cfg, days_t
     if "keno" not in dataset_name:
         return 0.0
 
-    cached = _KENO_SUBSET_TUNING_CACHE.get(dataset_name)
+    # the table of this game, this root and these draws (keno_table_key, 2027-01-02) - by the game's name alone until
+    # then, which handed a second history, or a later origin, the first one's table
+    table_key = keno_table_key(dataset_name, dataPath, root)
+    cached = _KENO_SUBSET_TUNING_CACHE.get(table_key)
     if cached is None:
-        cached = build_keno_ensemble_day_data(dataset_name, dataPath, game_cfg, days_to_rebuild, years_back)
-        _KENO_SUBSET_TUNING_CACHE[dataset_name] = cached
+        cached = keep_keno_day_table(table_key, build_keno_ensemble_day_data(dataset_name, dataPath, game_cfg, days_to_rebuild,
+                                                                            years_back, root=root))
 
     if not cached["days"]:
         return float("-inf")
@@ -1445,13 +1488,15 @@ DESIGN_ATTR = "design"
 HAND_TRIALS = 4
 
 
-def fixed_design(strategy_name, dataset_name, count, objective=None, key=None):
+def fixed_design(strategy_name, dataset_name, count, objective=None, key=None, dataPath=None, root=None):
     """
     (points, distributions): the `count` points of the row's fixed design on this game (src/HyperoptRunner
     .design_points: the same configurations every run, made from what the objective asks a trial for - duplicates
     left out, so a row without a searched setting has one point) and the distributions it asked for. `objective`:
     the row's own, or it with a run's ranges laid over it (sranges.with_ranges). Nothing is read or fitted: the
     backtest, the market model build and the keno scoring are stubbed for the call.
+    `dataPath`, `root` (2027-01-02): the run's own, for the keno step - its design asks for the rows of the day table
+    built on that data (keno_table_key). Without them, or without a table, it asks for every row.
     """
     objective = objective or STRATEGIES[strategy_name]["objective"]
     game_cfg = ALL_GAME_CONFIG[dataset_name]
@@ -1459,17 +1504,28 @@ def fixed_design(strategy_name, dataset_name, count, objective=None, key=None):
     saved = {name: module[name] for name in ("run_backtest", "build_market_models", "score_keno_subsets")}
     for name in saved:
         module[name] = design_stop
-    # the keno step asks for the rows its day table holds: without a table (a check, a listing), every row
-    lent = strategy_name == "KenoSubsetTuning" and dataset_name not in _KENO_SUBSET_TUNING_CACHE
-    if lent:
-        _KENO_SUBSET_TUNING_CACHE[dataset_name] = {"subset_sizes": [], "days": [{}], "meta_rows": list(KENO_SUBSET_META_ROWS)}
+    # the keno step asks for the rows its day table holds: without a table (a check, a listing), every row. The
+    # objective is called on a path that is not there, so the table - the run's, or the stand-in with every row - is
+    # lent to that path's key for the call (2027-01-02: the cache is no longer keyed by the game's name alone)
+    lent = None
+    if strategy_name == "KenoSubsetTuning":
+        design_key = keno_table_key(dataset_name, "/nonexistent")
+        held = _KENO_SUBSET_TUNING_CACHE.get(keno_table_key(dataset_name, dataPath, root)) if dataPath is not None else None
+        if held is not None or design_key not in _KENO_SUBSET_TUNING_CACHE:
+            lent = (design_key, design_key in _KENO_SUBSET_TUNING_CACHE, _KENO_SUBSET_TUNING_CACHE.get(design_key))
+            _KENO_SUBSET_TUNING_CACHE[design_key] = held if held is not None else \
+                {"subset_sizes": [], "days": [{}], "meta_rows": list(KENO_SUBSET_META_ROWS)}
     try:
         return design_points(lambda trial: objective(trial, dataset_name, "/nonexistent", game_cfg, DEFAULT_DAYS, None),
                              count, key=key or f"{dataset_name}_{strategy_name}", with_distributions=True)
     finally:
         module.update(saved)
-        if lent:
-            _KENO_SUBSET_TUNING_CACHE.pop(dataset_name, None)
+        if lent is not None:
+            # what that key held before the call is put back (a check's own table), else the key is removed
+            if lent[1]:
+                _KENO_SUBSET_TUNING_CACHE[lent[0]] = lent[2]
+            else:
+                _KENO_SUBSET_TUNING_CACHE.pop(lent[0], None)
 
 
 def is_searched(distributions):
@@ -1671,6 +1727,7 @@ def _self_check():
 
     _self_check_lockbox()
     _self_check_keno_subset_copies()
+    _self_check_keno_table_key()
     _self_check_keno_vote()
     _self_check_gate()
     _self_check_page()
@@ -2147,7 +2204,7 @@ def _self_check_page():
         # 2. KenoSubsetTuning: the day's subsets are its ticket - a table whose tickets move is not blind, one stuck
         #    ticket is (the whole table the same every day)
         def subset_tuning(days):
-            _KENO_SUBSET_TUNING_CACHE["keno-selfcheck"] = {"subset_sizes": [5], "days": days}
+            _KENO_SUBSET_TUNING_CACHE[keno_table_key("keno-selfcheck", "/nonexistent")] = {"subset_sizes": [5], "days": days}
             try:
                 fixed = optuna.trial.FixedTrial({"weightedEnsembleSubsetMode": "top", "weightedEnsembleSubsetTemperature": 0.5,
                                                  **{mode: "top" for _f, mode, _t in KENO_SUBSET_META_ROWS.values()},
@@ -2155,7 +2212,7 @@ def _self_check_page():
                 objective_keno_subset_tuning(fixed, "keno-selfcheck", "/nonexistent", GAME_CONFIG["keno"], 30, None)
                 return fixed.user_attrs["tuning"]
             finally:
-                _KENO_SUBSET_TUNING_CACHE.pop("keno-selfcheck", None)
+                _KENO_SUBSET_TUNING_CACHE.pop(keno_table_key("keno-selfcheck", "/nonexistent"), None)
 
         def day(first):
             ticket = list(range(first, first + 20))
@@ -2265,11 +2322,14 @@ def _check_keno_scores(i):
     return {n: ((n * 7 + i) % 70) / 70.0 for n in range(1, 71)}
 
 
-def _check_keno_day_table(root, dates, days=DEFAULT_DAYS, names=("Markov Model",), scores_of=None, tickets_of=None):
+def _check_keno_day_table(root, dates, days=DEFAULT_DAYS, names=("Markov Model",), scores_of=None, tickets_of=None,
+                          started_in=None, settings_seen=None):
     """
     build_keno_ensemble_day_data on `root` (its data/models/keno is what the step reads), with a stub DataLoader and
     Backtester over `dates`: every row carries "<name>_scores" for the given base models (scores_of(name, i), None: the
     row left none; tickets_of(name, i): its ticket, by default the top of the scores). Returns (table, log lines).
+    started_in (2027-01-02): None starts the step in `root`, as the tuner is; a folder starts it there and hands `root`
+    as the argument. settings_seen: a list that is given the settings file the step read (what it hands build_models).
     """
     scores_of = scores_of or (lambda name, i: _check_keno_scores(i))
     tickets_of = tickets_of or (lambda name, i: sorted(scores_of(name, i), key=lambda n: -scores_of(name, i)[n])[:20])
@@ -2304,13 +2364,17 @@ def _check_keno_day_table(root, dates, days=DEFAULT_DAYS, names=("Markov Model",
     saved = {key: module[key] for key in ("Backtester", "DataLoader", "LOCKBOX", "SERVED_KENO_SUBSETS", "build_models",
                                           "prepare_foundation_scores")}
     module.update(Backtester=StubBacktester, DataLoader=StubLoader, LOCKBOX=None, SERVED_KENO_SUBSETS=[5],
-                  build_models=lambda *args, **kwargs: dict.fromkeys(names, object()),
+                  build_models=lambda *args, **kwargs: (settings_seen.append(dict(args[1])) if settings_seen is not None else None)
+                  or dict.fromkeys(names, object()),
                   prepare_foundation_scores=lambda *args, **kwargs: None)
     here, said = os.getcwd(), io.StringIO()
     try:
-        os.chdir(root)
+        os.chdir(root if started_in is None else started_in)
         with contextlib.redirect_stdout(said):
-            table = build_keno_ensemble_day_data("keno", "/nonexistent", GAME_CONFIG["keno"], days, None)
+            if started_in is None:
+                table = build_keno_ensemble_day_data("keno", "/nonexistent", GAME_CONFIG["keno"], days, None)
+            else:
+                table = build_keno_ensemble_day_data("keno", "/nonexistent", GAME_CONFIG["keno"], days, None, root=root)
     finally:
         os.chdir(here)
         module.update(saved)
@@ -2380,6 +2444,113 @@ def _self_check_keno_vote():
     assert tuning["day_keys"] == tuning["day_dates"] == [d.date().isoformat() for d in dates[30:]] and len(tuning["day_values"]) == 90, tuning
 
 
+def _self_check_keno_table_key():
+    """
+    The Keno day table is the table of its draws (2027-01-02, keno_table_key): two histories on one calendar, written
+    to one data path one after the other, each get a table of their own; the same draws are built once; a later
+    origin (the file grown) and another root are tables of their own; the design of the step reads the rows of the
+    run's table. Real year files in a temporary folder, the build itself a stand-in that says which draws it read.
+    """
+    import tempfile
+    from datetime import timedelta
+
+    module = globals()
+    cfg = GAME_CONFIG["keno"]
+    first_day = datetime(2026, 9, 1)
+
+    def write(folder, count, shift):
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "keno-gamedata-NL-2026.csv"), "w") as handle:
+            handle.write("Datum;" + ";".join(f"Nummer {c + 1}" for c in range(20)) + "\n")
+            for i in reversed(range(count)):
+                handle.write(f"{first_day + timedelta(days=i):%Y-%m-%d};" + ";".join(str((i * 3 + shift + c) % 70 + 1) for c in range(20)) + "\n")
+
+    built = []
+
+    def build(dataset_name, dataPath, game_cfg, days_to_rebuild, years_back, root=None):
+        with open(os.path.join(dataPath, "keno-gamedata-NL-2026.csv")) as handle:
+            newest = handle.read().splitlines()[1]
+        built.append((newest[:13], root))
+        return {"subset_sizes": [5], "days": [], "meta_rows": [], "of": newest}
+
+    def ask(folder, root=None):
+        trial = optuna.trial.FixedTrial({})
+        assert objective_keno_subset_tuning(trial, "keno", folder, cfg, 30, None, root=root) == float("-inf")
+        return _KENO_SUBSET_TUNING_CACHE[keno_table_key("keno", folder, root)]["of"]
+
+    saved, held = module["build_keno_ensemble_day_data"], dict(_KENO_SUBSET_TUNING_CACHE)
+    module["build_keno_ensemble_day_data"] = build
+    try:
+        _KENO_SUBSET_TUNING_CACHE.clear()
+        with tempfile.TemporaryDirectory() as scratch:
+            folder, root = os.path.join(scratch, "data", "trainingData", "keno"), os.path.join(scratch, "root")
+            os.makedirs(root)
+            write(folder, 40, 0)
+            planted = ask(folder, root)
+            assert ask(folder, root) == planted and ask(folder + os.sep, root) == planted and len(built) == 1, "the same draws: one table"
+            write(folder, 40, 0)
+            assert ask(folder, root) == planted and len(built) == 1, "the same draws written again: the same table"
+            write(folder, 40, 7)                                        # the same forty dates, other draws
+            fair = ask(folder, root)
+            assert len(built) == 2 and fair != planted and fair[:10] == planted[:10], \
+                f"another history on the same calendar gets a table of its own ({built})"
+            assert len(_KENO_SUBSET_TUNING_CACHE) == 1, "the first history's table left the cache"
+            write(folder, 41, 7)                                        # the next origin: one draw more
+            assert ask(folder, root)[:10] == "2026-10-11" and len(built) == 3, "a later origin is another table"
+            other_root = os.path.join(scratch, "other")
+            os.makedirs(other_root)
+            ask(folder, other_root)
+            assert len(built) == 4 and [named for _, named in built] == [root, root, root, other_root], "another root is another table, built on that root"
+            assert ask(folder, root) and ask(folder, other_root) and len(built) == 4 and len(_KENO_SUBSET_TUNING_CACHE) == 2
+            # started in the root without naming it: the same key as naming it (the default is the working directory)
+            here = os.getcwd()
+            try:
+                os.chdir(root)
+                assert keno_table_key("keno", folder) == keno_table_key("keno", folder, root) == keno_table_key("keno", folder, root + os.sep)
+            finally:
+                os.chdir(here)
+            # the step's design reads the rows of the run's own table, and every row without one
+            _KENO_SUBSET_TUNING_CACHE[keno_table_key("keno", folder, root)] = {"subset_sizes": [5], "days": [{}], "meta_rows": ["meta"]}
+            own = set(fixed_design("KenoSubsetTuning", "keno", 4, dataPath=folder, root=root)[1])
+            every = set(fixed_design("KenoSubsetTuning", "keno", 4)[1])
+            assert own == {"weightedEnsembleSubsetMode", "weightedEnsembleSubsetTemperature", "metaLearnerSubsetMode", "metaLearnerSubsetTemperature"}, own
+            assert every == own | {key for _f, mode, temp in KENO_SUBSET_META_ROWS.values() for key in (mode, temp)} and len(every) > len(own)
+            _KENO_SUBSET_TUNING_CACHE[keno_table_key("keno", folder, other_root)] = {"subset_sizes": [5], "days": [{}], "meta_rows": []}
+            assert set(fixed_design("KenoSubsetTuning", "keno", 4, dataPath=folder, root=other_root)[1]) == {
+                "weightedEnsembleSubsetMode", "weightedEnsembleSubsetTemperature"}, "the other root's table holds no meta row"
+            assert keno_table_key("keno", "/nonexistent") not in _KENO_SUBSET_TUNING_CACHE, "the design's own key is given back"
+            # the run itself hands its data path to the design (2027-01-02, review of that day): without it the step's
+            # design asks for every row, not for the rows of the run's table, and no check above runs that part
+            with open(os.path.abspath(__file__), encoding="utf-8") as handle:
+                run_part = handle.read().split('\nif __name__ == "__main__":')[-1]
+            assert run_part.count("rangedObjective, key=studyName, dataPath=dataPath)") == 2 == run_part.count("fixed_design("), \
+                "the run hands its data path to both of its fixed_design calls"
+            assert "kenoTableKey = keno_table_key(dataset_name, dataPath)" in run_part and "_KENO_SUBSET_TUNING_CACHE[dataset_name]" not in run_part, \
+                "the run keeps and reads its day table under keno_table_key"
+            # the data path is part of the key: the same draws under another path are another table
+            twin_folder = os.path.join(scratch, "twin", "keno")
+            write(twin_folder, 40, 7)
+            write(folder, 40, 7)
+            assert data_fingerprint(twin_folder) == data_fingerprint(folder) and keno_table_key("keno", twin_folder, root) != keno_table_key("keno", folder, root)
+            # the control: without the folder's content in the key (the game's name stood for the draws until that
+            # day), the second history is handed the first one's table
+            reading = module["data_fingerprint"]
+            module["data_fingerprint"] = lambda folder: None
+            try:
+                _KENO_SUBSET_TUNING_CACHE.clear()
+                del built[:]
+                write(folder, 40, 0)
+                first = ask(folder, root)
+                write(folder, 40, 7)
+                assert ask(folder, root) == first and len(built) == 1, "the control: a key without the draws reuses the first table"
+            finally:
+                module["data_fingerprint"] = reading
+    finally:
+        module["build_keno_ensemble_day_data"] = saved
+        _KENO_SUBSET_TUNING_CACHE.clear()
+        _KENO_SUBSET_TUNING_CACHE.update(held)
+
+
 def _self_check_keno_subset_copies():
     """
     KenoSubsetTuning ranks the meta rows with their out-of-sample copies only (21 Dec 2026): 120 daily draws, the
@@ -2415,6 +2586,28 @@ def _self_check_keno_subset_copies():
         # the served artifact of quantum_kernel, fitted on the whole table - the step must not rank with it
         joblib.dump(artifact(iso), os.path.join(root, "data", "models", "keno", KENO_SUBSET_META_ROWS["quantum_kernel"][0]))
         table, lines = _check_keno_day_table(root, dates)
+        # the root as an argument (2027-01-02): started somewhere else, the step reads this root's copies and settings
+        # - the same table - and never the ones of the folder it was started in
+        with tempfile.TemporaryDirectory() as elsewhere:
+            named, named_lines = _check_keno_day_table(root, dates, started_in=elsewhere)
+            assert named == table and named_lines == lines, "the root as an argument: the same table as started in the root"
+            stray = keno_subset_tuning_artifact_path(elsewhere, "keno", KENO_SUBSET_META_ROWS["quantum_kernel"][0])
+            os.makedirs(os.path.dirname(stray), exist_ok=True)
+            joblib.dump(artifact(iso[:30]), stray)
+            assert _check_keno_day_table(root, dates, started_in=elsewhere)[0] == table, "a copy in the folder the step was started in is not read"
+            there, _ = _check_keno_day_table(elsewhere, dates)
+            assert there["meta_rows"] == ["quantum_kernel"] != table["meta_rows"], "the control: started there without the argument, that folder's copies rank"
+            # the settings file too (2027-01-02, review of that day: nothing above failed with bestParams still read
+            # from the start folder): the step reads the named root's file, never the one of the folder it was started in
+            for folder, settings in ((root, {"madeIn": "the named root"}), (elsewhere, {"madeIn": "the start folder"})):
+                with open(os.path.join(folder, "bestParams_keno.json"), "w") as handle:
+                    json.dump(settings, handle)
+            seen = []
+            assert _check_keno_day_table(root, dates, started_in=elsewhere, settings_seen=seen)[0] == table \
+                and seen == [{"madeIn": "the named root"}], f"the settings of the folder the step was started in are not read ({seen})"
+            _check_keno_day_table(elsewhere, dates, settings_seen=seen)
+            assert seen[1:] == [{"madeIn": "the start folder"}], "the control: started there, that folder's settings are read"
+            os.remove(os.path.join(root, "bestParams_keno.json"))
 
     days = table["days"]
     assert len(days) == 90 and [day["day"] for day in days] == iso[30:], [day["day"] for day in days][:3]
@@ -2431,7 +2624,8 @@ def _self_check_keno_subset_copies():
     assert any("the copy of quantum_vqc does not say which days it was fitted on" in line for line in lines), lines
 
     # the trials and the gate's references suggest only the rows the table holds
-    _KENO_SUBSET_TUNING_CACHE["keno-copies"] = table
+    copies_key = keno_table_key("keno-copies", "/nonexistent")
+    _KENO_SUBSET_TUNING_CACHE[copies_key] = table
     verbosity = optuna.logging.get_verbosity()
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     try:
@@ -2442,12 +2636,12 @@ def _self_check_keno_subset_copies():
                   "metaLearnerSubsetTemperature", "metaLearnerV2SubsetMode", "metaLearnerV2SubsetTemperature"}
         assert all(set(t.params) == wanted for t in study.trials), [sorted(t.params) for t in study.trials]
         # a table built before 21 Dec 2026 (no "meta_rows"): the rows are read off its days
-        _KENO_SUBSET_TUNING_CACHE["keno-copies"] = {key: value for key, value in table.items() if key != "meta_rows"}
+        _KENO_SUBSET_TUNING_CACHE[copies_key] = {key: value for key, value in table.items() if key != "meta_rows"}
         fixed = optuna.trial.FixedTrial({**study.trials[0].params, "quantumVqcSubsetMode": "top"})
         objective_keno_subset_tuning(fixed, "keno-copies", "/nonexistent", GAME_CONFIG["keno"], 90, None)
         assert "quantumVqcSubsetMode" not in fixed.params and "metaLearnerV2SubsetMode" in fixed.params, fixed.params
     finally:
-        _KENO_SUBSET_TUNING_CACHE.pop("keno-copies", None)
+        _KENO_SUBSET_TUNING_CACHE.pop(copies_key, None)
         optuna.logging.set_verbosity(verbosity)
 
     # the day table's meta ticket is the served one (21 Dec 2026, keno_meta_ticket): ranked by the model's ranking
@@ -2719,16 +2913,18 @@ if __name__ == "__main__":
                                            gate=GATE_ENABLED, varietyLine=VARIETY_LINE if varietyRows else None,
                                            current=None, error=None, startedAt=tres.now_iso())
                     try:
-                        if strategy_name == "KenoSubsetTuning" and dataset_name not in _KENO_SUBSET_TUNING_CACHE:
+                        # the day table of this game on this root and these draws (keno_table_key, 2027-01-02)
+                        kenoTableKey = keno_table_key(dataset_name, dataPath) if strategy_name == "KenoSubsetTuning" else None
+                        if strategy_name == "KenoSubsetTuning" and kenoTableKey not in _KENO_SUBSET_TUNING_CACHE:
                             # Trials run in their own processes (HyperoptRunner):
                             # the one-time ensemble backtest must be built here,
                             # in the parent, so every trial inherits it through
                             # the fork instead of rebuilding it (6-43 min in prod
                             # at 31 days, depending on the served XGBoost).
                             print(f"Precomputing the Keno ensemble day table for {strategy_name}")
-                            _KENO_SUBSET_TUNING_CACHE[dataset_name] = build_keno_ensemble_day_data(
-                                dataset_name, dataPath, game_cfg, daysToRebuild, years_back)
-                        if strategy_name == "KenoSubsetTuning" and not _KENO_SUBSET_TUNING_CACHE[dataset_name]["days"]:
+                            keep_keno_day_table(kenoTableKey, build_keno_ensemble_day_data(
+                                dataset_name, dataPath, game_cfg, daysToRebuild, years_back))
+                        if strategy_name == "KenoSubsetTuning" and not _KENO_SUBSET_TUNING_CACHE[kenoTableKey]["days"]:
                             print(f"Skipping {strategy_name} for {dataset_name} - no day table this run")
                             tres.safe_write_result(RESULT_FILE, studyName, status="failed", current=None,
                                                    error="no keno ensemble day table this run (over its budget, no "
@@ -2740,12 +2936,12 @@ if __name__ == "__main__":
                         # of the default search, so a configuration is scored on new draws run after run. Made
                         # after the keno day table: the keno step asks only for the rows the table holds.
                         designPoints, designDistributions = fixed_design(strategy_name, dataset_name, n_trials,
-                                                                         rangedObjective, key=studyName)
+                                                                         rangedObjective, key=studyName, dataPath=dataPath)
                         if len(designPoints) == 1 and is_searched(designDistributions) and TRIALS_ASKED is None \
                                 and row_trials(strategy_name) <= 1:
                             # a row the default search does not search, widened by hand without a count
                             designPoints, designDistributions = fixed_design(strategy_name, dataset_name, HAND_TRIALS,
-                                                                             rangedObjective, key=studyName)
+                                                                             rangedObjective, key=studyName, dataPath=dataPath)
                         n_trials = len(designPoints)
                         designSignature = design_signature(designPoints)
                         defaultDesign = not RANGES and TRIALS_ASKED is None

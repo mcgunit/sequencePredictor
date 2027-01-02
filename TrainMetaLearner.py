@@ -1,4 +1,4 @@
-import os, argparse, json, functools, sys, platform
+import os, argparse, contextlib, io, json, functools, hashlib, sys, platform
 from importlib import metadata as importlib_metadata
 import numpy as np
 import joblib
@@ -536,8 +536,48 @@ def meta_table_cache_path(path, dataset_name, table_kind="score"):
 #   a date the current history lacks - a removed or re-dated draw makes it the table of another history.
 # The format number is not raised: a table without dates is read exactly as before, by position, and the tolerant
 # reader says so in one line.
+#
+# The draws a table is collected on (2027-01-02). The dates say WHEN the history's draws fell, not WHAT was drawn: two
+# histories on one calendar - a planted one and its fair twin (src/PlantedControl dates every history back from the
+# same day), a shuffled control (src/ControlHistories keeps the real dates) - passed every check above, and the second
+# one's trainer, quantum tuner and feature control were handed the first one's table, whose rows hold the first one's
+# draws and the base rows' scores on them. Since that day the writers also store one short digest per draw
+# ("history_draws", total_rows of them, history_draw_digests below) and a reader that hands in the digests of the
+# history as loaded now (`draws`) gets a table only when every draw the table was collected on is the draw the data
+# file holds in that place; a table without digests is then refused as well (it cannot be held against anything).
+# Why this form:
+# - per draw, not one hash of the whole history: the tolerant reader accepts a table that is some draws behind, and
+#   one that had a draw inserted since, so it needs to hold each collected draw against the draw now in its place
+#   (by date when both sides are dated, else by position); one hash would refuse every such table.
+# - of the rows as the loader returns them with every column (main numbers and specials), not of the files' bytes
+#   (src/BacktestPin.fingerprint): the table is made from what the loader returns (its era start, its codes), a year
+#   file rewritten with the same draws keeps its table, and the file hash up to a date changes with an inserted draw.
+# - exact for the purpose and cheap: 8 bytes of blake2b per draw (two different draws share one with a chance of
+#   1 in 2^64), one more read of the data folder per game and run, 16 characters a draw in the table.
+# The format number is not raised: a reader that hands in no draws (draws=None) reads a table exactly as before.
+def history_draw_digests(dataPath, total_rows):
+    """
+    One digest per draw of the history at dataPath, in the loader's order: the whole row, special columns included.
+    [] when the folder cannot be loaded or does not give total_rows draws - the caller's history is then not the one
+    read here, and an empty list is a fingerprint no table is reused on and none is stored with. The loader's own
+    lines are not printed a second time: the caller's load has said them.
+    """
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            rows = helpers.load_data(dataPath)[5]
+        if len(rows) != total_rows:
+            # said once per call (2027-01-02): without this line a game whose table is saved without digests every
+            # week, and skipped by the feature control every Sunday, would leave no reason in the log
+            print(f"{dataPath}: the draws read for the table's digests are {len(rows)}, the history has {total_rows} - no digests")
+            return []
+        return [hashlib.blake2b(np.ascontiguousarray(row, dtype=np.int64).tobytes(), digest_size=8).hexdigest() for row in rows]
+    except Exception as error:
+        print(f"{dataPath}: the draws could not be read for the table's digests ({type(error).__name__}: {error}) - no digests")
+        return []
+
+
 def save_meta_score_table(path, dataset_name, results, model_names, days_back, total_rows, bestParams, table_kind="score",
-                          dates=None):
+                          dates=None, draws=None):
     try:
         table = {
             "results": results,
@@ -555,6 +595,12 @@ def save_meta_score_table(path, dataset_name, results, model_names, days_back, t
             else:
                 print(f"{dataset_name}: the {table_kind} table is saved without dates (the history's dates do not cover its "
                       f"{total_rows} draws) - its rows will be dated by position")
+        if draws is not None:
+            if isinstance(draws, list) and len(draws) == total_rows:
+                table["history_draws"] = list(draws)
+            else:
+                print(f"{dataset_name}: the {table_kind} table is saved without the digests of its draws (they do not cover its "
+                      f"{total_rows} draws) - it will be collected again at the next run")
         joblib.dump(table, meta_table_cache_path(path, dataset_name, table_kind))
     except Exception as e:
         print(f"Could not persist the {dataset_name} {table_kind}-table cache (continuing): {e}")
@@ -567,7 +613,7 @@ def _days_text(days, most=4):
 
 
 def load_meta_score_table(path, dataset_name, days_back, total_rows, bestParams, table_kind="score",
-                          model_names=None, tolerate_rows=0, dates=None, placement=None):
+                          model_names=None, tolerate_rows=0, dates=None, placement=None, draws=None):
     """
     Returns (results, model_names) sliced to the newest days_back days, or None.
 
@@ -587,6 +633,13 @@ def load_meta_score_table(path, dataset_name, days_back, total_rows, bestParams,
     its caller's record: "dated_by" ("date" or "position"), and for "date"
     the ISO days "appended" after the table's newest row and "inserted"
     before it.
+
+    `draws` (2027-01-02) are the digests of the history as loaded now
+    (history_draw_digests, total_rows of them). With them a table is returned
+    only when every draw it was collected on is the draw the data file holds
+    in that place - by date for the tolerant reader of a dated table, else by
+    position - and a table that stores no digests is refused. None: the
+    reader holds no draws, and nothing about them is checked.
     """
     cachePath = meta_table_cache_path(path, dataset_name, table_kind)
     if not os.path.exists(cachePath):
@@ -638,6 +691,28 @@ def load_meta_score_table(path, dataset_name, days_back, total_rows, bestParams,
         print(f"{dataset_name}: the cached score table was collected on another history of the same {total_rows} draws (row "
               f"{differs} of the history was {collected[differs]}, it is {current[differs]} now) - not reused")
         return None
+    # the draws themselves (2027-01-02, see above save_meta_score_table): after the count and the dates, so that the
+    # table holds no more draws than the data file and the placed positions are known
+    if draws is not None:
+        count = int(cache.get("total_rows") or 0)
+        stored = cache.get("history_draws")
+        verdict = "not used" if tolerant else "not reused"
+        if not (isinstance(draws, list) and len(draws) == total_rows):
+            print(f"{dataset_name}: the draws of the data file could not be read as its {total_rows} draws, so the cached "
+                  f"{table_kind} table cannot be held against them - {verdict}")
+            return None
+        if not (isinstance(stored, list) and len(stored) == count):
+            print(f"{dataset_name}: the cached {table_kind} table does not say which draws it was collected on (the writers "
+                  f"store that since 2 Jan 2027) - {verdict}")
+            return None
+        now_at = placed["positions"] if placed is not None else range(count)
+        differs = next((index for index, at in enumerate(now_at) if stored[index] != draws[at]), None)
+        if differs is not None:
+            day = collected[differs] if isinstance(collected, list) and differs < len(collected) else None
+            print(f"{dataset_name}: the cached {table_kind} table was collected on other draws than the data file holds (draw "
+                  f"{differs} of its history{f', {day},' if day else ''} is another draw now) - the table of another "
+                  f"history, {verdict}")
+            return None
     if cache.get("days", 0) < days_back or len(cache.get("results") or []) == 0:
         return None
     # The base-model SET, not just their parameters: a table collected before
@@ -945,13 +1020,15 @@ def train_meta_learner(dataset_name, game_cfg, path, days_back, lockbox_report=F
         print(f"No data found for {dataset_name}, skipping.")
         return
     dates = list(getattr(loader, "dates", []))
+    # which draws these are, for the cached table (2027-01-02: stored with it, and a table of other draws is refused)
+    draws = history_draw_digests(dataPath, total_rows)
 
     # a game shorter than the window (a week game) keeps a history floor rather than starting at row 0 (8 Oct 2026)
     start_index = meta_table_start_index(total_rows, days_back)
 
     cached = load_meta_score_table(path, dataset_name, days_back, total_rows, bestParams, table_kind,
                                    model_names=expected_model_names(dataPath, bestParams, is_positional=is_positional, game=dataset_name),
-                                   dates=dates)
+                                   dates=dates, draws=draws)
     if cached is not None:
         results, model_names = cached
     else:
@@ -995,7 +1072,7 @@ def train_meta_learner(dataset_name, game_cfg, path, days_back, lockbox_report=F
         )
         if results:
             save_meta_score_table(path, dataset_name, results, model_names, days_back, total_rows, bestParams, table_kind,
-                                  dates=dates)
+                                  dates=dates, draws=draws)
 
     if not results:
         print(f"No backtest rows produced for {dataset_name}, skipping.")
@@ -1263,14 +1340,19 @@ def _check_history(first, count, weekly=False):
     return days
 
 
-def _check_write_history(root, game, days, columns):
-    """One year file of a scratch game for the self-checks, newest first as the real files are: date;n;n;..."""
+def _check_write_history(root, game, days, columns, shift=0, last_shift=None):
+    """
+    One year file of a scratch game for the self-checks, newest first as the real files are: date;n;n;...
+    shift moves every number of every draw (another history on the same dates); last_shift moves the last column
+    alone, for a history that differs in its special number only.
+    """
     folder = os.path.join(root, "data", "trainingData", game)
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, f"{game}-gamedata-NL-2026.csv"), "w") as handle:
         handle.write("Datum;" + ";".join(f"Nummer {c + 1}" for c in range(columns)) + "\n")
         for i, day in sorted(enumerate(days), key=lambda item: item[1], reverse=True):
-            handle.write(f"{day:%Y-%m-%d};" + ";".join(str((i + c) % 9 + 1) for c in range(columns)) + "\n")
+            moved = [shift + (last_shift if last_shift is not None and c == columns - 1 else 0) for c in range(columns)]
+            handle.write(f"{day:%Y-%m-%d};" + ";".join(str((i + c + moved[c]) % 9 + 1) for c in range(columns)) + "\n")
     return folder
 
 
@@ -1282,6 +1364,8 @@ def _self_check():
     the writer; the same history; a draw appended (and a table refused after the count); a draw inserted (the 20 Dec case, by position and by date); two
     inserted and one appended; the tolerance; a date gone; the same count with another date; a date twice; a row
     without a place; the history floor; the market games' dates; and the trainer handing its dates to both sides.
+    Then (2027-01-02) the draws a table was collected on: the same dates with other draws, through the trainer and
+    reader by reader.
     """
     import contextlib
     import io
@@ -1507,8 +1591,110 @@ def _self_check():
             assert calls == [(6, 12), (6, 12)] and "collected on another history of the same 12 draws" in said.getvalue(), \
                 "the same count with another date: the trainer recollects"
             assert joblib.load(meta_table_cache_path(root, "lotto"))["history_dates"][3] == "2026-06-14"
+
+        # --- the draws a table was collected on (2027-01-02): the trainer stores their digests and hands them to the reader ---
+        # another history on the same calendar - the same twelve dates, other numbers - is collected itself; until that
+        # day it was handed the first one's table
+        with tempfile.TemporaryDirectory() as root:
+            def train():
+                said = io.StringIO()
+                with contextlib.redirect_stdout(said):
+                    train_meta_learner("lotto", cfg, root, 6, lockbox=whole)
+                return said.getvalue()
+
+            del calls[:]
+            folder = _check_write_history(root, "lotto", history, 7)
+            train()
+            table = joblib.load(meta_table_cache_path(root, "lotto"))
+            assert calls == [(6, 12)] and table["history_draws"] == history_draw_digests(folder, 12) and len(table["history_draws"]) == 12 \
+                and table["history_dates"] == iso, "the table says which draws it was collected on"
+            assert "reusing the cached base-model score table" in train() and calls == [(6, 12)], "the same draws: the table is reused"
+            _check_write_history(root, "lotto", history, 7)
+            train()
+            assert calls == [(6, 12)], "the same draws written again: still reused"
+            _check_write_history(root, "lotto", history, 7, shift=1)
+            said = train()
+            assert calls == [(6, 12)] * 2 and "collected on other draws than the data file holds (draw 0 of its history, 2026-06-03, is another draw now)" in said, \
+                f"the same dates, other draws: the trainer recollects ({calls}, {said[:300]})"
+            assert joblib.load(meta_table_cache_path(root, "lotto"))["history_draws"] == history_draw_digests(folder, 12) != table["history_draws"]
+            train()
+            assert calls == [(6, 12)] * 2, "and the second history's own table is reused"
+            _check_write_history(root, "lotto", history, 7, shift=1, last_shift=1)
+            train()
+            assert calls == [(6, 12)] * 3, "a history that differs in its special number alone is another history"
+            # a table of before that day stores no digests: collected again once, then reused
+            table = joblib.load(meta_table_cache_path(root, "lotto"))
+            joblib.dump({key: value for key, value in table.items() if key != "history_draws"}, meta_table_cache_path(root, "lotto"))
+            said = train()
+            assert calls == [(6, 12)] * 4 and "does not say which draws it was collected on" in said, (calls, said[:300])
+            train()
+            assert calls == [(6, 12)] * 4
+            # the control: a reader that hands in no draws, as every reader until that day, takes the table for the
+            # other history's - the dates are the same
+            _check_write_history(root, "lotto", history, 7, shift=3)
+            table = joblib.load(meta_table_cache_path(root, "lotto"))
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert load_meta_score_table(root, "lotto", 6, 12, table["base_params"], model_names=table["model_names"], dates=history) is not None, \
+                    "the control: without the draws the first history's table is reused for the second"
+                assert load_meta_score_table(root, "lotto", 6, 12, table["base_params"], model_names=table["model_names"], dates=history,
+                                             draws=history_draw_digests(folder, 12)) is None
+            assert history_draw_digests(folder, 11) == [] and history_draw_digests(os.path.join(root, "nowhere"), 12) == [], \
+                "a history that is not the caller's, or cannot be read, has no digests"
     finally:
         module.update(saved)
+
+    # --- the draws, reader by reader (2027-01-02): stand-in digests, one per draw of the twelve ----------------------------
+    with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as scratch:
+        digests = [f"{index:016x}" for index in range(12)]
+        save_meta_score_table(root, "lotto", table_rows(), names, 6, 12, params, dates=history, draws=digests)
+        assert joblib.load(meta_table_cache_path(root, "lotto"))["history_draws"] == digests
+
+        def read_draws(now, now_draws, tolerate=0, folder=root):
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                out = load_meta_score_table(folder, "lotto", 6, len(now), params, model_names=names, tolerate_rows=tolerate,
+                                            dates=now, draws=now_draws)
+            return (out[0] if out else None), said.getvalue()
+
+        def changed(at, inside=None):
+            inside = list(digests) if inside is None else list(inside)
+            return inside[:at] + ["f" * 16] + inside[at + 1:]
+
+        for tolerate in (0, 7):
+            verdict = "not used" if tolerate else "not reused"
+            assert read_draws(history, list(digests), tolerate)[0] == table_rows(), "the same draws: the table"
+            # draw 2 is not one of the table's rows; the base rows were fitted on it, so the table is another history's
+            rows, said = read_draws(history, changed(2), tolerate)
+            assert rows is None and f"(draw 2 of its history, {iso[2]}, is another draw now) - the table of another history, {verdict}" in said, said
+            assert read_draws(history, changed(11), tolerate)[0] is None, "the newest draw is another one"
+            rows, said = read_draws(history, [], tolerate)
+            assert rows is None and "could not be read as its 12 draws" in said and verdict in said, said
+            assert read_draws(history, None, tolerate)[0] == table_rows(), "a reader without draws reads the table as before"
+        # the tolerant reader: a draw appended, a draw inserted (placed by date), and the history without dates (by position)
+        appended = with_days("2026-07-15")
+        assert read_draws(appended, digests + ["a" * 16], 7)[0] == table_rows(), "a draw appended: every collected draw is still in its place"
+        assert read_draws(appended, changed(4, digests + ["a" * 16]), 7)[0] is None, "appended, and a collected draw is another one"
+        inserted = with_days("2026-06-30")                                      # before the table's third row
+        at = [iso_day(d) for d in inserted].index("2026-06-30")
+        rows, _ = read_draws(inserted, digests[:at] + ["b" * 16] + digests[at:], 7)
+        assert rows is not None and [r["index"] for r in rows] == [6, 7, 9, 10, 11, 12], "a draw inserted: the collected draws are found by their dates"
+        assert read_draws(inserted, changed(at + 1, digests[:at] + ["b" * 16] + digests[at:]), 7)[0] is None, "inserted, and the draw after it is another one"
+        assert read_draws(inserted, digests + ["b" * 16], 7)[0] is None, "the digests in the old order no longer match the dates"
+        numbered = list(range(13))                                              # no dates: the collected draws are the beginning
+        assert read_draws(numbered, digests + ["a" * 16], 7)[0] is not None and read_draws(numbered, changed(0, digests + ["a" * 16]), 7)[0] is None
+        # a table without digests: refused by a reader that holds the draws, read as before by one that does not
+        save_meta_score_table(scratch, "lotto", table_rows(), names, 6, 12, params, dates=history)
+        for tolerate in (0, 7):
+            rows, said = read_draws(history, list(digests), tolerate, folder=scratch)
+            assert rows is None and "does not say which draws it was collected on (the writers store that since 2 Jan 2027)" in said, said
+            assert read_draws(history, None, tolerate, folder=scratch)[0] == table_rows()
+        # the writer: digests that do not cover the history are not stored, and that is said
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            save_meta_score_table(scratch, "lotto", table_rows(), names, 6, 12, params, dates=history, draws=digests[:11])
+            save_meta_score_table(scratch, "pick3", table_rows(), names, 6, 12, params, dates=history, draws=[])
+        assert "history_draws" not in joblib.load(meta_table_cache_path(scratch, "lotto")) and "history_draws" not in joblib.load(meta_table_cache_path(scratch, "pick3"))
+        assert said.getvalue().count("saved without the digests of its draws") == 2, said.getvalue()
 
     # --- the format of 21 Dec 2026: a table of the base models' scores before the audit fixes is refused ---------------------
     with tempfile.TemporaryDirectory() as root:
@@ -1527,8 +1713,9 @@ def _self_check():
     _self_check_subset_copies()
     _self_check_calibration_flags()
     print("TrainMetaLearner self-check OK: the score tables carry their history's dates; a table without them is read as before; "
-          "an inserted draw no longer moves the lockbox, a removed or re-dated one refuses the table; a table written "
-          "before the scoring fixes of 21 Dec 2026 is refused; the logistic meta-learner is standardized, so a column at "
+          "an inserted draw no longer moves the lockbox, a removed or re-dated one refuses the table; a table says which "
+          "draws it was collected on, and another history on the same dates, or a table that does not say, is collected "
+          "again; a table written before the scoring fixes of 21 Dec 2026 is refused; the logistic meta-learner is standardized, so a column at "
           "Chronos' scale keeps its effect, and an older bare artifact still serves; keno writes out-of-sample copies "
           "whose training days precede every day KenoSubsetTuning ranks with them")
 

@@ -89,6 +89,9 @@ if current_dir not in sys.path:
     sys.path.append(current_dir)
 
 from Helpers import Helpers
+# what a data folder holds, as one short text (2027-01-02): part of a forecast's key, see _cache_key. The rule is
+# written once, beside the boosting rows' fit cache, which it was written for first.
+from BoostingBase import data_fingerprint
 
 helpers = Helpers()
 
@@ -140,6 +143,7 @@ class FoundationModel:
         self.revision = None             # the weights' revision, as the running worker reported it
         self._cache = {}
         self._cache_only = False         # precomputed: never start a worker
+        self._said_changed = False       # the one line about a data folder that changed under a precomputed cache
         self._owner_pid = os.getpid()    # who owns the worker handle
         self._creator_pid = os.getpid()  # who built this object
         # Belt and braces next to PR_SET_PDEATHSIG: a clean interpreter exit
@@ -364,8 +368,18 @@ class FoundationModel:
         game's scores whenever nobody cleared it in between (reproduced:
         eurodreams received lotto's 45 labels). precompute() and its callers
         keep handing the three numbers; the rest is added here.
+
+        The last element is the data folder's content (BoostingBase's
+        data_fingerprint, 2027-01-02). Until that day the path stood for the
+        draws: a model that lived through a change of the folder - a file
+        that grew, a second history written to the same path - answered with
+        the forecast of what the folder held before. One process per day and
+        a precomputed table read while the folder stands still never met it;
+        a harness that walks several origins or histories in one process
+        does. The read is 0.1-1 ms on the production folders.
         """
-        return (os.path.normpath(str(self.dataPath)), self.recent_draws, skipRows, skipLastColumns, specialColumnCount)
+        return (os.path.normpath(str(self.dataPath)), self.recent_draws, skipRows, skipLastColumns, specialColumnCount,
+                data_fingerprint(self.dataPath))
 
     def _categorical(self, positions):
         """
@@ -452,20 +466,30 @@ class FoundationModel:
             return [], None
         return slots, self._normalized(labels, means)
 
-    def _forecast(self, skipRows=0, skipLastColumns=0, specialColumnCount=0):
+    def _forecast(self, skipRows=0, skipLastColumns=0, specialColumnCount=0, _key=None):
         """
         Per-position label distributions for one point in time, cached per
-        (data path, context, skipRows, skipLastColumns, specialColumnCount)
+        (data path, context, skipRows, skipLastColumns, specialColumnCount,
+        the data folder's content - _cache_key)
         so run() and the two score_* methods share the day's requests - and
         so a precomputed run can answer from the same dictionary without a
         worker at all. A sorted set game's per-number scores are cached
-        beside them, under ("numbers",) + the same key.
+        beside them, under ("numbers",) + the same key. `_key` is that key
+        when the caller made it already (score_numbers: one reading of the
+        data folder for the slots and the per-number scores).
         """
-        key = self._cache_key(skipRows, skipLastColumns, specialColumnCount)
+        key = self._cache_key(skipRows, skipLastColumns, specialColumnCount) if _key is None else _key
         if key in self._cache:
             return self._cache[key]
         if self._cache_only:
-            return []                    # a day nobody precomputed: no signal, no spawn
+            # a day nobody precomputed: no signal, no spawn. When the day was precomputed and the folder holds other
+            # bytes now (2027-01-02), that is said once: every later day would be silent "no signal" otherwise.
+            if not self._said_changed and any(isinstance(held, tuple) and len(held) == len(key) and held[:-1] == key[:-1]
+                                              for held in self._cache):
+                self._said_changed = True
+                print(f"{self.NAME}: the data folder {key[0]} changed since its forecasts were precomputed - they are of "
+                      f"other draws and are not used: no scores from this row until it is precomputed again")
+            return []
 
         slots, numbers = self._read(skipRows, skipLastColumns, specialColumnCount)
         self._cache[key] = slots
@@ -529,10 +553,11 @@ class FoundationModel:
         of the range (see HOW A GAME IS READ). On the categorical reads (a
         positional game, a lone special number): the slots pooled, as before.
         """
-        slots = self._forecast(skipRows, skipLastColumns, specialColumnCount)
+        key = self._cache_key(skipRows, skipLastColumns, specialColumnCount)
+        slots = self._forecast(skipRows, skipLastColumns, specialColumnCount, _key=key)
         if not slots:
             return {}
-        numbers = self._cache.get(("numbers",) + self._cache_key(skipRows, skipLastColumns, specialColumnCount))
+        numbers = self._cache.get(("numbers",) + key)
         if numbers is not None:
             return dict(numbers)
         pooled = {}
@@ -674,6 +699,8 @@ def _self_check():
     game as its positions in the label read plus one inclusion indicator per number, and one game's forecast must
     never answer another game's question. The models themselves are measured by --worker-check.
     """
+    import contextlib
+    import io
     import random
     import tempfile
 
@@ -832,6 +859,67 @@ def _self_check():
         assert model.score_numbers(1, 1, 0) == {} and model.score_positions(1, 1, 0) == [] and len(model.asked) == asked, \
             "cache-only: another game gets no scores and the worker is not asked"
 
+        # --- 3b. a forecast knows which draws it was made from (2027-01-02, the folder's content in the key) ----------
+        #     two pick3 histories on one calendar, written to the same path one after the other, and a file that grows
+        same_path = os.path.join(root, "one-calendar", "pick3")
+        first_history = list(zip(*[_planted(rng, 300, digits, hot, 0.5) for hot in (1, 4, 6)]))
+        second_history = list(zip(*[_planted(rng, 300, digits, hot, 0.5) for hot in (8, 2, 9)]))
+
+        def fresh_ticket():
+            model = Stub()
+            model.setDataPath(same_path)
+            model.setSortedPrediction(False)
+            return model.run()[0]
+
+        _write_history(same_path, first_history)
+        model = Stub()
+        model.setDataPath(same_path)
+        model.setSortedPrediction(False)
+        ticket = model.run()[0]
+        asked = len(model.asked)
+        assert ticket == [1, 4, 6] and model.run()[0] == ticket and model.score_positions() and len(model.asked) == asked, \
+            "one day asked three times: one request"
+        _write_history(same_path, first_history)
+        assert model.run()[0] == ticket and len(model.asked) == asked, "the same draws written again: the cached forecast"
+        _write_history(same_path, second_history)
+        other = model.run()[0]
+        assert other == [8, 2, 9] == fresh_ticket() and len(model.asked) == asked + 1, \
+            f"another history on the same calendar is forecast itself, the same instance played {other}"
+        _write_history(same_path, first_history)
+        assert model.run()[0] == ticket and len(model.asked) == asked + 1, "the first history back: its own forecast, still held"
+        _write_history(same_path, list(first_history) + list(second_history[:200]))
+        grown = model.run()[0]
+        assert grown == fresh_ticket() and len(model.asked) == asked + 2, "the file grew: forecast again, as a fresh instance does"
+        #     the control: the key of before that day (no content in it) answers with the first history's forecast
+        reading = data_fingerprint
+        try:
+            globals()["data_fingerprint"] = lambda folder: None
+            _write_history(same_path, first_history)
+            stale = Stub()
+            stale.setDataPath(same_path)
+            stale.setSortedPrediction(False)
+            stale.run()
+            _write_history(same_path, second_history)
+            assert stale.run()[0] == [1, 4, 6] and len(stale.asked) == 1, "the control: without the content the old forecast is served"
+        finally:
+            globals()["data_fingerprint"] = reading
+        #     precomputed: the folder changed under it - no scores (never the other history's), said once; the old
+        #     bytes back, the precomputed forecasts answer again
+        _write_history(same_path, first_history)
+        model = Stub()
+        model.setDataPath(same_path)
+        model.setSortedPrediction(False)
+        assert model.precompute([(0, 0, 0), (1, 0, 0)]) == 2
+        asked = len(model.asked)
+        _write_history(same_path, second_history)
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            assert model.score_positions(0, 0, 0) == [] and model.score_numbers(1, 0, 0) == {} and model.run()[0] == []
+            assert model.score_positions(5, 0, 0) == [], "a day nobody precomputed: nothing, and nothing said about it"
+        assert said.getvalue().count("changed since its forecasts were precomputed") == 1 and len(model.asked) == asked, said.getvalue()
+        _write_history(same_path, first_history)
+        assert model.run()[0] == [1, 4, 6] and len(model.asked) == asked
+
         # a new context closes the running worker (it was started with the old one as its limit)
         class Handle:
             closed = False
@@ -847,7 +935,9 @@ def _self_check():
         assert model._worker is None and Handle.closed and model.recent_draws == 256
 
     print("FoundationModel self-check: OK (categories through indicators, every digit playable, set games ranked by "
-          "inclusion, a day read whole or not at all, the cache keyed by game and context)")
+          "inclusion, a day read whole or not at all, the cache keyed by game, context and the data folder's content: "
+          "another history on the same calendar and a grown file are forecast again, a precomputed cache says nothing "
+          "about other draws)")
 
 
 def _worker_check(names, quick=False):

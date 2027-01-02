@@ -575,7 +575,7 @@ A game is read in one of two ways, by what its columns are.
 - The quantile curve is anchored at the bounds of the game's own support (first label − 0.5, last label + 0.5) before interpolating, so tail mass is spread over the stretch it occupies and not folded onto the first and last label. The forecast of a 0/1 series is anchored at 0 and 1.
 - A label the window never held gets a small floor.
 - `foundationContext` (default 512) is the number of past draws either model is shown. Changing it closes the worker.
-- Both are thin subclasses of `FoundationModel`, which owns the worker, the cache and the ticket construction. They expose `run()`, `score_positions()` and `score_numbers()` like any other model, including the main/special split. A forecast is cached by data path, context and slice, so one game never answers for another.
+- Both are thin subclasses of `FoundationModel`, which owns the worker, the cache and the ticket construction. They expose `run()`, `score_positions()` and `score_numbers()` like any other model, including the main/special split. A forecast is cached by data path, context, slice and the content of the data folder, so one game never answers for another and one history never for another on the same path.
 - Categories: the most likely value per slot, in drawn order, duplicates allowed.
 - Set games: one distinct number per position, each slot's best value that is not used yet and lies above the previous pick. The number scores order the ticket and give the keno sub-selections, Lotto's extra numbers and the meta-learner's column.
 - Exact ties within a slot go to the value closest to the slot's own mean, then the lower value.

@@ -42,6 +42,7 @@ from HyperoptRLTicket import (design_points, drop_waiting, enqueue_design, reque
                               run_ranges, seed_average)
 from TrainMetaLearner import (
     build_training_table, load_meta_score_table, save_meta_score_table, meta_table_kind, meta_table_start_index,
+    history_draw_digests,
     build_positional_training_table, fit_position_models, evaluate_positional_holdout, positional_profit,
     positional_positions, POSITIONAL_CLASSES,
 )
@@ -420,9 +421,12 @@ def collect_score_table(dataset_name, game_cfg, path, days_back, lockbox=None, p
     # Shared with TrainMetaLearner.py (same cache helpers): whichever script
     # collects first persists the table, the other reuses it - see the cache
     # validity rules next to load_meta_score_table.
+    # which draws these are (2027-01-02): stored with a table this script collects and held against a cached one, as
+    # the trainer does - a table of another history on the same dates is collected again, not reused
+    draws = history_draw_digests(dataPath, total_rows)
     cached = load_meta_score_table(path, dataset_name, days_back, total_rows, bestParams, table_kind,
                                    model_names=expected_model_names(dataPath, bestParams, is_positional=is_positional, game=dataset_name),
-                                   dates=dates)
+                                   dates=dates, draws=draws)
     if cached is not None:
         results, model_names = cached
     else:
@@ -457,7 +461,7 @@ def collect_score_table(dataset_name, game_cfg, path, days_back, lockbox=None, p
         )
         if results:
             save_meta_score_table(path, dataset_name, results, model_names, days_back, total_rows, bestParams, table_kind,
-                                  dates=dates)
+                                  dates=dates, draws=draws)
 
     if not results:
         print(f"No backtest rows produced for {dataset_name}, skipping.")
@@ -1129,10 +1133,31 @@ def _self_check_table():
                 collect_score_table("pick3", cfg, root, 6, lockbox=box)
             assert calls == [(6, 12), (6, 12)] and "collected on another history of the same 12 draws" in said.getvalue(), said.getvalue()
             assert joblib.load(path)["history_dates"][3] == "2026-06-14"
+        # the draws (2027-01-02): the table this tuner writes says which draws it was collected on, and another history
+        # on the same twelve dates is collected itself - until that day it got the first history's table
+        with tempfile.TemporaryDirectory() as root:
+            del calls[:]
+            folder = _check_write_history(root, "pick3", history, 3)
+            with contextlib.redirect_stdout(io.StringIO()):
+                first = collect_score_table("pick3", cfg, root, 6, lockbox=box)
+                collect_score_table("pick3", cfg, root, 6, lockbox=box)
+            path = meta_table_cache_path(root, "pick3", "position")
+            assert calls == [(6, 12)] and joblib.load(path)["history_draws"] == history_draw_digests(folder, 12), "the same draws: collected once"
+            _check_write_history(root, "pick3", history, 3, shift=1)
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                second = collect_score_table("pick3", cfg, root, 6, lockbox=box)
+            assert calls == [(6, 12)] * 2 and "collected on other draws than the data file holds" in said.getvalue(), (calls, said.getvalue())
+            assert [iso_day(d) for d in second[4]] == [iso_day(d) for d in first[4]], "the two histories share their calendar"
+            assert joblib.load(path)["history_draws"] == history_draw_digests(folder, 12)
+            with contextlib.redirect_stdout(io.StringIO()):
+                collect_score_table("pick3", cfg, root, 6, lockbox=box)
+            assert calls == [(6, 12)] * 2, "and its own table is reused"
     finally:
         module.update(saved)
     print("HyperoptQuantum table self-check OK: the cached score table is written with the history's dates and recollected "
-          "when the history is another one of the same length")
+          "when the history is another one of the same length; it says which draws it was collected on, and another "
+          "history on the same dates is collected itself")
 
 
 def _self_check_split():

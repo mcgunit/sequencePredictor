@@ -248,7 +248,21 @@ def synthetic_row(rng, cfg, positional, trailing, special_count, skip_last):
         main = [int(v) for v in rng.integers(low, high + 1, size=cfg["draw_size"])]
     else:
         main = sorted(int(v) for v in rng.choice(range(low, high + 1), size=cfg["draw_size"], replace=False))
+    return main + synthetic_extra(rng, cfg, main, trailing, special_count, skip_last)
 
+
+def synthetic_extra(rng, cfg, main, trailing, special_count, skip_last):
+    """
+    The columns behind the main numbers of one fair draw: Lotto's bonus, then
+    the special number(s). Taken out of synthetic_row on 2 Jan 2027 so that a
+    history whose main numbers come from elsewhere (a planted history,
+    src/PlantedControl.write_history) gets its trailing columns from the one
+    fair generator there is and not from a second copy of the rules.
+    synthetic_row draws them through here in the same order as before, so
+    every seed gives the draws it always gave (the self-check holds seven
+    games against their values of before the change).
+    """
+    low, high = cfg["min"], cfg["max"]
     extra = []
     if skip_last > 0:
         # Lotto's bonus: same pool, never one of the six.
@@ -264,7 +278,123 @@ def synthetic_row(rng, cfg, positional, trailing, special_count, skip_last):
         else:
             lo, hi = specials[0]
             extra.append(int(rng.integers(lo, hi + 1)))
-    return main + extra
+    return extra
+
+
+# The seven lottery games, and the band a fair history's counts must stay in (2 Jan 2027): a chi-square between the
+# 0.1% and the 99.9% point of its distribution. Two-sided on purpose: counts that are too even (a generator that
+# walks through the numbers) are as unfair as counts that are too uneven.
+LOTTERY_GAMES = ("lotto", "euromillions", "eurodreams", "vikinglotto", "keno", "pick3", "jokerplus")
+FAIR_TAIL = 0.001
+
+
+def rule_faults(game, draws):
+    """
+    What breaks the game's drawing rule in `draws` (every column of the game's files, as control_draws gives them):
+    [(index, words), ...], empty for a legal history (2 Jan 2027). The rules a fair generator has to keep and a
+    written history has to carry: the game's number of columns; the main numbers inside the game's range; on a set
+    game all different and stored ascending, as the year files are; Lotto's bonus inside the range and never one
+    of the six; the special number(s) inside today's range (Helpers.special_rule_labels: stars 1-12, dream number
+    1-5, viking 1-5, sign 0-11) and Euromillions' two stars different, stored ascending. One fault per draw, the
+    first it meets.
+    """
+    cfg = GAME_CONFIG[game]
+    low, high, size = cfg["min"], cfg["max"], cfg["draw_size"]
+    skip_last, special_count = cfg["skip_last_columns"], cfg["special_column_count"]
+    positional = helpers.is_positional_game(game)
+    labels = set(int(v) for v in helpers.special_rule_labels(game)) if special_count else set()
+    faults = []
+    for index, draw in enumerate(draws):
+        row = [int(v) for v in draw]
+        main, bonus, special = row[:size], row[size:size + skip_last], row[size + skip_last:]
+        said = None
+        if len(row) != size + skip_last + special_count:
+            said = f"{len(row)} columns, the game has {size + skip_last + special_count}"
+        elif any(not low <= v <= high for v in main):
+            said = f"a main number outside {low}-{high}"
+        elif not positional and len(set(main)) != size:
+            said = "a main number twice"
+        elif not positional and main != sorted(main):
+            said = "the main numbers are not stored ascending"
+        elif any(not low <= v <= high for v in bonus):
+            said = f"a bonus outside {low}-{high}"
+        elif set(bonus) & set(main) or len(set(bonus)) != len(bonus):
+            said = "the bonus is one of the numbers drawn"
+        elif any(v not in labels for v in special):
+            said = f"a special number outside {min(labels)}-{max(labels)}"
+        elif special_count > 1 and len(set(special)) != special_count:
+            said = "a special number twice"
+        elif special_count > 1 and special != sorted(special):
+            said = "the special numbers are not stored ascending"
+        if said:
+            faults.append((index, said))
+    return faults
+
+
+def frequency_reading(game, draws):
+    """
+    How far the counts of `draws` lie from a fair draw's, per part of the row: {"main" | "bonus" | "special":
+    (chi-square, degrees of freedom)} (2 Jan 2027). A positional game: the digit counts of each position, summed
+    over the positions (positions x (K - 1) degrees). A set of k different numbers out of K: the counts of the K
+    numbers, times (K - 1) / (K - k) - numbers drawn without putting them back spread less than independent ones,
+    by exactly that factor - on K - 1 degrees; the two stars the same way. A value outside the range is not counted
+    here: rule_faults names it.
+    """
+    cfg = GAME_CONFIG[game]
+    low, high, size = cfg["min"], cfg["max"], cfg["draw_size"]
+    skip_last, special_count = cfg["skip_last_columns"], cfg["special_column_count"]
+    rows = np.asarray([[int(v) for v in draw] for draw in draws], dtype=int)
+    n = len(rows)
+
+    def chi(values, labels, drawn):
+        counts = np.array([int(np.sum(values == v)) for v in labels], dtype=float)
+        expected = n * drawn / len(labels)
+        return float(np.sum((counts - expected) ** 2 / expected)) * (len(labels) - 1) / (len(labels) - drawn), len(labels) - 1
+
+    numbers = list(range(low, high + 1))
+    reading = {}
+    if helpers.is_positional_game(game):
+        parts = [chi(rows[:, p], numbers, 1) for p in range(size)]
+        reading["main"] = (sum(stat for stat, _ in parts), sum(df for _, df in parts))
+    else:
+        reading["main"] = chi(rows[:, :size], numbers, size)
+    if skip_last:
+        reading["bonus"] = chi(rows[:, size:size + skip_last], numbers, skip_last)
+    if special_count:
+        reading["special"] = chi(rows[:, size + skip_last:size + skip_last + special_count],
+                                 sorted(int(v) for v in helpers.special_rule_labels(game)), special_count)
+    return reading
+
+
+def chi_square_band(df, tail=FAIR_TAIL):
+    """(low, high): the `tail` and 1 - `tail` points of a chi-square on df degrees of freedom."""
+    from scipy.stats import chi2
+    return float(chi2.ppf(tail, df)), float(chi2.ppf(1.0 - tail, df))
+
+
+def unfair_counts(game, draws, tail=FAIR_TAIL):
+    """The parts of frequency_reading outside the band: {part: (chi-square, low, high)}, empty for counts a fair draw gives."""
+    out = {}
+    for part, (stat, df) in frequency_reading(game, draws).items():
+        low, high = chi_square_band(df, tail)
+        if not low <= stat <= high:
+            out[part] = (round(stat, 1), round(low, 1), round(high, 1))
+    return out
+
+
+def repeat_share(game, draws=None):
+    """
+    How often a draw of a positional game shows a digit twice: counted on `draws` (the main digits), or - without
+    them - what digits drawn with replacement give, 1 - K! / ((K - k)! K^k): 0.28 on Pick3, 0.8488 on Joker+'s six.
+    """
+    cfg = GAME_CONFIG[game]
+    size, classes = cfg["draw_size"], cfg["max"] - cfg["min"] + 1
+    if draws is None:
+        different = 1.0
+        for taken in range(size):
+            different *= (classes - taken) / classes
+        return 1.0 - different
+    return float(np.mean([len(set(int(v) for v in draw[:size])) < size for draw in draws]))
 
 
 def control_market(game, mode, seed, recent=None, source=None, split=None):
@@ -507,6 +637,177 @@ def build_control_dataset(game, mode, seed, root=None, recent=None):
     return directory, len(rows)
 
 
+# What synthetic_row gave for seed 20270102 on its first 500 draws before its trailing columns moved into
+# synthetic_extra (2 Jan 2027, commit cd2c8578): the first 16 hex digits of the SHA-256 of the draws as JSON. A
+# change here is a change of every synthetic control history of that game, seed for seed - a series break to decide
+# on, never a side effect.
+_SYNTHETIC_BEFORE = {"lotto": "a0ed0ff092e865f6", "euromillions": "65a2915c532accae", "eurodreams": "84dd65dcb4835b12",
+                     "vikinglotto": "e11b1c5bb416b720", "keno": "dfc2eabb937dde88", "pick3": "e5f560bab271f7c6",
+                     "jokerplus": "6fda91d2c311e613"}
+
+
+def _self_check_fair_rules():
+    """
+    The rules of the fair generators, game by game (2 Jan 2027). Until then the self-check held the special ranges and
+    nothing else of a synthetic draw: a generator that drew a star twice, a bonus among the six or digits without
+    repeats would have passed, and every 'at chance' read against it would have been read against another game.
+    4,000 draws per game from one fixed seed:
+      - every draw legal (rule_faults): Euromillions' two stars different and inside 1-12, Lotto's bonus never one
+        of the six, Keno 20 different numbers of 1-70, the viking inside 1-5, the sign inside 0-11
+      - Pick3 and Joker+ digits come with replacement: a digit shows twice in a draw at the fair rate (0.28 and
+        0.8488), within 4 standard errors
+      - the counts of the main numbers, the bonus and the special numbers are a fair draw's: chi-square between
+        the 0.1% and the 99.9% point (FAIR_TAIL)
+      - every seed gives the draws it gave before synthetic_extra was taken out (_SYNTHETIC_BEFORE)
+    Each pin is shown to fail on the generator it guards against, built here.
+    """
+    import hashlib
+    import json
+    import math
+    assert set(LOTTERY_GAMES) == {g for g in GAME_CONFIG if not helpers.is_market_game(g)}, "the seven lottery games of the tuner's table"
+    count = 4000
+    fair = {}
+    for game in LOTTERY_GAMES:
+        cfg = GAME_CONFIG[game]
+        positional = helpers.is_positional_game(game)
+        skip_last, special_count, size = cfg["skip_last_columns"], cfg["special_column_count"], cfg["draw_size"]
+        trailing = trailing_ranges(game, [], cfg)
+        rng = np.random.default_rng(20270102)
+        rows = [synthetic_row(rng, cfg, positional, trailing, special_count, skip_last) for _ in range(count)]
+        fair[game] = rows
+        assert hashlib.sha256(json.dumps(rows[:500]).encode()).hexdigest()[:16] == _SYNTHETIC_BEFORE[game], f"{game}: a seed no longer gives the draws it gave"
+        # the trailing columns alone, behind main numbers that are given: the same generator, the same rules
+        again = np.random.default_rng(7)
+        behind = [synthetic_extra(again, cfg, row[:size], trailing, special_count, skip_last) for row in rows[:500]]
+        assert all(len(extra) == skip_last + special_count for extra in behind) and rule_faults(game, [row[:size] + extra for row, extra in zip(rows, behind)]) == [], game
+        assert rule_faults(game, rows) == [], (game, rule_faults(game, rows)[:3])
+        assert unfair_counts(game, rows) == {}, (game, unfair_counts(game, rows))
+        reading = frequency_reading(game, rows)
+        assert set(reading) == {"main"} | ({"bonus"} if skip_last else set()) | ({"special"} if special_count else set()), (game, sorted(reading))
+        values = np.array(rows)
+        assert values[:, :size].min() == cfg["min"] and values[:, :size].max() == cfg["max"], f"{game}: both ends of the range are drawn"
+        if special_count:
+            labels = [int(v) for v in helpers.special_rule_labels(game)]
+            assert sorted(set(values[:, -special_count:].ravel().tolist())) == labels, f"{game}: every special value of today's range is drawn, none outside"
+        if positional:
+            expected, seen = repeat_share(game), repeat_share(game, rows)
+            assert abs(seen - expected) < 4 * math.sqrt(expected * (1 - expected) / count), (game, seen, expected)
+    assert abs(repeat_share("pick3") - 0.28) < 1e-12 and abs(repeat_share("jokerplus") - 0.8488) < 1e-12
+    assert chi_square_band(44)[0] < 44 < chi_square_band(44)[1] and abs(chi_square_band(1, 0.05)[1] - 3.841) < 0.001
+    # the ranges by name, as the rules state them
+    em, lotto, keno, viking, joker = (np.array(fair[g]) for g in ("euromillions", "lotto", "keno", "vikinglotto", "jokerplus"))
+    assert em.shape == (count, 7) and (em[:, 5] < em[:, 6]).all() and em[:, 5:].min() == 1 and em[:, 5:].max() == 12
+    assert lotto.shape == (count, 7) and all(row[6] not in row[:6] and 1 <= row[6] <= 45 for row in lotto.tolist())
+    assert keno.shape == (count, 20) and all(len(set(row)) == 20 for row in keno.tolist()) and keno.min() == 1 and keno.max() == 70
+    assert set(viking[:, 6].tolist()) == {1, 2, 3, 4, 5} and set(joker[:, 6].tolist()) == set(range(12)) and joker[:, :6].max() == 9
+    assert set(np.array(fair["eurodreams"])[:, 6].tolist()) == {1, 2, 3, 4, 5}
+    # a synthetic history carries today's special range on every date, also before the special era began (the
+    # caveat at the top): the range does not come from the dates or the rows it is given
+    old_rows = [("2012-05-04", ["1", "2", "3", "4", "5", "2", "9"])]
+    assert trailing_ranges("euromillions", old_rows, GAME_CONFIG["euromillions"]) == [(1, 12), (1, 12)]
+    assert trailing_ranges("vikinglotto", [("2020-01-01", ["1", "2", "3", "4", "5", "6", "8"])], GAME_CONFIG["vikinglotto"]) == [(1, 5)]
+
+    # --- each pin fails on the generator it guards against ---
+    def broken(game, change):
+        rows = [list(row) for row in fair[game]]
+        change(rows[17])
+        return rule_faults(game, rows)
+
+    def put(index, value):
+        return lambda row: row.__setitem__(index, value(row) if callable(value) else value)
+    for game, change, words in (
+            ("euromillions", put(6, lambda row: row[5]), "a special number twice"),                     # a star drawn twice
+            ("euromillions", put(6, 13), "a special number outside 1-12"),
+            ("euromillions", lambda row: row.__setitem__(slice(5, 7), [9, 4]), "the special numbers are not stored ascending"),
+            ("lotto", put(6, lambda row: row[2]), "the bonus is one of the numbers drawn"),
+            ("lotto", put(6, 46), "a bonus outside 1-45"),
+            ("lotto", put(5, lambda row: row[4]), "a main number twice"),
+            ("keno", put(19, lambda row: row[18]), "a main number twice"),
+            ("keno", put(19, 71), "a main number outside 1-70"),                                        # the 1-80 game of before 2008
+            ("keno", lambda row: row.pop(), "19 columns, the game has 20"),
+            ("keno", lambda row: row.__setitem__(slice(0, 2), [row[1], row[0]]), "the main numbers are not stored ascending"),
+            ("vikinglotto", put(6, 6), "a special number outside 1-5"),                                 # the viking of before 9 June 2021
+            ("eurodreams", put(6, 0), "a special number outside 1-5"),
+            ("jokerplus", put(6, 12), "a special number outside 0-11"),
+            ("jokerplus", put(0, 10), "a main number outside 0-9"),
+            ("pick3", put(2, -1), "a main number outside 0-9")):
+        assert broken(game, change) == [(17, words)], (game, words, broken(game, change))
+    # the synthetic viking as it was drawn until 21 Dec 2026, from the range the history shows (1-8): not today's game
+    old_viking = np.random.default_rng(3)
+    drawn = [synthetic_row(old_viking, GAME_CONFIG["vikinglotto"], False, [(1, 8)], 1, 0) for _ in range(200)]
+    assert rule_faults("vikinglotto", drawn) and {words for _, words in rule_faults("vikinglotto", drawn)} == {"a special number outside 1-5"}
+    # digits drawn WITHOUT replacement: every draw is legal and every digit as frequent as it should be - only the
+    # repeats say it, there are none
+    for game in ("pick3", "jokerplus"):
+        cfg = GAME_CONFIG[game]
+        no_repeat = np.random.default_rng(5)
+        rows = [[int(v) for v in no_repeat.choice(10, size=cfg["draw_size"], replace=False)] + ([int(no_repeat.integers(0, 12))] if game == "jokerplus" else [])
+                for _ in range(count)]
+        expected = repeat_share(game)
+        assert rule_faults(game, rows) == [] and repeat_share(game, rows) == 0.0
+        assert abs(repeat_share(game, rows) - expected) > 4 * math.sqrt(expected * (1 - expected) / count), game
+    # counts that are not a fair draw's: Lotto with 45 left out (the 6-of-42 game's kind of fault), a number drawn half
+    # again as often, and counts that are too even (every number in turn)
+    rng = np.random.default_rng(9)
+    short_pool = [sorted(int(v) for v in rng.choice(range(1, 45), size=6, replace=False)) + [45] for _ in range(count)]
+    assert "main" in unfair_counts("lotto", short_pool) and "bonus" in unfair_counts("lotto", short_pool)
+    weights = np.ones(45)
+    weights[6] = 1.5
+    tilted = [sorted(int(v) + 1 for v in rng.choice(45, size=6, replace=False, p=weights / weights.sum())) for _ in range(count)]
+    tilted = [row + [next(n for n in range(1, 46) if n not in row)] for row in tilted]
+    assert rule_faults("lotto", tilted) == [] and "main" in unfair_counts("lotto", tilted), frequency_reading("lotto", tilted)
+    in_turn = [[(t + p) % 10 for p in range(3)] for t in range(count)]
+    assert rule_faults("pick3", in_turn) == [] and unfair_counts("pick3", in_turn)["main"][0] < chi_square_band(27)[0], "too even is outside the band too"
+    tilted_star = [row[:5] + sorted(int(v) + 1 for v in rng.choice(12, size=2, replace=False, p=np.array([2.0] + [1.0] * 11) / 13.0)) for row in fair["euromillions"]]
+    assert rule_faults("euromillions", tilted_star) == [] and set(unfair_counts("euromillions", tilted_star)) == {"special"}
+    # the factor for numbers drawn without putting them back: on Keno (20 of 70) the plain chi-square of a fair history
+    # averages 50, below its 69 degrees - unscaled, the band would sit 19 too high, a fair history would read nearer
+    # to 'too even' than it is and a real tilt would partly hide
+    whole = frequency_reading("keno", fair["keno"])["main"][0]
+    plain = whole * (70 - 20) / (70 - 1)
+    assert plain < whole and abs(plain - 50) < 25, plain
+    # ... one history cannot show the factor (this one reads 42.6 unscaled, inside the band of 38.3 to 111.1), so it is
+    # held on the mean over the 20 blocks of 200 draws (2 Jan 2027): 69 with the factor, within 4 standard errors
+    # (sqrt(2 x 69 / 20) = 2.6 each); 50 without it, more than 4 of them away
+    blocks = [frequency_reading("keno", fair["keno"][start:start + 200])["main"][0] for start in range(0, count, 200)]
+    spread = math.sqrt(2 * 69 / len(blocks))
+    assert len(blocks) == 20 and abs(np.mean(blocks) - 69) < 4 * spread, np.mean(blocks)
+    assert abs(np.mean(blocks) * (70 - 20) / (70 - 1) - 69) > 4 * spread, "without the factor the blocks average near 50"
+
+    # --- through the year files: a written fair history is a source the controls read as they read the real draws ---
+    import tempfile
+    try:
+        from src import PlantedControl as planted
+    except ImportError:  # run from src/
+        import PlantedControl as planted
+    global training_path
+    real_training_path = training_path
+    with tempfile.TemporaryDirectory() as tmp:
+        training_path = lambda game: os.path.join(tmp, game)     # noqa: E731 - read_real_rows reads it by name
+        try:
+            for game in LOTTERY_GAMES:
+                cfg = GAME_CONFIG[game]
+                shape = dict(planted.SPECIAL_SHAPES[game]) if game in planted.SPECIAL_SHAPES else dict(planted.SHAPES[game])
+                history = planted.planted_history(shape, "null", 0.0, 21, 300)
+                planted.write_history(os.path.join(tmp, game), history, shape)
+                dates, real = control_draws(game, "real", 0)
+                width = cfg["draw_size"] + cfg["skip_last_columns"] + cfg["special_column_count"]
+                assert len(real) == 300 and dates == [day.isoformat() for day in planted.history_days(300, shape)], (game, len(real))
+                assert all(len(row) == width for row in real) and main_numbers(game, real) == [[int(v) for v in row] for row in history], game
+                assert rule_faults(game, real) == [], (game, rule_faults(game, real)[:3])
+                s_dates, synthetic = control_draws(game, "synthetic", 4)
+                assert s_dates == dates and rule_faults(game, synthetic) == [] and synthetic != real, game
+                assert control_draws(game, "synthetic", 4)[1] == synthetic and control_draws(game, "synthetic", 5)[1] != synthetic
+                _, shuffled = control_draws(game, "shuffled", 4)
+                assert sorted(shuffled) == sorted(real) and shuffled != real and rule_faults(game, shuffled) == [], game
+                # the main numbers alone, as the year files were written until 2 Jan 2027: not the game's row
+                planted.write_history(os.path.join(tmp, game), history, shape, complete=False)
+                bare = control_draws(game, "real", 0)[1]
+                assert bool(rule_faults(game, bare)) == (game not in ("pick3", "keno")), (game, rule_faults(game, bare)[:1])
+        finally:
+            training_path = real_training_path
+
+
 if __name__ == "__main__":
     # Self-check on a temporary market (no real data touched): the synthetic
     # control is a random walk with the real volatility and equiprobable bins,
@@ -708,9 +1009,12 @@ if __name__ == "__main__":
     for seed in range(20):
         viking_order = shuffled_order("vikinglotto", viking_dates, np.random.default_rng(seed))
         assert sorted(viking_order[:3]) == [0, 1, 2] and sorted(viking_order[3:]) == [3, 4, 5, 6], viking_order
+    _self_check_fair_rules()
     print("ControlHistories self-check OK: a market's synthetic control is a matched random walk with equiprobable bins and no "
           "volatility clustering, its shuffled control reorders whole days of returns and its bins are their causal re-cut "
           "(for Q2 inside two parts of the window, never across), "
           "both carry their returns file; "
           "lotto's controls start at the 6-of-45 game; synthetic specials follow today's rules (vikings 1-5); a shuffled "
-          "lottery control reorders whole rows inside each special-rule era (Euromillions stars, VikingLotto viking)")
+          "lottery control reorders whole rows inside each special-rule era (Euromillions stars, VikingLotto viking); the fair "
+          "generators of the seven lottery games keep the game's rules and draw every number as often as a fair draw does "
+          "(4,000 draws each, chi-square inside the 0.1%-99.9% band), seed for seed what they drew before")

@@ -2,6 +2,50 @@
 
 What was decided, built, fixed, measured and found in this project, by date, newest first. The other pages describe how the software works now; this page records how it came to be that way. Each entry names the page that documents its subject. Figures in an entry are the figures of that day.
 
+## 2 January 2027
+
+Built in the development checkout on this date; not live. No page changed.
+
+### The research programme: P0 to P2 in full before the self-learning benchmark
+
+*Pages: [roadmap](roadmap.md), [research](research.md)*
+
+**Decided.** The priorities P0 (trust the measurements), P1 (method fidelity) and P2 (calibrated conclusions) are finished in full before anything of P3 (the self-learning benchmark) is built, a small Pick3-only version included. A benchmark that rests on scoring and controls that are not yet verified can show learning that is not there.
+
+**Found.** The state on 31 December 2026, read line by line against the code by four readers and four checkers: the exit conditions of P0, P1 and P2 are met in part, P3 is not started. A second reading on this date asked one question: what in the code as it stands could make a replay of the selecting pipeline over planted and fair histories report learning, or a discovery on a fair history, that is not there. Four readers, a checker for each and one reader for what all of them missed: 60 findings, 46 confirmed as stated, 14 narrowed, none refuted, and 19 more from the checkers and the last reader. Every reader and checker belongs to the build itself; none of this is an independent review. The kinds:
+
+- **Stored state without the identity of its history.** The cached score table of the meta-learners, the boosting rows' fit cache, the foundation rows' forecast cache, the Keno sub-selection's day table, the stored deep-learning weights and the day files are found by game name, path or date. Two synthetic histories of one game share one calendar, so the second is handed what was made on the first.
+- **The wall clock.** The gate dates its records, and the daily run stamps its tickets, with the time of the run. In a replay of dated history every ticket is late, no ticket is live, the row test has nothing to read and the forward score of a served set never appears: a fair history would pass because nothing could be found at all.
+- **Scoring that differs between arms.** See the scoring fixture below.
+- **The gate.** A reference that cannot be scored blocks nothing. The false-replacement level of an untuned row is 0 to 3.5% a run at eight design points and 5 to 12% at two in stand-in runs, not one figure. The RL and quantum tuners do not hand the gate the number of design points, so lost trials lower the margin: about 14% false replacements with one scored trial left, in a stand-in run at a margin of one standard error. The tuning control on fair histories runs the search and never the gate.
+- **The synthetic history writer.** See below.
+
+About two fifths of the findings (32 of 79) are conditions for the benchmark itself (seeds, folders, what is registered beforehand) and not defects of today's code.
+
+### First round of P0: pins and guards
+
+*Pages: [scoring](scoring.md#the-scoring-fixture), [tuning](tuning.md), [research](research.md), [models](models.md), [operations](operations.md#testing)*
+
+Nothing in this round changes a served ticket or a published figure.
+
+**Built.**
+
+- **No row reads a later draw** (`src/NoFutureCheck.py`, new). On made-up histories (400 Pick3 draws, 230 Lotto draws, four days each), for every statistical and boosting row of `ModelFactory.build_models`, the Backtester's three baselines and the loader: the ticket, the raw scores and the draws read for a day are the same from the full folder with `skipRows`, from a folder cut before that day and from a folder whose later draws are rewritten. Four toy rows that leak in four ways must be caught. Two recorded exceptions are held to their measured counts: the loader with a window in years shows a day read through `skipRows` fewer draws than the cut folder does, and the boosting tuner's fit per seven draws, counted from the newest draw, is not the cut folder's fit. Neither reads a later draw. The deep-learning, quantum, foundation, Council, meta-learner, vote, RL and market rows are named as not covered.
+- **The synthetic history writer** (`PlantedControl.write_history`). It removes the game's own year files before it writes: until now a history cut at an origin kept the later years' files and the loader read them (855 draws loaded where 500 were written). It writes every column of the game: until now the main numbers only, so that the game's own column cut took the last main number on Lotto and Joker+. `upto` cuts a history on the dates it has in the whole history. The planted control's own files are byte for byte as before (`control_folder`).
+- **Rule pins of the fair generators** (`src/ControlHistories.py`): two different stars, Lotto's bonus outside the six, Keno 20 different numbers of 1 to 70, repeats on Pick3 and Joker+ at the fair rate, and the counts of 4,000 synthetic draws per game. No rule is broken; the generators give the same draws seed for seed.
+- **Caches know their draws.** The score table stores one digest per draw (`history_draws`); the trainer, the quantum tuner and the Sunday feature control refuse a table of other draws or without digests. The boosting and foundation caches and the Keno day table carry a digest of the data folder's files in their key; the daily run's artifact cache is keyed on path, time and size.
+- **The scoring fixture** (`test/fixtures/scoring.json`, `src/ScoringFixture.py`, `test/scoring.test.js`): 85 hand-computed cases, twelve Python scorers and four functions of `draws.js`. The Backtester reads Pick3 and Keno from a folder name too (`Helpers.game_of`).
+
+**Found by the fixture.** Every legal ticket is scored alike by all sixteen scorers, prize tables, stakes, Joker+ runs, Keno sizes and Lotto's nine included, except for the recorded entries: three Pick3 counts that are shared digits (the Backtester's `_hits`, the *matched* of a deep-learning backtest, the day files' `match_count`) and the pages' *membership* that counts cells; Joker+ in the ensemble tuner; a draw without a ticket; tickets that are not legal or of another era; a ticket without its special numbers. Also recorded: the game's name in the month count and the ensemble tuner, and two properties (the Pick3 triple's stake, the Joker+ baselines without a sign). No scorer's answer on a production game name was changed: these are definitions to decide.
+
+**Found on the side.** 33 EuroMillions draws of 2004 (13 February to 1 October) stand in the year file in drawn order, not ascending, stars included; every other year looked at is sorted.
+
+**Checked.** Each lane by a second reader who undid the fix in a copy and ran the new checks: the pins that passed on the old behaviour were repaired, four regression pins excepted (among them the ticket comparison of the no-future check, which did not see a frequency row reading one draw too far; it now compares the draws read). `npm test` steps: 119, none failed.
+
+**After deploy.** The eleven cached score tables carry no digests and are collected again at the first trainer or quantum-tuner run, which a new draw forces anyway. A retrain that collects every table takes about 6.4 hours (Keno's table 4.0). A deploy between the quantum tuner and the trainer of one night costs that a second time. The Sunday feature control skips a game until its table is rewritten: a deploy between a Saturday retrain and the end of that Sunday's controls leaves the feature control without a game, and the job ends with status 1 (NOTHING WRITTEN). The tables a quantum hyperopt left on a worker are collected again at the first run there.
+
+**Open.** The definitions the fixture lists; the loader's window and the boosting tuner's fit cadence; the gate (unscorable reference, level per number of design points, design count from the RL and quantum tuners); a clock that a replay can set; the deep-learning weights and the day files, still found by game name and date; the readers of stored tickets without a bound at the newest draw; the Keno profit of a history named by its folder in the statistical and boosting tuners and the null control; the special numbers' range per era in the synthetic histories; the 2004 rows; the records of findings and the replay on the real record that P0 asks for.
+
 ## 31 December 2026
 
 The build of this date went live at 00:37. No changed page has been seen in a browser.

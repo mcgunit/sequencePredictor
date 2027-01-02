@@ -40,6 +40,40 @@ def ticket_read(prefix, game):
     return None if str(prefix).endswith("Ml") or helpers.is_positional_game(str(game or "").lower()) else TICKET_READ
 
 
+def data_fingerprint(dataPath):
+    """
+    What a data folder holds, as one short text (2027-01-02): the name, the length and the bytes of every *.csv in
+    it, names in order - the files Helpers.load_data reads. None when the folder cannot be read.
+
+    It is the part of a fit's key that says WHICH DRAWS the fit was made from. Until that day the boosting rows keyed
+    a fit on the data path, skipRows, the columns and the hyperparameters, the foundation rows' forecasts on the path,
+    the context and the three numbers, and the Keno sub-selection day table on the game's name: one process that saw
+    a file grow, or a second history written to the same path, was served the first fit (reproduced: a pick3 file
+    grown from 120 to 160 draws, the same instance played the 120-draw ticket, a fresh one another). Production runs
+    one process per day and a rebuild moves skipRows per day, so neither was affected; a harness that walks several
+    origins or histories in one process is.
+
+    The bytes, not the row count and the newest draw date: two histories on one calendar (a planted one and its fair
+    twin, src/PlantedControl) have the same count and the same dates. And the files, not the loaded array
+    (src/Markov.py fingerprints that one, it has it in hand): a key is asked for before anything is loaded, a hit
+    must not cost a load, and this read is 0.1-1 ms on the production folders against a parse of every date. With
+    skipRows, the columns and years_back in the key beside it, the loaded slice follows from these bytes.
+    src/BacktestPin.fingerprint hashes the same bytes up to a date, per line, and refuses a row whose date it cannot
+    read, which the loader skips: not used here for that reason.
+    """
+    try:
+        names = sorted(name for name in os.listdir(dataPath) if name.endswith(".csv"))
+        digest = hashlib.blake2b(digest_size=16)
+        for name in names:
+            with open(os.path.join(dataPath, name), "rb") as handle:
+                data = handle.read()
+            label = name.encode("utf-8")
+            digest.update(b"%d:" % len(label) + label + b"%d:" % len(data) + data)
+        return digest.hexdigest()
+    except (OSError, TypeError, ValueError):
+        return None
+
+
 # Maps a bestParams/Optuna key suffix to the setter that consumes it, and the
 # default used when the key is absent. Shared by Predictor.py (reading tuned
 # values out of bestParams_<game>.json) and HyperoptBoost.py (writing them in
@@ -422,19 +456,30 @@ class BoostingPredictorBase:
         return max(1, min(self.n_previous_draws, len(draws) - 1))
 
     # --- FIT CACHE ---
-    def _fit_signature(self, skipRows, skipLastColumns, specialColumnCount, years_back):
+    _UNREAD = object()      # "no fingerprint handed in": None is an answer of its own (a folder that cannot be read)
+
+    def _fit_signature(self, skipRows, skipLastColumns, specialColumnCount, years_back, data=_UNREAD):
         """
         Everything that changes what a fit produces: the data slice plus every
         training hyperparameter. Excludes top_k / sorted_prediction / the
         subset knobs, which only affect how an existing fit is read out. Any
         setter call that matters invalidates the cache by changing this key -
         nothing to remember to invalidate by hand.
+
+        The last element is the data folder's content (data_fingerprint,
+        2027-01-02): the path and skipRows name a slice, not the draws in it,
+        and an instance that outlived a change of the file served the old fit.
+        `data` is that fingerprint when the caller has just read it
+        (_ensure_fitted reads it once per request); read here otherwise. It is
+        the last element so that the places of the others stay (skipRows is
+        the third, the self-check reads it there).
         """
         return (
             type(self).__name__, self.dataPath, skipRows, skipLastColumns, specialColumnCount, years_back,
             self.n_previous_draws, self.n_estimators, self.max_depth, self.learning_rate,
             self.subsample, self.colsample_bytree, self.min_child_weight, self.reg_lambda, self.border_count,
             self.num_threads,
+            data_fingerprint(self.dataPath) if data is self._UNREAD else data,
         )
 
     # Every attribute fit() derives from its data. Snapshot/restore as a unit:
@@ -450,12 +495,13 @@ class BoostingPredictorBase:
         for name, value in snapshot.items():
             setattr(self, name, value)
 
-    def _day_draws(self, skipRows, skipLastColumns, specialColumnCount, years_back):
+    def _day_draws(self, skipRows, skipLastColumns, specialColumnCount, years_back, data=_UNREAD):
         """
         The draws before one day. Cached per day because run()/score_numbers()/score_positions() are called back to
-        back for the same day.
+        back for the same day. Keyed on the data folder's content too (2027-01-02, see _fit_signature).
         """
-        dayKey = (self.dataPath, skipRows, skipLastColumns, specialColumnCount, years_back)
+        dayKey = (self.dataPath, skipRows, skipLastColumns, specialColumnCount, years_back,
+                  data_fingerprint(self.dataPath) if data is self._UNREAD else data)
         if self._day_key != dayKey or self._day_state is None:
             dayNumbers, _ = self.load_numbers(
                 skipRows=skipRows, skipLastColumns=skipLastColumns,
@@ -473,17 +519,22 @@ class BoostingPredictorBase:
         Unlike the statistical models - whose fit is a cheap frequency count -
         refitting a boosted ensemble is the model's entire cost.
         """
+        # What the data folder holds right now, read once for this request (2027-01-02): part of the fit's key and of
+        # the day's, so a file that grew, or another history under the same path, is fitted again. While the folder
+        # stays as it is - one day's run, a rebuild day after day - it is one constant and every key hits where it did.
+        data = data_fingerprint(self.dataPath)
+
         # Block-aligned fit slice (see setRefitEvery): skipRows 1..k -> k,
         # k+1..2k -> 2k, ... ; skipRows 0 (today) and k == 1 are unchanged.
         k = self.refit_every
         if k > 1 and self.refit_anchored:
             # counted from the oldest draw: the draws before this day alone say where its block starts
-            before = len(self._day_draws(skipRows, skipLastColumns, specialColumnCount, years_back))
+            before = len(self._day_draws(skipRows, skipLastColumns, specialColumnCount, years_back, data))
             fitSkip = skipRows + (before % k if before >= 2 * k else 0)
         else:
             fitSkip = skipRows if (k <= 1 or skipRows <= 0) else ((skipRows + k - 1) // k) * k
 
-        key = self._fit_signature(fitSkip, skipLastColumns, specialColumnCount, years_back)
+        key = self._fit_signature(fitSkip, skipLastColumns, specialColumnCount, years_back, data)
         cached = self._fit_cache.get(key)
         if cached is None:
             numbers, unique_labels = self.load_numbers(
@@ -500,6 +551,11 @@ class BoostingPredictorBase:
             # range's 1-5 differ - restoring only the models decodes with the
             # wrong table).
             cached = (draws, window, self._fit_snapshot())
+            # fits of what this folder held before are of no use once it holds something else (2027-01-02): dropped,
+            # so that training_check, which reads every fit in the cache, reads fits of the present data only
+            for held in [held for held in self._fit_cache
+                         if isinstance(held, tuple) and len(held) == len(key) and held[1] == key[1] and held[-1] != key[-1]]:
+                del self._fit_cache[held]
             if len(self._fit_cache) >= self._fit_cache_limit:
                 self._fit_cache.pop(next(iter(self._fit_cache)))
             self._fit_cache[key] = cached
@@ -516,7 +572,7 @@ class BoostingPredictorBase:
 
         # The fit came from an older block: the prediction features must still
         # come from THIS day's draws (the window ends the draw before the day).
-        dayDraws = self._day_draws(skipRows, skipLastColumns, specialColumnCount, years_back)
+        dayDraws = self._day_draws(skipRows, skipLastColumns, specialColumnCount, years_back, data)
         if len(dayDraws) == 0:
             return None
         return dayDraws, self._fit_state[1]
@@ -1347,6 +1403,89 @@ def _self_check():
     assert blocks(62, False)[0] != blocks(63, False)[0], "the control: from the newest draw one more draw moves the blocks"
     assert all(0 <= day - trained < 7 for total in (62, 63) for day, trained in blocks(total, False)[0].items())
 
+    # 2d. a fit knows which draws it was made from (2027-01-02, data_fingerprint in the fit's key and the day's). The
+    #     finding's own experiment, on real files: a pick3 file grows from 120 to 160 draws under one instance, which
+    #     must fit again and play what a fresh instance plays. Then the other two cases: the same files written again
+    #     are the same fit, and another history on the same calendar (same dates, same count, other draws) is not.
+    #     The history leans on 7 in its first 120 draws and on 2 after, so the two fits play another first digit.
+    import datetime
+    import tempfile
+    lean = random.Random(20270102)
+    digits = [[(7 if lean.random() < 0.6 else lean.randint(0, 9)) if day < 120 else (2 if lean.random() < 0.9 else lean.randint(0, 9)),
+               lean.randint(0, 9), lean.randint(0, 9)] for day in range(160)]
+    twin = [[lean.randint(0, 9), 5 if lean.random() < 0.9 else lean.randint(0, 9), lean.randint(0, 9)] for _ in range(160)]
+
+    def write_digits(folder, draws):
+        os.makedirs(folder, exist_ok=True)
+        first = datetime.date(2026, 1, 1)
+        rows = [f"{first + datetime.timedelta(days=day):%Y-%m-%d};" + ";".join(str(value) for value in draw) for day, draw in enumerate(draws)]
+        with open(os.path.join(folder, "pick3-gamedata-NL-2026.csv"), "w", encoding="utf-8") as handle:
+            handle.write("Datum;Nummer 1;Nummer 2;Nummer 3\n" + "\n".join(reversed(rows)) + "\n")     # newest first, as the real files
+
+    def counted(folder):
+        model, fitted = small(XGBoostPredictor, setEstimators=12, setPreviousDraws=3), []
+        model.setDataPath(folder)
+        model.setSortedPrediction(False)
+        fit = model.fit
+        model.fit = lambda draws, unique_labels=None: fitted.append(len(draws)) or fit(draws, unique_labels=unique_labels)
+        return model, fitted
+
+    with tempfile.TemporaryDirectory() as scratch:
+        folder = os.path.join(scratch, "pick3")
+        assert base.data_fingerprint(folder) is None, "a folder that is not there has no fingerprint"
+        write_digits(folder, digits[:120])
+        at_120 = base.data_fingerprint(folder)
+        model, fitted = counted(folder)
+        old_ticket = model.run()[0]
+        assert model.run()[0] == old_ticket and model.score_numbers() and model.score_positions() and fitted == [120], \
+            f"one day, asked four times: one fit ({fitted})"
+        write_digits(folder, digits[:120])
+        assert base.data_fingerprint(folder) == at_120 and model.run()[0] == old_ticket and fitted == [120], \
+            "the same draws written again: the same fingerprint, the fit is reused"
+        write_digits(folder, digits)
+        assert base.data_fingerprint(folder) != at_120
+        grown = model.run()[0]
+        fresh = counted(folder)[0].run()[0]
+        assert fitted == [120, 160] and grown == fresh and grown != old_ticket, \
+            f"the file grew from 120 to 160 draws: the same instance fits again and plays the fresh instance's ticket ({fitted}, {grown}, {fresh}, {old_ticket})"
+        assert model.run(skipRows=40)[0] == old_ticket and fitted == [120, 160, 120], "and 40 draws back it is the first history again, by a fit of its own"
+        assert model.training_check() is not None and sorted(len(held[0]) for held in model._fit_cache.values()) == [120, 160]
+        write_digits(folder, twin)
+        other = model.run()[0]
+        assert fitted == [120, 160, 120, 160] and other == counted(folder)[0].run()[0] and other != grown, \
+            f"another history on the same calendar: the same dates and count, another fit ({fitted}, {other}, {grown})"
+        assert all(held[-1] == base.data_fingerprint(folder) for held in model._fit_cache), "the first history's fits left the cache with it"
+        #   the control: the key of before that day (no fingerprint in it) serves the 120-draw fit for 160 draws
+        write_digits(folder, digits[:120])
+        stale, stale_fits = counted(folder)
+        reading, base.data_fingerprint = base.data_fingerprint, lambda folder: None
+        try:
+            stale.run()
+            write_digits(folder, digits)
+            assert stale.run()[0] == old_ticket != fresh and stale_fits == [120], "the control: without the fingerprint the old fit is served"
+        finally:
+            base.data_fingerprint = reading
+        #   the day's own draws are keyed the same way (2027-01-02, review of that day: nothing above failed with the
+        #   folder's content taken out of the day's key alone). With refit blocks the fit is an older block's and the
+        #   window is read from the day's draws, which are cached per day. Two histories on one calendar whose first
+        #   digit is the one before it plus one, five apart: three days back the same instance must play the second
+        #   history's next digit, as a fresh instance does - with the day's key as it was it played the first one's.
+        step = [[day % 10, lean.randint(0, 9), lean.randint(0, 9)] for day in range(120)]
+        apart = [[(day + 5) % 10, lean.randint(0, 9), lean.randint(0, 9)] for day in range(120)]
+
+        def in_blocks():
+            model = counted(folder)[0]
+            model.setRefitEvery(7)
+            return model
+
+        write_digits(folder, step)
+        model = in_blocks()
+        assert model.run(skipRows=3)[0][0] == step[117][0] == 7, "the check needs a row that reads the rule off the day's window"
+        write_digits(folder, apart)
+        moved = model.run(skipRows=3)[0]
+        assert moved == in_blocks().run(skipRows=3)[0] and moved[0] == apart[117][0] == 2, \
+            f"another history on the same calendar, refit blocks: the window is the day's draws of what the folder holds now ({moved})"
+
     # 3. the subset knobs are read when sub-selections are asked for (keno), and only then
     asked = []
     original = base.helpers.generate_subset_from_scores
@@ -1547,7 +1686,9 @@ def _self_check():
           "byte, in their order, a failed one is raised and OpenMP's settings stay; training_check tells a fit "
           "that knows its draws from one that does not, in either range; a per-position row's ticket on a set game is the "
           "head of its inclusion scores and each position's own pick on a positional one; refit blocks counted from the "
-          f"oldest draw stay when draws come in; the planted control passes a row that sees the rule (edge {seen['cells'][0]['edge']}) "
+          "oldest draw stay when draws come in; a fit is keyed on the data folder's content (a file grown from 120 to 160 "
+          "draws is fitted again and plays a fresh instance's ticket, the same draws are reused, another history on the "
+          f"same calendar is not); the planted control passes a row that sees the rule (edge {seen['cells'][0]['edge']}) "
           f"and calls one that cannot blind (edge {flat['cells'][0]['edge']})")
 
 

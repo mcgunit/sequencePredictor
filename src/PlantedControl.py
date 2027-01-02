@@ -27,6 +27,10 @@ What this is. A reusable instrument:
       Each (plant, strength, seed) is one child process, so nothing of TensorFlow stays in the caller.
   summary() / label()  pass or fail per strength, the weakest strength seen, and the words the pages show:
       'blind at these settings' when the strongest plant fails.
+  write_history()    a history as the game's year files, for anything that reads a folder the way the pipeline does
+      (2 Jan 2027): the folder's own year files go first, every column of the game is there (fair bonus and special
+      numbers behind main numbers that come alone), and `upto` cuts a history at an origin without moving a date.
+      The control's own runs keep the files they always had (control_folder).
 
 The rule (decided 2026-12-22). A cell - one plant at one strength - passes when the learning check reads 'learns' on
 the last day in at least two thirds of the seeds (2 of 3). The ladder runs the lag-1 plant at rho 0.5, then 0.2,
@@ -344,25 +348,128 @@ def successor(shape, plant, last):
     return [(v + 1) % int(s["classes"]) + int(s["first"]) for v in values]
 
 
-def write_history(folder, draws, shape, end=None):
-    """The history as the game's year files (Datum;Nummer 1;..., newest first), the last draw dated `end`."""
+# The last draw of a history written without `end`
+LAST_DAY = datetime.date(2026, 12, 21)
+# The trailing column a game's year files carry that is no special number: Lotto's bonus, drawn from the numbers left
+# after the six and cut off again by the game's own column cut (GAME_CONFIG skip_last_columns) (2 Jan 2027)
+BONUS_COLUMNS = {"lotto": ("Bonus",)}
+
+
+def game_columns(game):
+    """(the main numbers of a draw, the names of the columns behind them) in the year files of a lottery game, None
+    for a name that is no game's (2 Jan 2027). Read from the shapes, so there is one table; the self-check holds it
+    against the tuner's GAME_CONFIG and the real files' headers."""
+    if game in SPECIAL_SHAPES:
+        return int(SPECIAL_SHAPES[game]["positions"]), tuple(SPECIAL_SHAPES[game]["columns"])
+    if game in SHAPES and SHAPES[game].get("name") == game:
+        return int(SHAPES[game]["positions"]), tuple(BONUS_COLUMNS.get(game, ()))
+    return None
+
+
+def history_days(count, shape, end=None):
+    """The dates of a history of `count` draws in a shape, oldest first, the last one `end` (2 Jan 2027: taken out of
+    write_history, which dates its files with it as before). A replay reads the date of an origin here: draw t of a
+    history written whole is history_days(len(history), shape)[t], also in a file cut with `upto`."""
     s = dict(SHAPES[shape]) if isinstance(shape, str) else dict(shape)
-    os.makedirs(folder, exist_ok=True)
-    end = end or datetime.date(2026, 12, 21)
+    end = end or LAST_DAY
+    return [end - datetime.timedelta(days=int(round((count - 1 - t) * float(s.get("every", 1))))) for t in range(count)]
+
+
+def _fair_trailing(game, mains, seed=None):
+    """
+    The fair columns behind the main numbers of `mains` (oldest first), one list per draw: the bonus and the special
+    numbers under the game's rules of today, drawn by the controls' own generator (src/ControlHistories.synthetic_extra,
+    with its ranges - trailing_ranges: today's special range on every date, as the synthetic control has it). One
+    generator per history, drawn draw after draw from the oldest on, so the first N draws of a history get the same
+    columns whether the history is written whole or cut. Without `seed` it is taken from the first draw: a history
+    then always gets the same columns, and two histories only share them when they start with the same draw (give
+    the history's own seed when that matters).
+    """
+    import numpy as np
+    try:
+        from src import ControlHistories as fair        # loaded only here: it brings the loader and the tuner's table
+    except ImportError:  # run from src/
+        import ControlHistories as fair
+    cfg = fair.GAME_CONFIG[game]
+    skip_last, special_count = int(cfg["skip_last_columns"]), int(cfg["special_column_count"])
+    trailing = fair.trailing_ranges(game, [], cfg)
+    rng = np.random.default_rng([20270102, skip_last, special_count] + ([int(seed)] if seed is not None else [int(v) for v in mains[0]]))
+    return [fair.synthetic_extra(rng, cfg, [int(v) for v in main], trailing, special_count, skip_last) for main in mains]
+
+
+def write_history(folder, draws, shape, end=None, complete=True, upto=None, seed=None):
+    """
+    The history as the game's year files (Datum;Nummer 1;..., newest first), the last draw dated `end`.
+
+    The folder's year files of this game are removed first (2 Jan 2027): '<name>-gamedata-NL-*.csv' and nothing
+    else. Until then a file of a year the new history does not reach stayed, and the loader - which reads every
+    .csv of the folder - gave a history cut at an origin the draws after that origin (900 draws, then their first
+    500: 855 loaded, 355 of them later than the origin) and a fair history the years of the planted one before it.
+
+    complete (2 Jan 2027, the default): every column the game's own files have. Main numbers alone get the
+    missing columns behind them, fair under today's rules (_fair_trailing: Lotto's bonus, the stars, the dream
+    number, the viking, Joker+'s sign as its code; `seed` is theirs). The pipeline reads a game with the game's own
+    column cut: on files of main numbers alone that cut took the LAST MAIN NUMBER(S) without a word - the highest
+    one on Lotto, digit six on Joker+ (read as the sign), the last two on EuroMillions and the last one on
+    EuroDreams and Vikinglotto, where the load of the special numbers then raised. A history that already carries
+    the columns (the plant 'special') is written as it is; Pick3 and Keno have no such column and come out as
+    before, byte for byte. A width that is neither is refused, and so is a shape that is not the game's own (joker6
+    under Pick3's name). A refused call leaves the folder as it was.
+    complete=False writes the draws as given, as every history was written until then. The control's own runs ask
+    for it: they read the folder without the game's cut (_child), and their records must not move.
+
+    upto: only the first `upto` draws, dated as in the whole history. The way to cut a history at an origin: given
+    a shorter list instead, the last draw kept is dated `end` (or 21 Dec 2026), every origin gets the same newest
+    date, and on a shape with half days between draws (3.5) an odd cut moves older draws by a day.
+    """
+    s = dict(SHAPES[shape]) if isinstance(shape, str) else dict(shape)
+    name = s.get("name", "pick3")
     n = len(draws)
+    kept = n if upto is None else int(upto)
+    if not 1 <= kept <= n:
+        raise ValueError(f"upto {upto} is not a draw count of a history of {n}")
+    days = history_days(n, s, end)
+    width = len(draws[0])
+    added = None
+    if complete:
+        columns = game_columns(name)
+        if columns is None or columns[0] != int(s["positions"]):
+            raise ValueError(f"{name} with {s['positions']} main numbers is not a game's own shape: complete=False writes the draws as given")
+        main, special = columns
+        if width == main and special:
+            added = _fair_trailing(name, [draws[t] for t in range(kept)], seed)
+        elif width != main + len(special):
+            raise ValueError(f"{width} columns are neither the {main} main numbers of {name} nor its {main + len(special)} columns")
+    else:
+        # the special columns behind the main ones, named as in the game's own files (2026-12-29)
+        special = tuple(s["columns"]) if width == int(s["positions"]) + int(s.get("specials") or 0) and s.get("specials") else ()
+        main = width - len(special)
+    os.makedirs(folder, exist_ok=True)
+    for stale in os.listdir(folder):
+        if stale.startswith(f"{name}-gamedata-NL-") and stale.endswith(".csv"):
+            os.remove(os.path.join(folder, stale))
     rows = {}
-    for t in range(n):
-        day = end - datetime.timedelta(days=int(round((n - 1 - t) * float(s.get("every", 1)))))
-        rows.setdefault(day.year, []).append((day, draws[t]))
-    # the special columns behind the main ones, named as in the game's own files (2026-12-29)
-    special = tuple(s["columns"]) if len(draws[0]) == int(s["positions"]) + int(s.get("specials") or 0) and s.get("specials") else ()
-    header = "Datum;" + ";".join([f"Nummer {i + 1}" for i in range(len(draws[0]) - len(special))] + list(special))
+    for t in range(kept):
+        rows.setdefault(days[t].year, []).append((days[t], list(draws[t]) + (added[t] if added else [])))
+    header = "Datum;" + ";".join([f"Nummer {i + 1}" for i in range(main)] + list(special))
     for year, entries in rows.items():
-        with open(os.path.join(folder, f"{s.get('name', 'pick3')}-gamedata-NL-{year}.csv"), "w") as handle:
+        with open(os.path.join(folder, f"{name}-gamedata-NL-{year}.csv"), "w") as handle:
             handle.write(header + "\n")
             for day, values in reversed(entries):
                 handle.write(f"{day.isoformat()};" + ";".join(str(int(v)) for v in values) + "\n")
     return folder
+
+
+def control_folder(work, draws, shape):
+    """
+    The year files a control run trains on, under `work`. The folder carries the game's name: the loader reads the
+    label range by it (Helpers.get_unique_labels). The draws are written as given (2 Jan 2027, complete=False): the
+    row reads the folder without the game's column cut (_child: run(name, 0)), so the files hold the plant's own
+    columns and nothing else - as in every control recorded so far, whose verdicts must not move. The self-check
+    holds these files against the writer of before, byte for byte, on every shape.
+    """
+    s = dict(SHAPES[shape]) if isinstance(shape, str) else dict(shape)
+    return write_history(os.path.join(work, s.get("name", "pick3")), draws, s, complete=False)
 
 
 # --- the configuration ----------------------------------------------------------------------------------------------
@@ -490,8 +597,7 @@ def _child(spec_path):
         shape = spec["shape"]
         s = dict(SHAPES[shape]) if isinstance(shape, str) else dict(shape)
         draws = planted_history(s, spec["plant"], spec["rho"], spec["seed"], spec.get("draws"))
-        # the folder carries the game's name: the loader reads the label range by it (Helpers.get_unique_labels)
-        data = write_history(os.path.join(spec["work"], s.get("name", "pick3")), draws, s)
+        data = control_folder(spec["work"], draws, s)
         weights = os.path.join(spec["work"], "weights")
         os.makedirs(weights, exist_ok=True)
         model.setDataPath(data)
@@ -1175,7 +1281,7 @@ def _self_check():
             with open(os.path.join(folder, f"{game}-gamedata-NL-2026.csv")) as handle:
                 lines = handle.read().splitlines()
             assert lines[0] == "Datum;" + ";".join([f"Nummer {i + 1}" for i in range(main)] + list(s["columns"])) and len(lines[1].split(";")) == 1 + main + count, lines[:2]
-            write_history(folder, planted_history(dict(s), "null", 0.0, 1, draws=30), s)       # without its special columns: as before
+            write_history(folder, planted_history(dict(s), "null", 0.0, 1, draws=30), s, complete=False)       # without its special columns, as given: as before
             with open(os.path.join(folder, f"{game}-gamedata-NL-2026.csv")) as handle:
                 assert handle.readline() == "Datum;" + ";".join(f"Nummer {i + 1}" for i in range(main)) + "\n"
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "Helpers.py")) as handle:
@@ -1498,9 +1604,276 @@ def _self_check():
     for case in (("lotto", "lotto6", list(SEEDS), DAYS, EPOCHS, 0), ("pick3", "pick3", [1], DAYS, EPOCHS, 0), ("pick3", "pick3", [1, 1, 1], DAYS, EPOCHS, 0),
                  ("pick3", "pick3", list(SEEDS), 1, EPOCHS, 0), ("pick3", "pick3", list(SEEDS), DAYS, 5, 0), ("pick3", "pick3", list(SEEDS), DAYS, EPOCHS, 10)):
         assert short_schedule(*case), case
+    _self_check_writer()
     _self_check_game()
     _self_check_boosting_row()
     print("PlantedControl self-check OK")
+
+
+def _write_history_before(folder, draws, shape, end=None):
+    """write_history as it stood until 2 Jan 2027, statement for statement, for the self-check alone: what the new one must
+    still write byte for byte where nothing was wrong, and the behaviour its pins have to fail on."""
+    s = dict(SHAPES[shape]) if isinstance(shape, str) else dict(shape)
+    os.makedirs(folder, exist_ok=True)
+    end = end or datetime.date(2026, 12, 21)
+    n = len(draws)
+    rows = {}
+    for t in range(n):
+        day = end - datetime.timedelta(days=int(round((n - 1 - t) * float(s.get("every", 1)))))
+        rows.setdefault(day.year, []).append((day, draws[t]))
+    special = tuple(s["columns"]) if len(draws[0]) == int(s["positions"]) + int(s.get("specials") or 0) and s.get("specials") else ()
+    header = "Datum;" + ";".join([f"Nummer {i + 1}" for i in range(len(draws[0]) - len(special))] + list(special))
+    for year, entries in rows.items():
+        with open(os.path.join(folder, f"{s.get('name', 'pick3')}-gamedata-NL-{year}.csv"), "w") as handle:
+            handle.write(header + "\n")
+            for day, values in reversed(entries):
+                handle.write(f"{day.isoformat()};" + ";".join(str(int(v)) for v in values) + "\n")
+    return folder
+
+
+def _self_check_writer():
+    """
+    The writer of the year files (2 Jan 2027), read back through the pipeline's own loader (Helpers.load_data, with
+    the column cut the tuners, the controls and the Backtester give it). The loader and the tuner's table are loaded
+    here, inside the check: no TensorFlow comes with them.
+      - the folder's own year files go before a history is written: a history cut at an origin, and a shorter fair
+        history after a planted one, load as exactly what was written (the writer of before loads 855 and 1,380 draws)
+      - a cut with `upto` keeps every draw on the date it has in the whole history
+      - Pick3 and Keno come out byte for byte as before; written as given (the control's own runs) every shape does
+      - each of the seven lottery games loads with its own number of main numbers, legal under the game's rules,
+        a fair history with counts a fair draw gives (chi-square inside the 0.1%-99.9% band, ControlHistories
+        FAIR_TAIL); the files of before lose the last main number on five of them
+    """
+    import numpy as np
+    try:
+        from src import ControlHistories as fair
+        from src.Helpers import Helpers
+    except ImportError:  # run from src/
+        import ControlHistories as fair
+        from Helpers import Helpers
+    loader = Helpers()
+
+    def loaded(folder, cut=0, special=0):
+        """(the dates, the numbers) the loader gives for a folder, oldest first; its own prints are not this check's"""
+        with contextlib.redirect_stdout(io.StringIO()):
+            numbers = loader.load_data(folder, skipLastColumns=cut, specialColumnCount=special)[5]
+        return [day.date() for day in loader.last_loaded_dates], np.asarray(numbers)
+
+    def files(folder):
+        found = {}
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name), "rb") as handle:
+                found[name] = handle.read()
+        return found
+
+    def refused(call):
+        try:
+            call()
+        except ValueError:
+            return True
+        return False
+
+    # one table for the columns of a game's files: the tuner's own counts, and the headers of the real year files
+    headers = {"lotto": "Datum;Nummer 1;Nummer 2;Nummer 3;Nummer 4;Nummer 5;Nummer 6;Bonus",
+               "euromillions": "Datum;Nummer 1;Nummer 2;Nummer 3;Nummer 4;Nummer 5;Ster 1;Ster 2",
+               "eurodreams": "Datum;Nummer 1;Nummer 2;Nummer 3;Nummer 4;Nummer 5;Nummer 6;DreamNumber",
+               "vikinglotto": "Datum;Nummer 1;Nummer 2;Nummer 3;Nummer 4;Nummer 5;Nummer 6;Viking",
+               "keno": "Datum;" + ";".join(f"Nummer {i + 1}" for i in range(20)), "pick3": "Datum;Nummer 1;Nummer 2;Nummer 3",
+               "jokerplus": "Datum;Nummer 1;Nummer 2;Nummer 3;Nummer 4;Nummer 5;Nummer 6;Sterrenbeeld"}
+    assert set(headers) == set(fair.LOTTERY_GAMES)
+    for game in fair.LOTTERY_GAMES:
+        cfg = fair.GAME_CONFIG[game]
+        main, behind = game_columns(game)
+        assert main == cfg["draw_size"] and len(behind) == cfg["skip_last_columns"] + cfg["special_column_count"], game
+        assert "Datum;" + ";".join([f"Nummer {i + 1}" for i in range(main)] + list(behind)) == headers[game], game
+    assert game_columns("joker6") is None and game_columns("lotto6") is None and game_columns("crypto") is None
+
+    with tempfile.TemporaryDirectory() as tmp:
+        # --- the folder is emptied of the game's own year files, and of nothing else ---
+        folder = os.path.join(tmp, "stale", "pick3")
+        before = os.path.join(tmp, "before", "pick3")
+        full = planted_history("pick3", "lag1", 0.5, seed=900002, draws=900)
+        origin = LAST_DAY - datetime.timedelta(days=400)
+        for write, target in ((write_history, folder), (_write_history_before, before)):
+            write(target, full, "pick3")
+            write(target, full[:500], "pick3", end=origin)
+        dates, numbers = loaded(folder)
+        assert np.array_equal(numbers, full[:500]) and dates[-1] == origin and len(dates) == 500, (len(dates), dates[-1])
+        assert sorted(os.listdir(folder)) == ["pick3-gamedata-NL-2024.csv", "pick3-gamedata-NL-2025.csv"], sorted(os.listdir(folder))
+        # ... the writer of before left the 2026 file of the whole history: the draws the origin is scored on
+        dates, numbers = loaded(before)
+        assert len(dates) == 855 and dates[-1] == LAST_DAY and sum(day > origin for day in dates) == 355, (len(dates), dates[-1])
+        assert "pick3-gamedata-NL-2026.csv" in os.listdir(before) and np.array_equal(numbers[500:], full[-355:])
+        # a planted history, then a shorter fair one: the fair one and nothing of the planted years
+        planted, null = planted_history("pick3", "lag1", 0.5, seed=900002, draws=1500), planted_history("pick3", "null", 0.0, seed=900003, draws=600)
+        for write, target in ((write_history, folder), (_write_history_before, before)):
+            write(target, planted, "pick3")
+            write(target, null, "pick3")
+        dates, numbers = loaded(folder)
+        assert np.array_equal(numbers, null) and dates == history_days(600, "pick3"), len(dates)
+        assert len(loaded(before)[0]) == 1380, "the writer of before: the fair history with 780 planted draws under it"
+        # nothing else goes: another game's files, a file of another kind, a folder beside them
+        for name in ("keno-gamedata-NL-2019.csv", "vikinglotto-gamedata-NL-2019.csv", "pick3-returns.tsv", "pick3-gamedata-NL-2019.csv.bak"):
+            with open(os.path.join(folder, name), "w") as handle:
+                handle.write("kept\n")
+        os.makedirs(os.path.join(folder, "weights"))
+        write_history(folder, full[:30], "pick3")
+        assert sorted(os.listdir(folder)) == ["keno-gamedata-NL-2019.csv", "pick3-gamedata-NL-2019.csv.bak", "pick3-gamedata-NL-2026.csv", "pick3-returns.tsv",
+                                              "vikinglotto-gamedata-NL-2019.csv", "weights"], sorted(os.listdir(folder))
+        lotto_folder = os.path.join(tmp, "stale", "lotto")
+        for name in ("vikinglotto-gamedata-NL-2019.csv", "lotto-gamedata-NL-2019.csv"):
+            os.makedirs(lotto_folder, exist_ok=True)
+            with open(os.path.join(lotto_folder, name), "w") as handle:
+                handle.write("stale\n")
+        write_history(lotto_folder, planted_history("lotto", "null", 0.0, 1, draws=20), "lotto")
+        assert sorted(os.listdir(lotto_folder)) == ["lotto-gamedata-NL-2026.csv", "vikinglotto-gamedata-NL-2019.csv"], "Lotto's files go, Vikinglotto's are another game's"
+
+        # --- a history cut at an origin keeps its calendar (upto) ---
+        days = history_days(900, "pick3")
+        assert days[-1] == LAST_DAY and days[499] == origin and history_days(3, "pick3", end=origin)[-1] == origin
+        cut = os.path.join(tmp, "cut", "pick3")
+        write_history(cut, full, "pick3", upto=500)
+        dates, numbers = loaded(cut)
+        assert dates == days[:500] and np.array_equal(numbers, full[:500]), dates[-1]
+        write_history(cut, full[:500], "pick3")                  # a shorter list without `end`: re-dated to the last day
+        assert loaded(cut)[0][-1] == LAST_DAY and loaded(cut)[0] != days[:500]
+        # on a shape with half days between draws a shorter list moves older draws by a day even with the right
+        # `end`, whenever an odd number of draws is cut off; upto does not
+        whole = history_days(1040, "lotto")
+        assert history_days(500, "lotto", end=whole[499]) == whole[:500]
+        moved = sum(a != b for a, b in zip(history_days(501, "lotto", end=whole[500]), whole[:501]))
+        assert moved == 250, moved
+        lotto = planted_history("lotto", "lag1", 0.5, seed=3)
+        cut = os.path.join(tmp, "cut", "lotto")
+        write_history(cut, lotto, "lotto")
+        whole_dates, whole_rows = loaded(cut)
+        assert whole_dates == whole and whole_rows.shape == (1040, 7)
+        write_history(cut, lotto, "lotto", upto=501)
+        dates, rows = loaded(cut)
+        assert dates == whole[:501] and np.array_equal(rows, whole_rows[:501]), "the first draws of a cut history are the whole history's, bonus and date included"
+        assert np.array_equal(loaded(cut, cut=1)[1], lotto[:501])
+        write_history(cut, lotto[:501], "lotto", end=whole[500])
+        assert np.array_equal(loaded(cut)[1], whole_rows[:501]) and loaded(cut)[0] != whole[:501], "the same draws and bonus, on other dates"
+        kept_files = files(cut)
+        assert refused(lambda: write_history(cut, lotto, "lotto", upto=0)) and refused(lambda: write_history(cut, lotto, "lotto", upto=1041))
+        assert refused(lambda: write_history(cut, lotto[:, :5], "lotto")) and files(cut) == kept_files, "a refused call leaves the folder as it was"
+
+        # --- byte for byte as before: Pick3 and Keno always, every shape when written as given ---
+        a, b = os.path.join(tmp, "same", "new"), os.path.join(tmp, "same", "old")
+        compared = 0
+        for shape, plant, rho, seed, count, end in (("pick3", "lag1", 0.5, 1, None, None), ("pick3", "null", 0.0, 2, 800, None), ("pick3", "cross", 0.2, 3, None, None),
+                                                    ("pick3", "lag5", 0.5, 4, 1200, datetime.date(2025, 3, 2)), ("keno", "lag1", 0.5, 1, None, None),
+                                                    ("keno", "null", 0.0, 7, 900, datetime.date(2024, 2, 29)), ("keno", "lag1", 0.2, 3, 400, None)):
+            history = planted_history(shape, plant, rho, seed, count)
+            for given in ({}, {"complete": False}):
+                shutil.rmtree(os.path.join(tmp, "same"), ignore_errors=True)
+                write_history(a, history, shape, end=end, **given)
+                _write_history_before(b, history, shape, end=end)
+                assert files(a) == files(b) and len(files(a)) >= 2, (shape, plant, seed, given)
+                compared += 1
+        # ... the control's own runs (control_folder, what _child trains on): every shape they are run on
+        import inspect
+        assert "control_folder(" in inspect.getsource(_child) and "write_history(" not in inspect.getsource(_child), "the control's child writes through control_folder"
+        for shape in SHAPES:
+            for plant in ("lag1", "null"):
+                shutil.rmtree(os.path.join(tmp, "same"), ignore_errors=True)
+                history = planted_history(shape, plant, 0.5, 2, 300)
+                written = control_folder(a, history, shape)
+                assert written == os.path.join(a, SHAPES[shape]["name"])
+                _write_history_before(b, history, shape)
+                assert files(written) == files(b), (shape, plant)
+                compared += 1
+        for game, s in SPECIAL_SHAPES.items():
+            for history in (planted_history(game, SPECIAL, 0.5, 1, 300), planted_history(dict(s), "null", 0.0, 1, 300)):
+                shutil.rmtree(os.path.join(tmp, "same"), ignore_errors=True)
+                written = control_folder(a, history, dict(s))
+                _write_history_before(b, history, s)
+                assert files(written) == files(b) and written == os.path.join(a, game), game
+                compared += 1
+            # a history that carries its special columns is complete already: the same files either way
+            shutil.rmtree(os.path.join(tmp, "same"), ignore_errors=True)
+            write_history(a, planted_history(game, SPECIAL, 0.5, 1, 300), s)
+            _write_history_before(b, planted_history(game, SPECIAL, 0.5, 1, 300), s)
+            assert files(a) == files(b), game
+        assert compared == 14 + 2 * len(SHAPES) + 2 * len(SPECIAL_SHAPES)
+        # not a game's own shape, or a width that is neither the main numbers nor the whole row: refused, not guessed
+        assert refused(lambda: write_history(a, planted_history("joker6", "null", 0.0, 1, 50), "joker6"))
+        assert refused(lambda: write_history(a, planted_history("lotto", "null", 0.0, 1, 50)[:, :5], "lotto"))
+        assert refused(lambda: write_history(a, planted_history("pick3", "null", 0.0, 1, 50), {**SHAPES["pick3"], "name": "crypto"}))
+
+        # --- the seven games through the loader, with each game's own column cut ---
+        for game in fair.LOTTERY_GAMES:
+            cfg = fair.GAME_CONFIG[game]
+            size, skip_last, special_count = cfg["draw_size"], cfg["skip_last_columns"], cfg["special_column_count"]
+            main_cut = special_count if special_count > 0 else skip_last          # the main-number load of the Backtester
+            behind = skip_last + special_count
+            shape = dict(SPECIAL_SHAPES[game]) if game in SPECIAL_SHAPES else dict(SHAPES[game])
+            folder = os.path.join(tmp, "games", game)
+            # a fair history at the shape's own size, a planted one at 600 draws at most (the loader parses every date)
+            for plant, rho, seed, count in (("null", 0.0, 11, shape["draws"]), ("lag1", 0.5, 12, min(600, shape["draws"]))):
+                history = planted_history(shape, plant, rho, seed, count)
+                write_history(folder, history, shape)
+                with open(os.path.join(folder, f"{game}-gamedata-NL-2026.csv")) as handle:
+                    assert handle.readline().rstrip("\n") == headers[game], game
+                read = {}
+
+                def through(cut):
+                    if cut not in read:
+                        read[cut] = loaded(folder, cut=cut)
+                    return read[cut]
+                dates, mains = through(main_cut)
+                assert mains.shape == (count, size) and np.array_equal(mains, history), (game, plant, mains.shape)
+                assert dates == history_days(count, shape), game
+                rows = through(skip_last)[1]                                         # the row the Backtester scores
+                assert rows.shape == (count, size + special_count) and np.array_equal(rows[:, :size], history), (game, rows.shape)
+                whole_rows = through(0)[1]
+                assert whole_rows.shape[1] == size + behind and fair.rule_faults(game, whole_rows) == [], (game, fair.rule_faults(game, whole_rows)[:3])
+                if special_count:
+                    # the special-only load: today's special era and range (the viking's draws of before 9 June 2021 stay out)
+                    since = loader.special_era_start(game)
+                    kept = [day for day in dates if since is None or day >= since.date()]
+                    special_dates, special = loaded(folder, special=special_count)
+                    assert special_dates == kept and special.shape == (len(kept), special_count), (game, special.shape)
+                    assert (len(kept) < count) == (game == "vikinglotto") and len(kept) >= 0.9 * count, (game, len(kept))
+                    assert set(special.ravel().tolist()) <= set(int(v) for v in loader.special_rule_labels(game)), game
+                    assert np.array_equal(special, whole_rows[count - len(kept):, -special_count:]), game
+                if plant != "null":
+                    continue
+                # a fair history: the counts of the main numbers, and of the columns written behind them, are a fair draw's
+                assert fair.unfair_counts(game, whole_rows) == {}, (game, fair.unfair_counts(game, whole_rows))
+                assert set(fair.frequency_reading(game, whole_rows)) == {"main"} | ({"bonus"} if skip_last else set()) | ({"special"} if special_count else set()), game
+                # the columns behind the main numbers: the same for the same history, others with a seed of their own
+                # and for another history (on the first 200 draws)
+                part = os.path.join(tmp, "part", game)
+                write_history(part, history[:200], shape)
+                first_files = files(part)
+                _, first_rows = loaded(part)
+                assert np.array_equal(first_rows, whole_rows[:200]), "drawn draw after draw: the first draws get what they get in the whole history"
+                write_history(part, history[:200], shape)
+                assert files(part) == first_files, "the same history, the same files"
+                if behind:
+                    write_history(part, history[:200], shape, seed=5)
+                    seeded = loaded(part)[1]
+                    assert np.array_equal(seeded[:, :size], history[:200]) and not np.array_equal(seeded[:, size:], first_rows[:, size:]), game
+                    write_history(part, planted_history(shape, "null", 0.0, 13, 200), shape)
+                    assert not np.array_equal(loaded(part)[1][:, size:], first_rows[:, size:]), "another history draws its own"
+                # the files of before - the main numbers alone - under the same cut: five games lose their last main
+                # number(s) without a word, and the pin above (the game's own number of main numbers) fails on them
+                bare_folder = os.path.join(tmp, "bare", game)
+                old = history if game == "lotto" else history[:200]
+                _write_history_before(bare_folder, old, shape)
+                _, bare = loaded(bare_folder, cut=main_cut)
+                assert bare.shape == (len(old), size - behind) and np.array_equal(bare, old[:, :size - behind]), (game, bare.shape)
+                assert (bare.shape[1] == size) == (game in ("pick3", "keno")), game
+                if game == "lotto":
+                    # ... on Lotto the number cut is the highest of each draw: the top third of the numbers is left with
+                    # under 0.6 of the draws of the bottom third, in a history with nothing in it
+                    counts = np.bincount(bare.ravel(), minlength=46)[1:]
+                    assert counts[30:].sum() < 0.6 * counts[:15].sum(), (counts[:15].sum(), counts[30:].sum())
+                if game == "jokerplus":
+                    # ... and Joker+'s sixth digit is read as the sign
+                    _, as_sign = loaded(bare_folder, special=1)
+                    assert np.array_equal(as_sign[:, 0], old[:, 5]), "the files of before: digit six in the sign's place"
 
 
 def _self_check_boosting_row():

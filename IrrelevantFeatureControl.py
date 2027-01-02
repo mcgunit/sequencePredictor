@@ -73,8 +73,8 @@ from src.Lockbox import (load as load_lockbox, split_rows as lockbox_split, desc
 from src.ModelFactory import expected_model_names
 from HyperoptStatistics import GAME_CONFIG, is_running, create_lock, remove_lock
 from TrainMetaLearner import (VARIANT_KEYS, POSITIONAL_CLASSES, build_positional_training_table, build_training_table,
-                              fit_position_models, load_meta_score_table, meta_learner_variants, meta_table_kind,
-                              positional_positions)
+                              fit_position_models, history_draw_digests, load_meta_score_table, meta_learner_variants,
+                              meta_table_kind, positional_positions)
 
 helpers = Helpers()
 
@@ -108,10 +108,13 @@ def load_table(game, cfg, path, days, tolerate_rows):
     # the file's dates go in: a dated table's rows come back placed in this history by date (20 Dec 2026), and
     # `placement` says how - by date with the draws appended and inserted since, or by position (a table without dates)
     placement = {}
+    # the draws go in too (2027-01-02): a table collected on other draws of the same calendar - another history under
+    # this root - is refused, and so is a table that does not say which draws it was collected on (the writers store
+    # that since 2 Jan 2027; the first Saturday retrain after that day rewrites every game's table)
     cached = load_meta_score_table(
         path, game, days, total_rows, bestParams, meta_table_kind(game),
         model_names=expected_model_names(dataPath, bestParams, is_positional=positional, game=game),
-        tolerate_rows=tolerate_rows, dates=dates, placement=placement)
+        tolerate_rows=tolerate_rows, dates=dates, placement=placement, draws=history_draw_digests(dataPath, total_rows))
     if cached is None:
         print(f"{game}: no usable cached meta-learner table (data/hyperOptCache/meta_{meta_table_kind(game)}_table_{game}.joblib) - "
               f"the control reads the table the Saturday chain collects and never recollects it; skipping")
@@ -338,7 +341,8 @@ def _self_check():
     import io
     import tempfile
     from src.Lockbox import parse as parse_lockbox
-    from TrainMetaLearner import _check_history, _check_write_history, save_meta_score_table
+    from TrainMetaLearner import _check_history, _check_write_history, meta_table_cache_path, save_meta_score_table
+    import joblib
 
     # table_lag: the record's count, by date and by position
     days = ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-04", "2026-07-05"]
@@ -364,8 +368,13 @@ def _self_check():
                 rows = [{"index": i, "day": f"{history[i]:%Y-%m-%d}", "actual": sorted((i + c) % 9 + 1 for c in range(6)),
                          **{f"{name}_scores": {n: float(rng.random()) for n in range(cfg["min"], cfg["max"] + 1)} for name in names}}
                         for i in range(6, 12)]
-                save_meta_score_table(root, "lotto", rows, names, 6, 12, {}, dates=stored_dates)
                 _check_write_history(root, "lotto", now, 7)
+                # which draws the table was collected on (2027-01-02): the file's own draws of the table's twelve days,
+                # found by date for the dated table and by place for the one without dates
+                in_file = history_draw_digests(dataPath, 14)
+                assert len(in_file) == 14 and len(set(in_file)) > 1, in_file
+                collected_on = [in_file[now.index(day)] for day in history] if stored_dates else in_file[:12]
+                save_meta_score_table(root, "lotto", rows, names, 6, 12, {}, dates=stored_dates, draws=collected_on)
 
                 said = io.StringIO()
                 with contextlib.redirect_stdout(said):
@@ -404,6 +413,26 @@ def _self_check():
                     with open(os.path.join(root, "features", "lotto.json")) as handle:
                         assert '"inserted_before": null' in handle.read()
 
+                # the draws (2027-01-02). A table collected on one other draw - another history on the same days - gives
+                # no record, and neither does a table that does not say which draws it was collected on; the reader
+                # without the draws (the control until that day) took both
+                cache_file = meta_table_cache_path(root, "lotto", meta_table_kind("lotto"))
+                table_as_saved = joblib.load(cache_file)
+                for label, stored, reason in (("another draw", collected_on[:3] + ["f" * 16] + collected_on[4:], "collected on other draws"),
+                                              ("no digests", None, "does not say which draws it was collected on")):
+                    other = {key: value for key, value in table_as_saved.items() if key != "history_draws"}
+                    if stored is not None:
+                        other["history_draws"] = stored
+                    joblib.dump(other, cache_file)
+                    said = io.StringIO()
+                    with contextlib.redirect_stdout(said):
+                        assert run_game("lotto", cfg, root, 6, 1, 1, 1, ["logistic"], 7, DEFAULT_MAX_ROWS, lockbox=box) is None, label
+                        without = load_meta_score_table(root, "lotto", 6, 14, {}, meta_table_kind("lotto"), model_names=names,
+                                                        tolerate_rows=7, dates=now)
+                    assert reason in said.getvalue() and "no usable cached meta-learner table" in said.getvalue(), (label, said.getvalue())
+                    assert without is not None, f"{label}: the control - a reader that holds no draws still takes this table"
+                joblib.dump(table_as_saved, cache_file)
+
                 if stored_dates:
                     # a draw of the table's history gone from the file: no record, and the reason is in the log
                     _check_write_history(root, "lotto", [d for d in now if f"{d:%Y-%m-%d}" != "2026-06-13"], 7)
@@ -414,7 +443,8 @@ def _self_check():
     finally:
         module["RESULT_DIR"] = saved_dir
     print("IrrelevantFeatureControl self-check OK: a dated table's rows are placed by date before the lockbox takes its days, "
-          "the record counts the inserted draws, and a table without dates reads as before")
+          "the record counts the inserted draws, a table without dates reads as before, and a table of other draws "
+          "or without its draws' digests gives no record")
 
 
 if __name__ == "__main__":

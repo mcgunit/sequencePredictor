@@ -26,7 +26,7 @@ Joker+ is a 6-digit positional game plus a zodiac sign out of 12. The digits 0-9
 - A stored row has 7 values: six digits and the sign code. A row with only the six digits is scored with the sign unknown (no sign match possible).
 - The player cannot choose the digits (combinations are system-generated; only the sign is selectable). Digit predictability is therefore an integrity signal, not a way to play, and the sign's own prize only refunds the stake.
 - For that reason `RL Ticket Model` does not run for Joker+, and the per-slot vote rows (`WeightedEnsemble Model`, `SubsetEnsemble Model`) run only when `"useJokerplusEnsemble": true` is set in `bestParams_jokerplus.json`. The other rows are described on [models](models.md).
-- The tuners score Joker+ like pick3, on slot hits (for Joker+ the paid runs, L+R) with the capped profit bound as a small tie-breaker; `HyperoptQuantum` scores the digits only, sign unknown. See [tuning](tuning.md).
+- The tuners score Joker+ like pick3, on slot hits (for Joker+ the paid runs, L+R; the ensemble tuner counts digits in place over the stored ticket's seven slots, see [the scoring fixture](#the-scoring-fixture)) with the capped profit bound as a small tie-breaker; `HyperoptQuantum` scores the digits only, sign unknown. See [tuning](tuning.md).
 
 ## Hit counting
 
@@ -50,6 +50,22 @@ The same split runs through every reader of a ticket:
 - `modelPerformance.json`: `avg_hits`, `best_hits` count main hits only (Pick3: digits in place); `avg_special_hits` is the special pool (Lotto: the bonus supplement; Joker+: the sign, 0 or 1).
 - The lag analysis and the randomness watch, which use the main columns only.
 - `src/Backtester.py`'s per-day hit metrics; its baselines bet main-sized tickets on the games with special columns.
+
+### The scoring fixture
+
+`test/fixtures/scoring.json` holds 85 cases for the seven lottery games (a ticket, an empty ticket or none, against a draw), each with the hits, digits in place, shared digits, Joker+ runs, special hits, stake and profit worked out by hand from the rules on this page, Keno's payout table and the prize tables in the file. Two runners put every scorer before the same cases: `python3 -m src.ScoringFixture` (the report, the Backtester, the tuners' score, the ensemble tuner and the RL ticket tuner, the month count, the deep-learning backtests' book, the day files' match count, the prize tables) and `node test/scoring.test.js` (four functions of `draws.js`). Both are part of `npm test`.
+
+Where a scorer answers otherwise than the fixture, the case stands in the fixture's `KNOWN_DIVERGENCES` table with what the scorer gives. The runners hold the table exactly: a scorer that starts to agree, or one that differs where nothing is recorded, fails the test. On 2 January 2027 the table holds these kinds:
+
+- **Pick3 counts.** The Backtester's `_hits` column, the *matched* figure of a deep-learning backtest (`src/BacktestBook.py`) and `match_count` in the day files count the different digits shared with the draw, not digits in place. The pages' *membership* counts the cells whose digit is in the draw, so a repeated digit counts more than once.
+- **Joker+ in the ensemble tuner.** Digits in place over the seven slots, not the two runs.
+- **A draw without a ticket.** Left out by the report, a day with 0 hits for the tuners' score when a model returns an empty ticket, 0 hits on the pages. The RL ticket tuner books 0 hits, also when the row made no ticket.
+- **A ticket that is not legal.** No scorer refuses a repeated number or a number outside the range. A ticket that is too long is refused only by the month count; the report counts a too-long Lotto or EuroMillions ticket over all its cells and pays it on its first numbers.
+- **A ticket of another era.** The scorers hold no era rule: a star 12 on a EuroMillions draw from before 27 September 2016, or a viking number above 5 on a draw since 9 June 2021, is scored like any ticket.
+- **A ticket without its special numbers.** The Backtester counts it against the drawn main and special numbers together.
+- **The game's name.** The month count and the ensemble tuner's Keno branch need the exact game name; the Backtester reads it from a folder name too.
+
+Two properties are recorded beside the cases. On fair draws a Pick3 ticket of three equal digits loses €0.52 less a draw than any other ticket, because its stake is 3 plays instead of 4. The Backtester's Joker+ baselines carry no sign, so they never collect the sign's refund: €0.125 a draw on a fair history.
 
 ## Profit: the fixed payout tables
 

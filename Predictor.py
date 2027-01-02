@@ -296,10 +296,90 @@ def getKenoSubsetSizes(name, bestParams_json_object):
     return [size for size in (5, 6, 7, 8, 9, 10) if bestParams_json_object.get(f"use_{size}")]
 
 
-# Caches loaded meta_learner.joblib artifacts (see TrainMetaLearner.py) by
-# path, so a rebuild loop over many history days doesn't reload the same
-# artifact from disk on every single day.
+# Caches loaded meta_learner.joblib artifacts (see TrainMetaLearner.py), so a
+# rebuild loop over many history days doesn't reload the same artifact from
+# disk on every single day. Keyed by the path, the file's modification time
+# and its size (2027-01-02); by the path alone until then, so a process that
+# outlived a retraining - one that walks several origins, with the trainer run
+# in between - kept serving the artifact it had loaded first. One day's run
+# and a rebuild never rewrite the file, so they load it once, as before.
 metaLearnerCache = {}
+
+
+def metaArtifactKey(artifactPath):
+    """The cache key of one artifact file: (path, modification time in ns, size in bytes)."""
+    stat = os.stat(artifactPath)
+    return (artifactPath, stat.st_mtime_ns, stat.st_size)
+
+
+def cachedMetaArtifact(artifactPath):
+    """
+    The artifact at artifactPath, from metaLearnerCache when the file is the one loaded before (same path,
+    modification time and size), else loaded - and what the cache held of the file before it is dropped.
+    The key is read before the load: a file replaced between the two is loaded new under the old key and loaded
+    once more at the next call, never served stale.
+    """
+    key = metaArtifactKey(artifactPath)
+    artifact = metaLearnerCache.get(key)
+    if artifact is None:
+        artifact = joblib.load(artifactPath)
+        for held in [held for held in metaLearnerCache if isinstance(held, tuple) and held[0] == artifactPath]:
+            del metaLearnerCache[held]
+        metaLearnerCache[key] = artifact
+    return artifact
+
+
+def _self_check_meta_artifact_cache():
+    """
+    python3 -c "import Predictor; Predictor._self_check_meta_artifact_cache()" (2027-01-02): a meta-learner artifact
+    is loaded once while its file stays as it is, and again when the file was written again - also one of the same
+    size. On files in a temporary folder; the module's cache is put back as it was.
+    """
+    import tempfile
+    kept, loads = dict(metaLearnerCache), []
+    load = joblib.load
+    try:
+        metaLearnerCache.clear()
+        joblib.load = lambda path, *args, **kwargs: loads.append(path) or load(path, *args, **kwargs)
+        with tempfile.TemporaryDirectory() as scratch:
+            path, other = os.path.join(scratch, "meta_learner.joblib"), os.path.join(scratch, "meta_learner_v2.joblib")
+            joblib.dump({"feature_names": ["a"], "trained_through": "2026-06-01"}, path)
+            joblib.dump({"feature_names": ["b"], "trained_through": "2026-06-01"}, other)
+            first = cachedMetaArtifact(path)
+            assert cachedMetaArtifact(path) is first and cachedMetaArtifact(other)["feature_names"] == ["b"] \
+                and cachedMetaArtifact(path) is first and loads == [path, other], f"one load per file while it stays ({loads})"
+            # retrained: the same path, another size
+            joblib.dump({"feature_names": ["a", "c"], "trained_through": "2026-09-01"}, path)
+            second = cachedMetaArtifact(path)
+            assert second["trained_through"] == "2026-09-01" and loads == [path, other, path], "a file written again is loaded again"
+            # retrained to a file of the same size: the modification time tells (set by hand, a second later)
+            size, stamp = os.path.getsize(path), os.stat(path).st_mtime_ns
+            joblib.dump({"feature_names": ["a", "d"], "trained_through": "2026-09-08"}, path)
+            os.utime(path, ns=(stamp + 10 ** 9, stamp + 10 ** 9))
+            assert os.path.getsize(path) == size, "the check needs a file of the same size"
+            third = cachedMetaArtifact(path)
+            assert third["trained_through"] == "2026-09-08" and cachedMetaArtifact(path) is third and len(loads) == 4
+            assert sorted(key[0] for key in metaLearnerCache) == sorted([path, other]), "one entry per file: the older ones are dropped"
+            assert cachedMetaArtifact(other)["feature_names"] == ["b"] and len(loads) == 4, "the other file was never reloaded"
+            # the size is in the key for the other case (2027-01-02, review of that day: nothing above failed with the
+            # size taken out): a file written again within one tick of the clock - the same modification time, set
+            # back by hand here - and of another size is loaded again
+            stamp = os.stat(path).st_mtime_ns
+            joblib.dump({"feature_names": ["a", "d", "e", "f"], "trained_through": "2026-09-15"}, path)
+            os.utime(path, ns=(stamp, stamp))
+            assert os.stat(path).st_mtime_ns == stamp and os.path.getsize(path) != size, "the check needs the same time and another size"
+            assert cachedMetaArtifact(path)["trained_through"] == "2026-09-15" and len(loads) == 5, \
+                "a file of another size at the same modification time is loaded again"
+    finally:
+        joblib.load = load
+        metaLearnerCache.clear()
+        metaLearnerCache.update(kept)
+    import inspect
+    body = inspect.getsource(statisticalMethod)
+    assert "cachedMetaArtifact(artifactPath)" in body and "metaLearnerCache" not in body, \
+        "runMetaLearnerVariant reads its artifact through cachedMetaArtifact only"
+    print("Predictor meta-learner artifact cache OK: one load while the file stays, a new load when it is written again "
+          "(another size, or the same size at another time), one entry per file")
 
 
 def print_intro():
@@ -3317,10 +3397,7 @@ def statisticalMethod(listOfDecodedPredictions, dataPath, path, name, skipRows=0
                 if not os.path.exists(artifactPath):
                     return
                 try:
-                    artifact = metaLearnerCache.get(artifactPath)
-                    if artifact is None:
-                        artifact = joblib.load(artifactPath)
-                        metaLearnerCache[artifactPath] = artifact
+                    artifact = cachedMetaArtifact(artifactPath)
 
                     featureNames = tuple(artifact["feature_names"])
 
